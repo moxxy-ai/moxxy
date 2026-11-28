@@ -83,7 +83,7 @@ function WorkspaceMcpTab({ servers, query = '', workspaceId, onToggle, onRefresh
                     : 'Detached'
               }
               below={
-                <McpSourceControls agent={sources.agent ?? 'The agent'} name={srv.name} choice={sources.choices.find((item) => item.name === srv.name)}
+                <McpSourceControls agent={sources.agent ?? 'The agent'} name={srv.name} choice={sources.choices.find((item) => item.name === srv.name)} checking={sources.checking}
                   {...sources.actions[srv.name]}
                   onSelect={(source) => void sources.run(srv.name, source)} onTest={() => void sources.run(srv.name)} />
               }

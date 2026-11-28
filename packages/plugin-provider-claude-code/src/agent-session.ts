@@ -25,7 +25,7 @@ import {
   toolServerKey,
   type AgentMcpServer,
 } from '@moxxy/agent-connection-kit';
-import { claudeHiddenRules, claudeMcpServers, claudeServerRule, rememberClaudeServers } from './claude-mcp-sources.js';
+import { claudeHiddenRules, claudeMcpServers, claudeServerRule, loadClaudeSpellings, rememberClaudeServers } from './claude-mcp-sources.js';
 import { isContextWindowSize } from '@moxxy/sdk';
 import { fromClaudeQuestions, toClaudeAnswers } from './questions.js';
 import type {
@@ -219,10 +219,10 @@ export class ClaudeAgentSession implements LiveSession {
 
   static async start(settings: ClaudeSessionSettings): Promise<ClaudeAgentSession> {
     const checked = await withoutLostSession(settings);
-    const preferMoxxy = await loadMcpSourceChoices();
+    const [preferMoxxy, spellings] = await Promise.all([loadMcpSourceChoices(), loadClaudeSpellings()]);
     const mcp = await startMoxxyMcpServer({ name: 'moxxy' });
     try {
-      return new ClaudeAgentSession(checked.settings, mcp, checked.newSession, preferMoxxy);
+      return new ClaudeAgentSession(checked.settings, mcp, checked.newSession, preferMoxxy, spellings);
     } catch (err) {
       await mcp.close();
       throw err;
@@ -236,6 +236,8 @@ export class ClaudeAgentSession implements LiveSession {
     private newSession: NewSessionReason | undefined,
     /** The servers the person moved to Moxxy's copy, as the chat starts. */
     preferMoxxy: ReadonlyArray<string> = [],
+    /** How Claude spelled its servers when last seen, so a hidden one is named as Claude names it. */
+    spellings: ReadonlyMap<string, string> = new Map(),
   ) {
     this.model = settings.model;
     this.permissionMode = settings.permissionMode;
@@ -244,7 +246,7 @@ export class ClaudeAgentSession implements LiveSession {
     this.listed = toolsLentToClaude(settings.tools ?? []);
     this.offered = skillsForAgent(settings.skills ?? [], toolNames(this.listed), []);
     mcp.setHandler(idleToolsHandler(this.listed, this.offered, LENT_AS));
-    this.hiddenMcpRules = claudeHiddenRules(preferMoxxy, this.listed);
+    this.hiddenMcpRules = claudeHiddenRules(preferMoxxy, this.listed, spellings);
     this.query = settings.sdk.query({
       prompt: this.userMessages(),
       options: {
@@ -525,7 +527,7 @@ export class ClaudeAgentSession implements LiveSession {
    */
   private async lentTools(tools: ReadonlyArray<ToolDef>): Promise<ToolDef[]> {
     const own = claudeMcpServers(await this.query.mcpServerStatus().catch(() => []));
-    rememberClaudeServers(own);
+    await rememberClaudeServers(own);
     this.ownMcpSeen = own;
     const hidden = new Set(this.hiddenMcpRules);
     const preferMoxxy = own.filter((server) => hidden.has(claudeServerRule(server.name))).map((server) => server.name);

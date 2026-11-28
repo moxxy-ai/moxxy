@@ -188,7 +188,7 @@ The pick is saved in `~/.moxxy/mcp-sources.json`. It applies to new chats with a
 | Agent | Its servers and their state | How one is hidden for a chat |
 |---|---|---|
 | Codex | `config/read`. State comes from `mcpServer/startupStatus/updated`, and a failure while a thread is open takes effect in the same thread. | The thread's config sets `mcp_servers.<name>.enabled = false`. |
-| Claude Code | `mcpServerStatus()`: `failed` and `needs-auth` mean it does not work, and `pending` counts as working. | `disallowedTools: ["mcp__<name>"]` when the chat starts. The match is case-sensitive, so Moxxy uses Claude's own spelling once it has seen it. If a spelling was missed, the chat keeps Claude's copy rather than having both. |
+| Claude Code | `mcpServerStatus()`: `failed` and `needs-auth` mean it does not work, and `pending` counts as working. | `disallowedTools: ["mcp__<name>"]` when the chat starts. The match is case-sensitive, so Moxxy uses Claude's own spelling once a chat or the MCP settings have seen it, kept in `~/.moxxy/claude-mcp-spellings.json` across restarts. If a spelling was never seen, the chat keeps Claude's copy rather than having both. |
 | OpenCode | `opencode debug config`; OpenCode 2 lists each config file it read. OpenCode does not report server state over ACP, so its servers count as working. | `OPENCODE_CONFIG_CONTENT` with a complete entry, `{"type":"local","command":["true"],"enabled":false}`. OpenCode 2 ignores an inline entry that only sets `enabled: false` (checked with 2.4.2). |
 
 A new agent connection supplies the same three things and runs the shared checks in `describeAgentMcpSources` (`@moxxy/testing`).

@@ -6,10 +6,12 @@
  * Claude hides a server for one chat through `disallowedTools` (`mcp__<name>`
  * blocks every tool of that server; checked with Claude Code 2.1.332): set as
  * the chat starts, written nowhere. The rule is matched case and all, so it
- * names the server as Claude spells it, as last seen, and as Moxxy spells it.
+ * names the server as Moxxy spells it and as Claude spelled it when last seen
+ * (by a chat or by the MCP settings), kept on disk so a restart keeps it.
  */
 import { mcpServerKey, toolServerKey, type AgentMcpServer } from '@moxxy/agent-connection-kit';
-import type { ToolDef } from '@moxxy/sdk';
+import { createJsonFileStore, z, type ToolDef } from '@moxxy/sdk';
+import { moxxyPath } from '@moxxy/sdk/server';
 import { MOXXY_MCP_SERVER } from './translate.js';
 import { noMessages } from './no-messages.js';
 import type { ClaudeAgentSdk, ClaudeMcpServerStatus } from './sdk-types.js';
@@ -32,17 +34,49 @@ export function claudeServerRule(name: string): string {
   return `mcp__${name.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 }
 
-/** How Claude spelled its own servers when last seen, by `mcpServerKey`. */
-const spellings = new Map<string, string>();
+const storedSpellings = z.object({ items: z.array(z.object({ id: z.string(), name: z.string() })) });
 
-export function rememberClaudeServers(servers: ReadonlyArray<AgentMcpServer>): void {
-  for (const server of servers) spellings.set(mcpServerKey(server.name), server.name);
+/** How Claude spelled its own servers when last seen, by `mcpServerKey` (`id`). */
+function spellingStore() {
+  return createJsonFileStore<{ id: string; name: string }>({
+    file: moxxyPath('claude-mcp-spellings.json'),
+    sharedWithOtherProcesses: true,
+    load: (raw) => (raw === null ? [] : storedSpellings.parse(JSON.parse(raw)).items),
+  });
+}
+
+/** Claude's spelling of each of its servers seen so far, by `mcpServerKey`; empty when unreadable. */
+export async function loadClaudeSpellings(): Promise<ReadonlyMap<string, string>> {
+  try {
+    return new Map((await spellingStore().read()).map(({ id, name }) => [id, name]));
+  } catch {
+    return new Map();
+  }
+}
+
+/** Keeps how Claude spells `servers`; writes only when a spelling is new. Never throws. */
+export async function rememberClaudeServers(servers: ReadonlyArray<AgentMcpServer>): Promise<void> {
+  const known = await loadClaudeSpellings();
+  const seen = servers.filter((server) => known.get(mcpServerKey(server.name)) !== server.name);
+  if (seen.length === 0) return;
+  await spellingStore()
+    .mutate((items) => {
+      const next = new Map(items.map((item) => [item.id, item.name]));
+      for (const server of seen) next.set(mcpServerKey(server.name), server.name);
+      return [...next].map(([id, name]) => ({ id, name }));
+    })
+    // A spelling not kept only means the next chat may keep Claude's copy, as before.
+    .catch(() => undefined);
 }
 
 const MCP_TOOL = /^mcp__(.+?)__/;
 
 /** The rules that hide, for a new chat, each server the person moved to Moxxy's copy that Moxxy offers. */
-export function claudeHiddenRules(preferMoxxy: ReadonlyArray<string>, lent: ReadonlyArray<ToolDef>): string[] {
+export function claudeHiddenRules(
+  preferMoxxy: ReadonlyArray<string>,
+  lent: ReadonlyArray<ToolDef>,
+  spellings: ReadonlyMap<string, string>,
+): string[] {
   const preferred = new Set(preferMoxxy.map(mcpServerKey));
   const rules = new Set<string>();
   for (const tool of lent) {
@@ -83,7 +117,9 @@ export async function claudeOwnMcp(opts: {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       statuses = await query.mcpServerStatus();
     }
-    return claudeMcpServers(statuses);
+    const own = claudeMcpServers(statuses);
+    await rememberClaudeServers(own);
+    return own;
   } catch {
     return null;
   } finally {

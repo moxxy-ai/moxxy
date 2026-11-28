@@ -29,3 +29,15 @@ it('says in one line when the agent’s own entry does not work and chats use Mo
     onSelect={() => {}} onTest={() => {}} />);
   expect(screen.getByText('Codex’s own godot is not working, so chats use the Moxxy entry.')).toBeInTheDocument();
 });
+
+it('holds the place of the source with a placeholder while the agent is still being asked', () => {
+  const { rerender } = render(<McpSourceControls agent="Claude Code" name="godot-ai" checking onSelect={() => {}} onTest={() => {}} />);
+  expect(screen.getByLabelText('Checking the source for new chats')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('button', { name: /Test Moxxy entry/i })).toBeEnabled();
+
+  // A source already known stays in place while it is asked again.
+  rerender(<McpSourceControls agent="Claude Code" name="godot-ai" checking choice={{ name: 'godot-ai', source: 'moxxy', selectable: true }}
+    onSelect={() => {}} onTest={() => {}} />);
+  expect(screen.getByRole('combobox')).toHaveValue('moxxy');
+  expect(screen.queryByLabelText('Checking the source for new chats')).toBeNull();
+});

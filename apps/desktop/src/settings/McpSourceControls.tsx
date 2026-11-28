@@ -1,4 +1,4 @@
-import { Button, Select } from '@moxxy/desktop-ui';
+import { Button, Select, Skeleton } from '@moxxy/desktop-ui';
 import type { McpEntrySource, McpEntryTest, McpSourceChoice } from '@moxxy/sdk';
 
 interface Props {
@@ -6,6 +6,8 @@ interface Props {
   readonly agent: string;
   readonly name: string;
   readonly choice?: McpSourceChoice;
+  /** The agent is still being asked; a placeholder holds the place of a source not known yet. */
+  readonly checking?: boolean;
   readonly result?: McpEntryTest;
   readonly busy?: 'save' | 'test';
   readonly error?: string;
@@ -13,11 +15,16 @@ interface Props {
   readonly onTest: () => void;
 }
 
-export function McpSourceControls({ agent, name, choice, result, busy, error, onSelect, onTest }: Props): JSX.Element {
+export function McpSourceControls({ agent, name, choice, checking, result, busy, error, onSelect, onTest }: Props): JSX.Element {
   const entry = (source: McpEntrySource) => (source === 'agent' ? `${agent} entry` : 'Moxxy entry');
   return (
     <div style={{ display: 'grid', gap: 6, marginTop: 8, fontSize: 'var(--type-row)', color: 'var(--color-text-dim)' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        {checking && !choice && (
+          <span aria-label="Checking the source for new chats" aria-busy="true" style={{ display: 'inline-flex' }}>
+            <Skeleton.Line width={260} style={{ height: 'var(--frame-row)', borderRadius: 'var(--radius-chip)' }} />
+          </span>
+        )}
         {choice?.selectable && (
           <label>
             Source for new chats{' '}

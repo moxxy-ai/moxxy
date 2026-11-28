@@ -10,6 +10,8 @@ export function useMcpSources(servers: readonly McpServerEntry[], workspaceId?: 
   const [agent, setAgent] = useState<string | null>(null);
   const [choices, setChoices] = useState<readonly McpSourceChoice[]>([]);
   const [notice, setNotice] = useState('');
+  // Asking an agent with no chat open waits while it starts its servers (Claude: up to 5 s).
+  const [checking, setChecking] = useState(false);
   const [actions, setActions] = useState<Record<string, ActionState>>({});
   const [revision, setRevision] = useState(0);
   // A settings refresh often returns the same entries. Ask the agent again only if the offered tools may have changed.
@@ -17,6 +19,7 @@ export function useMcpSources(servers: readonly McpServerEntry[], workspaceId?: 
   useEffect(() => {
     let current = true;
     if (entries === '[]') return;
+    setChecking(true);
     const load = async () => {
       try {
         const found = await api().invoke('settings.mcpSources', { workspaceId });
@@ -28,6 +31,8 @@ export function useMcpSources(servers: readonly McpServerEntry[], workspaceId?: 
         if (!current) return;
         setChoices([]);
         setNotice(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (current) setChecking(false);
       }
     };
     void load();
@@ -50,5 +55,5 @@ export function useMcpSources(servers: readonly McpServerEntry[], workspaceId?: 
       setActions((prev) => ({ ...prev, [name]: { error: err instanceof Error ? err.message : String(err) } }));
     }
   };
-  return { agent, choices, actions, notice, run };
+  return { agent, choices, checking, actions, notice, run };
 }
