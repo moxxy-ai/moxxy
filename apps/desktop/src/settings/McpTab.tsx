@@ -6,23 +6,31 @@
  * server, moxxy tests + registers it in a hidden background turn.
  */
 
+import { useActiveWorkspaceId } from '@moxxy/client-core';
+import { McpSourceControls } from './McpSourceControls';
+import { useMcpSources } from './useMcpSources';
 import { useState } from 'react';
 import { Button, Icon } from '@moxxy/desktop-ui';
 import { Section, CardList, Row, Tile, Switch, EmptyState } from './settings-primitives';
 import { AgentTaskModal } from './shared/AgentTaskModal';
 import { MCP_PROMPT_TEMPLATE } from './mcp-prompt';
 
-export function McpTab({
-  servers,
-  onToggle,
-  onRefresh,
-  search,
-}: {
+interface McpTabProps {
+  readonly query?: string;
   readonly servers: ReadonlyArray<{ name: string; enabled: boolean; connected: boolean }>;
   readonly onToggle: (name: string, enabled: boolean) => Promise<void>;
   readonly onRefresh: () => Promise<void>;
   readonly search?: React.ReactNode;
-}): JSX.Element {
+}
+
+export function McpTab(props: McpTabProps): JSX.Element {
+  const workspaceId = useActiveWorkspaceId();
+  return <WorkspaceMcpTab key={workspaceId} {...props} workspaceId={workspaceId ?? undefined} />;
+}
+
+function WorkspaceMcpTab({ servers, query = '', workspaceId, onToggle, onRefresh, search }: McpTabProps & { workspaceId?: string }): JSX.Element {
+  const sources = useMcpSources(servers, workspaceId);
+  const visible = servers.filter((server) => server.name.toLowerCase().includes(query.trim().toLowerCase()));
   const [adding, setAdding] = useState(false);
   // Per-row in-flight set: attach/detach is fire-and-forget against the runner.
   // Disable the row's Switch until it settles so a slow toggle can't be
@@ -42,7 +50,7 @@ export function McpTab({
   return (
     <Section
       title="MCP servers"
-      count={servers.length}
+      count={visible.length}
       description="Model Context Protocol servers. Toggle one on to attach its tools to the agent."
       search={search}
       actions={
@@ -52,11 +60,12 @@ export function McpTab({
         </Button>
       }
     >
-      {servers.length === 0 ? (
-        <EmptyState icon="plug" text="No MCP servers configured." />
+      {servers.length > 0 && sources.notice && <div role="status">{sources.notice}</div>}
+      {visible.length === 0 ? (
+        <EmptyState icon="plug" text={servers.length ? "No matching MCP servers." : "No MCP servers configured."} />
       ) : (
         <CardList>
-          {servers.map((srv) => (
+          {visible.map((srv) => (
             <Row
               key={srv.name}
               testId={`mcp-row-${srv.name}`}
@@ -72,6 +81,11 @@ export function McpTab({
                   : srv.enabled
                     ? 'Enabled · not attached'
                     : 'Detached'
+              }
+              below={
+                <McpSourceControls agent={sources.agent ?? 'The agent'} name={srv.name} choice={sources.choices.find((item) => item.name === srv.name)}
+                  {...sources.actions[srv.name]}
+                  onSelect={(source) => void sources.run(srv.name, source)} onTest={() => void sources.run(srv.name)} />
               }
               trailing={
                 // The toggle reflects the LIVE attach state, not the persisted

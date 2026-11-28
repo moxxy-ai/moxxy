@@ -7,7 +7,7 @@ import { createMcpUsageSkillWriter } from './skill.js';
 import { buildAddServerTool } from './tools/add.js';
 import { buildListServersTool } from './tools/list.js';
 import { buildRemoveServerTool } from './tools/remove.js';
-import { buildTestServerTool } from './tools/test.js';
+import { buildTestServerTool, probeMoxxyEntry } from './tools/test.js';
 import type {
   AdminSkillRegistryLike,
   AdminToolRegistryLike,
@@ -120,6 +120,13 @@ function buildMcpAdminPluginInternal(
   const writeMcpUsageSkill = createMcpUsageSkillWriter({ skillRegistry, userSkillsDir });
 
   const api: McpAdminApi = {
+    testServer: async (name) => {
+      const config = await readMcpConfig();
+      const entry = config.servers.find((server) => server.name === name);
+      if (!entry) return { source: 'moxxy', ok: false, error: 'This entry is no longer saved.' };
+      const result = await probeMoxxyEntry(entry, { secretResolver });
+      return result.ok ? { source: result.source, ok: true, toolCount: result.tools.length } : result;
+    },
     enableAndAttach: async (name) => {
       const cfg = await readMcpConfig();
       const found = cfg.servers.find((s) => s.name === name);

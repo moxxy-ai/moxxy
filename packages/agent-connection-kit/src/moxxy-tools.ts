@@ -94,19 +94,24 @@ export function idleToolsHandler(tools: ReadonlyArray<ToolDef>, skills: Readonly
 }
 
 /** A server name as agents compare it: case aside, and characters other than letters, digits, `_` and `-` as `_` (OpenCode's tool names). */
-const serverKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+export const mcpServerKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
 /** Moxxy names an MCP server's tools `mcp__<server>__<tool>`. */
 const MCP_TOOL = /^mcp__(.+?)__/;
+
+export function toolServerKey(toolName: string): string | undefined {
+  const server = MCP_TOOL.exec(toolName)?.[1];
+  return server === undefined ? undefined : mcpServerKey(server);
+}
 
 /**
  * The tools to lend without those of an MCP server the agent has itself: a
  * server set up both in Moxxy and in the agent would otherwise reach it twice.
  */
 export function withoutOwnMcpServers(tools: ReadonlyArray<ToolDef>, ownServers: ReadonlyArray<string>): ToolDef[] {
-  const own = new Set(ownServers.map(serverKey));
+  const own = new Set(ownServers.map(mcpServerKey));
   return tools.filter((tool) => {
-    const server = MCP_TOOL.exec(tool.name)?.[1];
-    return server === undefined || !own.has(serverKey(server));
+    const server = toolServerKey(tool.name);
+    return server === undefined || !own.has(server);
   });
 }
 

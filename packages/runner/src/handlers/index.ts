@@ -17,6 +17,9 @@ export {
   handleMcpListServers,
   handleMcpEnableAndAttach,
   handleMcpDetach,
+  handleMcpSources,
+  handleMcpSetSource,
+  handleMcpTestServer,
 } from './mcp-handlers.js';
 export {
   handleWorkflowList,

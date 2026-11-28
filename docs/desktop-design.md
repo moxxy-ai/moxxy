@@ -712,3 +712,7 @@ Desktop features tied to a personal plan use `usePersonalFeature(slug)`. Device 
 API key forms and Account → Device sync share the same account-wide checkbox. It is checked by default for signed-in users. Turning it off asks for confirmation because it removes the account copy of the keys. The local vault keeps its entries.
 
 Env Share uses the question dock and a masked field. The card identifies the vault entry and why it is needed. Save and Skip resolve the request. A footer explains local encryption and that Env Share keeps the value out of model requests. Screen readers announce this footer with the password field. The transcript shows only the receipt.
+
+## MCP server sources
+
+In **Extensions → MCP**, each server row has a button that tests its saved Moxxy entry. If the chat's agent (Codex, Claude Code or OpenCode) has its own entry with the same name and Moxxy offers its tools, a picker appears below the connection status. It is labelled **Source for new chats** and offers "<Agent> entry" (the default) or "Moxxy entry". The pick applies to new chats with any agent. The row also shows which entry the open chat uses. When the agent's own entry is not working, one line says so ("Codex's own godot is not working, so chats use the Moxxy entry."). A test reports the Moxxy result inline and says when the chat uses the other entry.

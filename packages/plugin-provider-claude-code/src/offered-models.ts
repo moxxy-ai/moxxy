@@ -5,7 +5,8 @@
  */
 import type { ModelDescriptor } from '@moxxy/sdk';
 import { claudeCodeModels } from './agent-provider.js';
-import type { ClaudeAgentSdk, ClaudeUserMessage } from './sdk-types.js';
+import { noMessages } from './no-messages.js';
+import type { ClaudeAgentSdk } from './sdk-types.js';
 
 /** `supportedModels` says nothing of the window; a model Moxxy does not know gets this one. */
 const UNKNOWN_MODEL: Omit<ModelDescriptor, 'id'> = {
@@ -52,9 +53,4 @@ export async function claudeOfferedModels(opts: {
 function describe(id: string): ModelDescriptor {
   const known = claudeCodeModels.find((model) => model.id === id);
   return { ...(known ?? UNKNOWN_MODEL), id };
-}
-
-/** A prompt that never sends: the query stays open only to answer the model list. */
-async function* noMessages(): AsyncIterable<ClaudeUserMessage> {
-  await new Promise<never>(() => undefined);
 }

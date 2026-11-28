@@ -204,6 +204,10 @@ export interface McpServerStatusView {
   readonly connected: boolean;
 }
 
+export type McpEntryTest =
+  | { readonly source: 'moxxy'; readonly ok: true; readonly toolCount: number }
+  | { readonly source: 'moxxy'; readonly ok: false; readonly error: string };
+
 /**
  * The slice of the MCP admin API a channel needs to drive the MCP picker and
  * status line. Present on a local Session when the MCP admin plugin is wired;
@@ -211,6 +215,7 @@ export interface McpServerStatusView {
  * degrades gracefully.
  */
 export interface McpAdminView {
+  testServer?(name: string): Promise<McpEntryTest>;
   enableAndAttach(name: string): Promise<{ toolNames: ReadonlyArray<string> } | null>;
   detach(name: string): Promise<boolean>;
   listServers(): Promise<ReadonlyArray<McpServerStatusView>>;

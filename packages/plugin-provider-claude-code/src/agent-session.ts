@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { AgentScheduledWakeup, AgentStepEvent, AgentStepHost, AgentStepRequest, AgentToolCall, AgentToolOutcome, Skill, ToolDef } from '@moxxy/sdk';
+import type { AgentScheduledWakeup, AgentStepEvent, AgentStepHost, AgentStepRequest, AgentToolCall, AgentToolOutcome, McpEntrySource, Skill, ToolDef } from '@moxxy/sdk';
 import {
   Inbox,
   agentModeFor,
@@ -19,7 +19,13 @@ import {
   withoutOwnMcpServers,
   definedOnly,
   moxxyOwnVariables,
+  loadMcpSourceChoices,
+  mcpServerKey,
+  routeMcpServers,
+  toolServerKey,
+  type AgentMcpServer,
 } from '@moxxy/agent-connection-kit';
+import { claudeHiddenRules, claudeMcpServers, claudeServerRule, rememberClaudeServers } from './claude-mcp-sources.js';
 import { isContextWindowSize } from '@moxxy/sdk';
 import { fromClaudeQuestions, toClaudeAnswers } from './questions.js';
 import type {
@@ -206,12 +212,17 @@ export class ClaudeAgentSession implements LiveSession {
   private listed: ToolDef[];
   /** The Moxxy skills Claude is offered. */
   private offered: Skill[];
+  /** The `disallowedTools` rules that hide Claude's own copy of the servers the person moved to Moxxy's. */
+  private readonly hiddenMcpRules: ReadonlyArray<string>;
+  /** Claude's own MCP servers as the last turn saw them; none seen before the first turn. */
+  private ownMcpSeen: ReadonlyArray<AgentMcpServer> | undefined;
 
   static async start(settings: ClaudeSessionSettings): Promise<ClaudeAgentSession> {
     const checked = await withoutLostSession(settings);
+    const preferMoxxy = await loadMcpSourceChoices();
     const mcp = await startMoxxyMcpServer({ name: 'moxxy' });
     try {
-      return new ClaudeAgentSession(checked.settings, mcp, checked.newSession);
+      return new ClaudeAgentSession(checked.settings, mcp, checked.newSession, preferMoxxy);
     } catch (err) {
       await mcp.close();
       throw err;
@@ -223,6 +234,8 @@ export class ClaudeAgentSession implements LiveSession {
     private readonly mcp: MoxxyMcpServer,
     /** Claude's session is new while the conversation may already have run: its first message carries the conversation so far. */
     private newSession: NewSessionReason | undefined,
+    /** The servers the person moved to Moxxy's copy, as the chat starts. */
+    preferMoxxy: ReadonlyArray<string> = [],
   ) {
     this.model = settings.model;
     this.permissionMode = settings.permissionMode;
@@ -231,6 +244,7 @@ export class ClaudeAgentSession implements LiveSession {
     this.listed = toolsLentToClaude(settings.tools ?? []);
     this.offered = skillsForAgent(settings.skills ?? [], toolNames(this.listed), []);
     mcp.setHandler(idleToolsHandler(this.listed, this.offered, LENT_AS));
+    this.hiddenMcpRules = claudeHiddenRules(preferMoxxy, this.listed);
     this.query = settings.sdk.query({
       prompt: this.userMessages(),
       options: {
@@ -245,6 +259,8 @@ export class ClaudeAgentSession implements LiveSession {
         includePartialMessages: true,
         ...(settings.resume ? { resume: settings.resume } : {}),
         mcpServers: { [MOXXY_MCP_SERVER]: { type: 'http', url: mcp.url, headers: { Authorization: mcp.authorization } } },
+        // Claude's own copy of a server the person moved to Moxxy's, hidden for this chat only.
+        ...(this.hiddenMcpRules.length > 0 ? { disallowedTools: this.hiddenMcpRules } : {}),
         canUseTool: (name, input, options) => this.onCanUseTool(name, input, options),
         hooks: {
           PreToolUse: [{ hooks: [async (input) => this.onPreToolUse(input.tool_name, input.tool_input, input.tool_use_id, input.agent_id !== undefined)] }],
@@ -282,7 +298,7 @@ export class ClaudeAgentSession implements LiveSession {
     this.switchedOn = req.autoApprove;
     const interrupt = () => void this.query.interrupt().catch(() => undefined);
     req.signal.addEventListener('abort', interrupt, { once: true });
-    const all = withoutOwnMcpServers(toolsLentToClaude(req.allTools ?? req.tools), await this.ownMcpServerNames());
+    const all = await this.lentTools(toolsLentToClaude(req.allTools ?? req.tools));
     if (!sameToolNames(all, this.listed)) this.listed = all;
     try {
       this.offered = skillsForAgent(req.skills ?? [], toolNames(this.listed), await this.ownSkillNames());
@@ -501,14 +517,32 @@ export class ClaudeAgentSession implements LiveSession {
 
   /** Send a command and read through to its result without showing anything. */
   /** Claude's own skills and commands, not its built-in ones: a Moxxy skill of the same name is left to Claude's. */
-  /** Claude's own MCP servers that are on: Moxxy's server of the same name is left to Claude's. */
-  private async ownMcpServerNames(): Promise<string[]> {
-    try {
-      const servers = await this.query.mcpServerStatus();
-      return servers.filter((server) => server.name !== MOXXY_MCP_SERVER && server.status !== 'disabled').map((server) => server.name);
-    } catch {
-      return [];
-    }
+  /**
+   * The Moxxy tools to lend this turn. A server Claude has itself and that
+   * works stays Claude's; Moxxy's copy is lent where Claude's failed or waits
+   * for a sign-in, and where Claude's is hidden for this chat. A server the
+   * person moved to Moxxy whose rule missed Claude's spelling stays Claude's.
+   */
+  private async lentTools(tools: ReadonlyArray<ToolDef>): Promise<ToolDef[]> {
+    const own = claudeMcpServers(await this.query.mcpServerStatus().catch(() => []));
+    rememberClaudeServers(own);
+    this.ownMcpSeen = own;
+    const hidden = new Set(this.hiddenMcpRules);
+    const preferMoxxy = own.filter((server) => hidden.has(claudeServerRule(server.name))).map((server) => server.name);
+    return withoutOwnMcpServers(tools, routeMcpServers(own, tools, preferMoxxy).native);
+  }
+
+  /** Claude's own MCP servers as the last turn saw them, for the MCP settings; undefined before the first turn. */
+  ownMcp(): ReadonlyArray<AgentMcpServer> | undefined {
+    return this.ownMcpSeen;
+  }
+
+  /** The copy of the server `name` this chat uses, if it has one. */
+  mcpSourceFor(name: string): McpEntrySource | undefined {
+    const key = mcpServerKey(name);
+    if (this.listed.some((tool) => toolServerKey(tool.name) === key)) return 'moxxy';
+    if (this.ownMcpSeen?.some((server) => mcpServerKey(server.name) === key)) return 'agent';
+    return undefined;
   }
 
   private async ownSkillNames(): Promise<string[]> {

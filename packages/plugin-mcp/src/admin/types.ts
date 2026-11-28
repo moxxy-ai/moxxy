@@ -1,4 +1,4 @@
-import type { Skill, ToolDef } from '@moxxy/sdk';
+import type { McpEntryTest, Skill, ToolDef } from '@moxxy/sdk';
 import type { McpClientLike, McpServerConfig, McpToolDescriptor } from '../types.js';
 import type { McpSecretResolver } from './secrets.js';
 
@@ -90,6 +90,7 @@ export interface BuildMcpAdminPluginOptions {
  * enabling, without going through the model.
  */
 export interface McpAdminApi {
+  testServer(name: string): Promise<McpEntryTest>;
   /** Refresh + lazy-attach a server (used after enabling). */
   enableAndAttach(name: string): Promise<{ toolNames: ReadonlyArray<string> } | null>;
   /** Detach a server's live tools and close its client. */

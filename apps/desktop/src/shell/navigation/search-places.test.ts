@@ -58,6 +58,8 @@ describe('searchPlaces', () => {
     ['vault', { destination: 'settings', section: 'vault' }],
     ['secrets', { destination: 'settings', section: 'vault' }],
     ['computer use', { destination: 'settings', section: 'jev' }],
+    ['Source for new chats', { destination: 'extensions', section: 'mcp' }],
+    ['Test Moxxy entry', { destination: 'extensions', section: 'mcp' }],
     ['mcp', { destination: 'extensions', section: 'mcp' }],
     ['skills', { destination: 'extensions', section: 'skills' }],
     ['webhook', { destination: 'automations', section: 'webhooks' }],

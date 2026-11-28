@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import type { Readable, Writable } from 'node:stream';
-import { isContextWindowSize, waitFor, type AgentApprovalDecision, type AgentBackgroundWork, type AgentStepEvent, type AgentStepRequest, type AgentToolCall, type AgentToolOutcome, type Skill, type ToolDef } from '@moxxy/sdk';
+import { isContextWindowSize, waitFor, type AgentApprovalDecision, type AgentBackgroundWork, type AgentStepEvent, type AgentStepRequest, type AgentToolCall, type AgentToolOutcome, type McpEntrySource, type Skill, type ToolDef } from '@moxxy/sdk';
 import {
   Inbox,
   JsonRpcError,
@@ -19,7 +19,13 @@ import {
   type MoxxyMcpServer,
   type NewSessionReason,
   withoutOwnMcpServers,
+  loadMcpSourceChoices,
+  mcpServerKey,
+  routeMcpServers,
+  toolServerKey,
+  type AgentMcpServer,
 } from '@moxxy/agent-connection-kit';
+import { withHiddenMcpServers } from './opencode-mcp-sources.js';
 import type { AcpAgentSpec } from './agents.js';
 import {
   ACP_PROTOCOL_VERSION,
@@ -158,7 +164,6 @@ export class AcpAgentSession implements LiveSession {
   private fresh = true;
   /** The agent's own rules, once read; `null` when it cannot say. */
   private ownRules: ReadonlyArray<OpenCodeRule> | null | undefined;
-  private ownMcpServers: ReadonlyArray<string> | undefined;
   /** This agent was started to ask before what its own rules allow. */
   private asking = false;
   /** Whether Moxxy answers the agent's asks for the person in this turn. */
@@ -189,10 +194,15 @@ export class AcpAgentSession implements LiveSession {
   private limitShown = false;
 
   static async start(settings: AcpSessionSettings): Promise<AcpAgentSession> {
+    // The agent's own servers and the person's picks are read before it starts: a server moved to Moxxy's copy is off from its start.
+    const own = await ownMcpServersOf(settings);
+    const hidden = routeMcpServers(own, toolsLentTo(settings.agent, settings.tools ?? []), await loadMcpSourceChoices()).hidden;
+    const inline = withHiddenMcpServers(process.env[CONFIG_CONTENT_ENV], hidden);
+    const env = hidden.length > 0 && inline ? { [CONFIG_CONTENT_ENV]: inline } : undefined;
     const mcp = await startMoxxyMcpServer({ name: settings.agent.mcpServerName });
     let session: AcpAgentSession | undefined;
     try {
-      session = new AcpAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd }));
+      session = new AcpAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd, ...(env ? { env } : {}) }), own, hidden);
       await session.open();
       return session;
     } catch (err) {
@@ -206,6 +216,10 @@ export class AcpAgentSession implements LiveSession {
     readonly settings: AcpSessionSettings,
     private readonly mcp: MoxxyMcpServer,
     connection: AcpConnection,
+    /** The agent's own MCP servers that are on, as read before it started. */
+    private readonly ownMcpServers: ReadonlyArray<AgentMcpServer> = [],
+    /** Those of them that are off in this agent, as the person moved them to Moxxy's copy. */
+    private readonly hiddenMcpServers: ReadonlyArray<string> = [],
   ) {
     this.connection = connection;
     this.listed = toolsLentTo(settings.agent, settings.tools ?? []);
@@ -300,7 +314,7 @@ export class AcpAgentSession implements LiveSession {
       this.client.notify('session/cancel', { sessionId: this.sessionId });
     };
     req.signal.addEventListener('abort', onAbort, { once: true });
-    const all = withoutOwnMcpServers(toolsLentTo(this.settings.agent, req.allTools ?? req.tools), await this.mcpServers());
+    const all = this.lent(toolsLentTo(this.settings.agent, req.allTools ?? req.tools));
     if (!sameToolNames(all, this.listed)) this.listed = all;
     try {
       yield { type: 'session', sessionId: this.sessionId };
@@ -393,14 +407,22 @@ export class AcpAgentSession implements LiveSession {
     await this.mcp.close();
   }
 
-  /** The agent's own MCP servers that are on, read once. */
-  private async mcpServers(): Promise<ReadonlyArray<string>> {
-    const { readMcpServers, cwd } = this.settings;
-    if (this.ownMcpServers === undefined) {
-      const servers = readMcpServers ? ((await readMcpServers({ cwd }).catch(() => undefined)) ?? []) : [];
-      this.ownMcpServers = servers.filter((name) => name !== this.settings.agent.mcpServerName);
-    }
+  /** The Moxxy tools to lend: none of a server the agent has itself, unless it is off in this agent. */
+  private lent(tools: ReadonlyArray<ToolDef>): ToolDef[] {
+    return withoutOwnMcpServers(tools, routeMcpServers(this.ownMcpServers, tools, this.hiddenMcpServers).native);
+  }
+
+  /** The agent's own MCP servers that are on, as read before it started, for the MCP settings. */
+  ownMcp(): ReadonlyArray<AgentMcpServer> {
     return this.ownMcpServers;
+  }
+
+  /** The copy of the server `name` this chat uses, if it has one. */
+  mcpSourceFor(name: string): McpEntrySource | undefined {
+    const key = mcpServerKey(name);
+    if (this.listed.some((tool) => toolServerKey(tool.name) === key)) return 'moxxy';
+    if (this.ownMcpServers.some((server) => mcpServerKey(server.name) === key)) return 'agent';
+    return undefined;
   }
 
   /** The rules of the agent the person runs, read once. */
@@ -420,7 +442,8 @@ export class AcpAgentSession implements LiveSession {
     if (this.asking) return;
     const rules = await this.rules();
     if (!rules || !runsWithoutAsking(rules)) return;
-    const env = { [CONFIG_CONTENT_ENV]: askingConfig(this.ownMode, rules, process.env[CONFIG_CONTENT_ENV]) };
+    const inline = withHiddenMcpServers(process.env[CONFIG_CONTENT_ENV], this.hiddenMcpServers);
+    const env = { [CONFIG_CONTENT_ENV]: askingConfig(this.ownMode, rules, inline) };
     const replaced = { connection: this.connection, client: this.client };
     const next = await this.settings.start({ cwd: this.settings.cwd, env });
     // The subagents of the OpenCode replaced end with it.
@@ -889,4 +912,11 @@ function announcedCommands(params: unknown): string[] | undefined {
   const update = (params as { update?: { sessionUpdate?: unknown; availableCommands?: unknown } } | null)?.update;
   if (!update || update.sessionUpdate !== 'available_commands_update' || !Array.isArray(update.availableCommands)) return undefined;
   return update.availableCommands.flatMap((command: { name?: unknown }) => (typeof command.name === 'string' ? [command.name] : []));
+}
+
+/** The agent's own MCP servers that are on in the conversation folder; OpenCode does not say how they do, so they count as working. */
+async function ownMcpServersOf(settings: AcpSessionSettings): Promise<AgentMcpServer[]> {
+  const { readMcpServers, cwd, agent } = settings;
+  const names = readMcpServers ? ((await readMcpServers({ cwd }).catch(() => undefined)) ?? []) : [];
+  return names.filter((name) => name !== agent.mcpServerName).map((name) => ({ name, status: 'unknown' }));
 }

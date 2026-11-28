@@ -211,7 +211,8 @@ import type {
  */
 /** v35: question.shareEnv privately saves a value for a pending vault request. */
 /** v36: the native Clerk callback bridge ships in the immutable desktop bootstrap, requiring a full installer. */
-export const RUNNER_PROTOCOL_VERSION = 36;
+/** v37: the chat's agent's own MCP servers Moxxy also has, the person's pick of copy, and a test of a saved Moxxy entry. */
+export const RUNNER_PROTOCOL_VERSION = 37;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -312,6 +313,12 @@ export const RunnerMethod = {
   McpEnableAndAttach: 'mcp.enableAndAttach',
   /** client->server: detach an MCP server. */
   McpDetach: 'mcp.detach',
+  /** client->server: the chat's agent's own MCP servers that Moxxy also has, and which copy new chats use (null: no such agent). */
+  McpSources: 'mcp.sources',
+  /** client->server: pick Moxxy's copy or the agent's own of one MCP server for new chats with any agent. */
+  McpSetSource: 'mcp.setSource',
+  /** client->server: connect to a saved Moxxy MCP entry once and count its tools. */
+  McpTestServer: 'mcp.testServer',
   /** client->server: list all workflows registered on the runner. */
   WorkflowList: 'workflow.list',
   /** client->server: enable/disable a workflow. */
@@ -897,6 +904,8 @@ export interface SynthesizeResult {
 }
 
 export const mcpEnableAndAttachParamsSchema = z.object({ name: z.string() });
+export const mcpNamedEntrySchema = z.object({ name: z.string().min(1).max(256) });
+export const mcpSourceParamsSchema = mcpNamedEntrySchema.extend({ source: z.enum(['agent', 'moxxy']) });
 export const mcpDetachParamsSchema = z.object({ name: z.string() });
 
 export const workflowSetEnabledParamsSchema = z.object({

@@ -181,6 +181,15 @@ afterEach(async () => {
 });
 
 describe('runner end-to-end', () => {
+  it('reports no MCP sources on a runner whose chat has no vendor agent or MCP plugin', async () => {
+    const socketPath = tmpSocket();
+    const session = new Session({ cwd: process.cwd(), logger: silentLogger });
+    servers.push(await startRunnerServer(session, { socketPath }));
+    const remote = await attach(socketPath);
+    expect(await remote.mcpAdmin.sources()).toBeNull();
+    await expect(remote.mcpAdmin.setSource('editor', 'moxxy')).rejects.toThrow(/unavailable/i);
+    await expect(remote.mcpAdmin.testServer('editor')).rejects.toThrow(/unavailable/i);
+  });
   it('attach returns a snapshot that mirrors the session registries', async () => {
     const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('hi')] }));
     const remote = await attach(socketPath);

@@ -1,0 +1,11 @@
+---
+"@moxxy/cli": patch
+"@moxxy/sdk": patch
+"@moxxy/agent-connection-kit": patch
+"@moxxy/plugin-provider-codex-agent": patch
+"@moxxy/plugin-provider-claude-code": patch
+"@moxxy/plugin-provider-acp": patch
+"@moxxy/desktop": patch
+---
+
+When Codex, Claude Code or OpenCode has its own MCP server with the same name as one in Moxxy, MCP settings can now pick which copy new chats use. The agent's own copy stays the default. If the agent reports that its copy failed or needs a sign-in, the chat uses Moxxy's copy (Codex and Claude Code report this; OpenCode does not). Moxxy now also reads OpenCode 2's own MCP servers, which it used to miss.
