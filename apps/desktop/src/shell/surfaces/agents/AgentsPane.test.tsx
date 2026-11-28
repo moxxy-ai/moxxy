@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { __setApiOverride, chatStore, onShowInChat } from '@moxxy/client-core';
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import type { AgentBackgroundWork, MoxxyEvent } from '@moxxy/sdk';
@@ -64,6 +65,7 @@ describe('AgentsPane', () => {
     host([]);
     render(<AgentsPane workspaceId={ws()} />);
     expect(screen.getByText('No background work in this chat yet')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /commands?$/ })).toBeNull();
   });
 
   it("folds consecutive tool calls in a helper's mini chat without hiding its messages or answer", async () => {
@@ -80,6 +82,7 @@ describe('AgentsPane', () => {
     ]);
     render(<AgentsPane workspaceId={id} />);
 
+    expect(screen.queryByRole('button', { name: /commands?$/ })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: /List files/ }));
 
     const detail = screen.getByRole('region', { name: 'List files' });
@@ -127,6 +130,59 @@ describe('AgentsPane', () => {
     expect(screen.getByText('Found the file.')).toBeVisible();
   });
 
+  it('keeps helpers visible above a collapsed group of background commands', async () => {
+    const id = ws();
+    const watcher: AgentBackgroundWork = { id: 'b2', kind: 'command', label: 'npm run watch' };
+    host([server, watcher]);
+    seed(id, [helper('subagent_started', { childSessionId: 'sub-1', label: 'Inspect files' })]);
+    render(<AgentsPane workspaceId={id} />);
+
+    const running = within(await screen.findByRole('group', { name: 'Running' }));
+    expect(running.getByRole('button', { name: /Inspect files/ })).toBeVisible();
+    const commands = await running.findByRole('button', { name: '2 commands', expanded: false });
+    expect(running.queryByRole('button', { name: /npm run/ })).toBeNull();
+    fireEvent.click(commands);
+    expect(running.getAllByRole('button', { name: /npm run/ }).map((row) => row.textContent)).toEqual([
+      expect.stringContaining('npm run watch'),
+      expect.stringContaining('npm run dev'),
+    ]);
+    fireEvent.click(commands);
+    expect(running.queryByRole('button', { name: /npm run/ })).toBeNull();
+  });
+
+  it('keeps each section expanded by choice through updates and a trip to command output', async () => {
+    const id = ws();
+    const user = userEvent.setup();
+    host([server]);
+    const done = (id: string, label: string) =>
+      work('background_work_ended', { id, kind: 'command', label, status: 'completed', output: 'Finished' });
+    seed(id, [done('b0', 'npm test')]);
+    render(<AgentsPane workspaceId={id} />);
+
+    const earlier = () => within(screen.getByRole('group', { name: 'Earlier' }));
+    const running = () => within(screen.getByRole('group', { name: 'Running' }));
+    const previous = earlier().getByRole('button', { name: '1 command', expanded: false });
+    previous.focus();
+    await user.keyboard('{Enter}');
+    await running().findByRole('button', { name: '1 command', expanded: false });
+    await user.click(earlier().getByRole('button', { name: /npm test/ }));
+    expect(screen.getByText('Finished')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'All work' }));
+    expect(earlier().getByRole('button', { name: '1 command', expanded: true })).toBeVisible();
+    expect(running().getByRole('button', { name: '1 command', expanded: false })).toBeVisible();
+
+    act(() => seed(id, [done(server.id, server.label)]));
+    expect(screen.queryByRole('group', { name: 'Running' })).toBeNull();
+    const two = earlier().getByRole('button', { name: '2 commands', expanded: true });
+    expect(earlier().getByRole('button', { name: /npm run dev/ })).toBeVisible();
+    two.focus();
+    await user.keyboard(' ');
+    expect(two).toHaveFocus();
+    expect(two).toHaveAttribute('aria-expanded', 'false');
+    act(() => seed(id, [done('b3', 'npm run build')]));
+    expect(earlier().getByRole('button', { name: '3 commands', expanded: false })).toBe(two);
+  });
+
   it('stops a command that runs in the background, and shows what an ended one printed', async () => {
     const id = ws();
     const calls = host([server]);
@@ -136,13 +192,15 @@ describe('AgentsPane', () => {
     ]);
     render(<AgentsPane workspaceId={id} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /npm run dev/ }));
+    fireEvent.click(await within(screen.getByRole('group', { name: 'Running' })).findByRole('button', { name: '1 command' }));
+    fireEvent.click(screen.getByRole('button', { name: /npm run dev/ }));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     });
     expect(calls).toContainEqual(['session.stopBackgroundWork', { workspaceId: id, workId: 'b1' }]);
 
     fireEvent.click(screen.getByRole('button', { name: 'All work' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Earlier' })).getByRole('button', { name: '1 command' }));
     fireEvent.click(screen.getByRole('button', { name: /npm test/ }));
     expect(screen.getByText('1 failed')).toBeTruthy();
   });
@@ -156,7 +214,8 @@ describe('AgentsPane', () => {
     ]);
     render(<AgentsPane workspaceId={id} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /npm test/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '2 commands' }));
+    fireEvent.click(screen.getByRole('button', { name: /npm test/ }));
     expect(screen.getAllByText('npm test')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'All work' }));
     fireEvent.click(screen.getByRole('button', { name: /npm run e2e/ }));

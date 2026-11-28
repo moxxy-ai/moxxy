@@ -17,6 +17,8 @@ import './agents.css';
  */
 export function AgentsPane({ workspaceId }: { readonly workspaceId: string | null }): JSX.Element {
   const work = useAgentWork(workspaceId);
+  const runningCommands = useCommandDisclosure();
+  const earlierCommands = useCommandDisclosure();
   // A countdown to a wakeup reads in minutes, so it ticks with the durations of what runs.
   const now = useNow(work.running > 0 || work.scheduled.length > 0);
   const running = work.items.filter((item) => item.status === 'running');
@@ -69,8 +71,8 @@ export function AgentsPane({ workspaceId }: { readonly workspaceId: string | nul
               ))}
             </WorkGroup>
           )}
-          {running.length > 0 && <WorkList title="Running" items={running} now={now} onPick={work.select} />}
-          {ended.length > 0 && <WorkList title="Earlier" items={ended} now={now} onPick={work.select} />}
+          {running.length > 0 && <WorkList title="Running" commandsDisclosure={runningCommands} items={running} now={now} onPick={work.select} />}
+          {ended.length > 0 && <WorkList title="Earlier" commandsDisclosure={earlierCommands} items={ended} now={now} onPick={work.select} />}
         </div>
       )}
     </section>
@@ -87,34 +89,65 @@ function WorkGroup({ title, children }: { readonly title: string; readonly child
   );
 }
 
+// The panel owns each section's disclosure so returning from a detail restores the list.
+function useCommandDisclosure() {
+  const [open, setOpen] = useState(false);
+  return { open, onToggle: () => setOpen((value) => !value) };
+}
+
 function WorkList({
   title,
+  commandsDisclosure,
   items,
   now,
   onPick,
 }: {
   readonly title: string;
+  readonly commandsDisclosure: ReturnType<typeof useCommandDisclosure>;
   readonly items: ReadonlyArray<AgentWorkItem>;
   readonly now: number;
   readonly onPick: (id: string) => void;
 }): JSX.Element {
+  const commands = items.filter((item) => item.kind === 'command');
+  const helpers = items.filter((item) => item.kind === 'agent');
+  const renderRow = (item: AgentWorkItem) => (
+    <li key={item.id}>
+      <WorkRow item={item} now={now} onPick={onPick} />
+    </li>
+  );
   return (
     <WorkGroup title={title}>
-      {items.map((item) => (
-        <li key={item.id}>
-          <button type="button" className="agent-work" data-status={item.status} onClick={() => onPick(item.id)}>
-            <span className="agent-work__tile" aria-hidden>
-              <Icon name={item.kind === 'command' ? 'terminal' : 'agent'} size={15} />
-            </span>
-            <span className="agent-work__text">
-              <span className="agent-work__label">{item.label}</span>
-              <span className="agent-work__meta">{workMeta(item, now)}</span>
-            </span>
-            <span className="agent-work__status">{STATUS_TEXT[item.status]}</span>
-          </button>
+      {helpers.map(renderRow)}
+      {commands.length > 0 && (
+        <li className="agents-pane__commands">
+          <ActivityRow
+            icon="terminal"
+            label={`${commands.length} ${commands.length === 1 ? 'command' : 'commands'}`}
+            {...commandsDisclosure}
+          />
+          {commandsDisclosure.open && <ul role="list">{commands.map(renderRow)}</ul>}
         </li>
-      ))}
+      )}
     </WorkGroup>
+  );
+}
+
+function WorkRow({ item, now, onPick }: {
+  readonly item: AgentWorkItem;
+  readonly now: number;
+  readonly onPick: (id: string) => void;
+}): JSX.Element {
+  return (
+    <button type="button" className="agent-work" data-status={item.status} onClick={() => onPick(item.id)}>
+      <span className="agent-work__tile" aria-hidden>
+        <Icon name={item.kind === 'command' ? 'terminal' : 'agent'} size={15} />
+      </span>
+      <span className="agent-work__text">
+        <span className="agent-work__label">{item.label}</span>
+        <span className="agent-work__meta">{workMeta(item, now)}</span>
+      </span>
+      <span className="agent-work__status">{STATUS_TEXT[item.status]}</span>
+    </button>
   );
 }
 

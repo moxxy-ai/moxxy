@@ -37,6 +37,21 @@
   font-weight: 500;
 }
 .agents-pane__group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+/* Align the disclosure with the tiles and labels of the helper rows above it. */
+.agents-pane__commands > .activity-row {
+  min-height: 32px;
+  gap: 10px;
+  padding-inline: 6px;
+  border-radius: var(--radius-block);
+}
+.agents-pane__commands .activity-row__icon { width: 32px; }
+.agents-pane__commands > ul {
+  margin-block-start: var(--space-4);
+  padding-inline-start: var(--space-16);
+}
+@media (hover: hover) and (pointer: fine) {
+  .agents-pane__commands > .activity-row:hover { background: var(--color-app-bg); }
+}
 .agents-pane__empty {
   margin: auto;
   max-width: 280px;
