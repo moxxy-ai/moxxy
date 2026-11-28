@@ -109,6 +109,7 @@ export type {
   SkillInfo,
   CommandInfo,
   CredentialResolver,
+  McpAddServerEntry,
   McpAdminView,
   McpEntryTest,
   McpServerStatusView,

@@ -211,7 +211,7 @@ import type {
  */
 /** v35: question.shareEnv privately saves a value for a pending vault request. */
 /** v36: the native Clerk callback bridge ships in the immutable desktop bootstrap, requiring a full installer. */
-/** v37: the chat's agent's own MCP servers Moxxy also has, the person's pick of copy, and a test of a saved Moxxy entry. */
+/** v37: the chat's agent's own MCP servers Moxxy also has, the person's pick of copy, a test of a saved Moxxy entry, and adding an entry by hand. */
 export const RUNNER_PROTOCOL_VERSION = 37;
 
 /**
@@ -319,6 +319,8 @@ export const RunnerMethod = {
   McpSetSource: 'mcp.setSource',
   /** client->server: connect to a saved Moxxy MCP entry once and count its tools. */
   McpTestServer: 'mcp.testServer',
+  /** client->server: add an MCP server the person entered (secrets as `${vault:NAME}`): test it, save it, make its tools callable. */
+  McpAddServer: 'mcp.addServer',
   /** client->server: list all workflows registered on the runner. */
   WorkflowList: 'workflow.list',
   /** client->server: enable/disable a workflow. */
@@ -906,6 +908,19 @@ export interface SynthesizeResult {
 export const mcpEnableAndAttachParamsSchema = z.object({ name: z.string() });
 export const mcpNamedEntrySchema = z.object({ name: z.string().min(1).max(256) });
 export const mcpSourceParamsSchema = mcpNamedEntrySchema.extend({ source: z.enum(['agent', 'moxxy']) });
+const mcpStrings = z.record(z.string().max(8192)).refine((map) => Object.keys(map).length <= 64, 'too many entries');
+export const mcpAddServerParamsSchema = z.object({
+  entry: z.object({
+    name: z.string().min(1).max(60),
+    kind: z.enum(['stdio', 'http', 'sse']),
+    command: z.string().min(1).max(4096).optional(),
+    args: z.array(z.string().max(8192)).max(256).optional(),
+    env: mcpStrings.optional(),
+    cwd: z.string().max(4096).optional(),
+    url: z.string().max(4096).optional(),
+    headers: mcpStrings.optional(),
+  }),
+});
 export const mcpDetachParamsSchema = z.object({ name: z.string() });
 
 export const workflowSetEnabledParamsSchema = z.object({

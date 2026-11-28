@@ -214,7 +214,21 @@ export type McpEntryTest =
  * a `RemoteSession` leaves {@link SessionLike.mcpAdmin} undefined and the UI
  * degrades gracefully.
  */
+/** An MCP server the person entered by hand. Secrets in `env`/`headers` are `${vault:NAME}` references, never plaintext. */
+export interface McpAddServerEntry {
+  readonly name: string;
+  readonly kind: 'stdio' | 'http' | 'sse';
+  readonly command?: string;
+  readonly args?: ReadonlyArray<string>;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly cwd?: string;
+  readonly url?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
 export interface McpAdminView {
+  /** Test the entry, save it with its tools and make them callable; rejects a taken name or an entry that does not connect. */
+  addServer?(entry: McpAddServerEntry): Promise<{ readonly name: string; readonly toolCount: number }>;
   testServer?(name: string): Promise<McpEntryTest>;
   enableAndAttach(name: string): Promise<{ toolNames: ReadonlyArray<string> } | null>;
   detach(name: string): Promise<boolean>;

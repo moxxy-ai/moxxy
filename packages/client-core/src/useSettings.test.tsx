@@ -41,6 +41,31 @@ afterEach(() => {
 });
 
 describe('useSettings', () => {
+  // A refresh hiding the whole tab unmounted the Add MCP server dialog and aborted its turn.
+  it('keeps what it shows while it refreshes, and is loading only before the first answer', async () => {
+    const bus = fakeEventBus();
+    configurePlatform({ eventBus: bus });
+    let release: () => void = () => {};
+    let calls = 0;
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd !== 'settings.mcpServers') return [];
+      calls += 1;
+      if (calls > 1) await new Promise<void>((resolve) => (release = resolve));
+      return [{ name: 'notes', enabled: true, connected: true }];
+    });
+    __setApiOverride({ invoke, subscribe: () => () => {} } as unknown as MoxxyApi);
+
+    const { result } = renderHook(() => useSettings());
+    expect(result.current.loading).toBe(true);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => bus.fire(SESSION_INFO_REFRESH_EVENT));
+    await waitFor(() => expect(calls).toBe(2));
+    expect(result.current.loading).toBe(false);
+    expect(result.current.mcp).toEqual([{ name: 'notes', enabled: true, connected: true }]);
+    await act(async () => release());
+  });
+
   it('re-fetches when SESSION_INFO_REFRESH_EVENT fires on the EventBus', async () => {
     const bus = fakeEventBus();
     configurePlatform({ eventBus: bus });

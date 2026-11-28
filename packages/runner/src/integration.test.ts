@@ -189,6 +189,30 @@ describe('runner end-to-end', () => {
     expect(await remote.mcpAdmin.sources()).toBeNull();
     await expect(remote.mcpAdmin.setSource('editor', 'moxxy')).rejects.toThrow(/unavailable/i);
     await expect(remote.mcpAdmin.testServer('editor')).rejects.toThrow(/unavailable/i);
+    await expect(remote.mcpAdmin.addServer({ name: 'notes', kind: 'http', url: 'https://notes.example/mcp' })).rejects.toThrow(/unavailable/i);
+  });
+  it('adds an MCP server the person entered through the runner, and refuses a malformed entry before it reaches the plugin', async () => {
+    const socketPath = tmpSocket();
+    const session = new Session({ cwd: process.cwd(), logger: silentLogger });
+    const added: unknown[] = [];
+    // The MCP plugin is another package; this stands in for the admin service it publishes.
+    session.services.register('mcpAdmin', {
+      listServers: async () => [],
+      enableAndAttach: async () => null,
+      detach: async () => false,
+      addServer: async (entry: { name: string }) => {
+        added.push(entry);
+        return { name: entry.name, toolCount: 3 };
+      },
+    });
+    servers.push(await startRunnerServer(session, { socketPath }));
+    const remote = await attach(socketPath);
+    const entry = { name: 'notes', kind: 'http' as const, url: 'https://notes.example/mcp', headers: { Authorization: '${vault:NOTES_TOKEN}' } };
+
+    expect(await remote.mcpAdmin.addServer(entry)).toEqual({ name: 'notes', toolCount: 3 });
+    expect(added).toEqual([entry]);
+    await expect(remote.mcpAdmin.addServer({ name: 'bad', kind: 'ftp' as never })).rejects.toThrow();
+    expect(added).toHaveLength(1);
   });
   it('attach returns a snapshot that mirrors the session registries', async () => {
     const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('hi')] }));

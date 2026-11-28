@@ -890,6 +890,10 @@ export interface IpcCommands {
   'settings.mcpSetSource': (args: { workspaceId?: string; name: string; source: McpEntrySource }) => Promise<void>;
   /** Connect to a saved Moxxy MCP entry once and count its tools. */
   'settings.mcpTestServer': (args: { workspaceId?: string; name: string }) => Promise<McpEntryTest>;
+  /** Add the MCP servers in a pasted config or URL; each is tested and saved apart, its secrets kept in the vault. */
+  'settings.mcpAddServers': (args: { workspaceId?: string; text: string }) => Promise<
+    ReadonlyArray<{ readonly name: string; readonly ok: true; readonly toolCount: number } | { readonly name: string; readonly ok: false; readonly error: string }>
+  >;
   'settings.mcpServers': (args?: { workspaceId?: string }) => Promise<ReadonlyArray<McpServerEntry>>;
   'settings.mcpToggle': (args: {
     workspaceId?: string;

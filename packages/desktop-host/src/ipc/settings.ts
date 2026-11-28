@@ -133,6 +133,14 @@ export function registerSettingsHandlers(pool: RunnerPool, deps: SettingsHandler
   handle('settings.mcpSources', (args) => mustRemote(pool, args?.workspaceId).mcpAdmin.sources());
   handle('settings.mcpSetSource', ({ workspaceId, name, source }) => mustRemote(pool, workspaceId).mcpAdmin.setSource(name, source));
   handle('settings.mcpTestServer', ({ workspaceId, name }) => mustRemote(pool, workspaceId).mcpAdmin.testServer(name));
+  handle('settings.mcpAddServers', async ({ workspaceId, text }) => {
+    const { addPastedMcpServers } = await import('../mcp-paste');
+    const admin = mustRemote(pool, workspaceId).mcpAdmin;
+    return addPastedMcpServers(text, {
+      setSecret: (name, value) => getInProcessPlugins().vault.setShared(name, value),
+      addServer: (entry) => admin.addServer(entry),
+    });
+  });
   handle('settings.mcpServers', async (args) => {
     const session = mustSession(pool, args?.workspaceId);
     if (!session.mcpAdmin) return [];

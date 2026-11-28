@@ -2,8 +2,8 @@
  * MCP servers tab — Model Context Protocol servers the runner knows about.
  * Each Row's Switch reflects the LIVE attach state (`connected`), not the
  * persisted `enabled` flag, so toggling on enables+attaches and off detaches.
- * "Add server" opens the shared agent-task modal: the user describes the
- * server, moxxy tests + registers it in a hidden background turn.
+ * "Add server" opens McpAddModal: paste a server's config or URL to add it
+ * straight away, or describe it and moxxy sets it up in a background turn.
  */
 
 import { useActiveWorkspaceId } from '@moxxy/client-core';
@@ -12,8 +12,7 @@ import { useMcpSources } from './useMcpSources';
 import { useState } from 'react';
 import { Button, Icon } from '@moxxy/desktop-ui';
 import { Section, CardList, Row, Tile, Switch, EmptyState } from './settings-primitives';
-import { AgentTaskModal } from './shared/AgentTaskModal';
-import { MCP_PROMPT_TEMPLATE } from './mcp-prompt';
+import { McpAddModal } from './McpAddModal';
 
 interface McpTabProps {
   readonly query?: string;
@@ -104,18 +103,7 @@ function WorkspaceMcpTab({ servers, query = '', workspaceId, onToggle, onRefresh
           ))}
         </CardList>
       )}
-      {adding && (
-        <AgentTaskModal
-          title="Add MCP server"
-          label="Describe the server"
-          placeholder="e.g. The official GitHub MCP server from npm, using my GITHUB_TOKEN for auth."
-          hint="Moxxy sets it up in the background — it tests connectivity, keeps any secret in the vault, then registers the server."
-          buildPrompt={MCP_PROMPT_TEMPLATE}
-          onComplete={onRefresh}
-          doneLabel="Done"
-          onClose={() => setAdding(false)}
-        />
-      )}
+      {adding && <McpAddModal workspaceId={workspaceId} onRefresh={onRefresh} onClose={() => setAdding(false)} />}
     </Section>
   );
 }

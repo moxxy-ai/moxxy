@@ -502,6 +502,7 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   'settings.mcpSources': z.object({ workspaceId: optionalWorkspace }).optional(),
   'settings.mcpSetSource': z.object({ workspaceId: optionalWorkspace, name: z.string().min(1).max(256), source: z.enum(['moxxy', 'agent']) }).strict(),
   'settings.mcpTestServer': z.object({ workspaceId: optionalWorkspace, name: z.string().min(1).max(256) }).strict(),
+  'settings.mcpAddServers': z.object({ workspaceId: optionalWorkspace, text: z.string().min(1).max(65_536) }).strict(),
   'settings.setFast': z.object({ workspaceId: optionalWorkspace, enabled: z.boolean() }),
   // Written into the config file: a provider name that cannot leave its key, and a model id of sane length.
   'settings.setModelDefaults': z

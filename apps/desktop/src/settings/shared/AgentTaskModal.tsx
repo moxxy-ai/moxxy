@@ -27,6 +27,7 @@ export function AgentTaskModal({
   doneLabel,
   onClose,
   onUseOutput,
+  header,
 }: {
   readonly title: string;
   readonly label: string;
@@ -39,6 +40,8 @@ export function AgentTaskModal({
   readonly onClose: () => void;
   /** When set, the done CTA hands the output off instead of closing. */
   readonly onUseOutput?: (output: string) => void;
+  /** Shown above the description, such as a switch to another way of doing the same task. */
+  readonly header?: React.ReactNode;
 }): JSX.Element {
   const workspaceId = useActiveWorkspaceId();
   const [description, setDescription] = useState('');
@@ -90,6 +93,7 @@ export function AgentTaskModal({
   return (
     <Modal title={title} onClose={onClose} width={760}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {header && <fieldset disabled={phase === 'streaming'} style={{ margin: 0, padding: 0, border: 0 }}>{header}</fieldset>}
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={{ fontSize: 'var(--type-row)', fontWeight: 600, color: 'var(--color-text-muted)' }}>
             {label}

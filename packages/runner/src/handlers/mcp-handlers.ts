@@ -1,5 +1,5 @@
 import type { McpSourcesView } from '@moxxy/sdk';
-import { mcpNamedEntrySchema, mcpSourceParamsSchema, mcpDetachParamsSchema, mcpEnableAndAttachParamsSchema } from '../protocol.js';
+import { mcpAddServerParamsSchema, mcpNamedEntrySchema, mcpSourceParamsSchema, mcpDetachParamsSchema, mcpEnableAndAttachParamsSchema } from '../protocol.js';
 import type { HandlerContext } from './context.js';
 
 // MCP (delegates to session.mcpAdmin if the plugin is loaded). All degrade
@@ -58,4 +58,11 @@ export async function handleMcpTestServer(ctx: HandlerContext, raw: unknown) {
   const admin = ctx.session.mcpAdmin;
   if (!admin?.testServer) throw new Error('MCP connection test unavailable.');
   return admin.testServer(name);
+}
+
+export async function handleMcpAddServer(ctx: HandlerContext, raw: unknown) {
+  const { entry } = mcpAddServerParamsSchema.parse(raw);
+  const admin = ctx.session.mcpAdmin;
+  if (!admin?.addServer) throw new Error('Adding an MCP server is unavailable.');
+  return admin.addServer(entry);
 }
