@@ -2673,6 +2673,9 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
 .transcript__scroller { flex: 1; overflow-y: auto; overflow-anchor: none; }
 .transcript__items { position: relative; width: 100%; }
 .transcript__item { position: absolute; inset-inline: 0; }
+/* Scroll compensation and layout must land together. The reduced-motion
+   duration on * would otherwise start a transition on top and height. */
+.transcript__item, .transcript__items { transition-property: none; }
 .transcript__history-slot {
   flex: 0 0 var(--space-20);
   display: grid;
