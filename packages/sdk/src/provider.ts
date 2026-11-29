@@ -5,6 +5,30 @@ import type { QuestionAskOptions, QuestionItem, QuestionOutcome } from './questi
 import type { AgentAccountLimit } from './agent-account-limit.js';
 import type { Skill } from './skill.js';
 
+/** Which copy of an MCP server a vendor agent uses: its own, or the one Moxxy lends it. */
+export type McpEntrySource = 'agent' | 'moxxy';
+
+/** One of the person's MCP servers that the agent has under the same name. */
+export interface McpSourceChoice {
+  readonly name: string;
+  /** The copy new chats with the agent use. */
+  readonly source: McpEntrySource;
+  /** Whether the person can pick: Moxxy offers tools for this server. */
+  readonly selectable: boolean;
+  /** The agent's own copy does not work, so Moxxy lends its copy. */
+  readonly ownBroken?: boolean;
+  /** The copy the open chat uses, when it has this server. */
+  readonly currentSource?: McpEntrySource;
+}
+
+/** The chat's agent's MCP servers that Moxxy also has, for the MCP settings. */
+export interface McpSourcesView {
+  /** The agent's name as people know it ("Codex", "Claude Code"). */
+  readonly agent: string;
+  /** Null when the agent could not say which servers it has. */
+  readonly choices: ReadonlyArray<McpSourceChoice> | null;
+}
+
 export interface ProviderMessage {
   readonly role: 'system' | 'user' | 'assistant' | 'tool_result';
   readonly content: ReadonlyArray<ContentBlock>;
@@ -478,6 +502,16 @@ export interface ProviderDef {
    * from the first moment; a switch the conversation recorded always wins.
    */
   ownAutoApprove?(opts: { readonly cwd: string }): Promise<boolean | undefined>;
+  /**
+   * A vendor agent with MCP servers of its own: which of the person's servers
+   * it also has, and the person's pick of copy for new chats. `list` answers
+   * null when the agent cannot say; `sessionId` names the open chat, if any.
+   */
+  readonly mcpSources?: {
+    readonly agent: string;
+    list(opts: { cwd: string; names: readonly string[]; tools: readonly ToolDef[]; sessionId?: string }): Promise<readonly McpSourceChoice[] | null>;
+    set(name: string, source: McpEntrySource): Promise<void>;
+  };
   /**
    * True when the provider can return its current model catalog at runtime.
    * Hosts use this capability signal to offer live discovery instead of

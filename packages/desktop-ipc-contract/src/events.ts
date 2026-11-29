@@ -1,5 +1,6 @@
 import type { ComputerControlSnapshot, MoxxyEvent, SurfaceDataMessage } from '@moxxy/sdk';
 
+import type { OpenQuestion } from '@moxxy/sdk/questions';
 import type { AskRequest } from './ask.js';
 import type { ConnectionPhase } from './connection.js';
 import type { AppSetupState, AppUpdatePlan, AppUpdateProgress } from './app-update.js';
@@ -27,6 +28,8 @@ export interface IpcEvents {
   /** Runner event tagged with the workspace it came from so the
    *  renderer can dispatch into the right per-workspace chat state. */
   'runner.event': { workspaceId: string; event: MoxxyEvent };
+  'settings.mcpSetupProgress': { taskId: string; step: 'preparing' | 'testing' | 'adding' };
+  'settings.mcpSetupQuestion': { taskId: string; question: OpenQuestion | null };
   'runner.turn.complete': {
     workspaceId: string;
     turnId: string;

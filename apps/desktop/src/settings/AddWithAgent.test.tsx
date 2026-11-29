@@ -30,6 +30,8 @@ describe('settings Add buttons (agent-task flows)', () => {
     fireEvent.click(screen.getByRole('button', { name: /add server/i }));
     expect(screen.getByText('Add MCP server')).toBeTruthy();
     expect(screen.getByText(/describe the server/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Paste config' }));
+    expect(screen.getByRole('textbox', { name: 'Server config' })).toBeTruthy();
     // No active workspace in this harness — the guard must surface.
     expect(screen.getByText(/no active workspace/i)).toBeTruthy();
   });

@@ -1165,6 +1165,30 @@ describe('an MCP server set up both in Moxxy and in Claude', () => {
     expect(results['mcp__notes__read']?.isError).toBeFalsy();
     expect(results['mcp__vault__secret_word']?.isError).toBe(true);
   });
+
+  const vaultTool = defineTool({ name: 'mcp__vault__secret_word', description: 'secret', inputSchema: z.object({}), handler: async () => 'ok' });
+
+  async function callVault(own: FakeClaude['ownMcpServers']) {
+    const results: Array<{ isError?: boolean }> = [];
+    const claude = new FakeClaude(async function* (turn) {
+      results.push(await turn.callMoxxyTool('mcp__vault__secret_word', {}));
+      yield assistantText('ok');
+    });
+    claude.ownMcpServers = own;
+    const { session } = connect(async function* () {}, { claude });
+    session.setPermissionResolver(allowAll);
+    // Another lent tool keeps Moxxy's catalog in Claude's list.
+    const lookup = defineTool({ name: 'lookup', description: 'lookup', inputSchema: z.object({}), handler: async () => 'ok' });
+    session.pluginHost.registerStatic(definePlugin({ name: 'mcp-servers', tools: [vaultTool, lookup] }));
+    await collectTurn(session, 'use the vault');
+    return { claude, ok: results.map((result) => !result.isError) };
+  }
+
+  it("is lent from Moxxy while Claude's own copy failed or waits for a sign-in", async () => {
+    expect((await callVault([{ name: 'vault', status: 'failed' }])).ok).toEqual([true]);
+    expect((await callVault([{ name: 'vault', status: 'needs-auth' }])).ok).toEqual([true]);
+    expect((await callVault([{ name: 'vault', status: 'pending' }])).ok).toEqual([false]);
+  });
 });
 
 describe('the Moxxy tools Claude gets', () => {

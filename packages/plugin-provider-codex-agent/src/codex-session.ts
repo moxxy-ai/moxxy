@@ -3,9 +3,11 @@ import { createRequire } from 'node:module';
 import type { Readable, Writable } from 'node:stream';
 import type {
   AgentAccountLimit,
+  McpEntrySource,
   AgentApprovalDecision,
   AgentBackgroundWork,
   AgentStepEvent,
+  AgentStepHost,
   AgentStepRequest,
   AgentToolCall,
   AgentToolOutcome,
@@ -21,6 +23,11 @@ import {
   JsonRpcError,
   JsonRpcLineClient,
   agentModeFor,
+  toolServerKey,
+  mcpServerKey,
+  loadMcpSourceChoices,
+  routeMcpServers,
+  type AgentMcpServer,
   earlierConversationNote,
   idleToolsHandler,
   moxxyToolsHandler,
@@ -36,6 +43,7 @@ import {
   type NewSessionReason,
   withoutOwnMcpServers,
 } from '@moxxy/agent-connection-kit';
+import { codexMcpStartup, codexThreadEntries, enabledCodexServers } from './codex-mcp-sources.js';
 import { MOXXY_MCP_SERVER } from './constants.js';
 import type {
   CodexApprovalPolicy,
@@ -316,8 +324,14 @@ export class CodexAgentSession implements LiveSession {
   private listed: ToolDef[];
   /** Names of Codex's own skills, read as the thread opens. */
   private ownSkills: ReadonlyArray<string> = [];
-  /** Codex's own MCP servers that are on: Moxxy's server of the same name is left to Codex's. */
+  /** Codex's own MCP servers that are on, as its config read when the thread opened. */
   private ownMcpServers: ReadonlyArray<string> = [];
+  /** How each of Codex's own servers started (by `mcpServerKey`); one not reported yet counts as working. */
+  private readonly ownMcpStatus = new Map<string, AgentMcpServer['status']>();
+  /** The servers the person moved to Moxxy's copy, read when the thread opened. */
+  private preferredMcpServers: ReadonlyArray<string> = [];
+  /** Runs Moxxy's tools in the turn under way; none between turns. */
+  private turnHost: Pick<AgentStepHost, 'runTool'> | undefined;
   /** The Moxxy skills Codex listed with the tools; their instructions are read fresh at each call. */
   private offered: Skill[] = [];
   private activeTurn: string | undefined;
@@ -378,8 +392,44 @@ export class CodexAgentSession implements LiveSession {
     );
   }
 
+  /** The copy of the server `name` this thread uses, if it has one. */
+  mcpSourceFor(name: string): McpEntrySource | undefined {
+    const key = mcpServerKey(name);
+    if (this.listed.some((tool) => toolServerKey(tool.name) === key)) return 'moxxy';
+    if (this.ownMcpServers.some((server) => mcpServerKey(server) === key)) return 'agent';
+    return undefined;
+  }
+
+  /** Codex's own servers and how they started, for the conversation's routing and the MCP settings. */
+  ownMcp(): AgentMcpServer[] {
+    return this.ownMcpServers.map((name) => ({ name, status: this.ownMcpStatus.get(mcpServerKey(name)) ?? 'unknown' }));
+  }
+
   private lent(tools: ReadonlyArray<ToolDef> | undefined): ToolDef[] {
-    return withoutOwnMcpServers(toolsLentToCodex(tools ?? []), this.ownMcpServers);
+    const eligible = toolsLentToCodex(tools ?? []);
+    return withoutOwnMcpServers(eligible, routeMcpServers(this.ownMcp(), eligible, this.preferredMcpServers).native);
+  }
+
+  /**
+   * One of Codex's own servers started or failed. A failed one Moxxy also has
+   * is lent from Moxxy from now on: Codex lists only the catalog tools, so the
+   * tools behind the catalog change without Codex's list changing.
+   */
+  private noteMcpStartup(params: unknown): void {
+    const startup = codexMcpStartup(params);
+    if (!startup || !this.ownMcpServers.some((name) => mcpServerKey(name) === mcpServerKey(startup.name))) return;
+    this.ownMcpStatus.set(mcpServerKey(startup.name), startup.status);
+    const listed = this.lent(this.settings.tools);
+    if (sameToolNames(listed, this.listed)) return;
+    this.listed = listed;
+    this.serveTools();
+  }
+
+  /** Serve the tools Codex is lent: runnable in a turn, refused between turns. */
+  private serveTools(): void {
+    this.mcp.setHandler(
+      this.turnHost ? moxxyToolsHandler(this.listed, this.turnHost, this.offered, LENT_AS) : idleToolsHandler(this.listed, this.offered, LENT_AS),
+    );
   }
 
   private skillsFor(skills: ReadonlyArray<Skill> | undefined): Skill[] {
@@ -408,14 +458,8 @@ export class CodexAgentSession implements LiveSession {
     req.signal.addEventListener('abort', onAbort, { once: true });
     // The same skills Codex listed (`fits`), with their instructions as they are now.
     this.offered = this.skillsFor(req.skills);
-    this.mcp.setHandler(
-      moxxyToolsHandler(
-        this.listed,
-        { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
-        this.offered,
-        LENT_AS,
-      ),
-    );
+    this.turnHost = { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) };
+    this.serveTools();
     try {
       yield { type: 'session', sessionId: this.threadId };
       // What finished while the person was writing shows first, in their turn.
@@ -453,7 +497,8 @@ export class CodexAgentSession implements LiveSession {
       if (!req.signal.aborted) yield { type: 'error', message: this.alive ? messageOf(err) : this.endedMessage(), retryable: false };
     } finally {
       req.signal.removeEventListener('abort', onAbort);
-      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, LENT_AS));
+      this.turnHost = undefined;
+      this.serveTools();
       this.inTurn = false;
       // The turn is over: nothing is left to take an answer.
       this.asked?.close.abort();
@@ -509,21 +554,23 @@ export class CodexAgentSession implements LiveSession {
     // Codex hides MCP tools behind its tool search, where the model does not
     // look for Moxxy's, so the skill list and the three catalog tools sit in its
     // first list; the tools behind the catalog stay out of every request.
+    this.ownMcpServers = enabledCodexServers(read?.config);
+    this.preferredMcpServers = await loadMcpSourceChoices();
+    const route = routeMcpServers(this.ownMcp(), this.listed, this.preferredMcpServers);
     const config = {
       mcp_servers: {
+        // A server the person moved to Moxxy's copy is off in this thread only; Codex's config stays as it is.
+        ...codexThreadEntries(route.overlapping, route.hidden),
         [MOXXY_MCP_SERVER]: { url: this.mcp.url, http_headers: { Authorization: this.mcp.authorization }, omit_tools_from: ['deferred'] },
       },
       ...checklistFor(read),
     };
     this.ownSummary = read ? (read.config.model_reasoning_summary ?? null) : undefined;
-    this.ownMcpServers = Object.entries(read?.config.mcp_servers ?? {})
-      .filter(([name, server]) => name !== MOXXY_MCP_SERVER && server.enabled !== false)
-      .map(([name]) => name);
-    this.listed = this.lent(this.settings.tools);
+    this.listed = withoutOwnMcpServers(this.listed, route.native);
     // Codex lists Moxxy's tools when the thread opens and keeps that list for the thread.
     this.ownSkills = await this.ownSkillNames(cwd);
     this.offered = this.skillsFor(this.settings.skills);
-    this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, LENT_AS));
+    this.serveTools();
     let thread: CodexThreadResponse | undefined;
     let resumed = false;
     if (resume) {
@@ -971,6 +1018,7 @@ export class CodexAgentSession implements LiveSession {
   }
 
   private onNotification(method: string, params: unknown): void {
+    if (method === 'mcpServer/startupStatus/updated') this.noteMcpStartup(params);
     this.noteCommand(method, params);
     // In a turn the goal's state is read in order with everything else Codex sent.
     if (this.inTurn) {

@@ -36,6 +36,7 @@ export interface RunnerPoolOptions {
 
 export class RunnerPool extends EventEmitter {
   private entries = new Map<string, Entry>();
+  private transient = new Set<RunnerSupervisor>();
   /** In-flight creations, keyed by id, so two concurrent getOrCreate(id) calls
    *  share ONE creation instead of both seeding + spawning (which would orphan
    *  a supervisor and race two writes of the session log). */
@@ -94,6 +95,26 @@ export class RunnerPool extends EventEmitter {
     const supervisor = new RunnerSupervisor(socketPath, id, { attachOnly: true });
     this.track(id, supervisor);
     return supervisor;
+  }
+
+  /** A supervised session that is never listed or selected as a chat. */
+  async startTransient(id: string, cwd: string | null): Promise<RunnerSupervisor> {
+    await this.prepare();
+    if (this.stopped) throw new Error('RunnerPool is stopped');
+    const supervisor = new RunnerSupervisor(socketFor(id), undefined, { transient: true });
+    await supervisor.setCwd(cwd);
+    if (this.stopped) throw new Error('RunnerPool is stopped');
+    this.transient.add(supervisor);
+    void supervisor.run();
+    return supervisor;
+  }
+
+  async stopTransient(supervisor: RunnerSupervisor): Promise<void> {
+    try {
+      await supervisor.stop();
+    } finally {
+      this.transient.delete(supervisor);
+    }
   }
 
   private async createSupervisor(id: string, cwd: string | null): Promise<RunnerSupervisor> {
@@ -197,6 +218,7 @@ export class RunnerPool extends EventEmitter {
             .catch(() => undefined)
             .finally(() => e.supervisor.removeAllListeners()),
         ),
+        ...[...this.transient].map((supervisor) => this.stopTransient(supervisor)),
         ...pending.map((creation) => creation.then(() => undefined).catch(() => undefined)),
         ...(preparation
           ? [preparation.then(() => undefined).catch(() => undefined)]

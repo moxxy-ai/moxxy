@@ -41,6 +41,10 @@ export function useQuestion(workspaceId: string | null): UseQuestion {
     workspaceId ? chatStore.getChat(workspaceId) : EMPTY_SNAPSHOT,
   );
   const question = useMemo(() => pendingQuestion(snap.events, snap.activeTurnId), [snap.events, snap.activeTurnId]);
+  return useQuestionPrompt(workspaceId, question);
+}
+
+export function useQuestionPrompt(workspaceId: string | null, question: OpenQuestion | null): UseQuestion {
   const questionId = question ? question.questionId : null;
 
   // Keyed by question, so the next question starts from a fresh answer.

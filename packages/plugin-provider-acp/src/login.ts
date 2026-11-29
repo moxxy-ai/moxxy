@@ -18,6 +18,7 @@ import {
 } from './constants.js';
 import { opencodeHasSharedServer, opencodeTarget } from './executable.js';
 import type { OpenCodeRule, ReadAgentMcpServers, ReadAgentRules } from './rules.js';
+import { openCodeMcpServersFrom } from './opencode-mcp-sources.js';
 
 export type OpenCodeState = 'signed-in' | 'missing' | 'error';
 
@@ -134,8 +135,7 @@ export function readOpenCodeMcpServers(executable = resolveOpenCodeExecutable())
     const result = await runCommandImpl(executable, [...OPENCODE_DEBUG_CONFIG_ARGS], { cwd });
     if (result.error || result.code !== 0) return undefined;
     try {
-      const { mcp } = JSON.parse(result.stdout) as { mcp?: Record<string, { enabled?: unknown } | null> };
-      return Object.entries(mcp ?? {}).flatMap(([name, server]) => (server?.enabled === false ? [] : [name]));
+      return openCodeMcpServersFrom(JSON.parse(result.stdout));
     } catch {
       return undefined;
     }

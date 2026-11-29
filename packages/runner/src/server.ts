@@ -54,6 +54,10 @@ import {
   handleMcpListServers,
   handleMcpEnableAndAttach,
   handleMcpDetach,
+  handleMcpSources,
+  handleMcpSetSource,
+  handleMcpTestServer,
+  handleMcpAddServer,
   handleWorkflowList,
   handleWorkflowSetEnabled,
   handleWorkflowDelete,
@@ -310,6 +314,10 @@ export class RunnerServer {
     peer.handle(RunnerMethod.CancelSynthesize, (raw) => handleCancelSynthesize(raw));
     peer.handle(RunnerMethod.McpListServers, () => handleMcpListServers(ctx));
     peer.handle(RunnerMethod.McpEnableAndAttach, (raw) => handleMcpEnableAndAttach(ctx, raw));
+    peer.handle(RunnerMethod.McpSources, () => handleMcpSources(ctx));
+    peer.handle(RunnerMethod.McpSetSource, (raw) => handleMcpSetSource(ctx, raw));
+    peer.handle(RunnerMethod.McpTestServer, (raw) => handleMcpTestServer(ctx, raw));
+    peer.handle(RunnerMethod.McpAddServer, (raw) => handleMcpAddServer(ctx, raw));
     peer.handle(RunnerMethod.McpDetach, (raw) => handleMcpDetach(ctx, raw));
     peer.handle(RunnerMethod.WorkflowList, () => handleWorkflowList(ctx));
     peer.handle(RunnerMethod.WorkflowSetEnabled, (raw) => handleWorkflowSetEnabled(ctx, raw));

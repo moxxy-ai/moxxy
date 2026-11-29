@@ -1382,6 +1382,29 @@ describe('an MCP server set up both in Moxxy and in Codex', () => {
     expect(results['mcp__vault__secret_word']?.isError).toBe(true);
     expect(codex.last.sent('thread/start')).toHaveLength(1);
   });
+
+  it("is lent from Moxxy once Codex's own copy fails to start, in the same thread", async () => {
+    const tool = (name: string) => defineTool({ name, description: name, inputSchema: z.object({}), handler: async () => 'ok' });
+    const results: Array<{ isError?: boolean }> = [];
+    const { codex, session } = connect(
+      async (turn) => {
+        results.push(await turn.callMoxxyTool('mcp__vault__secret_word', {}));
+        turn.server.notify('mcpServer/startupStatus/updated', { name: 'vault', status: 'failed', threadId: turn.threadId, error: 'needs sign-in', failureReason: 'reauthenticationRequired' });
+        results.push(await turn.callMoxxyTool('mcp__vault__secret_word', {}));
+        turn.say('ok');
+      },
+      { mcpServers: { vault: { enabled: true } } },
+    );
+    // Another lent tool keeps Moxxy's catalog in the list Codex reads as the thread opens.
+    session.pluginHost.registerStatic(definePlugin({ name: 'mcp-servers', tools: [tool('mcp__vault__secret_word'), tool('lookup')] }));
+    session.setPermissionResolver(allowAll);
+
+    await collectTurn(session, 'use the vault');
+    await collectTurn(session, 'again');
+
+    expect(results.map((result) => Boolean(result.isError))).toEqual([true, false, false, false]);
+    expect(codex.last.sent('thread/start')).toHaveLength(1);
+  });
 });
 
 describe('the Moxxy tools Codex gets', () => {

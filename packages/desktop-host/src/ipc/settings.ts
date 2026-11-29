@@ -13,6 +13,7 @@ import { AGENT_CLIS } from '@moxxy/agent-connection-kit';
 
 import type { ProviderEntry } from '@moxxy/desktop-ipc-contract';
 import type { RunnerPool } from '../runner-pool';
+import { registerMcpSetupHandlers } from './mcp-setup';
 import { getInProcessPlugins, handle, mustRemote, mustSession, resolveSupervisor } from './shared';
 
 export interface SettingsHandlerDeps {
@@ -129,6 +130,18 @@ export function registerSettingsHandlers(pool: RunnerPool, deps: SettingsHandler
     // Written to the config, not sent to a runner: a new conversation reads it when it starts.
     const { setModelDefaults } = await import('@moxxy/config');
     await setModelDefaults(change);
+  });
+  registerMcpSetupHandlers(pool);
+  handle('settings.mcpSources', (args) => mustRemote(pool, args?.workspaceId).mcpAdmin.sources());
+  handle('settings.mcpSetSource', ({ workspaceId, name, source }) => mustRemote(pool, workspaceId).mcpAdmin.setSource(name, source));
+  handle('settings.mcpTestServer', ({ workspaceId, name }) => mustRemote(pool, workspaceId).mcpAdmin.testServer(name));
+  handle('settings.mcpAddServers', async ({ workspaceId, text }) => {
+    const { addPastedMcpServers } = await import('../mcp-paste');
+    const admin = mustRemote(pool, workspaceId).mcpAdmin;
+    return addPastedMcpServers(text, {
+      setSecret: (name, value) => getInProcessPlugins().vault.setShared(name, value),
+      addServer: (entry) => admin.addServer(entry),
+    });
   });
   handle('settings.mcpServers', async (args) => {
     const session = mustSession(pool, args?.workspaceId);

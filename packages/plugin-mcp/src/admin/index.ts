@@ -2,12 +2,13 @@ import { definePlugin, type LifecycleHooks, type Plugin } from '@moxxy/sdk';
 import { moxxyPath } from '@moxxy/sdk/server';
 import type { McpSecretResolver } from './secrets.js';
 import { readMcpConfig } from './config-io.js';
+import { addServerInput } from './schema.js';
 import { createMcpRuntime } from './runtime.js';
 import { createMcpUsageSkillWriter } from './skill.js';
-import { buildAddServerTool } from './tools/add.js';
+import { addMcpServer, buildAddServerTool, type AddServerToolDeps } from './tools/add.js';
 import { buildListServersTool } from './tools/list.js';
 import { buildRemoveServerTool } from './tools/remove.js';
-import { buildTestServerTool } from './tools/test.js';
+import { buildTestServerTool, probeMoxxyEntry } from './tools/test.js';
 import type {
   AdminSkillRegistryLike,
   AdminToolRegistryLike,
@@ -119,7 +120,25 @@ function buildMcpAdminPluginInternal(
   const runtime = createMcpRuntime(registry, { secretResolver });
   const writeMcpUsageSkill = createMcpUsageSkillWriter({ skillRegistry, userSkillsDir });
 
+  const addDeps: AddServerToolDeps = {
+    registry,
+    attachServer: runtime.attachServer,
+    detachServer: runtime.detachServer,
+    writeMcpUsageSkill,
+  };
+
   const api: McpAdminApi = {
+    addServer: async (entry) => {
+      const added = await addMcpServer(addDeps, addServerInput.parse(entry));
+      return { name: added.server.name, toolCount: added.toolNames.length };
+    },
+    testServer: async (name) => {
+      const config = await readMcpConfig();
+      const entry = config.servers.find((server) => server.name === name);
+      if (!entry) return { source: 'moxxy', ok: false, error: 'This entry is no longer saved.' };
+      const result = await probeMoxxyEntry(entry, { secretResolver });
+      return result.ok ? { source: result.source, ok: true, toolCount: result.tools.length } : result;
+    },
     enableAndAttach: async (name) => {
       const cfg = await readMcpConfig();
       const found = cfg.servers.find((s) => s.name === name);
@@ -146,12 +165,7 @@ function buildMcpAdminPluginInternal(
     version: '0.0.0',
     tools: [
       buildListServersTool(),
-      buildAddServerTool({
-        registry,
-        attachServer: runtime.attachServer,
-        detachServer: runtime.detachServer,
-        writeMcpUsageSkill,
-      }),
+      buildAddServerTool(addDeps),
       buildRemoveServerTool({ detachServer: runtime.detachServer }),
       buildTestServerTool({ secretResolver }),
     ],

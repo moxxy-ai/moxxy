@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { defineProvider, definePlugin, MoxxyError } from '@moxxy/sdk';
-import { CLAUDE_CLI, checkAgentCli } from '@moxxy/agent-connection-kit';
+import { CLAUDE_CLI, agentMcpSources, checkAgentCli } from '@moxxy/agent-connection-kit';
 import { CLAUDE_AGENT_NAME, CLAUDE_CODE_PROVIDER_ID, CLAUDE_CODE_SERVICE_NAME } from './constants.js';
 import {
   CLAUDE_CODE_STARTER_MODEL,
@@ -18,6 +18,7 @@ import {
   checkClaudeCliAuth,
   resolveClaudeExecutable,
 } from './login.js';
+import { claudeOwnMcp } from './claude-mcp-sources.js';
 import { claudeOwnAutoApprove } from './own-settings.js';
 import { claudeOfferedModels } from './offered-models.js';
 import { ensureClaudeAgentSdk, installedClaudeAgentSdk } from './sdk-install.js';
@@ -42,6 +43,17 @@ export const claudeCodeProviderDef = defineProvider({
     // A running Claude session keeps the old account; a sign-out ends them first.
     closeSessions: () => claudeSessions().endAll(),
   },
+  mcpSources: agentMcpSources({
+    agent: 'Claude Code',
+    chat: (sessionId) => claudeSessions().running(sessionId),
+    readOwn: async (cwd) => {
+      // Claude is not installed for Moxxy yet: nothing to ask.
+      const sdk = await installedClaudeAgentSdk();
+      if (!sdk) return null;
+      const executable = claudeForSdk(resolveClaudeExecutable());
+      return claudeOwnMcp({ sdk, cwd, ...(executable ? { executable } : {}) });
+    },
+  }),
   ownAutoApprove: ({ cwd }) => claudeOwnAutoApprove(cwd),
   createClient: (config) => createClaudeCodeClient(providerConfigFrom(config)),
   async resolveCredentials({ providerConfig, host }) {

@@ -72,6 +72,8 @@ export interface SetupOptions {
   readonly sessionId?: string;
   /** Disable session persistence (default: persistence is on). */
   readonly disableSessionPersistence?: boolean;
+  /** A task runner shares user settings but must not start duplicate daemons. */
+  readonly disableBackgroundDaemons?: boolean;
   /**
    * Skip the `onInit` lifecycle dispatch. Plugins are still discovered and
    * registered (so registries — including channel factories — are populated),

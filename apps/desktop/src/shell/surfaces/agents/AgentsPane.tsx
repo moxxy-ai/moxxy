@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Icon } from '@moxxy/desktop-ui';
 import { showInChat, useAgentWork } from '@moxxy/client-core';
-import type { AgentWorkItem } from '@moxxy/chat-model';
+import type { AgentWorkItem, AgentWorkStep } from '@moxxy/chat-model';
 import { STATUS_TEXT, toolLine, wakeupMeta, workMeta } from './agent-work-view';
+import { currentToolActivity } from '../../../chat/current-tool-activity';
+import { ActivityRow } from '../../../chat/ActivityRow';
 import { MarkdownBody } from '../../../chat/MarkdownBody';
 import { useNow } from './useNow';
 import './agents.css';
@@ -15,6 +17,8 @@ import './agents.css';
  */
 export function AgentsPane({ workspaceId }: { readonly workspaceId: string | null }): JSX.Element {
   const work = useAgentWork(workspaceId);
+  const runningCommands = useCommandDisclosure();
+  const earlierCommands = useCommandDisclosure();
   // A countdown to a wakeup reads in minutes, so it ticks with the durations of what runs.
   const now = useNow(work.running > 0 || work.scheduled.length > 0);
   const running = work.items.filter((item) => item.status === 'running');
@@ -67,8 +71,8 @@ export function AgentsPane({ workspaceId }: { readonly workspaceId: string | nul
               ))}
             </WorkGroup>
           )}
-          {running.length > 0 && <WorkList title="Running" items={running} now={now} onPick={work.select} />}
-          {ended.length > 0 && <WorkList title="Earlier" items={ended} now={now} onPick={work.select} />}
+          {running.length > 0 && <WorkList title="Running" commandsDisclosure={runningCommands} items={running} now={now} onPick={work.select} />}
+          {ended.length > 0 && <WorkList title="Earlier" commandsDisclosure={earlierCommands} items={ended} now={now} onPick={work.select} />}
         </div>
       )}
     </section>
@@ -85,34 +89,65 @@ function WorkGroup({ title, children }: { readonly title: string; readonly child
   );
 }
 
+// The panel owns each section's disclosure so returning from a detail restores the list.
+function useCommandDisclosure() {
+  const [open, setOpen] = useState(false);
+  return { open, onToggle: () => setOpen((value) => !value) };
+}
+
 function WorkList({
   title,
+  commandsDisclosure,
   items,
   now,
   onPick,
 }: {
   readonly title: string;
+  readonly commandsDisclosure: ReturnType<typeof useCommandDisclosure>;
   readonly items: ReadonlyArray<AgentWorkItem>;
   readonly now: number;
   readonly onPick: (id: string) => void;
 }): JSX.Element {
+  const commands = items.filter((item) => item.kind === 'command');
+  const helpers = items.filter((item) => item.kind === 'agent');
+  const renderRow = (item: AgentWorkItem) => (
+    <li key={item.id}>
+      <WorkRow item={item} now={now} onPick={onPick} />
+    </li>
+  );
   return (
     <WorkGroup title={title}>
-      {items.map((item) => (
-        <li key={item.id}>
-          <button type="button" className="agent-work" data-status={item.status} onClick={() => onPick(item.id)}>
-            <span className="agent-work__tile" aria-hidden>
-              <Icon name={item.kind === 'command' ? 'terminal' : 'agent'} size={15} />
-            </span>
-            <span className="agent-work__text">
-              <span className="agent-work__label">{item.label}</span>
-              <span className="agent-work__meta">{workMeta(item, now)}</span>
-            </span>
-            <span className="agent-work__status">{STATUS_TEXT[item.status]}</span>
-          </button>
+      {helpers.map(renderRow)}
+      {commands.length > 0 && (
+        <li className="agents-pane__commands">
+          <ActivityRow
+            icon="terminal"
+            label={`${commands.length} ${commands.length === 1 ? 'command' : 'commands'}`}
+            {...commandsDisclosure}
+          />
+          {commandsDisclosure.open && <ul role="list">{commands.map(renderRow)}</ul>}
         </li>
-      ))}
+      )}
     </WorkGroup>
+  );
+}
+
+function WorkRow({ item, now, onPick }: {
+  readonly item: AgentWorkItem;
+  readonly now: number;
+  readonly onPick: (id: string) => void;
+}): JSX.Element {
+  return (
+    <button type="button" className="agent-work" data-status={item.status} onClick={() => onPick(item.id)}>
+      <span className="agent-work__tile" aria-hidden>
+        <Icon name={item.kind === 'command' ? 'terminal' : 'agent'} size={15} />
+      </span>
+      <span className="agent-work__text">
+        <span className="agent-work__label">{item.label}</span>
+        <span className="agent-work__meta">{workMeta(item, now)}</span>
+      </span>
+      <span className="agent-work__status">{STATUS_TEXT[item.status]}</span>
+    </button>
   );
 }
 
@@ -153,7 +188,7 @@ function WorkDetail({
         )}
       </header>
       <div className="agents-pane__body agent-chat">
-        {item.kind === 'agent' ? <HelperChat item={item} /> : <CommandOutput item={item} />}
+        {item.kind === 'agent' ? <HelperChat key={item.id} item={item} /> : <CommandOutput item={item} />}
         {item.continuedBy && onShowInChat && (
           <button type="button" className="agents-pane__link" onClick={() => onShowInChat(item.continuedBy ?? '')}>
             Show in chat
@@ -165,22 +200,32 @@ function WorkDetail({
 }
 
 function HelperChat({ item }: { readonly item: AgentWorkItem }): JSX.Element {
+  const steps: JSX.Element[] = [];
+  for (let index = 0;;) {
+    const step = item.steps[index];
+    if (step === undefined) break;
+    const start = index;
+    index += 1;
+    if (step.kind === 'message') {
+      steps.push(
+        <div key={start} className="agent-chat__said">
+          <MarkdownBody text={step.text} streaming={false} />
+        </div>,
+      );
+    } else {
+      const calls = [step];
+      for (let next = item.steps[index]; next?.kind === 'tool'; next = item.steps[++index]) {
+        calls.push(next);
+      }
+      const active = item.status === 'running' && index === item.steps.length;
+      steps.push(<HelperToolCalls key={start} calls={calls} active={active} />);
+    }
+  }
   return (
     <>
       {item.prompt && <p className="agent-chat__task">{item.prompt}</p>}
-      {item.steps.map((step, i) =>
-        step.kind === 'message' ? (
-          <div key={i} className="agent-chat__said">
-            <MarkdownBody text={step.text} streaming={false} />
-          </div>
-        ) : (
-          <div key={i} className="agent-chat__tool">
-            <span className="agent-chat__tool-name">{step.name}</span>
-            <span className="agent-chat__tool-input">{toolLine(step.input)}</span>
-          </div>
-        ),
-      )}
-      {item.status === 'running' && <p className="agent-chat__working">Working…</p>}
+      {steps}
+      {item.status === 'running' && item.steps.at(-1)?.kind !== 'tool' && <p className="agent-chat__working">Working…</p>}
       {item.answer && (
         <div className="agent-chat__answer">
           <MarkdownBody text={item.answer} streaming={false} />
@@ -188,6 +233,33 @@ function HelperChat({ item }: { readonly item: AgentWorkItem }): JSX.Element {
       )}
       {item.error && <p className="agent-chat__error">{item.error}</p>}
     </>
+  );
+}
+
+function HelperToolCalls({ calls, active }: { readonly calls: ReadonlyArray<Extract<AgentWorkStep, { kind: 'tool' }>>; readonly active: boolean }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const latest = calls.at(-1);
+  const count = `${calls.length} tool ${calls.length === 1 ? 'call' : 'calls'}`;
+  return (
+    <div>
+      <ActivityRow
+        label={active && latest ? currentToolActivity(latest.name, latest.input) : count}
+        meta={active ? count : undefined}
+        active={active}
+        open={open}
+        onToggle={() => setOpen((value) => !value)}
+      />
+      {open && (
+        <ul className="activity-list" role="list">
+          {calls.map((call, index) => (
+            <li key={index} className="agent-chat__tool">
+              <span className="agent-chat__tool-name">{call.name}</span>
+              <span className="agent-chat__tool-input">{toolLine(call.input)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

@@ -122,6 +122,10 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
   // resurrected; the config applier and the plugins-admin enable/disable tools
   // mutate it so a runtime toggle takes effect without a restart.
   const disabledPackages = new Set<string>(disabledPackageNames(config));
+  if (opts.disableBackgroundDaemons) {
+    disabledPackages.add('@moxxy/plugin-scheduler');
+    disabledPackages.add('@moxxy/plugin-webhooks');
+  }
 
   // Late-bound so the resolver can consult the registry the session creates.
   let sessionRef: Session | undefined;

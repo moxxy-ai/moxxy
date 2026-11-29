@@ -156,6 +156,18 @@ describe("the person's own OpenCode MCP servers", () => {
     expect(calls[0]).toMatchObject({ args: ['debug', 'config'], cwd: '/work/app' });
   });
 
+  // OpenCode 2 lists each config file it read instead of the merged config (checked with 2.4.2).
+  it('are read from the config files OpenCode 2 lists, a later file overriding an earlier one', async () => {
+    const layers = [
+      { type: 'document', path: '/home/.config/opencode/opencode.json', info: { mcp: { servers: { vault: { type: 'local', command: ['v'] }, notes: { type: 'local', command: ['n'] } } } } },
+      { type: 'directory', path: '/home/.config/opencode' },
+      { type: 'document', path: '/work/app/opencode.json', info: { mcp: { servers: { notes: { type: 'local', command: ['n'], disabled: true }, editor: { type: 'local', command: ['e'], disabled: false } }, legacy: { type: 'local', command: ['l'] }, old: { enabled: false } } } },
+    ];
+    answer({ 'debug config': ok(JSON.stringify(layers, null, 2)) });
+
+    expect(await readOpenCodeMcpServers('opencode')({ cwd: '/work/app' })).toEqual(['vault', 'editor', 'legacy']);
+  });
+
   it('cannot say when OpenCode fails or prints something else', async () => {
     answer({ 'debug config': { code: 1, stdout: '', stderr: 'Error: Configuration is invalid' } });
     expect(await readOpenCodeMcpServers('opencode')({ cwd: '/w' })).toBeUndefined();

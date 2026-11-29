@@ -1,5 +1,13 @@
 # @moxxy/channel-kit
 
+## 0.50.3
+
+### Patch Changes
+
+- Updated dependencies [7705890]
+  - @moxxy/sdk@0.50.3
+  - @moxxy/chat-model@0.5.15
+
 ## 0.50.2
 
 ### Patch Changes

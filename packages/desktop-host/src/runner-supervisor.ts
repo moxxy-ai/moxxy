@@ -103,7 +103,7 @@ export class RunnerSupervisor extends EventEmitter {
      * runner (`channelRunnerSocket`). Never spawn one, never kill it, never
      * delete its log: attach while it is up, wait while it is down.
      */
-    private readonly options: { readonly attachOnly?: boolean } = {},
+    private readonly options: { readonly attachOnly?: boolean; readonly transient?: boolean } = {},
   ) {
     super();
   }
@@ -410,6 +410,7 @@ export class RunnerSupervisor extends EventEmitter {
           'workspace bound — refusing to adopt foreign serve; replacing it',
         );
       }
+      if (this.stopped) return;
       this.ensureSocketDir();
       this.cleanupStaleSocket();
       const child = this.spawnServe(cli);
@@ -497,6 +498,10 @@ export class RunnerSupervisor extends EventEmitter {
         throw new Error(`stale runner replaced (${msg})`);
       }
       throw err;
+    }
+    if (this.stopped) {
+      await session.close();
+      return;
     }
     this.session = session;
     // A clean attach clears the recovery counter so a later, unrelated stale
@@ -602,6 +607,7 @@ export class RunnerSupervisor extends EventEmitter {
         MOXXY_SESSION_SOURCE: 'desktop',
         // Resume this workspace's conversation across restarts (see ctor).
         ...(this.sessionId ? { MOXXY_SESSION_ID: this.sessionId } : {}),
+        ...(this.options.transient ? { MOXXY_TRANSIENT_RUNNER: '1' } : {}),
       },
       ...(this.cwd ? { cwd: this.cwd } : {}),
     });

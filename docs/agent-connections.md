@@ -78,7 +78,7 @@ Moxxy never removes a copy, and the desktop never updates an agent during a turn
 |---|---|
 | Reading, editing, searching, running commands | The agent, with its own tools. Edits show in the conversation as diffs. |
 | The browser and computer control | Moxxy's, lent to the agent over Moxxy's local MCP server (`browser_*`, `computer_*`). You watch the agent in the Browser pane and can take over. The agent's own MCP servers stay as it has them; Moxxy adds only this one. |
-| Other Moxxy tools | Lent the same way: `recall`, the mode tools, and the tools of MCP servers you added in Moxxy (Moxxy runs those servers). Tools the agent has its own of (files, shell, web, questions, memory, skills) are not lent, and neither are the tools of an MCP server the agent has set up under the same name: the agent uses its own. Claude and Codex get these tools behind a catalog of three small ones, so their full descriptions are not in every request: `find_tools` names the groups (an MCP server, or tools such as `browser_*`) and finds a tool by what it does, `describe_tools` gives a tool's input, and `call_tool` runs it. The conversation shows the tool that ran, never the catalog steps. OpenCode gets the tools one by one. |
+| Other Moxxy tools | Lent the same way: `recall`, the mode tools, and the tools of MCP servers you added in Moxxy (Moxxy runs those servers). Tools the agent has its own of (files, shell, web, questions, memory, skills) are not lent, and neither are the tools of an MCP server the agent has set up under the same name: the agent uses its own by default. Two exceptions lend Moxxy's copy instead. One is when you choose the Moxxy entry under Extensions → MCP, which applies to new chats with any agent. Then the agent's copy is hidden for the chat only, and its config stays unchanged (see "MCP servers in both places" below). The other is when the agent reports that its copy failed or needs a sign-in. Claude and Codex get these tools behind a catalog of three small ones, so their full descriptions are not in every request: `find_tools` names the groups (an MCP server, or tools such as `browser_*`) and finds a tool by what it does, `describe_tools` gives a tool's input, and `call_tool` runs it. The conversation shows the tool that ran, never the catalog steps. OpenCode gets the tools one by one. |
 | Skills | Your Moxxy skills (the project's and your user folder's, synthesized ones too) reach the agent through one more lent tool, `load_skill`, which lists them; one added later is found by name. A skill file saved to a skills folder while the conversation runs reaches the agent at its next turn: Moxxy reads the skill folders again before each agent turn. A Moxxy feature's skill (Moxxy Browser, Computer Use) comes with that feature's tools. Moxxy's other built-in skills stay out, and a skill named like one of the agent's own is left to the agent's. |
 | Context within a turn | The agent's. Moxxy's compaction, elision and prompt cache work only on Moxxy's side. |
 | Instructions | The agent's own (`CLAUDE.md`, `AGENTS.md`, its settings). Moxxy adds nothing to its prompt, and its own conduct rules are not sent. |
@@ -171,3 +171,25 @@ The context window a model shows starts from the built-in list (Codex's defaults
 - Shared parts (the Moxxy tools MCP server, the JSON-RPC client, the session pool, CLI checks) live in `@moxxy/agent-connection-kit`.
 - Codex and OpenCode send one JSON message per line. The JSON-RPC client ends a line only at `\n` (`readLines`): JSON allows the line separators U+2028 and U+2029 raw inside a string, Codex sends them that way (a web page title in a thread's history), and `node:readline` cut such a message in two. A lost answer left the turn running with nothing happening. A line that is not JSON is reported once per connection, by its size only, and only with `NODE_DEBUG=moxxy`: the TUI draws on the terminal of the same process.
 - Terms used here are defined in [GLOSSARY.md](../GLOSSARY.md).
+
+## MCP servers in both places
+
+Say Moxxy and the agent both have an MCP server named `godot`. Moxxy works out which copy a chat uses with one rule, shared by every agent (`routeMcpServers` in `@moxxy/agent-connection-kit`):
+
+| Situation | Copy the chat uses |
+|---|---|
+| The agent's `godot` works, or its state is unknown | The agent's. Moxxy lends nothing named `godot`. |
+| You picked the Moxxy entry for `godot` under Extensions → MCP | Moxxy's. The agent's copy is hidden for this chat only. |
+| The agent reports that its `godot` failed or needs a sign-in | Moxxy's, from the moment the agent reports it. |
+| Only one side has `godot` | That side's. |
+
+The pick is saved in `~/.moxxy/mcp-sources.json`. It applies to new chats with any agent; an open chat keeps the copy it started with. Each agent only reports which servers it has and how they are doing, and hides one of its own for a chat:
+
+| Agent | Its servers and their state | How one is hidden for a chat |
+|---|---|---|
+| Codex | `config/read`. State comes from `mcpServer/startupStatus/updated`, and a failure while a thread is open takes effect in the same thread. | The thread's config sets `mcp_servers.<name>.enabled = false`. |
+| Claude Code | `mcpServerStatus()`: `failed` and `needs-auth` mean it does not work, and `pending` counts as working. | `disallowedTools: ["mcp__<name>"]` when the chat starts. The match is case-sensitive, so Moxxy uses Claude's own spelling once a chat or the MCP settings have seen it, kept in `~/.moxxy/claude-mcp-spellings.json` across restarts. If a spelling was never seen, the chat keeps Claude's copy rather than having both. |
+| OpenCode | `opencode debug config`; OpenCode 2 lists each config file it read. OpenCode does not report server state over ACP, so its servers count as working. | `OPENCODE_CONFIG_CONTENT` with a complete entry, `{"type":"local","command":["true"],"enabled":false}`. OpenCode 2 ignores an inline entry that only sets `enabled: false` (checked with 2.4.2). |
+
+A new agent connection supplies the same three things and runs the shared checks in `describeAgentMcpSources` (`@moxxy/testing`).
+
