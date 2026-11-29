@@ -23,7 +23,7 @@ interface CapturedProps {
   atBottomStateChange: (atBottom: boolean) => void;
   atBottomThreshold: number;
   firstItemIndex: number;
-  initialTopMostItemIndex: number;
+  initialTopMostItemIndex: number | { index: number; align: string };
 }
 
 const captured = vi.hoisted(() => ({
@@ -114,10 +114,32 @@ describe('Transcript stick-to-bottom wiring', () => {
     expect(captured.props?.atBottomThreshold).toBe(80);
   });
 
-  it('mounts at the bottom (initialTopMostItemIndex = last row) with no button', () => {
+  it('mounts at the bottom (the end of the last row, however tall) with no button', () => {
     renderTranscript();
-    expect(captured.props?.initialTopMostItemIndex).toBe(0);
+    expect(captured.props?.initialTopMostItemIndex).toEqual({ index: 0, align: 'end' });
     expect(screen.queryByTestId('scroll-to-bottom')).not.toBeInTheDocument();
+  });
+
+  it('shows the newest message when the person sends one, even while scrolled up, and not when older history pages in', () => {
+    const first = userPrompt('p1', 'first');
+    const answer = assistantMessage('a1', 'answer');
+    const { rerender } = render(<Transcript events={[first, answer]} extensions={[]} streamingText="" workspaceId="s1" />);
+    act(() => captured.props?.atBottomStateChange(false));
+
+    rerender(<Transcript events={[userPrompt('p0', 'older'), first, answer]} extensions={[]} streamingText="" workspaceId="s1" />);
+    expect(captured.scrollToIndex).not.toHaveBeenCalled();
+
+    rerender(<Transcript events={[userPrompt('p0', 'older'), first, answer, userPrompt('p2', 'next')]} extensions={[]} streamingText="" workspaceId="s1" />);
+    expect(captured.scrollToIndex).toHaveBeenCalledWith({ index: 'LAST', align: 'end', behavior: 'auto' });
+  });
+
+  it('stays where the person scrolled when a turn starts by itself', () => {
+    const first = userPrompt('p1', 'first');
+    const { rerender } = render(<Transcript events={[first]} extensions={[]} streamingText="" workspaceId="s1" />);
+    act(() => captured.props?.atBottomStateChange(false));
+    const scheduled = { ...userPrompt('p2', 'Daily report'), origin: { kind: 'agent', name: 'Daily report' } } as unknown as MoxxyEvent;
+    rerender(<Transcript events={[first, scheduled]} extensions={[]} streamingText="" workspaceId="s1" />);
+    expect(captured.scrollToIndex).not.toHaveBeenCalled();
   });
 
   it('shows the jump button when scrolled up; clicking jumps instantly to LAST and it hides at bottom', () => {
@@ -186,6 +208,25 @@ describe('Transcript stick-to-bottom wiring', () => {
     expect(onReachedTop).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps asking for older history while a page lands inside the long turn the view starts in', () => {
+    // A long agent turn spans several history pages. Its steps above the first
+    // visible prompt fold into one work row, so a page that lands inside that
+    // turn grows the row without adding one, and the view stays at the top.
+    const onReachedTop = vi.fn();
+    const midTurn = (from: number) => [toolRequest(`tool-${from}`, `call-${from}`), assistantMessage(`note-${from}`, 'checking'), toolRequest(`tool-${from + 1}`, `call-${from + 1}`)];
+    const latest = [userPrompt('latest', 'next question'), assistantMessage('answer', 'done')];
+    const { rerender } = render(
+      <Transcript events={[...midTurn(10), ...latest]} extensions={[]} streamingText="" workspaceId="s1" hasOlder onReachedTop={onReachedTop} />,
+    );
+    act(() => captured.props?.atTopStateChange?.(true));
+    expect(onReachedTop).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Transcript events={[...midTurn(1), ...midTurn(10), ...latest]} extensions={[]} streamingText="" workspaceId="s1" hasOlder onReachedTop={onReachedTop} />,
+    );
+    expect(onReachedTop).toHaveBeenCalledTimes(2);
+  });
+
   it('anchors pagination when older calls join the live work row', () => {
     const t2 = toolRequest('tool-2', 'call-2');
     const t3 = toolRequest('tool-3', 'call-3');
@@ -212,8 +253,8 @@ describe('Transcript stick-to-bottom wiring', () => {
       />,
     );
 
-    // Only the prompt is prepended; older work joins the same visible disclosure.
-    expect(captured.props?.firstItemIndex).toBe(before - 1);
+    // The prompt and the agent's words are prepended; older calls join the same visible disclosure.
+    expect(captured.props?.firstItemIndex).toBe(before - 2);
   });
 
   it('anchors pagination when an older page folds the head tool group into its turn’s work', () => {

@@ -82,9 +82,9 @@ describe('transcriptNodes', () => {
     expect(ids(transcriptNodes(buildRenderNodes(turn(1), []), noModes, false))).toEqual(['event-1', 'work', 'event-6']);
   });
 
-  it('also folds the current turn and keeps its latest reply visible', () => {
+  it('folds the steps of the current turn, keeping what the agent writes in view in order', () => {
     const nodes = transcriptNodes(buildRenderNodes([...turn(1), ...turn(11)], []), noModes, true);
-    expect(ids(nodes)).toEqual(['event-1', 'work', 'event-6', 'event-11', 'work', 'event-16']);
+    expect(ids(nodes)).toEqual(['event-1', 'work', 'event-6', 'event-11', 'work', 'event-15', 'event-16']);
   });
 
   it('keeps work collapsed while reopening history whose first prompt is still on an older page', () => {

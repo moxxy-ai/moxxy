@@ -70,19 +70,19 @@ describe('WorkGroupView', () => {
     rerender(view());
     expect(status).toHaveTextContent('Returned to the previous page');
     expect(status).not.toHaveTextContent(/password|private|internal/);
+    // What the agent writes stays in view as its own row; the next steps start a new live row under it.
     events.push({ ...base(), source: 'model', type: 'assistant_message', stopReason: 'tool_use', content: 'I’m checking the article title.' });
-    rerender(view());
-    expect(status).toBe(screen.getByRole('status'));
-    expect(status).toHaveTextContent('I’m checking the article title.');
+    const said = transcriptNodes(buildRenderNodes(events, []), { notes: new Map(), outcomes: new Map() }, true).at(-1);
+    expect(said?.kind === 'block' && said.block.kind === 'event' && said.block.event.type).toBe('assistant_message');
     request('finish', 'execute', { code: 'internal source' });
     rerender(view());
-    expect(status).toHaveTextContent('I’m checking the article title.');
+    expect(screen.getByRole('status')).not.toHaveTextContent(/internal/);
     request('inspect', 'browser_session', { action: { kind: 'html' } });
     rerender(view());
-    expect(status).toHaveTextContent('Inspecting the page');
+    expect(screen.getByRole('status')).toHaveTextContent('Inspecting the page');
     result('inspect');
     rerender(view());
-    expect(status).toHaveTextContent('Inspected the page');
+    expect(screen.getByRole('status')).toHaveTextContent('Inspected the page');
   });
 
   it('updates one disclosure through alternating thoughts, browser tools and a failed attempt', () => {

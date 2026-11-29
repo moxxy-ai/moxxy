@@ -20,6 +20,7 @@ import { StreamingReasoning } from './blocks/StreamingReasoning';
 import { ThinkingGroupView } from './blocks/ReasoningBlock';
 import { TraceEntry } from './trace/TraceEntry';
 import { JumpToLatest, useNewContentBelow } from './JumpToLatest';
+import { useStickToLatest } from './useStickToLatest';
 import type { ImagePreviewItem } from './image-preview/types';
 import { transcriptNodes } from './transcript-nodes';
 import { WorkGroupView } from './WorkGroupView';
@@ -229,12 +230,35 @@ export function Transcript({
   const lastKey = lastNode ? keyOf(lastNode) : '';
   const newBelow = useNewContentBelow(atBottom, `${lastKey}:${liveWork?.steps ?? 0}:${streamingText.length}`);
 
-  const jumpToLatest = useCallback(() => {
-    // `align: 'end'` on the LAST index also accounts for the Footer (the
-    // in-flight streaming bubble), landing fully at the bottom — which
-    // flips `atBottom` back on and resumes `followOutput`.
-    virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
-  }, []);
+  // Follows the newest text until the person scrolls up. `align: 'end'` on
+  // the LAST index also accounts for the Footer (the in-flight streaming
+  // bubble), landing fully at the bottom.
+  const latest = useStickToLatest(virtuosoRef);
+  const jumpToLatest = latest.stick;
+  // Streamed text and steps of the live row grow the list without a new row.
+  const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork?.steps ?? 0}`;
+  useEffect(() => {
+    const frame = requestAnimationFrame(latest.follow);
+    return () => cancelAnimationFrame(frame);
+  }, [growth, latest.follow]);
+
+  // Sending a message shows the newest one, wherever the person had scrolled;
+  // a turn something else started (a schedule, an agent) leaves the view alone,
+  // and so does older history paging in above.
+  const latestOwnPrompt = useMemo(() => {
+    for (let at = events.length - 1; at >= 0; at -= 1) {
+      const event = events[at]!;
+      if (event.type === 'user_prompt') return event.origin === undefined ? event.id : null;
+    }
+    return null;
+  }, [events]);
+  const shownPrompt = useRef({ workspaceId, id: latestOwnPrompt });
+  useEffect(() => {
+    const shown = shownPrompt.current;
+    shownPrompt.current = { workspaceId, id: latestOwnPrompt };
+    if (shown.workspaceId !== workspaceId || latestOwnPrompt === null || latestOwnPrompt === shown.id) return;
+    latest.stick();
+  }, [latestOwnPrompt, workspaceId, latest]);
 
   // The Agents pane points back at the turn a work opened: scroll there and
   // mark it a moment, so the eye finds it.
@@ -257,9 +281,14 @@ export function Transcript({
   // Virtuoso fires `startReached` on a top-edge transition. On cold start the
   // scroller can already be at the top before `hasOlder` flips on, so replay
   // the request when older history becomes available while the user is there.
+  // A page can also land without moving the view: inside a long turn the steps
+  // above the first visible prompt fold into one row, so the page only grows
+  // that row and the scroller never leaves the top. Ask again whenever older
+  // events arrive while the user is still there, or the history stops loading.
+  const oldestEventId = events[0]?.id;
   useEffect(() => {
     if (hasOlder && atTop && onReachedTop) onReachedTop();
-  }, [atTop, hasOlder, nodes.length, onReachedTop]);
+  }, [atTop, hasOlder, nodes.length, oldestEventId, onReachedTop]);
 
   // Track how many rows have been prepended so far and shift
   // firstItemIndex by that amount. Detect a prepend by finding where the
@@ -311,10 +340,14 @@ export function Transcript({
         // ~80px of slack so trackpad jitter / a sub-row nudge near the bottom
         // doesn't flip stick-to-bottom off (default is a razor-thin 4px).
         atBottomThreshold={80}
+        scrollerRef={latest.scrollerRef}
+        totalListHeightChanged={latest.follow}
         atTopStateChange={setAtTop}
         atBottomStateChange={setAtBottom}
         firstItemIndex={firstItemIndex}
-        initialTopMostItemIndex={Math.max(0, nodes.length - 1)}
+        // The end of the last row: a long answer opens on its newest line, so
+        // what arrives next is in reach and the list follows from there.
+        initialTopMostItemIndex={{ index: Math.max(0, nodes.length - 1), align: 'end' }}
         {...(hasOlder && onReachedTop ? { startReached: onReachedTop } : {})}
         computeItemKey={(_i, node) => keyOf(node)}
         itemContent={(_i, node) => (
