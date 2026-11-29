@@ -231,11 +231,13 @@ async function runServeForeground(
   // desktop sets MOXXY_SESSION_ID to its per-workspace desk id so each runner
   // resumes that workspace's conversation across app restarts instead of
   // booting an empty session every launch.
-  const stickySessionId = process.env['MOXXY_SESSION_ID']?.trim();
+  const transient = process.env['MOXXY_TRANSIENT_RUNNER'] === '1';
+  const stickySessionId = transient ? undefined : process.env['MOXXY_SESSION_ID']?.trim();
   const setup = await bootSessionWithConfig(argv, {
     skipKeyPrompt: true,
     tolerateNoProvider: true,
     ...(stickySessionId ? { sessionId: stickySessionId } : {}),
+    ...(transient ? { disableSessionPersistence: true, disableBackgroundDaemons: true } : {}),
   });
   const { session, vault, config, scheduler, webhooks } = setup;
   const setupHandle: SetupHandle = { scheduler, webhooks };
@@ -312,7 +314,7 @@ async function runServeForeground(
 
   void config;
 
-  const runningBackground = BACKGROUND_UNITS.filter((u) => !except.has(u.id)).map((u) => u.id);
+  const runningBackground = transient ? [] : BACKGROUND_UNITS.filter((u) => !except.has(u.id)).map((u) => u.id);
 
   printStartupSummary({
     started: started.map((s) => s.name),

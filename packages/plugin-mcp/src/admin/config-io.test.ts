@@ -12,6 +12,7 @@ import {
   writeMcpConfig,
 } from './config-io.js';
 import type { McpStoredConfig } from './types.js';
+import { withFileLock } from '@moxxy/sdk/server';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
 // config-io derives every path from moxxyPath(), which honors $MOXXY_HOME.
@@ -154,6 +155,16 @@ describe('admin/config-io', () => {
       expect(await removeServerFromConfig('ghost')).toBe(false);
       expect((await readMcpConfig()).servers.map((s) => s.name)).toEqual(['a']);
     });
+  });
+
+  it('reads the catalog only after another runner releases the file lock', async () => {
+    let update: Promise<string[]> | undefined;
+    await withFileLock(mcpConfigPath(), async () => {
+      update = mutateMcpConfig((cfg) => ({ next: cfg, result: cfg.servers.map((server) => server.name) }));
+      // This write belongs to the runner that acquired the lock first.
+      await writeMcpConfig({ servers: [{ kind: 'stdio', name: 'first', command: 'test' }] });
+    });
+    expect(await update).toEqual(['first']);
   });
 
   describe('mutateMcpConfig', () => {

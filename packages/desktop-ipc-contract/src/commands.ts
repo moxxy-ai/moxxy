@@ -894,6 +894,10 @@ export interface IpcCommands {
   'settings.mcpAddServers': (args: { workspaceId?: string; text: string }) => Promise<
     ReadonlyArray<{ readonly name: string; readonly ok: true; readonly toolCount: number } | { readonly name: string; readonly ok: false; readonly error: string }>
   >;
+  'settings.mcpGenerate': (args: { workspaceId: string; taskId: string; description: string }) => Promise<
+    ReadonlyArray<{ readonly name: string; readonly ok: true; readonly toolCount: number; readonly needsReconnect?: boolean }>
+  >;
+  'settings.mcpCancelGenerate': (args: { taskId: string }) => Promise<void>;
   'settings.mcpServers': (args?: { workspaceId?: string }) => Promise<ReadonlyArray<McpServerEntry>>;
   'settings.mcpToggle': (args: {
     workspaceId?: string;

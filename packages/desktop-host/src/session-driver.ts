@@ -27,6 +27,7 @@ import type {
   UserPromptAttachment,
 } from '@moxxy/sdk';
 
+import type { EventSink } from '@moxxy/desktop-ipc-contract/bus';
 import type { IpcEvents, RunTurnVisibility } from '@moxxy/desktop-ipc-contract';
 import { openAsk, cancelAsksFor } from './ask-broker.js';
 import { buildAttachments } from './attachments.js';
@@ -52,6 +53,7 @@ export class SessionDriver {
    *  an older runner it lives here only and the renderer re-applies it on
    *  reconnect. */
   private autoApprove = false;
+  private readonly eventSink?: EventSink;
   /** Every window subscribed to this driver's events. Mutated by
    *  attachWindow / detachWindow so secondary surfaces (focus widget,
    *  future tray pop-up, etc.) receive the same `runner.event` and
@@ -68,13 +70,14 @@ export class SessionDriver {
 
   constructor(
     private readonly session: RemoteSession,
-    primaryWindow: BrowserWindow,
+    surface: BrowserWindow | EventSink,
     /** Workspace id this driver was created for. Stamped on every
      *  event so the renderer can route it to the right per-workspace
      *  chat state. */
     private readonly workspaceId: string,
   ) {
-    this.windows.add(primaryWindow);
+    if ('broadcast' in surface) this.eventSink = surface;
+    else this.windows.add(surface);
 
     // Mirror every event the runner emits.
     const logUnsub = this.session.log.subscribe((event) => {
@@ -410,6 +413,7 @@ export class SessionDriver {
   // ---- internals ----
 
   private send<K extends keyof IpcEvents>(channel: K, payload: IpcEvents[K]): void {
+    this.eventSink?.broadcast(channel, payload);
     for (const win of this.windows) sendEvent(win, channel, payload);
   }
 }

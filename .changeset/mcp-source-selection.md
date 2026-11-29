@@ -12,4 +12,4 @@ When Codex, Claude Code or OpenCode has its own MCP server with the same name as
 
 Claude Code's spelling of its server names is kept across restarts, so a server moved to Moxxy's copy is hidden from Claude even when the two names differ only in case. While the agent is still being asked, the settings show a placeholder where the picker will be.
 
-Add MCP servers by pasting a configuration or endpoint into Settings. The existing assisted setup stays open while the server list refreshes.
+Add MCP servers by pasting a configuration or endpoint into Settings. Assisted setup shows progress, approvals and the result in the dialog and leaves the chat history intact.

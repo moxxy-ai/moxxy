@@ -5,9 +5,11 @@
  */
 
 import { useState } from 'react';
+import { useActiveAsk, useQuestionPrompt } from '@moxxy/client-core';
 import { Button, Icon, Modal, ModalFooter, TextArea } from '@moxxy/desktop-ui';
-import { AgentTaskModal } from './shared/AgentTaskModal';
-import { MCP_PROMPT_TEMPLATE } from './mcp-prompt';
+import { AskSheet } from '@/chat/AskSheet';
+import { QuestionSheet } from '@/chat/QuestionSheet';
+import { useMcpGenerate } from './useMcpGenerate';
 import { useMcpPasteAdd, type McpAddResult } from './useMcpPasteAdd';
 
 type Mode = 'paste' | 'describe';
@@ -28,21 +30,67 @@ export function McpAddModal({ workspaceId, onRefresh, onClose }: { readonly work
   const [mode, setMode] = useState<Mode>('describe');
   const header = <ModeSwitch value={mode} onChange={setMode} />;
   if (mode === 'describe') {
-    return (
-      <AgentTaskModal
-        title="Add MCP server"
-        header={header}
-        label="Describe the server"
-        placeholder="e.g. The official GitHub MCP server from npm, using my GITHUB_TOKEN for auth. A link to its docs works too."
-        hint="Moxxy sets it up in the background — it tests connectivity, keeps any secret in the vault, then registers the server."
-        buildPrompt={MCP_PROMPT_TEMPLATE}
-        onComplete={onRefresh}
-        doneLabel="Done"
-        onClose={onClose}
-      />
-    );
+    return <DescribeMcpModal key={workspaceId} header={header} workspaceId={workspaceId} onRefresh={onRefresh} onClose={onClose} />;
   }
   return <PasteMcpModal header={header} workspaceId={workspaceId} onRefresh={onRefresh} onClose={onClose} />;
+}
+
+const PROGRESS_TEXT = {
+  preparing: 'Preparing the server setup…',
+  testing: 'Testing the connection…',
+  adding: 'Adding the server…',
+};
+
+function DescribeMcpModal({ header, workspaceId, onRefresh, onClose }: { readonly header: React.ReactNode; readonly workspaceId?: string; readonly onRefresh: () => Promise<void>; readonly onClose: () => void }): JSX.Element {
+  const task = useMcpGenerate(workspaceId, onRefresh);
+  const driverId = task.taskId ? `mcp-setup-${task.taskId}` : null;
+  const ask = useActiveAsk(driverId);
+  const question = useQuestionPrompt(driverId, task.question);
+  const running = task.taskId !== null;
+  const done = task.results.length > 0;
+  return (
+    <Modal title="Add MCP server" onClose={onClose} width={760}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <fieldset disabled={running} style={{ margin: 0, padding: 0, border: 0 }}>{header}</fieldset>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontSize: 'var(--type-row)', fontWeight: 600, color: 'var(--color-text-muted)' }}>Describe the server</span>
+          <TextArea
+            tone="soft"
+            value={task.description}
+            onChange={(event) => task.setDescription(event.target.value)}
+            placeholder="Describe the MCP server or paste a link to its documentation."
+            disabled={running || done}
+            style={{ minHeight: 110, padding: '12px 14px', fontSize: 'var(--type-ui)', lineHeight: 1.6 }}
+          />
+        </label>
+        <span style={{ fontSize: 'var(--type-meta)', color: 'var(--color-text-dim)' }}>
+          {workspaceId
+            ? 'Moxxy tests the connection before saving the server. Any secrets you share go to the vault.'
+            : 'Open a workspace before adding a server.'}
+        </span>
+        {running && (
+          <p role="status" style={{ margin: 0, fontSize: 'var(--type-row)', color: 'var(--color-text-muted)' }}>
+            {ask ? 'Waiting for your approval…' : task.question ? 'Waiting for your answer…' : PROGRESS_TEXT[task.step]}
+          </p>
+        )}
+        {ask && <AskSheet ask={ask} />}
+        {!ask && task.question && <QuestionSheet key={task.question.questionId} question={question} />}
+        {done && <AddResults results={task.results} />}
+        {task.error && (
+          <p role="alert" style={{ margin: 0, fontSize: 'var(--type-row)', color: 'var(--color-red)' }}>
+            {task.error}
+          </p>
+        )}
+        <ModalFooter>
+          {!done && <Button variant="secondary" onClick={onClose}>{running ? 'Stop setup' : 'Cancel'}</Button>}
+          <Button variant="cta" disabled={!done && !task.canGenerate} onClick={done ? onClose : () => void task.generate()}>
+            <Icon name={done ? 'check' : 'spark'} size={14} />
+            {done ? 'Done' : running ? 'Generating…' : task.error ? 'Try again' : 'Generate'}
+          </Button>
+        </ModalFooter>
+      </div>
+    </Modal>
+  );
 }
 
 function PasteMcpModal({ header, workspaceId, onRefresh, onClose }: { readonly header: React.ReactNode; readonly workspaceId?: string; readonly onRefresh: () => Promise<void>; readonly onClose: () => void }): JSX.Element {
@@ -95,7 +143,7 @@ function PasteMcpModal({ header, workspaceId, onRefresh, onClose }: { readonly h
   );
 }
 
-function AddResults({ results }: { readonly results: readonly McpAddResult[] }): JSX.Element {
+function AddResults({ results }: { readonly results: readonly (McpAddResult & { readonly needsReconnect?: boolean })[] }): JSX.Element {
   return (
     <ul role="status" style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
       {results.map((result) => (
@@ -104,6 +152,7 @@ function AddResults({ results }: { readonly results: readonly McpAddResult[] }):
           <span>
             <strong>{result.name}</strong>
             {result.ok ? ` added · ${result.toolCount} ${result.toolCount === 1 ? 'tool' : 'tools'}` : ` not added: ${result.error}`}
+            {result.needsReconnect && ' · Reconnect to use its tools in this chat.'}
           </span>
         </li>
       ))}
