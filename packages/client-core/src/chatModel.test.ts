@@ -531,6 +531,24 @@ describe('groupWorkNodes', () => {
     expect(done[2]).toBe(answer);
   });
 
+  it('keeps what the agent writes in a live turn in view, in order, and folds only the steps between', () => {
+    const request = prompt(1);
+    const before = [thought(2), tool(3)];
+    const comment = at('assistant_message', 4, { content: 'Checking the next file.', stopReason: 'tool_use' });
+    const after = [tool(5), tool(6)];
+    const live = groupWorkNodes([request, ...before, comment, ...after], { running: true });
+    expect(kinds(live)).toEqual(['block', 'work', 'block', 'work']);
+    expect(work(live[1]).nodes).toEqual(before);
+    expect(live[2]).toBe(comment);
+    expect(work(live[3])).toMatchObject({ active: true, nodes: after });
+
+    // Once the turn is over its work folds under the answer, the first row keeping its identity.
+    const answer = said(7);
+    const done = groupWorkNodes([request, ...before, comment, ...after, answer]);
+    expect(kinds(done)).toEqual(['block', 'work', 'block']);
+    expect(work(done[1]).id).toBe(work(live[1]).id);
+  });
+
   it('folds the visible tail of a live turn when the prompt is on an older history page', () => {
     const visible = [thought(2), tool(3), thought(4), tool(5)];
     const nodes = groupWorkNodes(visible, { running: true });

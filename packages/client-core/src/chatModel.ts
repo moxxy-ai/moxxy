@@ -202,7 +202,8 @@ export interface WorkGroupOptions {
  * last message stays in view as the answer; errors, Stopped, notices, answered
  * questions, step lists and whatever `keep` names stay in view too, so the
  * work folds in runs between them, in order. A finished single step keeps its own row. A live run gets a
- * disclosure from its first step so it can grow in place.
+ * disclosure from its first step so it can grow in place, and what the agent writes during a live turn
+ * stays in view between those runs.
  */
 export function groupWorkNodes(nodes: ReadonlyArray<RenderNode>, options: WorkGroupOptions = {}): RenderNode[] {
   const keep = options.keep ?? (() => false);
@@ -252,7 +253,11 @@ export function groupWorkNodes(nodes: ReadonlyArray<RenderNode>, options: WorkGr
       }
       const event = eventOf(node);
       const answer = at === answerAt && event?.type === 'assistant_message' && (!running || event.stopReason !== 'tool_use');
-      if (!answer && isWorkStep(node) && !keep(node)) {
+      // While the turn runs, what the agent writes stays in view in the order it
+      // came, so the text being read never jumps into a closed row. The steps
+      // between its words fold; once the turn ends they all fold under the answer.
+      const liveWords = running && event?.type === 'assistant_message';
+      if (!answer && !liveWords && isWorkStep(node) && !keep(node)) {
         run.push(node);
       } else {
         flush(node);
