@@ -1,9 +1,9 @@
 import { defineProvider, definePlugin } from '@moxxy/sdk';
-import { OPENCODE_CLI, checkAgentCli } from '@moxxy/agent-connection-kit';
+import { OPENCODE_CLI, agentMcpSources, checkAgentCli } from '@moxxy/agent-connection-kit';
 import { OPENCODE_FREE_MODELS, OPENCODE_PROVIDER_ID, OPENCODE_SERVICE_NAME } from './constants.js';
 import { OPENCODE_AGENT } from './agents.js';
 import { acpModel, acpSessions, createAcpAgentClient, type AcpAgentProviderConfig } from './agent-provider.js';
-import { authError, checkOpenCode, listOpenCodeModels, opencodeLogin, opencodeLogout, opencodeStatus, openCodeSignIn, readOpenCodeRules, resolveOpenCodeExecutable } from './login.js';
+import { authError, checkOpenCode, listOpenCodeModels, opencodeLogin, opencodeLogout, opencodeStatus, openCodeSignIn, readOpenCodeMcpServers, readOpenCodeRules, resolveOpenCodeExecutable } from './login.js';
 import { openCodeOwnAutoApprove } from './rules.js';
 
 export const opencodeProviderDef = defineProvider({
@@ -19,6 +19,14 @@ export const opencodeProviderDef = defineProvider({
     // A running OpenCode session keeps the old account; a sign-out ends them first.
     closeSessions: () => acpSessions().endAll(),
   },
+  mcpSources: agentMcpSources({
+    agent: OPENCODE_AGENT.label,
+    chat: (sessionId) => acpSessions().running(sessionId),
+    readOwn: async (cwd) => {
+      const names = await readOpenCodeMcpServers(resolveOpenCodeExecutable())({ cwd });
+      return names ? names.filter((name) => name !== OPENCODE_AGENT.mcpServerName).map((name) => ({ name, status: 'unknown' as const })) : null;
+    },
+  }),
   ownAutoApprove: ({ cwd }) => openCodeOwnAutoApprove(cwd, readOpenCodeRules(resolveOpenCodeExecutable())),
   createClient: (config) => createAcpAgentClient(providerConfigFrom(config)),
   async resolveCredentials({ providerConfig, host }) {

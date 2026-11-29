@@ -1,4 +1,5 @@
 import { defineTool, type ToolDef } from '@moxxy/sdk';
+import type { McpServerConfig } from '../../types.js';
 import { defaultClientFactory } from '../../client.js';
 import { MCP_CONNECT_TIMEOUT_MS, withTimeout } from '../../timeout.js';
 import { wrapMcpServerTools } from '../../wrap.js';
@@ -14,7 +15,7 @@ export function buildTestServerTool(deps: TestServerToolDeps = {}): ToolDef {
   return defineTool({
     name: 'mcp_test_server',
     description:
-      'Connect to an MCP server WITHOUT saving it to config. Returns the list of tools the ' +
+      'Test the supplied Moxxy MCP entry WITHOUT saving it. A same-name native agent entry is a separate connection. Returns the list of tools the ' +
       'server exposes if the connection succeeds, or a connection-error message. Useful for ' +
       'sanity-checking before calling mcp_add_server. Credentials (env/header values) must be ' +
       'vault references, never plaintext: request the secret first via env_share, then pass ' +
@@ -41,44 +42,51 @@ export function buildTestServerTool(deps: TestServerToolDeps = {}): ToolDef {
     },
     handler: async (input) => {
       const server = validateAddServerInput(input);
-      let client: Awaited<ReturnType<typeof defaultClientFactory>> | null = null;
-      try {
-        // Bound the connect + listTools handshake so a wedged / unreachable
-        // server surfaces as a readable connection error instead of hanging
-        // this tool call forever (defaultClientFactory + listTools take no
-        // AbortSignal). On timeout the inner `connect` may still resolve a
-        // client after we've rejected; the finally{} below closes whatever
-        // `client` we captured, so a late-opening handle isn't leaked.
-        client = await withTimeout(
-          defaultClientFactory(await resolveServerSecrets(server, deps.secretResolver ?? null)),
-          MCP_CONNECT_TIMEOUT_MS,
-          `MCP connect "${server.name}"`,
-        );
-        const wrapped = await withTimeout(
-          wrapMcpServerTools({ server, client }),
-          MCP_CONNECT_TIMEOUT_MS,
-          `MCP listTools "${server.name}"`,
-        );
-        return {
-          ok: true,
-          name: server.name,
-          tools: wrapped.map((t) => ({ name: t.name, description: t.description })),
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          name: server.name,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      } finally {
-        if (client) {
-          try {
-            await client.close();
-          } catch {
-            /* ignore */
-          }
-        }
-      }
+      return probeMoxxyEntry(server, deps);
     },
   });
+}
+
+/** Connect to the supplied Moxxy entry without changing the configured or attached servers. */
+export async function probeMoxxyEntry(server: McpServerConfig, deps: TestServerToolDeps) {
+  let client: Awaited<ReturnType<typeof defaultClientFactory>> | null = null;
+  try {
+    // Bound the connect + listTools handshake so a wedged / unreachable
+    // server surfaces as a readable connection error instead of hanging
+    // this tool call forever (defaultClientFactory + listTools take no
+    // AbortSignal). On timeout the inner `connect` may still resolve a
+    // client after we've rejected; the finally{} below closes whatever
+    // `client` we captured, so a late-opening handle isn't leaked.
+    client = await withTimeout(
+      defaultClientFactory(await resolveServerSecrets(server, deps.secretResolver ?? null)),
+      MCP_CONNECT_TIMEOUT_MS,
+      `MCP connect "${server.name}"`,
+    );
+    const wrapped = await withTimeout(
+      wrapMcpServerTools({ server, client }),
+      MCP_CONNECT_TIMEOUT_MS,
+      `MCP listTools "${server.name}"`,
+    );
+    return {
+      source: 'moxxy' as const,
+      ok: true as const,
+      name: server.name,
+      tools: wrapped.map((t) => ({ name: t.name, description: t.description })),
+    };
+  } catch (err) {
+    return {
+      source: 'moxxy' as const,
+      ok: false as const,
+      name: server.name,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    if (client) {
+      try {
+        await client.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
 }

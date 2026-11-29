@@ -130,7 +130,7 @@ export const SETTINGS_SECTIONS = [
     group: 'Extend',
     view: 'extensions',
     keywords: ['mcp servers', 'model context protocol', 'connectors'],
-    finds: [{ label: 'Add MCP server' }],
+    finds: [{ label: 'Add MCP server', keywords: ['Paste config', 'Describe the server'] }, { label: 'Source for new chats' }, { label: 'Test Moxxy entry' }],
   },
   {
     id: 'skills',

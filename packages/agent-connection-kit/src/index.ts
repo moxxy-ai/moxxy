@@ -9,7 +9,8 @@ export {
   type MoxxyMcpServerOptions,
 } from './mcp-server.js';
 export { LOAD_SKILL, readSkill, sameSkills, skillsForAgent, skillTool } from './agent-skills.js';
-export { idleToolsHandler, mcpToolsFrom, moxxyToolsHandler, sameToolNames, toMcpResult, withoutOwnMcpServers, type MoxxyToolsOptions } from './moxxy-tools.js';
+export { agentMcpSources, loadMcpSourceChoices, mcpSourceChoices, routeMcpServers, setMcpSourceChoice, type AgentMcpServer, type McpRoute, type McpSourcesChat } from './mcp-sources.js';
+export { toolServerKey, mcpServerKey, idleToolsHandler, mcpToolsFrom, moxxyToolsHandler, sameToolNames, toMcpResult, withoutOwnMcpServers, type MoxxyToolsOptions } from './moxxy-tools.js';
 export {
   JsonRpcError,
   JsonRpcLineClient,

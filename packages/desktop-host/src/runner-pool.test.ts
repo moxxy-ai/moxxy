@@ -81,6 +81,7 @@ describe('RunnerPool deferred startup', () => {
 
     const first = pool.getOrCreate('ws-delayed-a', null);
     const second = pool.getOrCreate('ws-delayed-b', null);
+    const transient = pool.startTransient('task-delayed-a', null);
     await Promise.resolve();
 
     expect(beforeStart).toHaveBeenCalledTimes(1);
@@ -92,6 +93,7 @@ describe('RunnerPool deferred startup', () => {
 
     await expect(first).rejects.toThrow(/stopped/i);
     await expect(second).rejects.toThrow(/stopped/i);
+    await expect(transient).rejects.toThrow(/stopped/i);
     await stopped;
     expect(pool.list()).toEqual([]);
   });

@@ -207,6 +207,8 @@ export interface ClaudeQueryOptions {
   readonly mcpServers?: Record<string, { readonly type: 'http'; readonly url: string; readonly headers: Record<string, string> }>;
   /** Only the servers in `mcpServers`: none of the person's own, claude.ai connectors included. */
   readonly strictMcpConfig?: boolean;
+  /** Tools Claude does not get in this query; `mcp__<server>` names every tool of that server. */
+  readonly disallowedTools?: ReadonlyArray<string>;
   readonly canUseTool?: ClaudeCanUseTool;
   readonly hooks?: {
     readonly PreToolUse?: ReadonlyArray<{ readonly hooks: ReadonlyArray<ClaudeHookCallback> }>;

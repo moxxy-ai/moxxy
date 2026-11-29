@@ -1,4 +1,4 @@
-import type { Skill, ToolDef } from '@moxxy/sdk';
+import type { McpAddServerEntry, McpEntryTest, Skill, ToolDef } from '@moxxy/sdk';
 import type { McpClientLike, McpServerConfig, McpToolDescriptor } from '../types.js';
 import type { McpSecretResolver } from './secrets.js';
 
@@ -90,6 +90,9 @@ export interface BuildMcpAdminPluginOptions {
  * enabling, without going through the model.
  */
 export interface McpAdminApi {
+  /** Add a server the person entered: test it, save it with its tools and make them callable. Secrets are `${vault:NAME}` already. */
+  addServer(entry: McpAddServerEntry): Promise<{ readonly name: string; readonly toolCount: number }>;
+  testServer(name: string): Promise<McpEntryTest>;
   /** Refresh + lazy-attach a server (used after enabling). */
   enableAndAttach(name: string): Promise<{ toolNames: ReadonlyArray<string> } | null>;
   /** Detach a server's live tools and close its client. */

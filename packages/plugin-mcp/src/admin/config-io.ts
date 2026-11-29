@@ -8,7 +8,7 @@
  */
 import { promises as fs } from 'node:fs';
 import { assertDefined, createMutex } from '@moxxy/sdk';
-import { moxxyPath, writeFileAtomic } from '@moxxy/sdk/server';
+import { moxxyPath, withFileLock, writeFileAtomic } from '@moxxy/sdk/server';
 import { mcpStoredConfigRootSchema, mcpStoredServerSchema } from './config-schema.js';
 import type { McpStoredConfig, McpStoredServer } from './types.js';
 
@@ -75,12 +75,12 @@ export async function writeMcpConfig(cfg: McpStoredConfig): Promise<void> {
 export async function mutateMcpConfig<T>(
   fn: (cfg: McpStoredConfig) => { next: McpStoredConfig; result: T } | Promise<{ next: McpStoredConfig; result: T }>,
 ): Promise<T> {
-  return configMutex.run(async () => {
+  return configMutex.run(() => withFileLock(mcpConfigPath(), async () => {
     const cfg = await readMcpConfig();
     const { next, result } = await fn(cfg);
     if (next !== cfg) await writeMcpConfig(next);
     return result;
-  });
+  }));
 }
 
 /**

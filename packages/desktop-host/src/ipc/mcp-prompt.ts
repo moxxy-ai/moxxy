@@ -17,8 +17,9 @@ MCP admin tools.
    mcp_add_server.
 
 Finish with a single short line confirming what was added (server name +
-transport), or a single clear question if you are blocked. No code fences,
-no long explanations.
+transport, and that the Moxxy entry was tested). If the chat's agent has its own entry of the same name,
+point to the source picker in MCP settings. If setup is blocked, ask a single
+clear question. No code fences, no long explanations.
 
 USER DESCRIPTION:
 ${description}`.trim();

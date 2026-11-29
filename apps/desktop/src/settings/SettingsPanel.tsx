@@ -60,7 +60,8 @@ const TAB_VIEWS: Readonly<Record<SettingsTab, TabView>> = {
     standalone: false,
     render: ({ s, query, setQuery }) => (
       <McpTab
-        servers={filtered(s.mcp, query)}
+        servers={s.mcp}
+        query={query}
         onToggle={s.toggleMcp}
         onRefresh={s.refresh}
         search={<SearchBox value={query} onChange={setQuery} placeholder="Search MCP servers…" />}

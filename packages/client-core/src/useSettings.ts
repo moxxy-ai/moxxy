@@ -15,6 +15,7 @@ export interface UseSettings {
   readonly mcp: ReadonlyArray<McpServerEntry>;
   readonly vault: ReadonlyArray<VaultEntryName>;
   readonly skills: ReadonlyArray<SkillFile>;
+  /** True until the first answer; later refreshes keep the last one on screen. */
   readonly loading: boolean;
   readonly error: string | null;
   readonly refresh: () => Promise<void>;
@@ -50,8 +51,9 @@ export function useSettings(): UseSettings {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // `loading` is true only until the first answer: a later refresh keeps the
+  // settings on screen, so a dialog open over them (Add MCP server) stays.
   const refresh = useCallback(async (): Promise<void> => {
-    setLoading(true);
     try {
       const [p, m, v, s] = await Promise.all([
         api().invoke('settings.providers').catch(() => []),

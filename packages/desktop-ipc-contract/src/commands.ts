@@ -1,4 +1,7 @@
 import type {
+  McpEntrySource,
+  McpEntryTest,
+  McpSourcesView,
   ComputerControlCommand,
   ComputerControlSnapshot,
   MoxxyEvent,
@@ -881,6 +884,20 @@ export interface IpcCommands {
    *  or update it with its own command, on this computer. Lines and progress
    *  stream as `agents.progress`. An update is refused while any turn runs. */
   'agents.run': (args: { provider: string; action: AgentCliAction }) => Promise<AgentCliRunResult>;
+  /** The chat's agent's own MCP servers that Moxxy also has, and which copy new chats use; null when the chat's agent has none of its own. */
+  'settings.mcpSources': (args?: { workspaceId?: string }) => Promise<McpSourcesView | null>;
+  /** Pick Moxxy's copy or the agent's own of one MCP server for new chats with any agent. */
+  'settings.mcpSetSource': (args: { workspaceId?: string; name: string; source: McpEntrySource }) => Promise<void>;
+  /** Connect to a saved Moxxy MCP entry once and count its tools. */
+  'settings.mcpTestServer': (args: { workspaceId?: string; name: string }) => Promise<McpEntryTest>;
+  /** Add the MCP servers in a pasted config or URL; each is tested and saved apart, its secrets kept in the vault. */
+  'settings.mcpAddServers': (args: { workspaceId?: string; text: string }) => Promise<
+    ReadonlyArray<{ readonly name: string; readonly ok: true; readonly toolCount: number } | { readonly name: string; readonly ok: false; readonly error: string }>
+  >;
+  'settings.mcpGenerate': (args: { workspaceId: string; taskId: string; description: string }) => Promise<
+    ReadonlyArray<{ readonly name: string; readonly ok: true; readonly toolCount: number; readonly needsReconnect?: boolean }>
+  >;
+  'settings.mcpCancelGenerate': (args: { taskId: string }) => Promise<void>;
   'settings.mcpServers': (args?: { workspaceId?: string }) => Promise<ReadonlyArray<McpServerEntry>>;
   'settings.mcpToggle': (args: {
     workspaceId?: string;

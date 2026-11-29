@@ -68,8 +68,8 @@ export class FakeClaude implements ClaudeAgentSdk {
   private sessions = 0;
   /** The person's own Claude skills and commands, as `supportedCommands` reports them next to Claude's built-in ones. */
   ownSkills: ReadonlyArray<string> = [];
-  /** The person's own MCP servers, as `mcpServerStatus` reports them next to Moxxy's. */
-  ownMcpServers: ReadonlyArray<string> = [];
+  /** The person's own MCP servers, as `mcpServerStatus` reports them next to Moxxy's (connected unless a status is given). */
+  ownMcpServers: ReadonlyArray<string | ClaudeMcpServerStatus> = [];
   /** What `supportedModels` answers, as the Claude the person signed in to lists them; an error is thrown instead. */
   models: ReadonlyArray<ClaudeModelInfo> | Error = [];
   /** The folders `resolveSettings` was asked about. */
@@ -143,7 +143,7 @@ export class FakeQuery implements ClaudeQuery {
     private readonly scene: ClaudeScene,
     ownMode: ClaudePermissionMode = 'default',
     private readonly ownSkills: () => ReadonlyArray<string> = () => [],
-    private readonly ownMcpServers: () => ReadonlyArray<string> = () => [],
+    private readonly ownMcpServers: () => ReadonlyArray<string | ClaudeMcpServerStatus> = () => [],
     private readonly models: () => ReadonlyArray<ClaudeModelInfo> | Error = () => [],
   ) {
     this.permissionMode = options.permissionMode ?? ownMode;
@@ -289,7 +289,9 @@ export class FakeQuery implements ClaudeQuery {
   }
 
   async mcpServerStatus(): Promise<ClaudeMcpServerStatus[]> {
-    return [...Object.keys(this.options.mcpServers ?? {}), ...this.ownMcpServers()].map((name) => ({ name, status: 'connected' }));
+    return [...Object.keys(this.options.mcpServers ?? {}), ...this.ownMcpServers()].map((server) =>
+      typeof server === 'string' ? { name: server, status: 'connected' } : server,
+    );
   }
 
   async setModel(model?: string): Promise<void> {

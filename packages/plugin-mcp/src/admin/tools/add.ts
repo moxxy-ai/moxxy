@@ -1,7 +1,7 @@
 import { defineTool, MoxxyError, type ToolDef } from '@moxxy/sdk';
 import type { McpServerConfig, McpToolDescriptor } from '../../types.js';
 import { mcpConfigPath, mutateMcpConfig, readMcpConfig } from '../config-io.js';
-import { addServerInput, validateAddServerInput } from '../schema.js';
+import { addServerInput, validateAddServerInput, type AddServerInput } from '../schema.js';
 import type {
   AdminToolRegistryLike,
   McpStoredServer,
@@ -23,7 +23,7 @@ export interface AddServerToolDeps {
 }
 
 export function buildAddServerTool(deps: AddServerToolDeps): ToolDef {
-  const { registry, attachServer, detachServer, writeMcpUsageSkill } = deps;
+  const { registry } = deps;
   return defineTool({
     name: 'mcp_add_server',
     description:
@@ -54,72 +54,23 @@ export function buildAddServerTool(deps: AddServerToolDeps): ToolDef {
       },
     },
     handler: async (input) => {
-      const server = validateAddServerInput(input);
-      const cfg = await readMcpConfig();
-      if (cfg.servers.some((s) => s.name === server.name)) {
-        throw new MoxxyError({
-          code: 'CONFIG_INVALID',
-          message:
-            `mcp_add_server: an MCP server named "${server.name}" already exists. ` +
-            `Use mcp_remove_server first, or pick a different name.`,
-        });
+      const added = await addMcpServer(deps, input);
+      if (added.skillError !== undefined) {
+        return {
+          ok: true,
+          name: added.server.name,
+          path: mcpConfigPath(),
+          attached: registry !== null,
+          tools: added.toolNames,
+          skill: null,
+          skillError: added.skillError,
+          note: 'Server attached + persisted; skill creation failed (see skillError).',
+        };
       }
-      // Hot-attach: connect + register tools BEFORE persisting. If
-      // attach fails (bad URL, missing command, schema mismatch),
-      // we never write a broken entry to disk.
-      const { toolNames, descriptors } = await attachServer(server);
-      // Cache descriptors so next boot can register lazy stubs
-      // without paying the connection cost up-front.
-      const stored: McpStoredServer = { ...server, cachedTools: descriptors };
-      // Persist under the shared config mutex, re-reading the latest
-      // catalog so a concurrent add/remove can't clobber the file. The
-      // duplicate check is repeated against the fresh read to catch a race
-      // where two adds for the same name both passed the initial check.
-      try {
-        await mutateMcpConfig((current) => {
-          if (current.servers.some((s) => s.name === server.name)) {
-            throw new MoxxyError({
-              code: 'CONFIG_INVALID',
-              message:
-                `mcp_add_server: an MCP server named "${server.name}" already exists. ` +
-                `Use mcp_remove_server first, or pick a different name.`,
-            });
-          }
-          return { next: { servers: [...current.servers, stored] }, result: undefined };
-        });
-      } catch (err) {
-        // attachServer already registered the live tools + opened a client, but
-        // persistence failed (e.g. a concurrent add for the same name won the
-        // race, or the file write threw). Roll the live registry back so we
-        // don't strand callable tools with no config entry + a leaked client.
-        await detachServer(server.name).catch(() => undefined);
-        throw err;
-      }
-      // Auto-create the usage skill so /skills surfaces the new
-      // server alongside hand-authored skills. Best-effort — if
-      // skill writing fails, the MCP attach still succeeded.
-      let skillResult: { path: string; skillName: string } | null = null;
-      if (input.autoSkill !== false) {
-        try {
-          skillResult = await writeMcpUsageSkill(server, descriptors);
-        } catch (err) {
-          skillResult = null;
-          // surface but don't fail the whole tool call
-          return {
-            ok: true,
-            name: server.name,
-            path: mcpConfigPath(),
-            attached: registry !== null,
-            tools: toolNames,
-            skill: null,
-            skillError: err instanceof Error ? err.message : String(err),
-            note: 'Server attached + persisted; skill creation failed (see skillError).',
-          };
-        }
-      }
+      const { toolNames, skill: skillResult } = added;
       return {
         ok: true,
-        name: server.name,
+        name: added.server.name,
         path: mcpConfigPath(),
         attached: registry !== null,
         tools: toolNames,
@@ -132,4 +83,56 @@ export function buildAddServerTool(deps: AddServerToolDeps): ToolDef {
       };
     },
   });
+}
+
+export interface AddedMcpServer {
+  readonly server: McpServerConfig;
+  readonly toolNames: ReadonlyArray<string>;
+  readonly skill: { path: string; skillName: string } | null;
+  /** Set when the usage skill could not be written; the server was still added. */
+  readonly skillError?: string;
+}
+
+/**
+ * Add one MCP server, by the agent (`mcp_add_server`) or by the person
+ * (MCP settings): connect and register its tools first, so a broken entry is
+ * never written, then save it with its tool list, then write its usage skill.
+ */
+export async function addMcpServer(deps: AddServerToolDeps, input: AddServerInput): Promise<AddedMcpServer> {
+  const { attachServer, detachServer, writeMcpUsageSkill } = deps;
+  const server = validateAddServerInput(input);
+  const taken = (servers: ReadonlyArray<{ name: string }>) => {
+    if (!servers.some((s) => s.name === server.name)) return;
+    throw new MoxxyError({
+      code: 'CONFIG_INVALID',
+      message:
+        `mcp_add_server: an MCP server named "${server.name}" already exists. ` +
+        `Use mcp_remove_server first, or pick a different name.`,
+    });
+  };
+  taken((await readMcpConfig()).servers);
+  // Hot-attach: connect + register tools BEFORE persisting. If attach fails
+  // (bad URL, missing command, schema mismatch), no broken entry is written.
+  const { toolNames, descriptors } = await attachServer(server);
+  // Cache descriptors so the next boot registers lazy stubs without connecting.
+  const stored: McpStoredServer = { ...server, cachedTools: descriptors };
+  // Persist under the shared config mutex, re-checking the name against the
+  // fresh read so two adds of one name cannot both land.
+  try {
+    await mutateMcpConfig((current) => {
+      taken(current.servers);
+      return { next: { servers: [...current.servers, stored] }, result: undefined };
+    });
+  } catch (err) {
+    // Roll the live tools back so no callable tool is left without an entry.
+    await detachServer(server.name).catch(() => undefined);
+    throw err;
+  }
+  // The usage skill is best-effort: the server is added either way.
+  if (input.autoSkill === false) return { server, toolNames, skill: null };
+  try {
+    return { server, toolNames, skill: await writeMcpUsageSkill(server, descriptors) };
+  } catch (err) {
+    return { server, toolNames, skill: null, skillError: err instanceof Error ? err.message : String(err) };
+  }
 }
