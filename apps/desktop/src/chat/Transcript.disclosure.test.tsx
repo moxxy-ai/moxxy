@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { VirtuosoMockContext } from 'react-virtuoso';
+import { withTranscriptLayout } from './transcript-test-layout';
 import { afterEach, describe, expect, it } from 'vitest';
 import { asEventId, asSessionId, asToolCallId, asTurnId, type MoxxyEvent } from '@moxxy/sdk';
 import { Transcript } from './Transcript';
 
 afterEach(cleanup);
+withTranscriptLayout();
 
 const sessionId = asSessionId('read-session');
 const turnId = asTurnId('read-turn');
@@ -20,13 +21,9 @@ const work: MoxxyEvent[] = [
 ];
 const answer: MoxxyEvent = { ...stamp(6), type: 'assistant_message', source: 'model', content: 'The report is ready.', stopReason: 'end_turn' };
 const compactTools = new Map([['Read', { verb: 'Reading', noun: { one: 'file', other: 'files' } }]]);
-const geometry = { viewportHeight: 700, itemHeight: 48 };
 
 function transcript(events: MoxxyEvent[], sending: boolean) {
-  // Supply layout measurements because jsdom does not measure the real virtual list.
-  return <VirtuosoMockContext.Provider value={geometry}>
-    <Transcript events={events} sending={sending} extensions={[]} streamingText="" compactTools={compactTools} />
-  </VirtuosoMockContext.Provider>;
+  return <Transcript events={events} sending={sending} extensions={[]} streamingText="" compactTools={compactTools} />;
 }
 
 describe('the last tool group in a turn', () => {
@@ -50,6 +47,29 @@ describe('the last tool group in a turn', () => {
     expect(screen.getByText('File not found')).toBeVisible();
     fireEvent.click(header);
     expect(screen.queryByText('File not found')).toBeNull();
+  });
+
+  it('keeps the expanded history row mounted when an older page reveals its prompt', async () => {
+    const history = (events: MoxxyEvent[]) => <Transcript events={events} hasOlder streamingText="" extensions={[]} />;
+    const { rerender } = render(history([...work.slice(3), answer]));
+    const header = await within(await screen.findByTestId('block-work-group')).findByRole('button');
+    fireEvent.click(header);
+    header.focus();
+    rerender(history([...work, answer]));
+    expect(await screen.findByText('Read the report.')).toBeVisible();
+    expect(header).toHaveFocus();
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('preserves the open live disclosure while paging in its earlier tool calls', async () => {
+    const live = (events: MoxxyEvent[]) => <Transcript events={events} sending hasOlder streamingText="" extensions={[]} />;
+    const { rerender } = render(live(work.slice(3)));
+    const header = await within(await screen.findByTestId('block-work-group')).findByRole('button');
+    fireEvent.click(header);
+    header.focus();
+    rerender(live(work));
+    expect(header).toHaveFocus();
+    expect(header).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('leaves a group closed by the user compact and available to reopen', async () => {

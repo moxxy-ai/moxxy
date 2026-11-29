@@ -11,6 +11,8 @@ export interface FocusMiniTranscriptModel {
   readonly sending: boolean;
   readonly isEmpty: boolean;
   readonly hasOlder: boolean;
+  readonly oldestCursor: number | null;
+  readonly loadingOlder: boolean;
   readonly loadOlder: () => void;
   readonly compactTools: CompactToolMap;
   /** Carries the open plan out, as the desktop conversation does; null while a turn runs. */
@@ -47,6 +49,8 @@ export function useFocusMiniTranscript(
     sending: chat.sending,
     isEmpty: chat.isEmpty,
     hasOlder: chat.hasOlder,
+    oldestCursor: chat.oldestCursor,
+    loadingOlder: chat.loadingOlder,
     loadOlder: chat.loadOlder,
     compactTools,
     planNext,

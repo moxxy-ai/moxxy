@@ -43,6 +43,8 @@ export interface ChatSnapshot {
   readonly isEmpty: boolean;
   /** More history exists on disk, fetchable via {@link ChatStore.loadOlder}. */
   readonly hasOlder: boolean;
+  readonly oldestCursor: number | null;
+  readonly loadingOlder: boolean;
   /** First on-open disk read is still in flight and nothing has rendered
    *  yet — the transcript shows an initial-loading spinner. */
   readonly loading: boolean;
@@ -99,6 +101,8 @@ export const EMPTY_SNAPSHOT: ChatSnapshot = Object.freeze({
   error: null,
   isEmpty: true,
   hasOlder: false,
+  oldestCursor: null,
+  loadingOlder: false,
   loading: false,
   compacting: false,
 });
@@ -132,13 +136,15 @@ export function createSlot(): Slot {
 
 /**
  * Rebuild (and cache) a slot's renderer snapshot. Reuses the cached snapshot
- * when neither `rev` nor `hasOlder` changed, and preserves the `events` array
+ * across reads with the same revision, log and pagination state, and preserves the `events` array
  * reference across streaming-only ticks (when `log.version` is unchanged) so
  * the transcript never re-folds while a chunk is arriving.
  */
 export function buildSnapshot(slot: Slot): ChatSnapshot {
   const { rt } = slot;
-  if (slot.snap && slot.snap.rev === rt.rev && slot.snap.hasOlder === slot.hasOlder) {
+  if (slot.snap && slot.snap.rev === rt.rev && slot.snap.eventsVersion === rt.log.version
+      && slot.snap.hasOlder === slot.hasOlder && slot.snap.loadingOlder === slot.loadingOlder
+      && slot.snap.oldestCursor === slot.oldestCursor) {
     return slot.snap;
   }
   const eventsChanged = !slot.snap || slot.snap.eventsVersion !== rt.log.version;
@@ -155,6 +161,8 @@ export function buildSnapshot(slot: Slot): ChatSnapshot {
     error: rt.error,
     isEmpty: events.length === 0 && rt.extensions.length === 0 && rt.streamingText === '',
     hasOlder: slot.hasOlder,
+    oldestCursor: slot.oldestCursor,
+    loadingOlder: slot.loadingOlder,
     // Only "loading" while the first read is in flight AND nothing has
     // rendered yet — a turn that raced ahead of the load shows the
     // transcript, not the spinner.

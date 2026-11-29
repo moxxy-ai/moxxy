@@ -202,6 +202,19 @@ describe('runner-read history projection', () => {
     expect(events).toEqual([]);
   });
 
+  it('publishes the in-flight older read without replacing the transcript being read', async () => {
+    const ws = 'rr-loading-older';
+    chatStore.setPersistence(runnerBackend);
+    await chatStore.loadInitial(ws);
+    const before = chatStore.getChat(ws);
+    const pending = chatStore.loadOlder(ws);
+    const during = chatStore.getChat(ws);
+    await pending;
+    expect(during.loadingOlder).toBe(true);
+    expect(during.events).toBe(before.events);
+    expect(chatStore.getChat(ws).loadingOlder).toBe(false);
+  });
+
   it('a runner that drops mid-scroll keeps hasOlder so a later scroll resumes', async () => {
     let live = true;
     const flaky: ChatPersistence = {

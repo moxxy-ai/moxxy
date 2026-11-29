@@ -371,6 +371,7 @@ class ChatStore {
     if (!slot || !slot.hasOlder || slot.loadingOlder || !this.persistence) return;
     slot.loadingOlder = true;
     const epoch = slot.resetEpoch;
+    this.emit();
     try {
       const runner = await this.loadRunnerWindow(workspaceId, slot.oldestCursor, OLDER_PAGE);
       if (slot.resetEpoch !== epoch) return;
@@ -384,13 +385,9 @@ class ChatStore {
     } catch {
       /* leave hasOlder set so the user can retry by scrolling */
     } finally {
-      // Reset snap + emit in finally (like loadInitial) so the error path
-      // also notifies subscribers — otherwise loadingOlder flips to false
-      // with no re-render and the spinner/snapshot can wedge. Guarded by an
-      // `if` (a return inside finally is unsafe) so a reset that raced us wins.
+      // Publish completion on success and on a retryable read error.
       if (slot.resetEpoch === epoch) {
         slot.loadingOlder = false;
-        slot.snap = null;
         this.emit();
       }
     }

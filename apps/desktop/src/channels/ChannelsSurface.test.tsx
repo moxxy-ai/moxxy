@@ -7,29 +7,9 @@ import { WindowWorkbench } from '../shell/WindowWorkbench';
 import { useWorkbench } from '../shell/useWorkbench';
 import { ChannelsSurface } from './ChannelsSurface';
 
-// The transcript virtualizer measures a real layout jsdom does not have; render
-// its rows flat so the conversation is visible to the test.
-vi.mock('react-virtuoso', async () => {
-  const React = await import('react');
-  return {
-    Virtuoso: React.forwardRef(function FlatVirtuoso(
-      props: {
-        readonly data?: ReadonlyArray<unknown>;
-        readonly itemContent?: (index: number, item: unknown) => React.ReactNode;
-      },
-      ref: React.Ref<unknown>,
-    ) {
-      React.useImperativeHandle(ref, () => ({ scrollToIndex: () => undefined }));
-      return React.createElement(
-        'div',
-        null,
-        ...(props.data ?? []).map((item, index) =>
-          React.createElement(React.Fragment, { key: index }, props.itemContent?.(index, item)),
-        ),
-      );
-    }),
-  };
-});
+import { withTranscriptLayout } from '../chat/transcript-test-layout';
+
+withTranscriptLayout();
 
 afterEach(() => {
   cleanup();

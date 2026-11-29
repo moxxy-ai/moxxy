@@ -34,31 +34,9 @@ import { __resetThemeForTests } from '@/lib/useTheme';
 import { style as focusStyle } from './focus-styles';
 import { DESKTOP_VOICE_CALL_CHANNEL } from '../voice-call/desktop-voice-call-bridge';
 
-vi.mock('react-virtuoso', async () => {
-  const React = await import('react');
-  return {
-    Virtuoso: React.forwardRef(function FocusTestVirtuoso(
-      props: {
-        readonly data?: ReadonlyArray<unknown>;
-        readonly itemContent?: (index: number, item: unknown) => React.ReactNode;
-        readonly components?: { readonly Footer?: () => React.ReactNode };
-        readonly ['data-testid']?: string;
-      },
-      ref: React.Ref<unknown>,
-    ) {
-      React.useImperativeHandle(ref, () => ({ scrollToIndex: () => undefined }));
-      const Footer = props.components?.Footer;
-      return React.createElement(
-        'div',
-        { 'data-testid': props['data-testid'] ?? 'virtuoso-mock' },
-        ...(props.data ?? []).map((item, index) => (
-          React.createElement(React.Fragment, { key: index }, props.itemContent?.(index, item))
-        )),
-        Footer ? React.createElement(Footer) : null,
-      );
-    }),
-  };
-});
+import { withTranscriptLayout } from '../chat/transcript-test-layout';
+
+withTranscriptLayout();
 
 interface IpcSpy {
   invokes: Array<{ channel: string; args: unknown }>;
