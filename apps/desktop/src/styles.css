@@ -2670,8 +2670,33 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   display: flex;
   flex-direction: column;
 }
-.transcript__scroller { flex: 1; }
-.transcript__lead { height: var(--space-16); }
+.transcript__scroller { flex: 1; overflow-y: auto; overflow-anchor: none; }
+.transcript__items { position: relative; width: 100%; }
+.transcript__item { position: absolute; inset-inline: 0; }
+/* Scroll compensation and layout must land together. The reduced-motion
+   duration on * would otherwise start a transition on top and height. */
+.transcript__item, .transcript__items { transition-property: none; }
+.transcript__history-slot {
+  flex: 0 0 var(--space-20);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.transcript__history-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--color-text-muted);
+  font-size: var(--type-meta);
+}
+.transcript__history-status .setup-progress {
+  width: var(--space-40);
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.transcript__history-status .setup-progress__fill { background: var(--color-accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .transcript__history-status { animation: moxxy-fade-in 100ms var(--ease-out); }
+}
 .transcript__row {
   display: flex;
   flex-direction: column;
@@ -2680,7 +2705,6 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   margin: 0 auto;
   padding: 0 var(--space-20);
 }
-.transcript__tail { padding-bottom: var(--space-12); }
 
 /* The Mini Chat is a few hundred pixels wide and already padded by its panel:
  * the rows give up their gutter and a bubble may use nearly the whole line. */

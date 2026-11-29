@@ -24,7 +24,7 @@ function isQuietSignal(call: ToolCallBlockData): boolean {
 const NO_NOTES: ReadonlyMap<string, unknown> = new Map();
 
 /**
- * Remove bookkeeping fallbacks that render no DOM before Virtuoso measures rows.
+ * Remove bookkeeping fallbacks that render no DOM before the virtual list measures rows.
  * `notes` holds the plugin events a mode's run draws a line for; every other
  * plugin event is bookkeeping.
  */

@@ -1,20 +1,13 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
-import type { VirtuosoHandle } from 'react-virtuoso';
+import type { TranscriptNavigation } from './useTranscriptViewport';
 
 /** Within this many pixels of the end the person is reading the newest text. */
 const AT_END = 4;
 
 /**
  * Keeps the newest text in view until the person scrolls up, and only then.
- *
- * Virtuoso's own follow stops as soon as the list grows by more than its
- * at-bottom slack in one go, which an agent's finished comment or a new step
- * easily does. So the person's intent is kept here instead: scrolling up
- * (the view moving up while nothing above it shrank) stops following;
- * reaching the end again, the jump-to-latest arrow or sending a message
- * starts it again.
  */
-export function useStickToLatest(virtuosoRef: RefObject<VirtuosoHandle | null>) {
+export function useStickToLatest(navigationRef: RefObject<TranscriptNavigation | null>) {
   const sticky = useRef(true);
   const last = useRef({ top: 0, height: 0 });
   const element = useRef<HTMLElement | null>(null);
@@ -28,28 +21,38 @@ export function useStickToLatest(virtuosoRef: RefObject<VirtuosoHandle | null>) 
     last.current = { top, height };
   }, []);
 
+  const onWheel = useCallback((event: WheelEvent) => {
+    if (event.deltaY < 0) sticky.current = false;
+  }, []);
+  const detach = useCallback(() => {
+    element.current?.removeEventListener('scroll', onScroll);
+    element.current?.removeEventListener('wheel', onWheel);
+  }, [onScroll, onWheel]);
+
   const scrollerRef = useCallback(
     (el: HTMLElement | Window | null) => {
-      element.current?.removeEventListener('scroll', onScroll);
+      detach();
       element.current = el instanceof HTMLElement ? el : null;
       if (!element.current) return;
       last.current = { top: element.current.scrollTop, height: element.current.scrollHeight };
+      sticky.current = true;
       element.current.addEventListener('scroll', onScroll, { passive: true });
+      element.current.addEventListener('wheel', onWheel, { passive: true });
     },
-    [onScroll],
+    [detach, onScroll, onWheel],
   );
-  useEffect(() => () => element.current?.removeEventListener('scroll', onScroll), [onScroll]);
+  useEffect(() => detach, [detach]);
 
   /** Call whenever the content may have grown: keeps the end in view while following. */
   const follow = useCallback(() => {
-    if (sticky.current) virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
-  }, [virtuosoRef]);
+    if (sticky.current) navigationRef.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
+  }, [navigationRef]);
 
   /** Go to the newest text and follow it from here. */
   const stick = useCallback(() => {
     sticky.current = true;
-    virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
-  }, [virtuosoRef]);
+    navigationRef.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
+  }, [navigationRef]);
 
   return { scrollerRef, follow, stick, isFollowing: () => sticky.current };
 }

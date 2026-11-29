@@ -31,7 +31,7 @@ describe('visibleTranscriptNodes', () => {
     expect(visibleTranscriptNodes(nodes).map((node) => (node.kind === 'block' ? node.block.id : node.kind))).toEqual(['event-2']);
   });
 
-  it('removes event blocks that render no content before Virtuoso measures them', () => {
+  it('removes event blocks that render no content before the virtual list measures them', () => {
     const nodes = buildRenderNodes([
       event('user_prompt', { text: 'Please inspect this.' }, 1),
       event('tool_result', { callId: 'orphan', ok: true, output: 'done' }, 2),

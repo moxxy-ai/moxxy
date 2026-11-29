@@ -303,6 +303,8 @@ export function ChatSurface({
             sending={chat.sending}
             workspaceId={workspaceId}
             hasOlder={!searchQuery && chat.hasOlder}
+            oldestCursor={chat.oldestCursor}
+            loadingOlder={!searchQuery && chat.loadingOlder}
             onReachedTop={chat.loadOlder}
             onPreviewImage={imagePreview.open}
             compactTools={compactTools}
