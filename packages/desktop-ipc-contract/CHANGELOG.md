@@ -1,5 +1,12 @@
 # @moxxy/desktop-ipc-contract
 
+## 0.18.7
+
+### Patch Changes
+
+- Updated dependencies [7705890]
+  - @moxxy/sdk@0.50.3
+
 ## 0.18.6
 
 ### Patch Changes

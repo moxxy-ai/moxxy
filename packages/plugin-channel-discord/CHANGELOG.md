@@ -1,5 +1,16 @@
 # @moxxy/plugin-channel-discord
 
+## 0.50.3
+
+### Patch Changes
+
+- Updated dependencies [7705890]
+  - @moxxy/sdk@0.50.3
+  - @moxxy/channel-kit@0.50.3
+  - @moxxy/chat-model@0.5.15
+  - @moxxy/core@0.50.3
+  - @moxxy/plugin-vault@0.50.3
+
 ## 0.50.2
 
 ### Patch Changes

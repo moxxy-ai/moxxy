@@ -1,5 +1,16 @@
 # @moxxy/agent
 
+## 0.50.3
+
+### Patch Changes
+
+- Updated dependencies [7705890]
+  - @moxxy/sdk@0.50.3
+  - @moxxy/core@0.50.3
+  - @moxxy/mode-default@0.50.3
+  - @moxxy/plugin-provider-anthropic@0.50.3
+  - @moxxy/plugin-provider-openai@0.50.3
+
 ## 0.50.2
 
 ### Patch Changes

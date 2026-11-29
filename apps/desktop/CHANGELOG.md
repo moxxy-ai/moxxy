@@ -1,5 +1,33 @@
 # @moxxy/desktop
 
+## 0.51.4
+
+### Patch Changes
+
+- 3637344: Collapse consecutive tool calls in the Agents pane so helper messages and answers are easier to read.
+- e98c77c: Group background commands by status in the Agents pane so helpers stay visible. Expand a group to inspect a command or stop it.
+- 0733065: Keep a running turn’s activity in one expandable row as the agent thinks and uses tools. Name the current action and its target, and keep the last step visible while the agent thinks. Show activity in the chat and subagent panel. Show a gently animated Moxxy face while the turn runs. Reveal step counts and unsuccessful attempts when the person opens the activity history. Keep any open details in place when the answer arrives in the main chat or Mini Chat.
+
+  Guide people from the chat microphone to Voice settings when dictation needs a local model or an OpenAI API key.
+
+- 7705890: When Codex, Claude Code or OpenCode has its own MCP server with the same name as one in Moxxy, MCP settings can now pick which copy new chats use. The agent's own copy stays the default. If the agent reports that its copy failed or needs a sign-in, the chat uses Moxxy's copy (Codex and Claude Code report this; OpenCode does not). Moxxy now also reads OpenCode 2's own MCP servers, which it used to miss.
+
+  Claude Code's spelling of its server names is kept across restarts, so a server moved to Moxxy's copy is hidden from Claude even when the two names differ only in case. While the agent is still being asked, the settings show a placeholder where the picker will be.
+
+  Add MCP servers by pasting a configuration or endpoint into Settings. Assisted setup shows progress, approvals and the result in the dialog and leaves the chat history intact.
+
+- Updated dependencies [7705890]
+  - @moxxy/cli@0.50.3
+  - @moxxy/sdk@0.50.3
+  - @moxxy/chat-model@0.5.15
+  - @moxxy/client-core@0.17.7
+  - @moxxy/client-platform-web@0.1.91
+  - @moxxy/desktop-host@0.18.7
+  - @moxxy/desktop-ipc-contract@0.18.7
+  - @moxxy/plugin-vault@0.50.3
+  - @moxxy/runner@0.2.77
+  - @moxxy/workflows-builder@0.1.73
+
 ## 0.51.3
 
 ### Patch Changes

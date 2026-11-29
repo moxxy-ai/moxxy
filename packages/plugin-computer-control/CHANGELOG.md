@@ -1,5 +1,13 @@
 # @moxxy/plugin-computer-control
 
+## 0.50.3
+
+### Patch Changes
+
+- Updated dependencies [7705890]
+  - @moxxy/sdk@0.50.3
+  - @moxxy/jev@0.2.19
+
 ## 0.50.2
 
 ### Patch Changes
