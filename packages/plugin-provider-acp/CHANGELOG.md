@@ -1,5 +1,13 @@
 # @moxxy/plugin-provider-acp
 
+## 0.50.4
+
+### Patch Changes
+
+- Updated dependencies [f5fc936]
+  - @moxxy/sdk@0.50.4
+  - @moxxy/agent-connection-kit@0.2.7
+
 ## 0.50.3
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @moxxy/plugin-provider-claude-code
 
+## 0.50.4
+
+### Patch Changes
+
+- Updated dependencies [f5fc936]
+  - @moxxy/sdk@0.50.4
+  - @moxxy/agent-connection-kit@0.2.7
+  - @moxxy/plugin-browser@0.50.4
+
 ## 0.50.3
 
 ### Patch Changes

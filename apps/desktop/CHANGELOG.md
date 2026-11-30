@@ -1,5 +1,24 @@
 # @moxxy/desktop
 
+## 0.51.7
+
+### Patch Changes
+
+- f5fc936: Show the latest progress comment until the first words of the answer arrive, then keep all comments inside the work history. Stream the answer in place so finishing a turn does not move the text being read. Keep citation labels stable, hide the markers of unfinished bold text and code spans, and smooth incoming text while the answer is being written, including text that arrives with the end of the answer, which is all on screen within 150 ms.
+- 2e01431: Show markup agents write for their own apps as its meaning on every surface, whichever agent wrote it: a file cited with `:codex-file-citation{…}` is a link named after the file in the desktop, its path in the terminal, messengers and Copy, and its name when read aloud; a finished browser task shows its title; an OpenAI web search citation marker is dropped. A chat link to a line in a file opens the file. Older history starts loading four screens before the top, and pages start at a turn boundary when possible. Image attachments reserve their thumbnail space while loading. Plan cards keep their identity as earlier updates load. Completed commentary stays in the work details across plan cards. A window reloaded while an answer is written shows the whole answer instead of only what arrives after the reload.
+- Updated dependencies [f5fc936]
+- Updated dependencies [2e01431]
+  - @moxxy/cli@0.50.4
+  - @moxxy/sdk@0.50.4
+  - @moxxy/chat-model@0.5.16
+  - @moxxy/client-core@0.17.9
+  - @moxxy/client-platform-web@0.1.93
+  - @moxxy/desktop-host@0.18.8
+  - @moxxy/desktop-ipc-contract@0.18.8
+  - @moxxy/plugin-vault@0.50.4
+  - @moxxy/runner@0.2.78
+  - @moxxy/workflows-builder@0.1.74
+
 ## 0.51.6
 
 ### Patch Changes

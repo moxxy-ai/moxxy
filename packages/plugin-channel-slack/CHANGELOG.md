@@ -1,5 +1,18 @@
 # @moxxy/plugin-channel-slack
 
+## 0.50.4
+
+### Patch Changes
+
+- Updated dependencies [f5fc936]
+- Updated dependencies [2e01431]
+  - @moxxy/sdk@0.50.4
+  - @moxxy/channel-kit@0.50.4
+  - @moxxy/config@0.50.4
+  - @moxxy/core@0.50.4
+  - @moxxy/plugin-tunnel-proxy@0.50.4
+  - @moxxy/plugin-vault@0.50.4
+
 ## 0.50.3
 
 ### Patch Changes

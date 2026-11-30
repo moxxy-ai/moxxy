@@ -1,5 +1,13 @@
 # @moxxy/plugin-oauth
 
+## 0.50.4
+
+### Patch Changes
+
+- Updated dependencies [f5fc936]
+  - @moxxy/sdk@0.50.4
+  - @moxxy/plugin-vault@0.50.4
+
 ## 0.50.3
 
 ### Patch Changes

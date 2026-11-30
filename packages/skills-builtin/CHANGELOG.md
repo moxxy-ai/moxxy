@@ -1,5 +1,12 @@
 # @moxxy/skills-builtin
 
+## 0.0.86
+
+### Patch Changes
+
+- Updated dependencies [f5fc936]
+  - @moxxy/sdk@0.50.4
+
 ## 0.0.85
 
 ### Patch Changes

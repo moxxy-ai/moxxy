@@ -1,5 +1,12 @@
 # @moxxy/jev
 
+## 0.2.20
+
+### Patch Changes
+
+- Updated dependencies [f5fc936]
+  - @moxxy/sdk@0.50.4
+
 ## 0.2.19
 
 ### Patch Changes
