@@ -1,5 +1,11 @@
 # @moxxy/desktop
 
+## 0.51.6
+
+### Patch Changes
+
+- 060a20f: Keep the current message in view as earlier history loads in chat and Mini Chat, and show progress during slower reads.
+
 ## 0.51.5
 
 ### Patch Changes
