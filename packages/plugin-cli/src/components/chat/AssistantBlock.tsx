@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import { Box } from 'ink';
+import { agentMarkupAsText } from '@moxxy/chat-model';
 import { Markdown } from '../Markdown.js';
 import { blockGap } from './density.js';
 import { ActivityDot } from './ActivityDot.js';
@@ -18,7 +19,7 @@ export const AssistantBlock: React.FC<{ content: string }> = memo(function Assis
     <Box flexDirection="row" marginTop={blockGap()}>
       <ActivityDot state="neutral" />
       <Box flexDirection="column" flexGrow={1} flexShrink={1} marginLeft={1}>
-        <Markdown content={content} firstBlockTight />
+        <Markdown content={agentMarkupAsText(content)} firstBlockTight />
       </Box>
     </Box>
   );

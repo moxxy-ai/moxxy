@@ -1,4 +1,5 @@
 import type { MoxxyEvent } from '@moxxy/sdk';
+import { agentMarkupAsText } from '@moxxy/chat-model';
 
 /**
  * Accumulate streamed assistant text from the event log into a single growing
@@ -26,6 +27,9 @@ export class PlainTurnRenderer {
   }
 
   snapshot(): string {
-    return (this.finalText ?? this.streamed).trim();
+    // An agent's own markup reads as its plain meaning; while the answer
+    // streams, markup still being written waits until it is complete.
+    const text = this.finalText !== null ? agentMarkupAsText(this.finalText) : agentMarkupAsText(this.streamed, { streaming: true });
+    return text.trim();
   }
 }

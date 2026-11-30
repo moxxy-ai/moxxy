@@ -19,6 +19,7 @@ export {
   type TurnSession,
 } from './turn.js';
 export { PlainTurnRenderer } from './plain-turn-renderer.js';
+export { agentMarkupAsText } from '@moxxy/chat-model';
 export {
   clearHostCodePairing,
   createHostCodeState,

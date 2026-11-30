@@ -1,5 +1,18 @@
 # @moxxy/plugin-channel-discord
 
+## 0.50.4
+
+### Patch Changes
+
+- 2e01431: Show markup agents write for their own apps as its meaning on every surface, whichever agent wrote it: a file cited with `:codex-file-citation{…}` is a link named after the file in the desktop, its path in the terminal, messengers and Copy, and its name when read aloud; a finished browser task shows its title; an OpenAI web search citation marker is dropped. A chat link to a line in a file opens the file. Older history starts loading four screens before the top, and pages start at a turn boundary when possible. Image attachments reserve their thumbnail space while loading. Plan cards keep their identity as earlier updates load. Completed commentary stays in the work details across plan cards. A window reloaded while an answer is written shows the whole answer instead of only what arrives after the reload.
+- Updated dependencies [f5fc936]
+- Updated dependencies [2e01431]
+  - @moxxy/sdk@0.50.4
+  - @moxxy/chat-model@0.5.16
+  - @moxxy/channel-kit@0.50.4
+  - @moxxy/core@0.50.4
+  - @moxxy/plugin-vault@0.50.4
+
 ## 0.50.3
 
 ### Patch Changes

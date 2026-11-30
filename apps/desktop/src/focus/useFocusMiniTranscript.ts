@@ -7,6 +7,7 @@ export interface FocusMiniTranscriptModel {
   readonly events: UseChat['events'];
   readonly extensions: UseChat['extensions'];
   readonly streamingText: string;
+  readonly streamingCommentary?: boolean;
   readonly streamingReasoning: string;
   readonly sending: boolean;
   readonly isEmpty: boolean;
@@ -45,6 +46,7 @@ export function useFocusMiniTranscript(
     events: chat.events,
     extensions: chat.extensions,
     streamingText: chat.streamingText,
+    streamingCommentary: chat.streamingCommentary,
     streamingReasoning: chat.streamingReasoning,
     sending: chat.sending,
     isEmpty: chat.isEmpty,

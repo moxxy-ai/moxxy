@@ -85,3 +85,133 @@ describe('the last tool group in a turn', () => {
     expect(screen.getByRole('button', { name: /missing.txt.*failed/ })).toBeVisible();
   });
 });
+
+describe('live turn commentary and activity', () => {
+  const comment: MoxxyEvent = { ...stamp(7), type: 'assistant_message', source: 'model', stopReason: 'tool_use', content: 'I’ll check the report.' };
+  const second: MoxxyEvent = { ...comment, ...stamp(8), content: 'I found another source.' };
+  const prompt = work.slice(0, 1);
+
+  it('replaces the temporary intro with real words and retains one focused disclosure across comments and tools', async () => {
+    const { rerender } = render(transcript(prompt, true));
+    const intro = await screen.findByText('I’m working on your request.');
+    const activity = await screen.findByTestId('block-work-group');
+    const header = within(activity).getByRole('button');
+    expect(intro.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    rerender(<Transcript events={prompt} extensions={[]} sending streamingCommentary streamingText="I’ll check" />);
+    expect(screen.queryByText('I’m working on your request.')).toBeNull();
+    expect(screen.getByText('I’ll check').compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(header).getByRole('status')).toHaveTextContent('Writing…');
+
+    rerender(transcript([...prompt, comment], true));
+    expect(await screen.findByText(comment.content)).toBeVisible();
+    expect(within(header).getByRole('status')).toHaveTextContent('Working…');
+    expect(screen.queryByRole('status', { name: 'Moxxy is thinking' })).toBeNull();
+    expect(within(activity).getByRole('button')).toBe(header);
+    rerender(transcript([...prompt, comment, ...work.slice(1)], true));
+    fireEvent.click(header);
+    header.focus();
+    rerender(transcript([...prompt, comment, ...work.slice(1), second], true));
+    expect(header).toHaveFocus();
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByTestId('block-work-group')).toHaveLength(1);
+    expect(screen.getByText(second.content).compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(activity).getByTestId('block-live-tools')).toBeVisible();
+  });
+
+  it('uses the assistant message bubble from the intro through the first tool, with activity outside it', async () => {
+    const { rerender } = render(transcript(prompt, true));
+    const checkBubble = async (text: string) => {
+      const words = await screen.findByText(text);
+      const bubble = words.closest('.bubble--agent');
+      expect(bubble).toHaveClass('bubble');
+      expect(bubble).not.toContainElement(screen.getByTestId('block-work-group'));
+    };
+
+    await checkBubble('I’m working on your request.');
+    rerender(<Transcript events={prompt} sending extensions={[]} streamingCommentary streamingText="I’ll check" />);
+    await checkBubble('I’ll check');
+    rerender(transcript([...prompt, comment, ...work.slice(1)], true));
+    await checkBubble(comment.content);
+    const commentEntry = screen.getByText(comment.content).closest('[data-role="agent"]');
+    expect(commentEntry?.querySelector('button[aria-label="Copy"]')).toBeInTheDocument();
+    rerender(transcript([...prompt, comment, ...work.slice(1), answer], false));
+    await checkBubble(answer.content);
+    expect(screen.queryByText(comment.content)).toBeNull();
+  });
+
+  it('can read the previous comment in the open history even before the next comment has finished streaming', async () => {
+    const events = [...prompt, comment, ...work.slice(1)];
+    render(<Transcript events={events} extensions={[]} sending streamingCommentary streamingText="Comparing sources" />);
+    const activity = await screen.findByTestId('block-work-group');
+    expect(screen.queryByText(comment.content)).toBeNull();
+    fireEvent.click(within(activity).getByRole('button'));
+    expect(within(activity).getByText(comment.content)).toBeVisible();
+    expect(screen.getByText('Comparing sources')).toBeVisible();
+  });
+
+  it('hands the progress bubble over on the first visible answer and preserves the table and work history', async () => {
+    const events = [...prompt, comment, ...work.slice(1), second];
+    const table = '| Vehicle | Place |\n| --- | --- |\n| Helicopter | Harbour |';
+    const view = (text: string) => <Transcript events={events} sending extensions={[]} streamingText={text} />;
+    const { rerender } = render(view(''));
+    const latest = await screen.findByText(second.content);
+    const history = screen.getByTestId('block-work-group');
+    const header = within(history).getByRole('button');
+    for (const prefix of [' \n', '| ', '## ', '**']) {
+      rerender(view(prefix));
+      expect(screen.getByText(second.content)).toBe(latest);
+      expect(document.querySelector('.tr[data-kind="agent"]')).toBeNull();
+    }
+
+    rerender(view('Versions'));
+    expect(screen.getByText('Versions')).toBeVisible();
+    expect(screen.queryByText(second.content)).toBeNull();
+    fireEvent.click(header);
+    header.focus();
+    expect(within(history).getByText(comment.content)).toBeVisible();
+    expect(within(history).getByText(second.content)).toBeVisible();
+    rerender(view(table));
+    const cell = await screen.findByRole('cell', { name: 'Harbour' });
+    expect(header.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    rerender(transcript([...events, { ...answer, content: table }], false));
+    expect(header).toHaveFocus();
+    expect(screen.getByRole('cell', { name: 'Harbour' })).toBe(cell);
+    expect(within(history).getByText(second.content)).toBeVisible();
+    fireEvent.click(header);
+    expect(screen.queryByText(second.content)).toBeNull();
+  });
+
+  it('shows a completed answer even when it consists of a single Markdown symbol', async () => {
+    render(transcript([...prompt, comment, { ...answer, content: '|' }], false));
+    expect(await screen.findByText('|')).toBeVisible();
+    expect(screen.queryByText(comment.content)).toBeNull();
+  });
+
+  it('shows an intro with tool-first agents and removes it on a direct reply or stop', async () => {
+    const { rerender } = render(transcript(work, true));
+    expect(await screen.findByText('I’m working on your request.')).toBeVisible();
+    expect(screen.getByTestId('block-work-group')).toBeVisible();
+    rerender(transcript([...work, answer], false));
+    expect(screen.queryByText('I’m working on your request.')).toBeNull();
+    expect(screen.getByText('The report is ready.')).toBeVisible();
+    rerender(transcript(prompt, false));
+    expect(screen.queryByText('I’m working on your request.')).toBeNull();
+  });
+});
+
+it('keeps a plan card mounted when history reveals an earlier update of the same plan', async () => {
+  function update(seq: number, text: string): MoxxyEvent[] {
+    const callId = asToolCallId(String(seq));
+    return [
+      { ...stamp(seq), type: 'tool_call_requested', source: 'model', callId, name: 'update_plan', input: {} },
+      { ...stamp(seq + 1), type: 'tool_result', source: 'tool', callId, ok: true,
+        output: { forModel: text, display: { kind: 'step-list', steps: [{ text, status: 'completed' }] } } },
+    ];
+  }
+  const tail = [...update(20, 'Review complete'), { ...answer, ...stamp(25) }];
+  const { rerender } = render(transcript(tail, false));
+  const row = (await screen.findByText('Review complete')).closest('.transcript__item');
+  expect(row).toBeTruthy();
+  rerender(transcript([...work, ...update(10, 'Review started'), ...tail], false));
+  expect((await screen.findByText('Review complete')).closest('.transcript__item')).toBe(row);
+});

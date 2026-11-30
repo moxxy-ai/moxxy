@@ -15,6 +15,7 @@ import type { ReactNode } from 'react';
 export type TraceKind =
   | 'commanded'
   | 'agent'
+  | 'commentary'
   | 'reasoning'
   | 'tool'
   | 'diff'
@@ -29,6 +30,7 @@ type TraceRole = 'user' | 'agent' | 'activity' | 'note';
 const ROLE: Record<TraceKind, TraceRole> = {
   commanded: 'user',
   agent: 'agent',
+  commentary: 'agent',
   reasoning: 'activity',
   tool: 'activity',
   diff: 'activity',

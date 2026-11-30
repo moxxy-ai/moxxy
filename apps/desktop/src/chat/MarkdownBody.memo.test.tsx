@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MarkdownBody } from './MarkdownBody';
-import { STREAMING_PARSE_INTERVAL_MS } from './useStreamingMarkdownText';
+import { MAX_CATCH_UP_MS, STREAMING_PARSE_INTERVAL_MS } from './useStreamingMarkdownText';
 
 vi.mock('react-markdown', () => ({
   default: vi.fn(({ children }: { children: string }) => <div data-testid="parsed">{children}</div>),
@@ -46,8 +46,10 @@ describe('MarkdownBody memoisation', () => {
     expect(screen.getByTestId('parsed').textContent).toBe('Hello world');
     expect(ReactMarkdown.mock.calls.length).toBeLessThan(afterFirst + 3);
 
-    // Whatever the throttle held back, finishing the turn publishes in full.
+    // Whatever the throttle held back after the turn finished is on screen
+    // within the catch-up limit.
     rerender(<MarkdownBody text="Hello world, complete." />);
+    act(() => { vi.advanceTimersByTime(MAX_CATCH_UP_MS); });
     expect(screen.getByTestId('parsed').textContent).toBe('Hello world, complete.');
     vi.useRealTimers();
   });

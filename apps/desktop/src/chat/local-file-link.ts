@@ -10,6 +10,7 @@ import { api } from '@moxxy/client-core';
  *
  * Markdown escapes a link's destination (a space becomes `%20`), so a bare
  * path is decoded too, or a folder with a space in its name is never found.
+ * A link to a line (`a.ts:546`, `a.ts#L546`) opens its file.
  */
 export function localFilePath(href: string | undefined): string | null {
   if (!href) return null;
@@ -17,12 +18,20 @@ export function localFilePath(href: string | undefined): string | null {
     try {
       const url = new URL(href);
       if (url.host !== '' && url.host !== 'localhost') return null;
-      return withoutSlashBeforeDrive(decodeURIComponent(url.pathname));
+      return withoutLine(withoutSlashBeforeDrive(decodeURIComponent(url.pathname)));
     } catch {
       return null;
     }
   }
-  return isAbsoluteLocalPath(href) ? withoutSlashBeforeDrive(decodeEscapes(href)) : null;
+  return isAbsoluteLocalPath(href) ? withoutLine(withoutSlashBeforeDrive(decodeEscapes(href))) : null;
+}
+
+/** `:546`, `:415:12`, `#L415` or `#L415-L420` after a file: the line an agent points at in code. */
+const LINE_SUFFIX = /(?::\d+){1,2}$|#L\d+(?:-L?\d+)?$/u;
+
+/** The file of a link to a line in it; the file opens as a whole. */
+function withoutLine(path: string): string {
+  return path.replace(LINE_SUFFIX, '');
 }
 
 /** `C:\…` or `C:/…`: a path on a Windows drive. */

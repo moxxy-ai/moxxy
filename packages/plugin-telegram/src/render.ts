@@ -12,6 +12,7 @@ import {
   TurnAgentWork,
   agentComputerText,
   imagesLine,
+  agentMarkupAsText,
   stepListHeading,
   unifiedDiffText,
   usedUpLimitText,
@@ -199,7 +200,10 @@ export class TurnRenderer {
    */
   snapshot(opts: { final?: boolean } = {}): RenderedFrame {
     const activityHtml = this.renderActivity(opts.final ?? false) ?? '';
-    const body = this.finalAssistant ?? this.chunks.join('');
+    const body =
+      this.finalAssistant !== null
+        ? agentMarkupAsText(this.finalAssistant)
+        : agentMarkupAsText(this.chunks.join(''), { streaming: true });
     const diffHtml = this.diffBlocks.join('\n\n');
     const errorHtml = this.errorLine ?? '';
     return { activityHtml, body, diffHtml, errorHtml, hasUpdate: false };

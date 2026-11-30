@@ -185,4 +185,10 @@ describe('EventProjector', () => {
     assertDefined(frame, 'projector emitted a view frame');
     expect(frame.kind).toBe('view');
   });
+
+  it('sends the path of a file an agent cites instead of its directive', () => {
+    const p = new EventProjector();
+    const frames = p.project(ev({ type: 'assistant_message', content: 'Gotowe. :codex-file-citation{path="/Users/me/raport.xlsx"}', stopReason: 'end_turn' }));
+    expect(frames[0]).toMatchObject({ kind: 'message', text: 'Gotowe. /Users/me/raport.xlsx' });
+  });
 });

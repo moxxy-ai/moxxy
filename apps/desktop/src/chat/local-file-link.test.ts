@@ -20,6 +20,15 @@ describe('localFilePath (links the agent writes to files on this machine)', () =
     expect(localFilePath('/Users/me/100%.md')).toBe('/Users/me/100%.md');
   });
 
+  it('opens the file of a link to a line in it, as agents link code', () => {
+    expect(localFilePath('/Users/me/repo/src/codex-session.ts:546')).toBe('/Users/me/repo/src/codex-session.ts');
+    expect(localFilePath('/Users/me/repo/src/App.tsx:415:12')).toBe('/Users/me/repo/src/App.tsx');
+    expect(localFilePath('/Users/me/repo/src/App.tsx#L415')).toBe('/Users/me/repo/src/App.tsx');
+    expect(localFilePath('/Users/me/repo/src/App.tsx#L415-L420')).toBe('/Users/me/repo/src/App.tsx');
+    expect(localFilePath('file:///Users/me/a%20b.ts#L3')).toBe('/Users/me/a b.ts');
+    expect(localFilePath('C:/repo/src/a.ts:7')).toBe('C:/repo/src/a.ts');
+  });
+
   it('leaves web links alone', () => {
     expect(localFilePath('https://example.com/clip.mp4')).toBeNull();
     expect(localFilePath('mailto:me@example.com')).toBeNull();

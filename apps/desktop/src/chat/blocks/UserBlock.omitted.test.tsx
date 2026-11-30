@@ -50,3 +50,19 @@ describe('UserBlock with attachments whose bytes stayed in the runner', () => {
     expect(screen.queryByAltText('shot.png')).toBeNull();
   });
 });
+
+it('reserves the same thumbnail slot while image bytes are loading and after they arrive', async () => {
+  let finish: (bytes: string) => void = () => { throw new Error('Image read did not start'); };
+  const read = () => new Promise<string>(resolve => { finish = resolve; });
+  render(
+    <AttachmentReaderContext.Provider value={read}>
+      <UserBlock text="illustration" seq={12} attachments={[
+        { kind: 'image', name: 'drawing.png', content: '', mediaType: 'image/png', omittedBytes: 2048 },
+      ]} />
+    </AttachmentReaderContext.Provider>,
+  );
+  const slot = screen.getByTitle('drawing.png · 2 KB').closest('.attachment-image-slot');
+  expect(slot).toBeTruthy();
+  finish('iVBORw0KGgo=');
+  expect((await screen.findByAltText('drawing.png')).closest('.attachment-image-slot')).toBe(slot);
+});

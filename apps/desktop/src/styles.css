@@ -2718,7 +2718,9 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
  * steps are drawn as the conversation draws them, hung off a quiet rule so they
  * read as part of the group and not as the answer under it. */
 .transcript__row > .work-group { max-width: none; padding-bottom: var(--space-12); }
-.work-group > .activity-row { max-width: min(100%, 640px); }
+/* The live mark is 28px tall. Keep the caption at that height when it
+ * settles, so the answer below it stays on the same baseline. */
+.work-group > .activity-row { max-width: min(100%, 640px); min-height: var(--frame-control); }
 .work-group__steps {
   display: flex;
   flex-direction: column;
@@ -2851,12 +2853,58 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   min-width: 0;
 }
 
-/* The first wait uses the same face as the live activity row. */
-.thinking {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 14px;
+/* A live comment and its next action read as one exchange, including the
+ * instant a streamed comment commits and gains its message controls. */
+.transcript__row > .tr[data-kind='commentary'] {
+  padding-bottom: var(--space-6);
+}
+/* Markdown sets paragraph and list margins inline. The bubble supplies
+ * the bottom inset after its last block, just as it does above the first. */
+.tr[data-kind='commentary'] > .bubble--agent > .prose > :last-child {
+  margin-bottom: 0 !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  .transcript__row > .tr[data-kind='commentary'] {
+    position: relative;
+    align-self: flex-start;
+    max-width: 100%;
+  }
+  .transcript__row > .tr[data-kind='commentary'] > .tr__foot {
+    position: absolute;
+    inset-block-end: 100%;
+    inset-inline-start: 0;
+    z-index: 1;
+    width: max-content;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-block);
+    pointer-events: none;
+  }
+  .transcript__row > .tr[data-kind='commentary']:is(:hover, :focus-within) > .tr__foot {
+    pointer-events: auto;
+  }
+}
+
+.work-group > .activity-row > .activity-row__label.activity-shimmer {
+  animation: none;
+  background: none;
+  color: var(--color-text-muted);
+  -webkit-text-fill-color: currentColor;
+}
+.work-caption { position: relative; }
+.work-caption__previous { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .tr[data-kind='commentary']:has(+ .work-group[data-updating-comment]) > .bubble--agent > .prose {
+    animation: moxxy-fade-in 120ms var(--ease-out);
+  }
+  .work-caption__previous {
+    display: inline;
+    position: absolute;
+    inset-inline-start: 0;
+    pointer-events: none;
+    animation: moxxy-fade-in 140ms linear reverse both;
+  }
+  .work-caption__next { animation: moxxy-fade-in 140ms linear both; }
 }
 
 /* --- Attachments on a sent message ------------------------------- */
@@ -2866,6 +2914,21 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-6);
+}
+.attachment-image-slot {
+  display: grid;
+  place-items: center end;
+  width: 160px;
+  max-width: 100%;
+  height: 112px;
+  min-width: 0;
+}
+.attachment-image-slot > * { max-width: 100%; min-width: 0; }
+.attachment-image-slot .attachment-thumb img {
+  display: block;
+  max-width: 100%;
+  max-height: 112px;
+  object-fit: contain;
 }
 .attachment-thumb {
   padding: 0;

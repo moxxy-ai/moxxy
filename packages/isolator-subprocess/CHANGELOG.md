@@ -1,5 +1,13 @@
 # @moxxy/isolator-subprocess
 
+## 0.0.86
+
+### Patch Changes
+
+- Updated dependencies [f5fc936]
+  - @moxxy/sdk@0.50.4
+  - @moxxy/plugin-security@0.50.4
+
 ## 0.0.85
 
 ### Patch Changes

@@ -10,13 +10,13 @@ import {
 } from '@moxxy/chat-model';
 import { buildRenderNodes, keyOfNode, onShowInChat, type Extension, type RenderNode } from '@moxxy/client-core';
 import { AgentWorkLinkProvider } from './agent-work-link';
-import { BlockView, StreamingAssistant } from './BlockView';
+import { BlockView } from './BlockView';
+import { AssistantMessageEntry } from './blocks/EventBlockView';
 import { AttachmentReaderProvider } from './attachments/AttachmentReaderContext';
 import { ToolIconProvider } from './ToolIconContext';
 import { ImagePreviewProvider } from './image-preview/ImagePreviewContext';
 import { ToolGroupView } from './ToolGroupView';
 import { ExtensionCard } from './ExtensionCard';
-import { ThinkingIndicator } from './ThinkingIndicator';
 import { StreamingReasoning } from './blocks/StreamingReasoning';
 import { ThinkingGroupView } from './blocks/ReasoningBlock';
 import { TraceEntry } from './trace/TraceEntry';
@@ -35,6 +35,7 @@ interface TranscriptProps {
   readonly events: ReadonlyArray<MoxxyEvent>;
   readonly extensions: ReadonlyArray<Extension>;
   readonly streamingText: string;
+  readonly streamingCommentary?: boolean;
   /** Live thinking text for the active turn (reasoning models); shown as a
    *  dim preview before the answer text starts arriving. */
   readonly streamingReasoning?: string;
@@ -79,6 +80,8 @@ const MemoBlock = memo(
 const keyOf = keyOfNode;
 
 interface RowProps {
+  readonly liveText?: string;
+  readonly writing?: boolean;
   readonly streamingReasoning?: string;
   readonly node: RenderNode;
   readonly workspaceId?: string;
@@ -94,7 +97,7 @@ function Row(props: RowProps): JSX.Element {
   );
 }
 
-function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingReasoning }: RowProps): JSX.Element {
+function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingReasoning, liveText, writing }: RowProps): JSX.Element {
   const renderStep = (step: RenderNode) => (
     <NodeView node={step} workspaceId={workspaceId} onPreviewImage={onPreviewImage} foldVersion={foldVersion} />
   );
@@ -103,8 +106,8 @@ function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingRea
       {node.kind === 'ext' ? (
         <ExtensionCard ext={node.ext} workspaceId={workspaceId} />
       ) : node.kind === 'work' ? (
-        <WorkGroupView group={node} streamingReasoning={streamingReasoning} compact={node.compactStep && renderStep(node.compactStep)}>
-          {() => node.nodes.map((inner) => (
+        <WorkGroupView group={node} liveText={liveText} writing={writing} streamingReasoning={streamingReasoning} compact={node.compactStep && renderStep(node.compactStep)}>
+          {(visibleComment) => node.nodes.map((inner) => inner.kind === 'block' && inner.block.kind === 'event' && inner.block.event === visibleComment ? null : (
             <div key={keyOf(inner)} className="work-group__step">
               {renderStep(inner)}
             </div>
@@ -131,6 +134,7 @@ export function Transcript({
   events,
   extensions,
   streamingText,
+  streamingCommentary = false,
   streamingReasoning = '',
   sending,
   workspaceId,
@@ -243,7 +247,15 @@ export function Transcript({
     if (hasOlder && atTop && onReachedTop) onReachedTop();
   }, [atTop, hasOlder, nodes.length, oldestEventId, oldestCursor, onReachedTop]);
 
-  const rowKeys = useTranscriptKeys(nodes, workspaceId);
+  // A lone Markdown opener can arrive a chunk before the words it formats.
+  const visibleText = /[^\s|#*>`_~-]/u.test(streamingText) ? streamingText : '';
+  const replyText = liveWork && streamingCommentary ? '' : visibleText;
+  // A direct answer has no work to disclose. Retire the initial placeholder
+  // on the first word, so finishing the answer cannot remove a row above it.
+  const hideEmptyWait = Boolean(replyText && liveWork && !liveWork.comment && liveWork.steps === 0);
+  const visibleNodes = useMemo(() => hideEmptyWait ? nodes.slice(0, -1) : nodes, [hideEmptyWait, nodes]);
+  const rowKeys = useTranscriptKeys(visibleNodes, workspaceId, Boolean(replyText));
+
 
   return (
     // One catalog fetch for the whole transcript; every tool row reads the
@@ -263,25 +275,27 @@ export function Transcript({
       <TranscriptViewport
         key={workspaceId}
         ref={navigationRef}
-        nodes={nodes}
+        nodes={visibleNodes}
         rowKeys={rowKeys}
         streaming={Boolean(streamingText || streamingReasoning)}
         scrollerRef={latest.scrollerRef}
         onNearStart={setAtTop}
         onAtEnd={setAtBottom}
-        row={(node) => <Row
-          node={node}
-          workspaceId={workspaceId}
-          streamingReasoning={node === liveWork && !streamingText ? streamingReasoning : undefined}
-          onPreviewImage={onPreviewImage}
-          foldVersion={foldVersion}
-        />}
-        tail={streamingText || (!liveWork && (streamingReasoning || sending)) ? (
-          <div className="transcript__row">
-            {streamingText ? <TraceEntry kind="agent"><StreamingAssistant text={streamingText} /></TraceEntry>
-              : streamingReasoning ? <TraceEntry kind="reasoning"><StreamingReasoning text={streamingReasoning} /></TraceEntry>
-              : <TraceEntry kind="agent"><ThinkingIndicator /></TraceEntry>}
-          </div>
+        row={(node) => {
+          const e = node.kind === 'block' && node.block.kind === 'event' ? node.block.event : undefined;
+          if (e?.type === 'assistant_message' && e.stopReason !== 'tool_use' && !modes.outcomes.has(e.id)) {
+            return <div className="transcript__row"><AssistantMessageEntry event={e} text={e.content} /></div>;
+          }
+          return <Row node={node} workspaceId={workspaceId}
+            liveText={node === liveWork && streamingCommentary ? visibleText : undefined}
+            writing={node === liveWork && Boolean(visibleText)}
+            streamingReasoning={node === liveWork && !visibleText ? streamingReasoning : undefined}
+            onPreviewImage={onPreviewImage} foldVersion={foldVersion} />;
+        }}
+        tail={replyText ? (
+          <div className="transcript__row"><AssistantMessageEntry text={replyText} streaming /></div>
+        ) : !liveWork && streamingReasoning ? (
+          <div className="transcript__row"><TraceEntry kind="reasoning"><StreamingReasoning text={streamingReasoning} /></TraceEntry></div>
         ) : null}
       />
       <JumpToLatest visible={!atBottom} unread={newBelow} onJump={jumpToLatest} />
