@@ -20,6 +20,7 @@ interface RowKeys {
   readonly keys: readonly string[];
   readonly replies: ReadonlyMap<string, string>;
   readonly pendingReply?: string;
+  readonly planKeys: ReadonlyMap<string, string>;
   readonly workKeys: ReadonlyMap<string, string>;
 }
 
@@ -31,9 +32,21 @@ interface RowKeys {
 function rowKeys(nodes: readonly RenderNode[], streamingReply: boolean, previous?: RowKeys): RowKeys {
   const workKeys = new Map<string, string>();
   const replies = new Map<string, string>();
+  // A plan lives at its first update. Paging can reveal an earlier first
+  // update, while a live append can change its last update.
+  const planKeys = new Map<string, string>();
+  for (const node of nodes) {
+    if (node.kind !== 'block' || node.block.kind !== 'step-list') continue;
+    const first = node.block.id;
+    const last = node.block.calls.at(-1)?.id ?? first;
+    const key = previous?.planKeys.get(first) ?? previous?.planKeys.get(last) ?? first;
+    planKeys.set(first, key);
+    planKeys.set(last, key);
+  }
+  const stableKey = (node: RenderNode) => planKeys.get(keyOfNode(node)) ?? keyOfNode(node);
   const keys = nodes.map((node, index) => {
     if (node.kind !== 'work') {
-      const id = keyOfNode(node);
+      const id = stableKey(node);
       const e = node.kind === 'block' && node.block.kind === 'event' ? node.block.event : undefined;
       if (e?.type !== 'assistant_message' || e.stopReason === 'tool_use') return id;
       const key = previous?.replies.get(id) ?? (index === nodes.length - 1 && !streamingReply ? previous?.pendingReply : undefined);
@@ -43,7 +56,7 @@ function rowKeys(nodes: readonly RenderNode[], streamingReply: boolean, previous
     }
     const next = nodes[index + 1];
     const last = node.nodes.at(-1);
-    const boundary = next ? 'before:' + keyOfNode(next) : last && 'through:' + lastStepId(last);
+    const boundary = next ? 'before:' + stableKey(next) : last && 'through:' + lastStepId(last);
     const key = previous?.workKeys.get(node.id) ?? (boundary && previous?.workKeys.get(boundary))
       ?? (boundary ? 'work:' + boundary : node.id);
     workKeys.set(node.id, key);
@@ -52,7 +65,7 @@ function rowKeys(nodes: readonly RenderNode[], streamingReply: boolean, previous
   });
   const pendingReply = streamingReply ? previous?.pendingReply ?? 'reply:after:' + (keys.at(-1) ?? 'start') : undefined;
   if (pendingReply) keys.push(pendingReply);
-  return { nodes, keys, workKeys, replies, pendingReply };
+  return { nodes, keys, planKeys, workKeys, replies, pendingReply };
 }
 
 export function useTranscriptKeys(nodes: readonly RenderNode[], workspaceId?: string, streamingReply = false): readonly string[] {

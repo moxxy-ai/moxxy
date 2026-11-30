@@ -18,6 +18,7 @@ import { CopyBlock } from './markdown/CopyBlock';
 import { useStreamingMarkdownText } from './useStreamingMarkdownText';
 import remarkGfm from 'remark-gfm';
 import { previewStreamingLink } from './markdown/preview-streaming-link';
+import { agentMarkupAsMarkdown } from '@moxxy/chat-model';
 import type { Components } from 'react-markdown';
 
 /** Keep links to local files (only as an `<a href>`) for the link component to
@@ -197,7 +198,7 @@ const MarkdownContent = memo(function MarkdownContent({
   });
   return (
     <ReactMarkdown remarkPlugins={streaming ? [remarkGfm, previewStreamingLink] : [remarkGfm]} components={components} urlTransform={urlTransform}>
-      {windowsLinkSlashes(text)}
+      {windowsLinkSlashes(agentMarkupAsMarkdown(text, { streaming }))}
     </ReactMarkdown>
   );
 });

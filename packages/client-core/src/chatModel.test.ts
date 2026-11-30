@@ -505,6 +505,14 @@ describe('groupWorkNodes', () => {
     expect(out[2]).toBe(answer);
   });
 
+  it('keeps completed commentary inside the work details even when a plan separates it from the answer', () => {
+    const comment = at('assistant_message', 2, { content: 'Reading.', stopReason: 'tool_use' });
+    const plan = blockNode({ kind: 'step-list', id: 'plan', closed: true, goalMet: true, calls: [] });
+    const result = groupWorkNodes([prompt(1), comment, tool(3), plan, said(5)]);
+    expect(work(result[1]).nodes).toContain(comment);
+    expect(work(result[1]).comment).toBeUndefined();
+  });
+
   it('folds each turn on its own', () => {
     const out = groupWorkNodes([prompt(1), thought(2), tool(3), said(4), prompt(5), tool(6), tool(7), said(8)]);
     expect(kinds(out)).toEqual(['block', 'work', 'block', 'block', 'work', 'block']);

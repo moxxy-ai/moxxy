@@ -49,6 +49,7 @@
     }
   },
   "dependencies": {
+    "@moxxy/chat-model": "workspace:*",
     "@moxxy/plugin-tunnel-proxy": "workspace:*",
     "@moxxy/sdk": "workspace:*",
     "ws": "catalog:",

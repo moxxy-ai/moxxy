@@ -226,6 +226,10 @@ export function groupWorkNodes(nodes: ReadonlyArray<RenderNode>, options: WorkGr
     const heading = nodes[from];
     if (!heading) return;
     const answerAt = running ? turn.length - 1 : turn.findLastIndex((node) => eventOf(node)?.type === 'assistant_message' && !keep(node));
+    const answerNode = turn[answerAt];
+    const finalEvent = answerNode && eventOf(answerNode);
+    const completedAnswer = !running && finalEvent?.type === 'assistant_message' &&
+      finalEvent.stopReason !== 'tool_use' && finalEvent.content.trim().length > 0;
     const hasPrompt = eventOf(heading)?.type === 'user_prompt';
     const turnStart = startOf(heading);
     let sectionStart = hasPrompt ? heading : undefined;
@@ -244,7 +248,7 @@ export function groupWorkNodes(nodes: ReadonlyArray<RenderNode>, options: WorkGr
           kind: 'work',
           id: afterPrompt ? `work:turn:${keyOfNode(heading)}`
             : sectionStart ? `work:after:${keyOfNode(sectionStart)}` : `work:${firstStepId(first ?? heading)}`,
-          ...(comment && !hasVisibleAnswer ? { comment, previousCommentId } : {}),
+          ...(comment && !completedAnswer && !hasVisibleAnswer ? { comment, previousCommentId } : {}),
           ...(active && afterPrompt && !comment ? { awaitingFirstWords: true as const } : {}),
           ...(active ? { active: true as const } : {}),
           ...(compactStep ? { compactStep } : {}),
@@ -408,6 +412,10 @@ export interface ChatRuntime {
   readonly seenIds: Set<string>;
   extensions: Extension[];
   streamingText: string;
+  /** The log positions of the first and last chunk in `streamingText`, so the
+   *  start of a reply that streamed before this client loaded the chat can be
+   *  put back in front of it and a chunk delivered twice is not written twice. */
+  streamingSeqs: { first: number; last: number } | null;
   streamingCommentary: boolean;
   /** Live reasoning/thinking preview for the active turn (parallels
    *  `streamingText`); cleared on the matching reasoning_message / the turn's
@@ -437,6 +445,7 @@ export function createRuntime(initialEvents: ReadonlyArray<MoxxyEvent> = []): Ch
     seenIds: new Set(uniqueInitialEvents.map((e) => e.id)),
     extensions: [],
     streamingText: '',
+    streamingSeqs: null,
     streamingCommentary: false,
     streamingReasoning: '',
     activeTurnId: null,
@@ -463,9 +472,12 @@ export function isRenderedEvent(event: MoxxyEvent): boolean {
 /** Apply a runner event. Returns true if anything changed. */
 export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
   if (event.type === 'assistant_chunk') {
+    const seq = typeof event.seq === 'number' ? event.seq : null;
+    if (seq !== null && rt.streamingSeqs !== null && seq <= rt.streamingSeqs.last) return false;
     // O(1): accumulate into the live preview; never touches the log, so a
     // 200-chunk reply over a 2000-event log does zero array work.
     rt.streamingText += event.delta;
+    if (seq !== null) rt.streamingSeqs = { first: rt.streamingSeqs?.first ?? seq, last: seq };
     rt.streamingCommentary = event.commentary === true;
     rt.rev += 1;
     return true;
@@ -497,6 +509,7 @@ export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
     if (rt.seenIds.has(event.id)) {
       if (rt.streamingText === '' && rt.streamingReasoning === '') return false;
       rt.streamingText = '';
+      rt.streamingSeqs = null;
       rt.streamingCommentary = false;
       rt.streamingReasoning = '';
       rt.rev += 1;
@@ -505,6 +518,7 @@ export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
     rt.log.append(event);
     rt.seenIds.add(event.id);
     rt.streamingText = '';
+    rt.streamingSeqs = null;
     rt.streamingCommentary = false;
     rt.streamingReasoning = '';
     rt.rev += 1;
@@ -514,6 +528,56 @@ export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
   if (rt.seenIds.has(event.id)) return false; // idempotent replay/reconnect
   rt.log.append(event);
   rt.seenIds.add(event.id);
+  rt.rev += 1;
+  return true;
+}
+
+/** The reply a turn is still writing, as the log holds it: its chunks since the turn's last request. */
+export interface StreamingRun {
+  readonly turnId: string;
+  readonly chunks: ReadonlyArray<{ readonly seq: number; readonly delta: string; readonly commentary: boolean }>;
+}
+
+function endsRun(e: MoxxyEvent): boolean {
+  return e.type === 'assistant_message' || e.type === 'abort' || (e.type === 'error' && e.kind === 'fatal');
+}
+
+/**
+ * The reply still being written at the end of a raw window, if the window
+ * holds all of it: chunks after the turn's last provider request with no
+ * message, abort or fatal error ending them. A window that starts inside the
+ * reply has no run, since its start is not there to put back.
+ */
+export function streamingRunOf(raw: ReadonlyArray<MoxxyEvent>): StreamingRun | null {
+  let run: { turnId: string; chunks: Array<StreamingRun['chunks'][number]> } | null = null;
+  for (const e of raw) {
+    if (e.type === 'provider_request') run = { turnId: e.turnId, chunks: [] };
+    else if (e.type === 'assistant_chunk') {
+      if (run?.turnId === e.turnId) run.chunks.push({ seq: e.seq, delta: e.delta, commentary: e.commentary === true });
+    } else if (endsRun(e)) {
+      if (run?.turnId === e.turnId) run = null;
+    }
+  }
+  return run && run.chunks.length > 0 ? run : null;
+}
+
+/**
+ * Put the start of a reply that was streaming before this client loaded the
+ * chat in front of the chunks that arrived live since. Returns true if
+ * anything changed.
+ */
+export function restoreStreamingRun(rt: ChatRuntime, run: StreamingRun): boolean {
+  const first = rt.streamingSeqs?.first ?? null;
+  const earlier = run.chunks.filter((chunk) => first === null || chunk.seq < first);
+  const head = earlier[0];
+  const tail = earlier.at(-1);
+  if (!head || !tail) return false;
+  // The reply can have ended live while the history was read.
+  const ended = rt.log.toArray().some((e) => e.turnId === run.turnId && e.seq > tail.seq && endsRun(e));
+  if (ended) return false;
+  rt.streamingText = earlier.map((chunk) => chunk.delta).join('') + rt.streamingText;
+  if (rt.streamingSeqs === null) rt.streamingCommentary = tail.commentary;
+  rt.streamingSeqs = { first: head.seq, last: rt.streamingSeqs?.last ?? tail.seq };
   rt.rev += 1;
   return true;
 }
@@ -548,6 +612,7 @@ export function applyAction(rt: ChatRuntime, action: ChatAction): boolean {
       // message or error here: an interrupted pre-restart turn has no real
       // completion event, and its persisted history must remain untouched.
       rt.streamingText = '';
+      rt.streamingSeqs = null;
       rt.streamingCommentary = false;
       rt.streamingReasoning = '';
       rt.sending = false;
@@ -563,6 +628,7 @@ export function applyAction(rt: ChatRuntime, action: ChatAction): boolean {
         rt.seenIds.add(synth.id);
       }
       rt.streamingText = '';
+      rt.streamingSeqs = null;
       rt.streamingCommentary = false;
       rt.streamingReasoning = '';
       rt.sending = false;
@@ -609,6 +675,7 @@ export function applyAction(rt: ChatRuntime, action: ChatAction): boolean {
       rt.seenIds.clear();
       rt.extensions = [];
       rt.streamingText = '';
+      rt.streamingSeqs = null;
       rt.streamingCommentary = false;
       rt.streamingReasoning = '';
       rt.activeTurnId = null;

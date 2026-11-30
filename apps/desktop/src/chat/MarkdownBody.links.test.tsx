@@ -235,3 +235,29 @@ describe('a link the app cannot open', () => {
     expect(screen.getByText('adres')).toBeInTheDocument();
   });
 });
+
+describe('a file Codex cites', () => {
+  const PATH = '/Users/me/Documents/praktyki 2026/Wykaz godzin - listopad 2026.xlsx';
+
+  it('reads as a link named after the file that opens it, instead of the raw directive', async () => {
+    const invoke = installApi();
+    render(
+      <MarkdownBody
+        text={`**Wykaz godzin**\n\n:codex-file-citation{path="${PATH}" artifact_kind="workbook" purpose="output"}`}
+      />,
+    );
+
+    expect(screen.queryByText(/codex-file-citation/)).toBeNull();
+    choose('Wykaz godzin - listopad 2026.xlsx', 'Open');
+
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('files.open', { path: PATH }));
+  });
+
+  it('shows nothing of a citation still being written', () => {
+    installApi();
+    render(<MarkdownBody text={'Gotowe.\n\n:codex-file-citation{path="/Users/me/Docu'} streaming />);
+
+    expect(screen.queryByText(/codex-file-citation/)).toBeNull();
+    expect(screen.getByText('Gotowe.')).toBeInTheDocument();
+  });
+});

@@ -3,6 +3,14 @@ import { useReducedMotion } from '../shell/useReducedMotion';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { RenderNode } from '@moxxy/client-core';
 
+/**
+ * How many screens above the reader older history starts loading. A page
+ * landing while a wheel gesture still carries the reader towards the top can
+ * lose its position correction to that gesture in Chromium, so a page should
+ * land screens before the reader gets there, not at the top itself.
+ */
+export const OLDER_HISTORY_SCREENS = 4;
+
 export interface TranscriptNavigation {
   scrollToIndex(options: { index: number | 'LAST'; align: 'end' | 'center'; behavior: 'auto' }): void;
 }
@@ -62,7 +70,7 @@ export function useTranscriptViewport(
   const edges = useCallback(() => {
     const el = element.current;
     if (!el || !el.clientHeight) return;
-    onNearStart(el.scrollTop < el.clientHeight * 1.5);
+    onNearStart(el.scrollTop < el.clientHeight * OLDER_HISTORY_SCREENS);
     onAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
   }, [onNearStart, onAtEnd]);
   useLayoutEffect(() => {

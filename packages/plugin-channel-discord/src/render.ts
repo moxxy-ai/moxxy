@@ -12,6 +12,7 @@ import {
   STEP_MARKS,
   TurnAgentWork,
   agentComputerText,
+  agentMarkupAsText,
   imagesLine,
   stepListHeading,
   unifiedDiffText,
@@ -165,7 +166,11 @@ export class DiscordTurnRenderer {
   /** The assistant body alone (no activity/error block) — the text a voice
    *  reply speaks. Empty for a tool-only turn. */
   finalText(): string {
-    return (this.finalAssistant ?? this.chunks.join('')).trim();
+    const text =
+      this.finalAssistant !== null
+        ? agentMarkupAsText(this.finalAssistant)
+        : agentMarkupAsText(this.chunks.join(''), { streaming: true });
+    return text.trim();
   }
 
   /** The images tools returned this turn, each once, for the channel to send after the reply. */

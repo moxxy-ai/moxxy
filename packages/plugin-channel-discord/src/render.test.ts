@@ -16,6 +16,14 @@ describe('DiscordTurnRenderer', () => {
     expect(r.accept(ev({ type: 'user_prompt', content: 'x' }))).toBe(false);
   });
 
+  it('sends the path of a file an agent cites, and nothing of a citation still being written', () => {
+    const r = new DiscordTurnRenderer();
+    r.accept(ev({ type: 'assistant_chunk', delta: 'Gotowe. ::browser-complete{title="Sprawdzono' }));
+    expect(r.snapshot()).toBe('Gotowe.');
+    r.accept(ev({ type: 'assistant_message', content: 'Gotowe. :codex-file-citation{path="/Users/me/raport.xlsx"}' }));
+    expect(r.snapshot()).toBe('Gotowe. /Users/me/raport.xlsx');
+  });
+
   it('renders tool activity as a quote block with statuses', () => {
     const r = new DiscordTurnRenderer();
     r.accept(ev({ type: 'tool_call_requested', callId: 'c1', name: 'read_file', input: { path: '/tmp/x' } }));

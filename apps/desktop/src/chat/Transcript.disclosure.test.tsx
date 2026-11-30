@@ -198,3 +198,20 @@ describe('live turn commentary and activity', () => {
     expect(screen.queryByText('I’m working on your request.')).toBeNull();
   });
 });
+
+it('keeps a plan card mounted when history reveals an earlier update of the same plan', async () => {
+  function update(seq: number, text: string): MoxxyEvent[] {
+    const callId = asToolCallId(String(seq));
+    return [
+      { ...stamp(seq), type: 'tool_call_requested', source: 'model', callId, name: 'update_plan', input: {} },
+      { ...stamp(seq + 1), type: 'tool_result', source: 'tool', callId, ok: true,
+        output: { forModel: text, display: { kind: 'step-list', steps: [{ text, status: 'completed' }] } } },
+    ];
+  }
+  const tail = [...update(20, 'Review complete'), { ...answer, ...stamp(25) }];
+  const { rerender } = render(transcript(tail, false));
+  const row = (await screen.findByText('Review complete')).closest('.transcript__item');
+  expect(row).toBeTruthy();
+  rerender(transcript([...work, ...update(10, 'Review started'), ...tail], false));
+  expect((await screen.findByText('Review complete')).closest('.transcript__item')).toBe(row);
+});

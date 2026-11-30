@@ -1592,6 +1592,9 @@ importers:
 
   packages/plugin-channel-web:
     dependencies:
+      '@moxxy/chat-model':
+        specifier: workspace:*
+        version: link:../chat-model
       '@moxxy/plugin-tunnel-proxy':
         specifier: workspace:*
         version: link:../plugin-tunnel-proxy

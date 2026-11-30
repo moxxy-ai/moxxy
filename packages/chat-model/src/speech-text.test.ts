@@ -33,6 +33,12 @@ describe('toSpeakableText', () => {
     );
   });
 
+  it('says the name of a file an agent cites, not its directive', () => {
+    expect(toSpeakableText('Gotowe: :codex-file-citation{path="/Users/me/raport roczny.xlsx" purpose="output"}')).toBe(
+      'Gotowe: raport roczny.xlsx.',
+    );
+  });
+
   it('leaves snake_case identifiers intact', () => {
     expect(toSpeakableText('call run_turn now')).toBe('call run_turn now.');
   });

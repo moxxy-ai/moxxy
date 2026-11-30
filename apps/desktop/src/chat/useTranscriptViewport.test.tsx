@@ -55,3 +55,32 @@ it('compensates a previously measured offscreen row that grows while scrolling u
     scroller.remove();
   }
 });
+
+it('asks for older history while the reader is still a few screens below the top', () => {
+  const rowKeys = Array.from({ length: 60 }, (_, i) => 'row-' + i);
+  const nodes = rowKeys.map(id => ({ kind: 'thinking' as const, id, events: [] }));
+  const near: boolean[] = [];
+  const options: TranscriptWindowOptions = {
+    nodes, rowKeys, streaming: false, scrollerRef: () => {}, onAtEnd: () => {}, onNearStart: (value) => near.push(value),
+  };
+  const scroller = document.createElement('div');
+  scroller.className = 'transcript__scroller';
+  const items = document.createElement('div');
+  items.className = 'transcript__items';
+  items.style.height = '6000px';
+  scroller.append(items);
+  document.body.append(scroller);
+  const { result, unmount } = renderHook(() => useTranscriptViewport(options, false, null));
+  try {
+    act(() => result.current.attach(scroller));
+    // The viewport is 480px: 3.5 screens from the top a page that lands now is
+    // laid out above the reader, before they reach it.
+    act(() => { scroller.scrollTop = 1680; result.current.edges(); });
+    expect(near.at(-1)).toBe(true);
+    act(() => { scroller.scrollTop = 2400; result.current.edges(); });
+    expect(near.at(-1)).toBe(false);
+  } finally {
+    unmount();
+    scroller.remove();
+  }
+});
