@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 
 /** Frame budget for an inexpensive parse while there are words left to reveal. */
-export const STREAMING_PARSE_INTERVAL_MS = 32;
+export const STREAMING_PARSE_INTERVAL_MS = 16;
 /** Slowest, so a very long answer still visibly advances while it is written. */
 export const STREAMING_PARSE_MAX_INTERVAL_MS = 1_500;
 /**
@@ -33,20 +33,47 @@ export function resolveStreamingParseInterval(lastParseMs: number): number {
   );
 }
 
+/** About the pace a model writes at: text arriving faster than this is typed
+ * out at this pace instead of landing in one frame. */
+export const REVEAL_CHARS_PER_SECOND = 1_500;
+/** Everything that arrived is on screen at most this long after it came, so
+ * pacing never makes a fast answer feel slow. */
+export const MAX_CATCH_UP_MS = 150;
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-/** Drain incoming bursts over a few frames; costly parses and background tabs
- * catch up in one pass. A split inside an emoji would paint a broken glyph. */
-function nextPrefix(current: string, text: string, interval: number): string {
+/** Typing out is pointless where nobody watches it or motion is unwelcome. */
+function showsAtOnce(interval: number): boolean {
+  return interval >= 120 || document.hidden
+    || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** How long typing out what is still pending may take. */
+function catchUpTime(pending: number): number {
+  return Math.min(MAX_CATCH_UP_MS, (pending * 1000) / REVEAL_CHARS_PER_SECOND);
+}
+
+/** The next prefix to show: an even share of what is pending, so it is all on
+ * screen by `timeLeft`. A split inside an emoji would paint a broken glyph. */
+function nextPrefix(current: string, text: string, interval: number, timeLeft: number): string {
   const pending = text.length - current.length;
-  if (pending <= 8 || !text.startsWith(current) || interval >= 120
-    || document.hidden || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return text;
-  const count = Math.max(5, Math.ceil(pending * interval / 120));
+  if (pending <= 8 || timeLeft <= interval || !text.startsWith(current) || showsAtOnce(interval)) return text;
+  const count = Math.ceil((pending * interval) / timeLeft);
   const tail = text.slice(current.length);
   const segment = graphemes.segment(tail).containing(count - 1);
   return segment ? text.slice(0, current.length + segment.index + segment.segment.length) : text;
 }
 
+/**
+ * The part of a message to draw while it is written.
+ *
+ * Text that arrives faster than a model usually writes, including a burst
+ * that comes with the end of the message, is typed out over a few frames
+ * instead of landing at once, and is all on screen within
+ * {@link MAX_CATCH_UP_MS}. A message that was never streamed, a finished text
+ * that does not continue the streamed one, a hidden window and reduced motion
+ * show the text at once.
+ */
 export function useStreamingMarkdownText(
   text: string,
   streaming: boolean,
@@ -55,26 +82,31 @@ export function useStreamingMarkdownText(
   const [shown, setShown] = useState(text);
   const current = useRef(text);
   const latest = useRef(text);
+  const deadline = useRef(0);
+  const written = useRef(streaming);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (streaming) written.current = true;
     latest.current = text;
-    if (!streaming) {
+    const interval = resolveStreamingParseInterval(lastParseMs?.current ?? 0);
+    if (!written.current || !text.startsWith(current.current) || (!streaming && showsAtOnce(interval))) {
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = null;
       current.current = text;
       setShown(text);
       return;
     }
+    deadline.current = Date.now() + catchUpTime(text.length - current.current.length);
     function schedule(): void {
       if (current.current === latest.current || timer.current !== null) return;
-      const interval = resolveStreamingParseInterval(lastParseMs?.current ?? 0);
+      const wait = resolveStreamingParseInterval(lastParseMs?.current ?? 0);
       timer.current = setTimeout(() => {
         timer.current = null;
-        current.current = nextPrefix(current.current, latest.current, interval);
+        current.current = nextPrefix(current.current, latest.current, wait, deadline.current - Date.now());
         setShown(current.current);
         schedule();
-      }, interval);
+      }, wait);
     }
     schedule();
   }, [text, streaming, lastParseMs]);
@@ -84,5 +116,5 @@ export function useStreamingMarkdownText(
     timer.current = null;
   }, []);
 
-  return streaming ? shown : text;
+  return streaming || written.current ? shown : text;
 }

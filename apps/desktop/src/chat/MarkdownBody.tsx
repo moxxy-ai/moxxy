@@ -225,6 +225,8 @@ export const MarkdownBody = memo(function MarkdownBody({
 }): JSX.Element {
   const parseCost = useRef(0);
   const parsed = useStreamingMarkdownText(text, streaming, parseCost);
+  // The end of a message can still be typing out after the turn finished.
+  const writing = streaming || parsed !== text;
   return (
     // `prose` is the app's ONE proportional voice: the chrome face is the
     // default everywhere else, and rendered Markdown is the only long-form text
@@ -232,7 +234,7 @@ export const MarkdownBody = memo(function MarkdownBody({
     // face (see the `code`/`pre` components above), so the contrast between what
     // a human wrote and what the machine emitted is carried by the typeface.
     <div
-      className={streaming ? 'markdown-body prose streaming' : 'markdown-body prose'}
+      className={writing ? 'markdown-body prose streaming' : 'markdown-body prose'}
       style={{
         color: 'var(--color-text)',
         wordBreak: 'break-word',
@@ -241,7 +243,7 @@ export const MarkdownBody = memo(function MarkdownBody({
         maxWidth: '70ch',
       }}
     >
-      <MarkdownContent text={parsed} cost={parseCost} streaming={streaming} />
+      <MarkdownContent text={parsed} cost={parseCost} streaming={writing} />
     </div>
   );
 });
