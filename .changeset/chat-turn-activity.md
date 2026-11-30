@@ -4,4 +4,4 @@
 "@moxxy/sdk": patch
 ---
 
-Show the latest progress comment until the first words of the answer arrive, then keep all comments inside the work history. Stream the answer in place so finishing a turn does not move the text being read.
+Show the latest progress comment until the first words of the answer arrive, then keep all comments inside the work history. Stream the answer in place so finishing a turn does not move the text being read. Keep citation labels stable and smooth incoming text while the answer is being written.

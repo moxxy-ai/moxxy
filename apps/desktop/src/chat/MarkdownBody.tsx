@@ -17,6 +17,7 @@ import { ChatLink } from './ChatLink';
 import { CopyBlock } from './markdown/CopyBlock';
 import { useStreamingMarkdownText } from './useStreamingMarkdownText';
 import remarkGfm from 'remark-gfm';
+import { previewStreamingLink } from './markdown/preview-streaming-link';
 import type { Components } from 'react-markdown';
 
 /** Keep links to local files (only as an `<a href>`) for the link component to
@@ -181,7 +182,9 @@ const components: Components = {
 const MarkdownContent = memo(function MarkdownContent({
   text,
   cost,
+  streaming,
 }: {
+  readonly streaming: boolean;
   readonly text: string;
   /** Written on every real parse; the throttle upstream reads it to decide how
    *  long to wait before asking for the next one. A ref, so handing it down
@@ -193,7 +196,7 @@ const MarkdownContent = memo(function MarkdownContent({
     cost.current = performance.now() - started;
   });
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={urlTransform}>
+    <ReactMarkdown remarkPlugins={streaming ? [remarkGfm, previewStreamingLink] : [remarkGfm]} components={components} urlTransform={urlTransform}>
       {windowsLinkSlashes(text)}
     </ReactMarkdown>
   );
@@ -238,7 +241,7 @@ export const MarkdownBody = memo(function MarkdownBody({
         maxWidth: '70ch',
       }}
     >
-      <MarkdownContent text={parsed} cost={parseCost} />
+      <MarkdownContent text={parsed} cost={parseCost} streaming={streaming} />
     </div>
   );
 });

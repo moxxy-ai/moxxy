@@ -64,7 +64,8 @@ describe('resolveStreamingParseInterval', () => {
   it('holds Markdown to a fifth of the thread whatever the parse costs', () => {
     // Nothing measured yet, or a parse so cheap it does not matter: stay fast.
     expect(resolveStreamingParseInterval(0)).toBe(STREAMING_PARSE_INTERVAL_MS);
-    expect(resolveStreamingParseInterval(10)).toBe(STREAMING_PARSE_INTERVAL_MS);
+    expect(resolveStreamingParseInterval(3)).toBe(STREAMING_PARSE_INTERVAL_MS);
+    expect(resolveStreamingParseInterval(10)).toBe(50);
     // A parse that costs real time buys proportionally more silence after it,
     // so parsing settles at one part in five of the renderer.
     expect(resolveStreamingParseInterval(40)).toBe(200);
