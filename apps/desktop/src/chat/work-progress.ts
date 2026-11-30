@@ -4,11 +4,12 @@ import { contextualToolCaption, currentToolActivity } from './current-tool-activ
 import { statusOf } from './SkillGroupView';
 
 /** A turn can interleave the agent's outer execute call, a browser action and a thought. */
-export function workProgress(group: WorkNode, thinking: boolean): { label: string; failed: number } {
+export function workProgress(group: WorkNode, thinking: boolean, writing: boolean): { label: string; failed: number } {
   let failed = 0;
   let label = '';
   let pending = '';
-  let fallback = thinking ? 'Thinking…' : 'Getting started…';
+  let fallback = group.awaitingFirstWords ? 'Getting started…' : 'Working…';
+  if (thinking) fallback = 'Thinking…';
 
   function tool(call: ToolCallBlockData | LiveToolCall): void {
     const status = statusOf(call.outcome);
@@ -66,7 +67,10 @@ export function workProgress(group: WorkNode, thinking: boolean): { label: strin
   for (const node of group.nodes) {
     if (node.kind === 'thinking') fallback = 'Thinking…';
     else if (node.kind === 'tool-group') node.tools.forEach(tool);
-    else if (node.kind === 'block') block(node.block);
+    else if (node.kind === 'block') {
+      if (group.comment && node.block.kind === 'event' && node.block.event.type === 'assistant_message') continue;
+      block(node.block);
+    }
   }
-  return { label: pending || label || fallback, failed };
+  return { label: pending || (writing ? 'Writing…' : label || fallback), failed };
 }

@@ -11,6 +11,7 @@
  */
 
 import { speakMarkdownTables } from './speech-tables.js';
+import { agentMarkupAsSpeech } from './agent-markup.js';
 import { isBareDomain, isWebAddress, siteName, spokenLink } from './spoken-links.js';
 import { detectSpeechLanguage, type SpeechLanguage } from './streaming-speech.js';
 import { trimTrailing } from './trim-trailing.js';
@@ -144,7 +145,7 @@ function normalizeSpeakableMarkdown(markdown: string, fencedCodeReplacement: str
 }
 
 export function toSpeakableText(markdown: string): string {
-  return normalizeSpeakableMarkdown(markdown, ' (code block) ');
+  return normalizeSpeakableMarkdown(agentMarkupAsSpeech(markdown), ' (code block) ');
 }
 
 /**
@@ -152,7 +153,7 @@ export function toSpeakableText(markdown: string): string {
  * the original answer, while the voice speaks only the surrounding explanation.
  */
 export function toVoiceConversationText(markdown: string): string {
-  const withoutCode = markdown
+  const withoutCode = agentMarkupAsSpeech(markdown)
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/~~~[\s\S]*?~~~/g, ' ')
     .replace(/```[\s\S]*$/g, ' ')

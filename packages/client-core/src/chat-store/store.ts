@@ -16,7 +16,15 @@
  */
 
 import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
-import { applyAction, isRenderedEvent, uniqueEventsById, type ChatAction } from '../chatModel.js';
+import {
+  applyAction,
+  isRenderedEvent,
+  restoreStreamingRun,
+  streamingRunOf,
+  uniqueEventsById,
+  type ChatAction,
+  type StreamingRun,
+} from '../chatModel.js';
 import { INITIAL_WINDOW, OLDER_PAGE, type ChatPersistence } from '../chatPersistence.js';
 
 /**
@@ -321,6 +329,9 @@ class ChatStore {
       if (slot.resetEpoch !== epoch) return;
       if (runner) {
         this.prependFresh(slot, runner.events);
+        // A reply already streaming when this window opened: its start is in
+        // the log, only what streamed since arrived live.
+        if (runner.streaming) restoreStreamingRun(slot.rt, runner.streaming);
         slot.oldestCursor = runner.prevCursor;
         slot.hasOlder = runner.prevCursor !== null;
       } else {
@@ -351,7 +362,7 @@ class ChatStore {
    */
   private async collectRunnerInitial(
     workspaceId: string,
-  ): Promise<{ events: MoxxyEvent[]; prevCursor: number | null } | null> {
+  ): Promise<{ events: MoxxyEvent[]; prevCursor: number | null; streaming: StreamingRun | null } | null> {
     const first = await this.loadRunnerWindow(workspaceId, null, INITIAL_WINDOW);
     if (!first) return null;
     const events = [...first.events];
@@ -362,7 +373,7 @@ class ChatStore {
       events.unshift(...more.events);
       cursor = more.prevCursor;
     }
-    return { events, prevCursor: cursor };
+    return { events, prevCursor: cursor, streaming: first.streaming };
   }
 
   /** Fetch the page preceding the in-memory window from the authoritative log. */
@@ -450,7 +461,7 @@ class ChatStore {
     workspaceId: string,
     before: number | null,
     minRendered: number,
-  ): Promise<{ events: MoxxyEvent[]; prevCursor: number | null } | null> {
+  ): Promise<{ events: MoxxyEvent[]; prevCursor: number | null; streaming: StreamingRun | null } | null> {
     const loadHistory = this.persistence?.loadHistory.bind(this.persistence);
     if (!loadHistory) return null;
     // Accumulate the RAW window (ascending seq) and project it as a whole, so
@@ -466,6 +477,7 @@ class ChatStore {
     // synth rows, never drops a rendered event), so crossing `minRendered` here
     // guarantees the projected window also has at least `minRendered` rows.
     let renderedCount = 0;
+    let firstPrompt: MoxxyEvent | undefined;
     for (let page = 0; page < MAX_RUNNER_PAGES; page += 1) {
       const result = await loadHistory(workspaceId, cursor, RUNNER_RAW_PAGE);
       if (result === null) {
@@ -476,10 +488,20 @@ class ChatStore {
       // already have so `raw` stays ascending (oldest-first).
       raw.unshift(...result.events);
       for (const e of result.events) if (isRenderedEvent(e)) renderedCount += 1;
+      firstPrompt = result.events.find(e => e.type === 'user_prompt' && e.origin?.kind !== 'checkpoint') ?? firstPrompt;
       cursor = result.prevCursor;
-      if (cursor === null || renderedCount >= minRendered) break;
+      if (cursor === null || (renderedCount >= minRendered && (firstPrompt || before === null))) break;
     }
-    return { events: projectRunnerWindow(raw), prevCursor: cursor };
+    // Prepending a fragment can relocate a folded plan into a different work
+    // row on the next read. Publish from a prompt when possible and leave the
+    // preceding events behind its exclusive cursor. Keep opening and unusually
+    // long turns bounded even when a window contains no prompt.
+    const window = cursor !== null && firstPrompt ? raw.slice(raw.indexOf(firstPrompt)) : raw;
+    return {
+      events: projectRunnerWindow(window),
+      prevCursor: cursor !== null && firstPrompt ? firstPrompt.seq : cursor,
+      streaming: before === null ? streamingRunOf(window) : null,
+    };
   }
 
   private prependFresh(slot: Slot, events: ReadonlyArray<MoxxyEvent>): void {

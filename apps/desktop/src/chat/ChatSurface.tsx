@@ -299,6 +299,7 @@ export function ChatSurface({
             events={filteredEvents}
             extensions={searchQuery ? EMPTY_EXTENSIONS : chat.extensions}
             streamingText={searchQuery ? '' : chat.streamingText}
+            streamingCommentary={chat.streamingCommentary}
             streamingReasoning={searchQuery ? '' : chat.streamingReasoning}
             sending={chat.sending}
             workspaceId={workspaceId}

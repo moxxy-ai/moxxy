@@ -19,6 +19,7 @@ export interface UseChat {
   readonly extensions: ReadonlyArray<Extension>;
   /** In-flight assistant text, rendered as a live preview at the tail. */
   readonly streamingText: string;
+  readonly streamingCommentary?: boolean;
   /** In-flight reasoning/thinking text, rendered as a dim live preview. */
   readonly streamingReasoning: string;
   readonly sending: boolean;
@@ -301,6 +302,7 @@ export function useChat(workspaceId: string | null): UseChat {
     events: snap.events,
     extensions: snap.extensions,
     streamingText: snap.streamingText,
+    streamingCommentary: snap.streamingCommentary,
     streamingReasoning: snap.streamingReasoning,
     sending: snap.sending,
     activeTurnId: snap.activeTurnId,

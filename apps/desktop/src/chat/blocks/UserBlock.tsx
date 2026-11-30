@@ -83,13 +83,9 @@ export function UserBlock({
         <div className="attachments">
           {items.map((att, i) =>
             att.kind === 'image' ? (
-              <ImageThumb
-                key={`${att.name ?? 'img'}-${i}`}
-                att={att}
-                seq={seq}
-                index={i}
-                onPreviewImage={onPreviewImage}
-              />
+              <span className="attachment-image-slot" key={`${att.name ?? 'img'}-${i}`}>
+                <ImageThumb att={att} seq={seq} index={i} onPreviewImage={onPreviewImage} />
+              </span>
             ) : (
               <FileChip key={`${att.name ?? att.kind}-${i}`} att={att} />
             ),

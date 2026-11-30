@@ -324,7 +324,7 @@ async function runRound(
     for await (const event of stream) {
       switch (event.type) {
         case 'text_delta':
-          await emit({ ...base, type: 'assistant_chunk', source: 'model', delta: event.delta });
+          await emit({ ...base, type: 'assistant_chunk', source: 'model', delta: event.delta, ...(event.commentary && { commentary: true }) });
           break;
         case 'reasoning_delta':
           await emit({ ...base, type: 'reasoning_chunk', source: 'model', delta: event.delta });

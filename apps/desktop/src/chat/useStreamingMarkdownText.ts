@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 
-/** Fastest a growing message is re-parsed while it streams. Twelve times a
- *  second reads as continuous text and collapses every delta in between. */
-export const STREAMING_PARSE_INTERVAL_MS = 80;
+/** Frame budget for an inexpensive parse while there are words left to reveal. */
+export const STREAMING_PARSE_INTERVAL_MS = 16;
 /** Slowest, so a very long answer still visibly advances while it is written. */
 export const STREAMING_PARSE_MAX_INTERVAL_MS = 1_500;
 /**
@@ -34,12 +33,46 @@ export function resolveStreamingParseInterval(lastParseMs: number): number {
   );
 }
 
+/** About the pace a model writes at: text arriving faster than this is typed
+ * out at this pace instead of landing in one frame. */
+export const REVEAL_CHARS_PER_SECOND = 1_500;
+/** Everything that arrived is on screen at most this long after it came, so
+ * pacing never makes a fast answer feel slow. */
+export const MAX_CATCH_UP_MS = 150;
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/** Typing out is pointless where nobody watches it or motion is unwelcome. */
+function showsAtOnce(interval: number): boolean {
+  return interval >= 120 || document.hidden
+    || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** How long typing out what is still pending may take. */
+function catchUpTime(pending: number): number {
+  return Math.min(MAX_CATCH_UP_MS, (pending * 1000) / REVEAL_CHARS_PER_SECOND);
+}
+
+/** The next prefix to show: an even share of what is pending, so it is all on
+ * screen by `timeLeft`. A split inside an emoji would paint a broken glyph. */
+function nextPrefix(current: string, text: string, interval: number, timeLeft: number): string {
+  const pending = text.length - current.length;
+  if (pending <= 8 || timeLeft <= interval || !text.startsWith(current) || showsAtOnce(interval)) return text;
+  const count = Math.ceil((pending * interval) / timeLeft);
+  const tail = text.slice(current.length);
+  const segment = graphemes.segment(tail).containing(count - 1);
+  return segment ? text.slice(0, current.length + segment.index + segment.segment.length) : text;
+}
+
 /**
- * The text to actually hand to the Markdown parser.
+ * The part of a message to draw while it is written.
  *
- * The final text is never throttled: when `streaming` goes false the latest
- * value is published immediately, so a finished message is always complete and
- * a non-streaming caller is unaffected.
+ * Text that arrives faster than a model usually writes, including a burst
+ * that comes with the end of the message, is typed out over a few frames
+ * instead of landing at once, and is all on screen within
+ * {@link MAX_CATCH_UP_MS}. A message that was never streamed, a finished text
+ * that does not continue the streamed one, a hidden window and reduced motion
+ * show the text at once.
  */
 export function useStreamingMarkdownText(
   text: string,
@@ -47,27 +80,35 @@ export function useStreamingMarkdownText(
   lastParseMs?: MutableRefObject<number>,
 ): string {
   const [shown, setShown] = useState(text);
+  const current = useRef(text);
   const latest = useRef(text);
+  const deadline = useRef(0);
+  const written = useRef(streaming);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  latest.current = text;
 
   useEffect(() => {
-    if (!streaming) {
-      if (timer.current !== null) {
-        clearTimeout(timer.current);
-        timer.current = null;
-      }
+    if (streaming) written.current = true;
+    latest.current = text;
+    const interval = resolveStreamingParseInterval(lastParseMs?.current ?? 0);
+    if (!written.current || !text.startsWith(current.current) || (!streaming && showsAtOnce(interval))) {
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+      current.current = text;
       setShown(text);
       return;
     }
-    // A tick is already scheduled: this delta rides along with it rather than
-    // buying a parse of its own.
-    if (timer.current !== null) return;
-    const wait = resolveStreamingParseInterval(lastParseMs?.current ?? 0);
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      setShown(latest.current);
-    }, wait);
+    deadline.current = Date.now() + catchUpTime(text.length - current.current.length);
+    function schedule(): void {
+      if (current.current === latest.current || timer.current !== null) return;
+      const wait = resolveStreamingParseInterval(lastParseMs?.current ?? 0);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        current.current = nextPrefix(current.current, latest.current, wait, deadline.current - Date.now());
+        setShown(current.current);
+        schedule();
+      }, wait);
+    }
+    schedule();
   }, [text, streaming, lastParseMs]);
 
   useEffect(() => () => {
@@ -75,5 +116,5 @@ export function useStreamingMarkdownText(
     timer.current = null;
   }, []);
 
-  return shown;
+  return streaming || written.current ? shown : text;
 }

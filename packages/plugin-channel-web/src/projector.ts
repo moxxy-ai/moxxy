@@ -1,4 +1,5 @@
 import { isFileDiffDisplay, type MoxxyEvent, type ViewDoc } from '@moxxy/sdk';
+import { agentMarkupAsText } from '@moxxy/chat-model';
 import type { ServerFrame } from './protocol.js';
 
 /**
@@ -77,8 +78,9 @@ export class EventProjector {
       }
       case 'assistant_message': {
         const frames: ServerFrame[] = [];
-        if (event.content.trim()) {
-          frames.push({ kind: 'message', turnId: String(event.turnId), role: 'assistant', text: event.content });
+        const text = agentMarkupAsText(event.content);
+        if (text.trim()) {
+          frames.push({ kind: 'message', turnId: String(event.turnId), role: 'assistant', text });
         }
         if (event.stopReason !== 'tool_use') {
           frames.push({ kind: 'status', turnId: String(event.turnId), phase: 'done', text: '' });

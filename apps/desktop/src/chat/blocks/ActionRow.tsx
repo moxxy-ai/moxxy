@@ -3,6 +3,7 @@ import { isSpeechSupported } from '@moxxy/client-platform-web';
 import { useReadAloud } from '@moxxy/client-core';
 import { Icon } from '@moxxy/desktop-ui';
 import { useCopy } from '@/lib/useCopy';
+import { agentMarkupAsText } from '@moxxy/chat-model';
 
 export function ActionRow({ text }: { readonly text: string }): JSX.Element {
   const { copied, copy } = useCopy();
@@ -11,7 +12,7 @@ export function ActionRow({ text }: { readonly text: string }): JSX.Element {
 
   return (
     <div className="msg-actions">
-      <ActBtn label={copied ? 'Copied!' : 'Copy'} active={copied} tone="good" onClick={() => void copy(text)}>
+      <ActBtn label={copied ? 'Copied!' : 'Copy'} active={copied} tone="good" onClick={() => void copy(agentMarkupAsText(text))}>
         <Icon name={copied ? 'check' : 'copy'} size={14} />
       </ActBtn>
       {isSpeechSupported() && (

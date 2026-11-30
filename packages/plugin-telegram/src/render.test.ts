@@ -36,6 +36,16 @@ describe('TurnRenderer', () => {
     expect(final.body).toBe('final');
   });
 
+  it('sends the path of a file an agent cites, and nothing of a citation still being written', () => {
+    const r = new TurnRenderer();
+    const streaming = r.accept(baseEvent({ type: 'assistant_chunk', delta: 'Gotowe. :codex-file-citation{path="/Users/me/ra', source: 'model' }, 0));
+    expect(streaming.body).toBe('Gotowe. ');
+    const final = r.accept(
+      baseEvent({ type: 'assistant_message', content: 'Gotowe. :codex-file-citation{path="/Users/me/raport.xlsx"}', stopReason: 'end_turn', source: 'model' }, 1),
+    );
+    expect(final.body).toBe('Gotowe. /Users/me/raport.xlsx');
+  });
+
   it('emits tool entries with status badges on tool_call_requested + tool_result', () => {
     const r = new TurnRenderer();
     r.accept(baseEvent({ type: 'tool_call_requested', callId: c1, name: 'Read', input: { path: '/a' }, source: 'model' }, 0));

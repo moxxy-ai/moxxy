@@ -17,6 +17,8 @@ import { ChatLink } from './ChatLink';
 import { CopyBlock } from './markdown/CopyBlock';
 import { useStreamingMarkdownText } from './useStreamingMarkdownText';
 import remarkGfm from 'remark-gfm';
+import { previewStreamingLink } from './markdown/preview-streaming-link';
+import { agentMarkupAsMarkdown } from '@moxxy/chat-model';
 import type { Components } from 'react-markdown';
 
 /** Keep links to local files (only as an `<a href>`) for the link component to
@@ -181,7 +183,9 @@ const components: Components = {
 const MarkdownContent = memo(function MarkdownContent({
   text,
   cost,
+  streaming,
 }: {
+  readonly streaming: boolean;
   readonly text: string;
   /** Written on every real parse; the throttle upstream reads it to decide how
    *  long to wait before asking for the next one. A ref, so handing it down
@@ -193,8 +197,8 @@ const MarkdownContent = memo(function MarkdownContent({
     cost.current = performance.now() - started;
   });
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={urlTransform}>
-      {windowsLinkSlashes(text)}
+    <ReactMarkdown remarkPlugins={streaming ? [remarkGfm, previewStreamingLink] : [remarkGfm]} components={components} urlTransform={urlTransform}>
+      {windowsLinkSlashes(agentMarkupAsMarkdown(text, { streaming }))}
     </ReactMarkdown>
   );
 });
@@ -222,6 +226,8 @@ export const MarkdownBody = memo(function MarkdownBody({
 }): JSX.Element {
   const parseCost = useRef(0);
   const parsed = useStreamingMarkdownText(text, streaming, parseCost);
+  // The end of a message can still be typing out after the turn finished.
+  const writing = streaming || parsed !== text;
   return (
     // `prose` is the app's ONE proportional voice: the chrome face is the
     // default everywhere else, and rendered Markdown is the only long-form text
@@ -229,7 +235,7 @@ export const MarkdownBody = memo(function MarkdownBody({
     // face (see the `code`/`pre` components above), so the contrast between what
     // a human wrote and what the machine emitted is carried by the typeface.
     <div
-      className={streaming ? 'markdown-body prose streaming' : 'markdown-body prose'}
+      className={writing ? 'markdown-body prose streaming' : 'markdown-body prose'}
       style={{
         color: 'var(--color-text)',
         wordBreak: 'break-word',
@@ -238,7 +244,7 @@ export const MarkdownBody = memo(function MarkdownBody({
         maxWidth: '70ch',
       }}
     >
-      <MarkdownContent text={parsed} cost={parseCost} />
+      <MarkdownContent text={parsed} cost={parseCost} streaming={writing} />
     </div>
   );
 });

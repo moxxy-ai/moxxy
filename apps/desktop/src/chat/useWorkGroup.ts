@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { WorkNode } from '@moxxy/client-core';
 import { workProgress } from './work-progress';
 import { useActivityDisclosure } from './SkillGroupView';
@@ -12,16 +13,16 @@ function spent(ms: number): string | null {
 }
 
 /** The header of a turn's folded work: how long it took, and in how many steps. */
-export function workGroupLabel(group: WorkNode): { readonly label: string; readonly steps: string } {
+export function workGroupLabel(group: WorkNode, count = group.steps): { readonly label: string; readonly steps: string } {
   const time = group.startedAtMs !== null && group.endedAtMs !== null ? spent(group.endedAtMs - group.startedAtMs) : null;
   return {
     label: time ? `Worked for ${time}` : 'Worked',
-    steps: group.steps === 1 ? '1 step' : `${group.steps} steps`,
+    steps: count === 1 ? '1 step' : `${count} steps`,
   };
 }
 
 /** A turn's folded work: closed until the person opens it. */
-export function useWorkGroup(group: WorkNode, thinking: boolean): {
+export function useWorkGroup(group: WorkNode, thinking: boolean, writing: boolean, count = group.steps): {
   readonly label: string;
   readonly steps: string;
   readonly failed: number;
@@ -29,7 +30,7 @@ export function useWorkGroup(group: WorkNode, thinking: boolean): {
   readonly toggle: () => void;
 } {
   const [open, toggle] = useActivityDisclosure();
-  const history = workGroupLabel(group);
-  const progress = workProgress(group, thinking);
+  const history = workGroupLabel(group, count);
+  const progress = useMemo(() => workProgress(group, thinking, writing), [group, thinking, writing]);
   return { ...history, label: group.active ? progress.label : history.label, failed: progress.failed, open, toggle };
 }

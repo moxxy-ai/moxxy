@@ -394,6 +394,55 @@ describe('chatStore history loading', () => {
     return { persistence, calls: () => calls };
   }
 
+  it('shows the whole answer still being written after the window reloads, not only what arrives next', async () => {
+    const id = ws();
+    const turnId = 'reloaded-mid-answer';
+    const prompt = userPrompt('napisz długi tekst', turnId);
+    const request = evt('provider_request', { turnId, provider: 'p', model: 'm' });
+    const chunk = (delta: string) => evt('assistant_chunk', { turnId, delta });
+    const before = [chunk('To urządzenie '), chunk('opiera się '), chunk('na pamięci ')] as const;
+    const afterReload = chunk('flash.');
+    // The log already holds what streamed before the reload, and the chunk
+    // that arrived live meanwhile.
+    chatStore.setPersistence(pagerFor([prompt, request, ...before, afterReload]).persistence);
+    chatStore.dispatch(id, { type: 'event', event: afterReload });
+
+    await chatStore.loadInitial(id);
+
+    expect(chatStore.getChat(id).streamingText).toBe('To urządzenie opiera się na pamięci flash.');
+    // A chunk delivered again by the live stream is not written twice.
+    chatStore.dispatch(id, { type: 'event', event: before[2] });
+    chatStore.dispatch(id, { type: 'event', event: chunk(' Koniec.') });
+    expect(chatStore.getChat(id).streamingText).toBe('To urządzenie opiera się na pamięci flash. Koniec.');
+  });
+
+  it('does not bring back an answer that ended live while the history was read', async () => {
+    const id = ws();
+    const turnId = 'ended-while-reading';
+    const prompt = userPrompt('pytanie', turnId);
+    const request = evt('provider_request', { turnId, provider: 'p', model: 'm' });
+    const chunk = evt('assistant_chunk', { turnId, delta: 'Odpowiedź.' });
+    chatStore.setPersistence(pagerFor([prompt, request, chunk]).persistence);
+    chatStore.dispatch(id, { type: 'event', event: assistant('Odpowiedź.', turnId) });
+
+    await chatStore.loadInitial(id);
+
+    expect(chatStore.getChat(id).streamingText).toBe('');
+  });
+
+  it('does not bring back the text of an answer that has already ended', async () => {
+    const id = ws();
+    const turnId = 'ended-answer';
+    const prompt = userPrompt('pytanie', turnId);
+    const request = evt('provider_request', { turnId, provider: 'p', model: 'm' });
+    const chunk = evt('assistant_chunk', { turnId, delta: 'Odpowiedź.' });
+    chatStore.setPersistence(pagerFor([prompt, request, chunk, assistant('Odpowiedź.', turnId)]).persistence);
+
+    await chatStore.loadInitial(id);
+
+    expect(chatStore.getChat(id).streamingText).toBe('');
+  });
+
   it('loadInitial leaves loaded=false (retryable) when no runner is connected', async () => {
     const id = ws();
     chatStore.setPersistence({
@@ -584,6 +633,24 @@ describe('chatStore history loading', () => {
       sending: false,
       activeTurnId: null,
     });
+  });
+
+  it('publishes older history at a prompt boundary so loading the next page cannot regroup a visible plan', async () => {
+    const id = ws();
+    const raw = Array.from({ length: 5 }, (_, i) => {
+      const turn = 'paged-' + i;
+      return [userPrompt(turn, turn), ...Array.from({ length: 150 }, () => assistant('step', turn))];
+    }).flat();
+    chatStore.setPersistence(pagerFor(raw).persistence);
+    await chatStore.loadInitial(id);
+    const initial = chatStore.getChat(id).events;
+    expect(initial[0]?.type).toBe('user_prompt');
+    await chatStore.loadOlder(id);
+    const earlier = chatStore.getChat(id).events;
+    expect(earlier.length).toBeGreaterThan(initial.length);
+    expect(earlier[0]?.type).toBe('user_prompt');
+    while (chatStore.getChat(id).hasOlder) await chatStore.loadOlder(id);
+    expect(chatStore.getChat(id).events.map(e => e.id)).toEqual(raw.map(e => e.id));
   });
 
   it('walks raw pages bounded, stopping once enough rendered rows are gathered', async () => {
