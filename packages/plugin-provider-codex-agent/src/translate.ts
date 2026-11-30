@@ -45,6 +45,7 @@ export class TurnTranslator {
   private latestItem: string | undefined;
   /** Codex's last message so far. */
   private latestMessage: string | undefined;
+  private readonly commentaryItems = new Set<string>();
 
   /**
    * `cwd`: the project folder, which the paths of file diffs are shown relative to.
@@ -99,14 +100,18 @@ export class TurnTranslator {
   translate(method: string, params: unknown): AgentStepEvent[] {
     const p = (params ?? {}) as Record<string, unknown>;
     switch (method) {
-      case 'item/agentMessage/delta':
-        return typeof p.delta === 'string' && p.delta ? [{ type: 'text_delta', delta: p.delta }] : [];
+      case 'item/agentMessage/delta': {
+        if (typeof p.delta !== 'string' || !p.delta) return [];
+        const isComment = typeof p.itemId === 'string' && this.commentaryItems.has(p.itemId);
+        return [{ type: 'text_delta', delta: p.delta, ...(isComment && { commentary: true }) }];
+      }
       case 'item/reasoning/summaryTextDelta':
         return typeof p.delta === 'string' && p.delta ? [{ type: 'reasoning_delta', delta: p.delta }] : [];
       case 'item/started': {
         this.noteItem(p.item);
         const other = otherItem(p.item);
         const item = knownItem(p.item);
+        if (item?.type === 'agentMessage' && item.phase === 'commentary') this.commentaryItems.add(item.id);
         // A search is shown once it ends: Codex knows its query only then.
         const call = other ? { name: other.type, input: other.fields } : item && item.type !== 'webSearch' ? toolCallOf(item) : undefined;
         const id = other?.id ?? item?.id;
@@ -117,7 +122,10 @@ export class TurnTranslator {
       case 'item/completed': {
         this.noteItem(p.item);
         const ended = (p.item as { id?: unknown } | undefined)?.id;
-        if (typeof ended === 'string') this.running.delete(ended);
+        if (typeof ended === 'string') {
+          this.running.delete(ended);
+          this.commentaryItems.delete(ended);
+        }
         const other = otherItem(p.item);
         if (other) return this.otherCompleted(other);
         const item = knownItem(p.item);

@@ -531,22 +531,25 @@ describe('groupWorkNodes', () => {
     expect(done[2]).toBe(answer);
   });
 
-  it('keeps what the agent writes in a live turn in view, in order, and folds only the steps between', () => {
+  it('archives all progress in order when an answer arrives, and keeps the last update visible on stop', () => {
     const request = prompt(1);
-    const before = [thought(2), tool(3)];
-    const comment = at('assistant_message', 4, { content: 'Checking the next file.', stopReason: 'tool_use' });
-    const after = [tool(5), tool(6)];
-    const live = groupWorkNodes([request, ...before, comment, ...after], { running: true });
-    expect(kinds(live)).toEqual(['block', 'work', 'block', 'work']);
-    expect(work(live[1]).nodes).toEqual(before);
-    expect(live[2]).toBe(comment);
-    expect(work(live[3])).toMatchObject({ active: true, nodes: after });
-
-    // Once the turn is over its work folds under the answer, the first row keeping its identity.
-    const answer = said(7);
-    const done = groupWorkNodes([request, ...before, comment, ...after, answer]);
-    expect(kinds(done)).toEqual(['block', 'work', 'block']);
+    const one = at('assistant_message', 2, { content: 'Reading.', stopReason: 'tool_use' });
+    const two = at('assistant_message', 4, { content: 'Comparing.', stopReason: 'tool_use' });
+    const action = tool(3);
+    const events = [request, one, action, two];
+    const live = groupWorkNodes(events, { running: true });
+    const answer = said(6);
+    const done = groupWorkNodes([...events, answer]);
+    expect(kinds(live)).toEqual(['block', 'work']);
+    const stopped = groupWorkNodes([...events, at('abort', 6, { reason: 'user' })]);
+    expect(work(live[1]).comment).toMatchObject({ content: 'Comparing.' });
+    expect(work(stopped[1]).comment).toMatchObject({ content: 'Comparing.' });
+    expect(work(done[1]).comment).toBeUndefined();
+    for (const grouped of [work(live[1]), work(done[1])]) {
+      expect(grouped.nodes).toEqual([one, action, two]);
+    }
     expect(work(done[1]).id).toBe(work(live[1]).id);
+    expect(done[2]).toBe(answer);
   });
 
   it('folds the visible tail of a live turn when the prompt is on an older history page', () => {

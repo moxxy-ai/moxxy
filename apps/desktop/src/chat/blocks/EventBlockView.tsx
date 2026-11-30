@@ -1,4 +1,4 @@
-import type { MoxxyEvent } from '@moxxy/sdk';
+import type { AssistantMessageEvent, MoxxyEvent } from '@moxxy/sdk';
 import { accountLimitOfEvent } from '@moxxy/sdk/agent-account-limit';
 import { AGENT_NO_REPLY_TEXT, isAgentNoReplyEvent } from '@moxxy/sdk/agent-no-reply';
 import { accountLimitText, questionClosedText } from '@moxxy/chat-model';
@@ -13,6 +13,21 @@ import { ModeNoteLine } from '../modes/ModeNoteLine';
 import { ModeOutcomeCard } from '../modes/ModeOutcomeCard';
 import { useModeNote, useModeOutcome } from '../modes/ModeTranscriptContext';
 import { usePlanCard } from '../modes/plan-next';
+
+export function AssistantMessageEntry({ text, event, commentary = false, streaming = false }: {
+  readonly text: string;
+  readonly event?: AssistantMessageEvent;
+  readonly commentary?: boolean;
+  readonly streaming?: boolean;
+}): JSX.Element {
+  return (
+    <TraceEntry kind={commentary ? 'commentary' : 'agent'}
+      meta={event ? stamp(event.ts) : streaming && !commentary ? '' : undefined}
+      actions={event && <ActionRow text={text} />}>
+      <AssistantBlock text={text} streaming={streaming} stopReason={event?.stopReason} />
+    </TraceEntry>
+  );
+}
 
 export function EventBlockView({
   event,
@@ -44,23 +59,11 @@ export function EventBlockView({
         </TraceEntry>
       );
     case 'assistant_message':
-      return (
-        <TraceEntry
-          kind="agent"
-          meta={stamp(event.ts)}
-          actions={<ActionRow text={event.content} />}
-        >
-          {plan.outcome ? (
-            <ModeOutcomeCard outcome={plan.outcome} text={event.content} actions={plan.actions} rewrite={plan.rewrite} />
-          ) : (
-            <AssistantBlock
-              text={event.content}
-              streaming={false}
-              stopReason={event.stopReason}
-            />
-          )}
+      return plan.outcome ? (
+        <TraceEntry kind="agent" meta={stamp(event.ts)} actions={<ActionRow text={event.content} />}>
+          <ModeOutcomeCard outcome={plan.outcome} text={event.content} actions={plan.actions} rewrite={plan.rewrite} />
         </TraceEntry>
-      );
+      ) : <AssistantMessageEntry text={event.content} event={event} commentary={event.stopReason === 'tool_use'} />;
     case 'reasoning_message':
       return (
         <TraceEntry kind="reasoning">

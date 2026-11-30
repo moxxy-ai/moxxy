@@ -99,6 +99,7 @@ export interface UserPromptEvent extends EventBase {
 
 export interface AssistantChunkEvent extends EventBase {
   readonly type: 'assistant_chunk';
+  readonly commentary?: true;
   readonly delta: string;
 }
 

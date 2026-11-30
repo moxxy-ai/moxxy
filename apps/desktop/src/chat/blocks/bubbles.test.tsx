@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { MoxxyEvent } from '@moxxy/sdk';
-import { ThinkingIndicator } from '../ThinkingIndicator';
 import { AssistantBlock } from './AssistantBlock';
 import { EventBlockView } from './EventBlockView';
 import { StreamingReasoning } from './StreamingReasoning';
@@ -117,14 +116,6 @@ describe('EventBlockView as a conversation', () => {
 });
 
 describe('waiting on the agent', () => {
-  it('shows thinking as the agent’s bubble, named for a screen reader', () => {
-    render(<ThinkingIndicator />);
-    const status = screen.getByRole('status', { name: 'Moxxy is thinking' });
-    expect(status).toHaveClass('bubble', 'bubble--agent');
-    expect(status.querySelector('img[src$="moxxy-mark-eyeless.png"]')).toBeVisible();
-    expect(status).not.toHaveAttribute('style');
-  });
-
   it('shows live reasoning as quiet text, not as a second answer', () => {
     render(<StreamingReasoning text="Weighing the two fixes." />);
     const block = screen.getByTestId('block-streaming-reasoning');

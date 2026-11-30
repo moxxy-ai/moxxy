@@ -1,0 +1,7 @@
+---
+"@moxxy/desktop": patch
+"@moxxy/cli": patch
+"@moxxy/sdk": patch
+---
+
+Show the latest progress comment until the first words of the answer arrive, then keep all comments inside the work history. Stream the answer in place so finishing a turn does not move the text being read.

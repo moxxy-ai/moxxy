@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { TurnTranslator } from './translate.js';
 
+it('labels only deltas of the Codex item announced as commentary', () => {
+  const translator = new TurnTranslator();
+  const item = { type: 'agentMessage', id: 'update', text: '', phase: 'commentary' };
+  translator.translate('item/started', { item });
+  const delta = (itemId: string) => translator.translate('item/agentMessage/delta', { itemId, delta: 'Hello' });
+  expect(delta('update')).toEqual([{ type: 'text_delta', delta: 'Hello', commentary: true }]);
+  expect(delta('other')).toEqual([{ type: 'text_delta', delta: 'Hello' }]);
+  translator.translate('item/completed', { item: { ...item, text: 'Hello' } });
+  expect(delta('update')).toEqual([{ type: 'text_delta', delta: 'Hello' }]);
+});
+
 describe("Codex's web searches", () => {
   it('are shown once finished, with the query Codex only knows by then', () => {
     const translator = new TurnTranslator();

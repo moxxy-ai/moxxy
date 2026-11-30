@@ -709,7 +709,7 @@ export interface AgentActivity {
 
 /** What the agent did, in the order it did it. */
 export type AgentStepEvent =
-  | { readonly type: 'text_delta'; readonly delta: string }
+  | { readonly type: 'text_delta'; readonly delta: string; readonly commentary?: true }
   | { readonly type: 'reasoning_delta'; readonly delta: string }
   /** A finished assistant message; `tool_use` when the agent went on to call tools. */
   | { readonly type: 'message'; readonly text: string; readonly stopReason?: StopReason }

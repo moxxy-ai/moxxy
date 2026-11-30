@@ -70,10 +70,10 @@ describe('WorkGroupView', () => {
     rerender(view());
     expect(status).toHaveTextContent('Returned to the previous page');
     expect(status).not.toHaveTextContent(/password|private|internal/);
-    // What the agent writes stays in view as its own row; the next steps start a new live row under it.
+    // The comment sits directly above the ongoing activity.
     events.push({ ...base(), source: 'model', type: 'assistant_message', stopReason: 'tool_use', content: 'I’m checking the article title.' });
-    const said = transcriptNodes(buildRenderNodes(events, []), { notes: new Map(), outcomes: new Map() }, true).at(-1);
-    expect(said?.kind === 'block' && said.block.kind === 'event' && said.block.event.type).toBe('assistant_message');
+    rerender(view());
+    expect(screen.getByText('I’m checking the article title.')).toBeVisible();
     request('finish', 'execute', { code: 'internal source' });
     rerender(view());
     expect(screen.getByRole('status')).not.toHaveTextContent(/internal/);
@@ -177,4 +177,21 @@ describe('WorkGroupView', () => {
     fireEvent.click(header);
     expect(screen.queryByText('Found it in server.ts.')).toBeNull();
   });
+});
+
+it('crossfades a changed caption while keeping the working mark, button and accessible status stable', () => {
+  const view = (streamingReasoning: string) => <WorkGroupView group={group({ active: true, steps: 0 })} streamingReasoning={streamingReasoning}>{() => null}</WorkGroupView>;
+  const { rerender } = render(view(''));
+  const status = screen.getByRole('status');
+  const header = screen.getByRole('button');
+  const initial = status.textContent;
+  rerender(view('new thought'));
+  expect(screen.getByRole('button')).toBe(header);
+  expect(screen.getByRole('status')).toBe(status);
+  expect(status).toHaveTextContent(/^Thinking…$/);
+  expect(header.querySelector('.work-caption__previous')).toHaveAttribute('aria-hidden', 'true');
+  expect(header.querySelector('.work-caption__previous')).toHaveTextContent(initial ?? '');
+  const caption = status.firstElementChild;
+  rerender(view('new thought with more tokens'));
+  expect(status.firstElementChild).toBe(caption);
 });

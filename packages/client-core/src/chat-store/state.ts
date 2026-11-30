@@ -35,6 +35,7 @@ export interface ChatSnapshot {
   readonly events: ReadonlyArray<MoxxyEvent>;
   readonly extensions: ReadonlyArray<Extension>;
   readonly streamingText: string;
+  readonly streamingCommentary?: boolean;
   /** Live reasoning/thinking preview for the active turn (empty when none). */
   readonly streamingReasoning: string;
   readonly sending: boolean;
@@ -155,6 +156,7 @@ export function buildSnapshot(slot: Slot): ChatSnapshot {
     events,
     extensions: rt.extensions,
     streamingText: rt.streamingText,
+    streamingCommentary: rt.streamingCommentary,
     streamingReasoning: rt.streamingReasoning,
     sending: rt.sending,
     activeTurnId: rt.activeTurnId,

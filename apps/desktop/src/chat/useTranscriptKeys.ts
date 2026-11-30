@@ -18,6 +18,8 @@ function lastStepId(node: RenderNode): string {
 interface RowKeys {
   readonly nodes: readonly RenderNode[];
   readonly keys: readonly string[];
+  readonly replies: ReadonlyMap<string, string>;
+  readonly pendingReply?: string;
   readonly workKeys: ReadonlyMap<string, string>;
 }
 
@@ -26,10 +28,19 @@ interface RowKeys {
  * A live row has no such end yet. Carry its mounted key across completion so
  * the disclosure, focus and scroll position survive both kinds of update.
  */
-function rowKeys(nodes: readonly RenderNode[], previous?: RowKeys): RowKeys {
+function rowKeys(nodes: readonly RenderNode[], streamingReply: boolean, previous?: RowKeys): RowKeys {
   const workKeys = new Map<string, string>();
+  const replies = new Map<string, string>();
   const keys = nodes.map((node, index) => {
-    if (node.kind !== 'work') return keyOfNode(node);
+    if (node.kind !== 'work') {
+      const id = keyOfNode(node);
+      const e = node.kind === 'block' && node.block.kind === 'event' ? node.block.event : undefined;
+      if (e?.type !== 'assistant_message' || e.stopReason === 'tool_use') return id;
+      const key = previous?.replies.get(id) ?? (index === nodes.length - 1 && !streamingReply ? previous?.pendingReply : undefined);
+      if (!key) return id;
+      replies.set(id, key);
+      return key;
+    }
     const next = nodes[index + 1];
     const last = node.nodes.at(-1);
     const boundary = next ? 'before:' + keyOfNode(next) : last && 'through:' + lastStepId(last);
@@ -39,13 +50,15 @@ function rowKeys(nodes: readonly RenderNode[], previous?: RowKeys): RowKeys {
     if (boundary) workKeys.set(boundary, key);
     return key;
   });
-  return { nodes, keys, workKeys };
+  const pendingReply = streamingReply ? previous?.pendingReply ?? 'reply:after:' + (keys.at(-1) ?? 'start') : undefined;
+  if (pendingReply) keys.push(pendingReply);
+  return { nodes, keys, workKeys, replies, pendingReply };
 }
 
-export function useTranscriptKeys(nodes: readonly RenderNode[], workspaceId?: string): readonly string[] {
-  const [last, setLast] = useState(() => ({ workspaceId, rows: rowKeys(nodes) }));
-  if (last.rows.nodes === nodes && last.workspaceId === workspaceId) return last.rows.keys;
-  const rows = rowKeys(nodes, workspaceId === last.workspaceId ? last.rows : undefined);
-  setLast({ workspaceId, rows });
+export function useTranscriptKeys(nodes: readonly RenderNode[], workspaceId?: string, streamingReply = false): readonly string[] {
+  const [last, setLast] = useState(() => ({ workspaceId, streamingReply, rows: rowKeys(nodes, streamingReply) }));
+  if (last.rows.nodes === nodes && last.workspaceId === workspaceId && streamingReply === last.streamingReply) return last.rows.keys;
+  const rows = rowKeys(nodes, streamingReply, workspaceId === last.workspaceId ? last.rows : undefined);
+  setLast({ workspaceId, streamingReply, rows });
   return rows.keys;
 }
