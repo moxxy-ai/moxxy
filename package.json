@@ -45,11 +45,6 @@
         "dependencies": {
           "@types/react": "^18.3.0"
         }
-      },
-      "react-virtuoso@*": {
-        "dependencies": {
-          "@types/react": "^18.3.0"
-        }
       }
     },
     "onlyBuiltDependencies": [

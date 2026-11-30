@@ -90,6 +90,8 @@ export function MiniText({
               sending={transcript.sending}
               workspaceId={workspaceId ?? undefined}
               hasOlder={transcript.hasOlder}
+              oldestCursor={transcript.oldestCursor}
+              loadingOlder={transcript.loadingOlder}
               onReachedTop={transcript.loadOlder}
               onPreviewImage={composer.imagePreview.open}
               compactTools={transcript.compactTools}

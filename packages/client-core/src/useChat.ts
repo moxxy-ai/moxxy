@@ -38,6 +38,8 @@ export interface UseChat {
   readonly clear: () => void;
   /** More history exists on disk; call {@link loadOlder} to page it in. */
   readonly hasOlder: boolean;
+  readonly oldestCursor: number | null;
+  readonly loadingOlder: boolean;
   /** Fetch the page of events preceding the in-memory window (scroll-up). */
   readonly loadOlder: () => void;
 }
@@ -310,6 +312,8 @@ export function useChat(workspaceId: string | null): UseChat {
     abort,
     clear,
     hasOlder: snap.hasOlder,
+    oldestCursor: snap.oldestCursor,
+    loadingOlder: snap.loadingOlder,
     loadOlder,
   };
 }

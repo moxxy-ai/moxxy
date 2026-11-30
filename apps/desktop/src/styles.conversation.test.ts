@@ -45,6 +45,12 @@ describe('styles.css — the conversation', () => {
     expect(css.match(/--color-bubble:\s*#[0-9a-f]{6};/g)).toHaveLength(2);
   });
 
+  it('applies virtual row positions and list height without a CSS transition', () => {
+    for (const selector of ['.transcript__item', '.transcript__items']) {
+      expect(ruleFor(selector)).toMatch(/transition-property:\s*none\b/);
+    }
+  });
+
   it('keeps a reading measure for the transcript and the composer alike', () => {
     expect(ruleFor('.transcript__row')).toContain('max-width: var(--frame-measure)');
     expect(ruleFor('.cmdbar')).toContain('max-width: var(--frame-measure)');

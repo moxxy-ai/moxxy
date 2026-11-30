@@ -2,8 +2,7 @@
  * Floating "jump to latest" affordance for the transcript.
  *
  * Shown while the user has scrolled away from the bottom; clicking it asks
- * the transcript to scroll back down, which flips Virtuoso's `atBottom`
- * back on and resumes stick-to-bottom (`followOutput`). A primary-coloured
+ * the transcript to return to the end and resume following. A primary-coloured
  * dot marks that NEW content (a committed row or streaming chunks) arrived
  * below the viewport since the user scrolled up.
  */

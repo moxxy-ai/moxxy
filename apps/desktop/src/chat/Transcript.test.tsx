@@ -1,49 +1,10 @@
-/**
- * Transcript ↔ Virtuoso wiring (Virtuoso itself is mocked — jsdom can't
- * measure a virtualised scroller, so we capture the props Transcript hands
- * it and drive the callbacks directly):
- *   1. Stick-to-bottom: `followOutput` returns false when scrolled up,
- *      'auto' while streaming (rapid chunks must pin instantly), and
- *      'smooth' for a committed line; `atBottomThreshold` carries slack.
- *   2. The jump button is hidden at the bottom, appears after
- *      `atBottomStateChange(false)`, and clicking it calls
- *      scrollToIndex({ index: 'LAST', … }) on the handle.
- *   3. An upward-pagination prepend shifts `firstItemIndex` down by the
- *      prepended row count and never flags the unread dot.
- */
-
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { Transcript } from './Transcript';
+import { withTranscriptLayout } from './transcript-test-layout';
 
-interface CapturedProps {
-  followOutput: (isAtBottom: boolean) => false | 'smooth' | 'auto';
-  atTopStateChange?: (atTop: boolean) => void;
-  atBottomStateChange: (atBottom: boolean) => void;
-  atBottomThreshold: number;
-  firstItemIndex: number;
-  initialTopMostItemIndex: number | { index: number; align: string };
-}
-
-const captured = vi.hoisted(() => ({
-  props: null as CapturedProps | null,
-  scrollToIndex: vi.fn(),
-}));
-
-vi.mock('react-virtuoso', async () => {
-  const React = await import('react');
-  return {
-    Virtuoso: React.forwardRef(function MockVirtuoso(
-      props: Record<string, unknown>,
-      ref: React.Ref<unknown>,
-    ) {
-      captured.props = props as unknown as CapturedProps;
-      React.useImperativeHandle(ref, () => ({ scrollToIndex: captured.scrollToIndex }));
-      return React.createElement('div', { 'data-testid': 'virtuoso-mock' });
-    }),
-  };
-});
+withTranscriptLayout();
 
 function userPrompt(id: string, text: string): MoxxyEvent {
   return {
@@ -87,225 +48,127 @@ function toolRequest(id: string, callId: string): MoxxyEvent {
   } as unknown as MoxxyEvent;
 }
 
-function renderTranscript(
-  overrides: Partial<React.ComponentProps<typeof Transcript>> = {},
-): ReturnType<typeof render> {
-  return render(
-    <Transcript events={[userPrompt('e1', 'hi')]} extensions={[]} streamingText="" {...overrides} />,
-  );
+const history = Array.from({ length: 40 }, (_, i) => userPrompt('p' + i, 'message ' + i));
+function view(events: MoxxyEvent[], extra: Partial<React.ComponentProps<typeof Transcript>> = {}) {
+  return <Transcript events={events} extensions={[]} streamingText="" workspaceId="chat" {...extra} />;
 }
+const distanceToEnd = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop;
 
-beforeEach(() => {
-  captured.props = null;
-  captured.scrollToIndex.mockClear();
-});
-
-describe('Transcript stick-to-bottom wiring', () => {
-  it('followOutput pins instantly while streaming, smoothly otherwise, never when scrolled up', () => {
-    const { rerender } = renderTranscript();
-    expect(captured.props?.followOutput(true)).toBe('smooth');
-    expect(captured.props?.followOutput(false)).toBe(false);
-    rerender(
-      <Transcript events={[userPrompt('e1', 'hi')]} extensions={[]} streamingText="chunk" />,
-    );
-    expect(captured.props?.followOutput(true)).toBe('auto');
-    expect(captured.props?.followOutput(false)).toBe(false);
-    // Slack so trackpad jitter near the bottom doesn't break the follow.
-    expect(captured.props?.atBottomThreshold).toBe(80);
+describe('transcript navigation', () => {
+  it('starts at the end, pauses while reading, and follows again on click or send', async () => {
+    const { rerender } = render(view(history));
+    const el = screen.getByTestId('transcript');
+    await waitFor(() => expect(distanceToEnd(el)).toBeLessThan(2));
+    el.scrollTop = 450;
+    fireEvent.scroll(el);
+    rerender(view([...history, assistantMessage('reply', 'New output')]));
+    expect(distanceToEnd(el)).toBeGreaterThan(100);
+    expect(screen.getByTestId('scroll-to-bottom-unread')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Scroll to latest' }));
+    await waitFor(() => expect(distanceToEnd(el)).toBeLessThan(2));
+    el.scrollTop = 450;
+    fireEvent.scroll(el);
+    rerender(view([...history, userPrompt('sent', 'New question')]));
+    await waitFor(() => expect(distanceToEnd(el)).toBeLessThan(2));
   });
 
-  it('mounts at the bottom (the end of the last row, however tall) with no button', () => {
-    renderTranscript();
-    expect(captured.props?.initialTopMostItemIndex).toEqual({ index: 0, align: 'end' });
-    expect(screen.queryByTestId('scroll-to-bottom')).not.toBeInTheDocument();
+  it('keeps reading when the agent starts its own turn', async () => {
+    const { rerender } = render(view(history));
+    const el = screen.getByTestId('transcript');
+    await waitFor(() => expect(distanceToEnd(el)).toBeLessThan(2));
+    el.scrollTop = 450;
+    fireEvent.scroll(el);
+    rerender(view([...history, { ...userPrompt('scheduled', 'Scheduled'), origin: { kind: 'agent', name: 'Daily' } } as MoxxyEvent]));
+    expect(distanceToEnd(el)).toBeGreaterThan(100);
   });
 
-  it('shows the newest message when the person sends one, even while scrolled up, and not when older history pages in', () => {
-    const first = userPrompt('p1', 'first');
-    const answer = assistantMessage('a1', 'answer');
-    const { rerender } = render(<Transcript events={[first, answer]} extensions={[]} streamingText="" workspaceId="s1" />);
-    act(() => captured.props?.atBottomStateChange(false));
-
-    rerender(<Transcript events={[userPrompt('p0', 'older'), first, answer]} extensions={[]} streamingText="" workspaceId="s1" />);
-    expect(captured.scrollToIndex).not.toHaveBeenCalled();
-
-    rerender(<Transcript events={[userPrompt('p0', 'older'), first, answer, userPrompt('p2', 'next')]} extensions={[]} streamingText="" workspaceId="s1" />);
-    expect(captured.scrollToIndex).toHaveBeenCalledWith({ index: 'LAST', align: 'end', behavior: 'auto' });
+  it('asks again near the start when an older page adds only steps to the same work row', async () => {
+    let reads = 0;
+    const extra = { hasOlder: true, onReachedTop: () => { reads++; } };
+    const steps = [toolRequest('t1', 'call1'), toolRequest('t2', 'call2'), ...history];
+    const { rerender } = render(view(steps, extra));
+    const el = screen.getByTestId('transcript');
+    await waitFor(() => expect(distanceToEnd(el)).toBeLessThan(2));
+    const prior = reads;
+    el.scrollTop = 300;
+    fireEvent.scroll(el);
+    await waitFor(() => expect(reads).toBeGreaterThan(prior));
+    const near = reads;
+    rerender(view([toolRequest('t0', 'call0'), ...steps], extra));
+    await waitFor(() => expect(reads).toBeGreaterThan(near));
   });
 
-  it('stays where the person scrolled when a turn starts by itself', () => {
-    const first = userPrompt('p1', 'first');
-    const { rerender } = render(<Transcript events={[first]} extensions={[]} streamingText="" workspaceId="s1" />);
-    act(() => captured.props?.atBottomStateChange(false));
-    const scheduled = { ...userPrompt('p2', 'Daily report'), origin: { kind: 'agent', name: 'Daily report' } } as unknown as MoxxyEvent;
-    rerender(<Transcript events={[first, scheduled]} extensions={[]} streamingText="" workspaceId="s1" />);
-    expect(captured.scrollToIndex).not.toHaveBeenCalled();
+  it('uses a permanent status area above the scroller for slow pages', async () => {
+    const { rerender } = render(view(history));
+    const scroller = screen.getByTestId('transcript');
+    const slot = scroller.previousElementSibling;
+    expect(slot).not.toBeNull();
+    fireEvent.wheel(scroller, { deltaY: -500 });
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+    rerender(view(history, { hasOlder: true, loadingOlder: true }));
+    expect(slot).toContainElement(await screen.findByRole('status'));
+    rerender(view(history, { hasOlder: false, loadingOlder: false }));
+    expect(scroller.previousElementSibling).toBe(slot);
+    expect(slot).toBeEmptyDOMElement();
   });
 
-  it('shows the jump button when scrolled up; clicking jumps instantly to LAST and it hides at bottom', () => {
-    renderTranscript();
-    act(() => captured.props?.atBottomStateChange(false));
-    const btn = screen.getByTestId('scroll-to-bottom');
-    fireEvent.click(btn);
-    expect(captured.scrollToIndex).toHaveBeenCalledWith({
-      index: 'LAST',
-      align: 'end',
-      behavior: 'auto',
-    });
-    // Landing at the bottom re-enables stick-to-bottom and hides the button.
-    act(() => captured.props?.atBottomStateChange(true));
-    expect(screen.queryByTestId('scroll-to-bottom')).not.toBeInTheDocument();
+  it('marks new streamed text as unread, and leaves prepended history read', async () => {
+    const { rerender } = render(view(history));
+    const el = screen.getByTestId('transcript');
+    await waitFor(() => expect(distanceToEnd(el)).toBeLessThan(2));
+    el.scrollTop = 950;
+    fireEvent.scroll(el);
+    const older = [userPrompt('old', 'Old prompt'), ...history];
+    rerender(view(older));
+    expect(screen.queryByTestId('scroll-to-bottom-unread')).toBeNull();
+    rerender(view(older, { sending: true, streamingText: 'An answer is arriving' }));
+    expect(await screen.findByTestId('scroll-to-bottom-unread')).toBeVisible();
   });
 
-  it('flags unread when chunks stream in while scrolled up', () => {
-    const { rerender } = renderTranscript();
-    act(() => captured.props?.atBottomStateChange(false));
-    expect(screen.queryByTestId('scroll-to-bottom-unread')).not.toBeInTheDocument();
-    rerender(
-      <Transcript events={[userPrompt('e1', 'hi')]} extensions={[]} streamingText="more text" />,
-    );
-    expect(screen.getByTestId('scroll-to-bottom-unread')).toBeInTheDocument();
+  it('starts fetching when a short initial window first reports older history', async () => {
+    let reads = 0;
+    const fetch = () => { reads++; };
+    const list = history.slice(0, 1);
+    const { rerender } = render(view(list, { hasOlder: false, onReachedTop: fetch }));
+    expect(reads).toBe(0);
+    rerender(view(list, { hasOlder: true, onReachedTop: fetch }));
+    await waitFor(() => expect(reads).toBe(1));
   });
 
-  it('prepending older history shifts firstItemIndex and does not flag unread', () => {
-    const e2 = userPrompt('e2', 'newest');
-    const { rerender } = render(<Transcript events={[e2]} extensions={[]} streamingText="" />);
-    const before = captured.props?.firstItemIndex ?? 0;
-    act(() => captured.props?.atBottomStateChange(false));
-    // Older page lands at the head; the tail row is unchanged.
-    rerender(
-      <Transcript events={[userPrompt('e1', 'older'), e2]} extensions={[]} streamingText="" />,
-    );
-    expect(captured.props?.firstItemIndex).toBe(before - 1);
-    expect(screen.queryByTestId('scroll-to-bottom-unread')).not.toBeInTheDocument();
+  it('continues past a history page that advances the cursor without adding any visible events', async () => {
+    let reads = 0;
+    const extra = { hasOlder: true, onReachedTop: () => { reads++; }, oldestCursor: 800 };
+    const { rerender } = render(view(history, extra));
+    const el = screen.getByTestId('transcript');
+    await waitFor(() => expect(distanceToEnd(el)).toBeLessThan(2));
+    el.scrollTop = 300;
+    fireEvent.scroll(el);
+    const previous = reads;
+    rerender(view(history, { ...extra, oldestCursor: 350 }));
+    await waitFor(() => expect(reads).toBeGreaterThan(previous));
   });
 
-  it('requests older history when hasOlder appears while the scroller is already at the top', () => {
-    const onReachedTop = vi.fn();
-    const e1 = userPrompt('e1', 'newest');
-    const { rerender } = render(
-      <Transcript
-        events={[e1]}
-        extensions={[]}
-        streamingText=""
-        hasOlder={false}
-        onReachedTop={onReachedTop}
-      />,
-    );
-
-    const onAtTop = captured.props?.atTopStateChange;
-    act(() => onAtTop?.(true));
-    rerender(
-      <Transcript
-        events={[e1]}
-        extensions={[]}
-        streamingText=""
-        hasOlder
-        onReachedTop={onReachedTop}
-      />,
-    );
-
-    expect(onReachedTop).toHaveBeenCalledTimes(1);
+  it('does not jump to the end when paging reveals a prompt alongside a live reply', async () => {
+    const answers: MoxxyEvent[] = history.map((event) => ({ ...event, type: 'error', kind: 'fatal', source: 'system', message: 'Earlier error ' + event.id }));
+    const { rerender } = render(view(answers));
+    const el = screen.getByTestId('transcript');
+    await waitFor(() => expect(distanceToEnd(el)).toBeLessThan(2));
+    el.scrollTop = 1200;
+    fireEvent.scroll(el);
+    const bottomGap = distanceToEnd(el);
+    rerender(view([userPrompt('old', 'Earlier question'), ...answers, assistantMessage('more', 'More output')]));
+    await waitFor(() => expect(distanceToEnd(el)).toBeGreaterThan(bottomGap - 120));
   });
 
-  it('keeps asking for older history while a page lands inside the long turn the view starts in', () => {
-    // A long agent turn spans several history pages. Its steps above the first
-    // visible prompt fold into one work row, so a page that lands inside that
-    // turn grows the row without adding one, and the view stays at the top.
-    const onReachedTop = vi.fn();
-    const midTurn = (from: number) => [toolRequest(`tool-${from}`, `call-${from}`), assistantMessage(`note-${from}`, 'checking'), toolRequest(`tool-${from + 1}`, `call-${from + 1}`)];
-    const latest = [userPrompt('latest', 'next question'), assistantMessage('answer', 'done')];
-    const { rerender } = render(
-      <Transcript events={[...midTurn(10), ...latest]} extensions={[]} streamingText="" workspaceId="s1" hasOlder onReachedTop={onReachedTop} />,
-    );
-    act(() => captured.props?.atTopStateChange?.(true));
-    expect(onReachedTop).toHaveBeenCalledTimes(1);
-
-    rerender(
-      <Transcript events={[...midTurn(1), ...midTurn(10), ...latest]} extensions={[]} streamingText="" workspaceId="s1" hasOlder onReachedTop={onReachedTop} />,
-    );
-    expect(onReachedTop).toHaveBeenCalledTimes(2);
-  });
-
-  it('anchors pagination when older calls join the live work row', () => {
-    const t2 = toolRequest('tool-2', 'call-2');
-    const t3 = toolRequest('tool-3', 'call-3');
-    const tail = assistantMessage('tail', 'done');
-    const { rerender } = render(
-      <Transcript events={[t2, t3, tail]} extensions={[]} streamingText="" workspaceId="s1" sending />,
-    );
-    const before = captured.props?.firstItemIndex ?? 0;
-
-    rerender(
-      <Transcript
-        events={[
-          userPrompt('older-user', 'older'),
-          assistantMessage('older-assistant', 'older answer'),
-          toolRequest('tool-1', 'call-1'),
-          t2,
-          t3,
-          tail,
-        ]}
-        extensions={[]}
-        streamingText=""
-        workspaceId="s1"
-        sending
-      />,
-    );
-
-    // The prompt and the agent's words are prepended; older calls join the same visible disclosure.
-    expect(captured.props?.firstItemIndex).toBe(before - 2);
-  });
-
-  it('anchors pagination when an older page folds the head tool group into its turn’s work', () => {
-    const t2 = toolRequest('tool-2', 'call-2');
-    const t3 = toolRequest('tool-3', 'call-3');
-    const tail = assistantMessage('tail', 'done');
-    const { rerender } = render(
-      <Transcript events={[t2, t3, tail]} extensions={[]} streamingText="" workspaceId="s1" />,
-    );
-    const before = captured.props?.firstItemIndex ?? 0;
-
-    rerender(
-      <Transcript
-        events={[
-          userPrompt('older-user', 'older'),
-          assistantMessage('older-assistant', 'older answer'),
-          toolRequest('tool-1', 'call-1'),
-          t2,
-          t3,
-          tail,
-        ]}
-        extensions={[]}
-        streamingText=""
-        workspaceId="s1"
-      />,
-    );
-
-    expect(captured.props?.firstItemIndex).toBe(before - 1);
-  });
-
-  it('resets pagination anchoring when switching sessions', () => {
-    const oldHead = userPrompt('old-head', 'old head');
-    const { rerender } = render(
-      <Transcript
-        events={[oldHead, userPrompt('old-tail', 'old tail')]}
-        extensions={[]}
-        streamingText=""
-        workspaceId="s1"
-      />,
-    );
-    const before = captured.props?.firstItemIndex ?? 0;
-
-    rerender(
-      <Transcript
-        events={[userPrompt('new-head', 'new session'), oldHead, userPrompt('new-tail', 'new tail')]}
-        extensions={[]}
-        streamingText=""
-        workspaceId="s2"
-      />,
-    );
-
-    expect(captured.props?.firstItemIndex).toBe(before);
+  it('resets the viewport when switching sessions', async () => {
+    const { rerender } = render(view(history));
+    const el = screen.getByTestId('transcript');
+    el.scrollTop = 10;
+    fireEvent.scroll(el);
+    rerender(view(history, { workspaceId: 'other' }));
+    const next = screen.getByTestId('transcript');
+    expect(next).not.toBe(el);
+    await waitFor(() => expect(distanceToEnd(next)).toBeLessThan(2));
   });
 });

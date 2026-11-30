@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { TranscriptViewport } from './TranscriptViewport';
+import type { TranscriptNavigation } from './useTranscriptViewport';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import {
   blocksEquivalent,
@@ -20,6 +21,8 @@ import { StreamingReasoning } from './blocks/StreamingReasoning';
 import { ThinkingGroupView } from './blocks/ReasoningBlock';
 import { TraceEntry } from './trace/TraceEntry';
 import { JumpToLatest, useNewContentBelow } from './JumpToLatest';
+import { HistoryLoadStatus } from './HistoryLoadStatus';
+import { containsToolAnchor, useTranscriptKeys } from './useTranscriptKeys';
 import { useStickToLatest } from './useStickToLatest';
 import type { ImagePreviewItem } from './image-preview/types';
 import { transcriptNodes } from './transcript-nodes';
@@ -40,6 +43,8 @@ interface TranscriptProps {
   readonly workspaceId?: string;
   /** True when older history can be paged in by scrolling to the top. */
   readonly hasOlder?: boolean;
+  readonly oldestCursor?: number | null;
+  readonly loadingOlder?: boolean;
   /** Fired when the user scrolls to the top edge — load the older page. */
   readonly onReachedTop?: () => void;
   readonly onPreviewImage?: (image: ImagePreviewItem) => void;
@@ -72,35 +77,6 @@ const MemoBlock = memo(
 );
 
 const keyOf = keyOfNode;
-
-/** A row a group can grow over as older history pages in: a tool, a thought, or a turn's work. */
-function toolAnchorId(node: RenderNode): string | null {
-  if (node.kind === 'work') {
-    const last = node.nodes.at(-1);
-    return last ? toolAnchorId(last) : null;
-  }
-  if (node.kind === 'tool-group') return node.tools.at(-1)?.id ?? null;
-  if (node.kind === 'thinking') return node.events.at(-1)?.id ?? null;
-  if (node.kind === 'block' && (node.block.kind === 'tool-call' || node.block.kind === 'event')) return node.block.id;
-  return null;
-}
-
-function containsToolAnchor(node: RenderNode, anchorId: string): boolean {
-  if (node.kind === 'work') return node.nodes.some((inner) => containsToolAnchor(inner, anchorId));
-  if (node.kind === 'tool-group') return node.tools.some((tool) => tool.id === anchorId);
-  if (node.kind === 'thinking') return node.events.some((event) => event.id === anchorId);
-  return node.kind === 'block' && node.block.id === anchorId;
-}
-
-function findAnchoredIndex(nodes: ReadonlyArray<RenderNode>, previousHead: RenderNode): number {
-  const previousKey = keyOf(previousHead);
-  const exact = nodes.findIndex((node) => keyOf(node) === previousKey);
-  if (exact >= 0) return exact;
-
-  const anchorId = toolAnchorId(previousHead);
-  if (!anchorId) return -1;
-  return nodes.findIndex((node) => containsToolAnchor(node, anchorId));
-}
 
 interface RowProps {
   readonly streamingReasoning?: string;
@@ -151,24 +127,6 @@ function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingRea
   );
 }
 
-/** Room above the first entry. A list header, because the scroller itself is
- *  measured by Virtuoso and cannot take padding. */
-function TranscriptLead(): JSX.Element {
-  return <div className="transcript__lead" aria-hidden />;
-}
-
-/** Virtuoso's `firstItemIndex` must decrease by exactly the number of
- *  rows prepended so the scroll position stays anchored. Start high so it
- *  never goes negative across a long session of scroll-ups. */
-const BASE_FIRST_INDEX = 1_000_000;
-
-/**
- * Virtualised transcript. Only the visible window mounts to the DOM, so a
- * workspace with thousands of messages stays smooth. `followOutput` pins
- * to the latest turn unless the user scrolls up; `startReached` +
- * `firstItemIndex` page in older history (Phase 7 cursor pagination)
- * without jumping the scroll position.
- */
 export function Transcript({
   events,
   extensions,
@@ -177,6 +135,8 @@ export function Transcript({
   sending,
   workspaceId,
   hasOlder,
+  oldestCursor,
+  loadingOlder = false,
   onReachedTop,
   onPreviewImage,
   compactTools,
@@ -214,11 +174,9 @@ export function Transcript({
   );
   const foldVersion = foldRef.current?.version ?? events.length;
 
-  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const navigationRef = useRef<TranscriptNavigation>(null);
 
-  // Mirrors Virtuoso's at-bottom flag. Starts true: `initialTopMostItemIndex`
-  // mounts the list at the bottom, so the jump affordance must not flash
-  // before the first `atBottomStateChange` callback lands.
+  // The initial viewport opens on the last message.
   const [atBottom, setAtBottom] = useState(true);
   const [atTop, setAtTop] = useState(false);
 
@@ -230,10 +188,7 @@ export function Transcript({
   const lastKey = lastNode ? keyOf(lastNode) : '';
   const newBelow = useNewContentBelow(atBottom, `${lastKey}:${liveWork?.steps ?? 0}:${streamingText.length}`);
 
-  // Follows the newest text until the person scrolls up. `align: 'end'` on
-  // the LAST index also accounts for the Footer (the in-flight streaming
-  // bubble), landing fully at the bottom.
-  const latest = useStickToLatest(virtuosoRef);
+  const latest = useStickToLatest(navigationRef);
   const jumpToLatest = latest.stick;
   // Streamed text and steps of the live row grow the list without a new row.
   const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork?.steps ?? 0}`;
@@ -245,20 +200,23 @@ export function Transcript({
   // Sending a message shows the newest one, wherever the person had scrolled;
   // a turn something else started (a schedule, an agent) leaves the view alone,
   // and so does older history paging in above.
-  const latestOwnPrompt = useMemo(() => {
-    for (let at = events.length - 1; at >= 0; at -= 1) {
-      const event = events[at]!;
-      if (event.type === 'user_prompt') return event.origin === undefined ? event.id : null;
-    }
-    return null;
-  }, [events]);
-  const shownPrompt = useRef({ workspaceId, id: latestOwnPrompt });
+  const previousTail = useRef({ workspaceId, id: events.at(-1)?.id });
   useEffect(() => {
-    const shown = shownPrompt.current;
-    shownPrompt.current = { workspaceId, id: latestOwnPrompt };
-    if (shown.workspaceId !== workspaceId || latestOwnPrompt === null || latestOwnPrompt === shown.id) return;
-    latest.stick();
-  }, [latestOwnPrompt, workspaceId, latest]);
+    const tail = events.at(-1)?.id;
+    const previous = previousTail.current;
+    previousTail.current = { workspaceId, id: tail };
+    if (previous.workspaceId !== workspaceId || previous.id === tail) return;
+    // Only inspect appended events. Discovering the prompt of a partly loaded
+    // turn by scrolling back is not the person sending a new message.
+    for (let index = events.length - 1; index >= 0; index--) {
+      const event = events[index];
+      if (!event || event.id === previous.id) break;
+      if (event.type === 'user_prompt') {
+        if (!event.origin) jumpToLatest();
+        break;
+      }
+    }
+  }, [events, workspaceId, jumpToLatest]);
 
   // The Agents pane points back at the turn a work opened: scroll there and
   // mark it a moment, so the eye finds it.
@@ -268,7 +226,7 @@ export function Transcript({
       if (asked !== workspaceId) return;
       const index = nodes.findIndex((node) => containsToolAnchor(node, eventId));
       if (index < 0) return;
-      virtuosoRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' });
+      navigationRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' });
       window.setTimeout(() => {
         const row = document.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(eventId)}"]`);
         if (!row) return;
@@ -278,42 +236,14 @@ export function Transcript({
     });
   }, [workspaceId, nodes]);
 
-  // Virtuoso fires `startReached` on a top-edge transition. On cold start the
-  // scroller can already be at the top before `hasOlder` flips on, so replay
-  // the request when older history becomes available while the user is there.
-  // A page can also land without moving the view: inside a long turn the steps
-  // above the first visible prompt fold into one row, so the page only grows
-  // that row and the scroller never leaves the top. Ask again whenever older
-  // events arrive while the user is still there, or the history stops loading.
+  // A page can move the raw cursor while adding only steps to one folded row,
+  // or no rendered events at all. Keep reading while near the start.
   const oldestEventId = events[0]?.id;
   useEffect(() => {
     if (hasOlder && atTop && onReachedTop) onReachedTop();
-  }, [atTop, hasOlder, nodes.length, oldestEventId, onReachedTop]);
+  }, [atTop, hasOlder, nodes.length, oldestEventId, oldestCursor, onReachedTop]);
 
-  // Track how many rows have been prepended so far and shift
-  // firstItemIndex by that amount. Detect a prepend by finding where the
-  // previous head row landed in the new list. Tool runs can merge across a
-  // pagination boundary, so fall back to the previous head tool id when the
-  // render-node key itself changes.
-  const [firstItemIndex, setFirstItemIndex] = useState(BASE_FIRST_INDEX);
-  const prevWorkspaceId = useRef<string | undefined>(workspaceId);
-  const prevHeadNode = useRef<RenderNode | null>(null);
-  useLayoutEffect(() => {
-    const headNode = nodes[0] ?? null;
-    if (prevWorkspaceId.current !== workspaceId) {
-      prevWorkspaceId.current = workspaceId;
-      prevHeadNode.current = headNode;
-      setFirstItemIndex(BASE_FIRST_INDEX);
-      return;
-    }
-
-    const previousHead = prevHeadNode.current;
-    if (previousHead !== null && headNode !== null && keyOf(headNode) !== keyOf(previousHead)) {
-      const idx = findAnchoredIndex(nodes, previousHead);
-      if (idx > 0) setFirstItemIndex((v) => v - idx);
-    }
-    prevHeadNode.current = headNode;
-  }, [nodes, workspaceId]);
+  const rowKeys = useTranscriptKeys(nodes, workspaceId);
 
   return (
     // One catalog fetch for the whole transcript; every tool row reads the
@@ -327,58 +257,32 @@ export function Transcript({
     {/* Relative wrapper so the jump-to-latest button can float over the
         scroller without joining the virtualised content. */}
     <div className="transcript">
-      <Virtuoso<RenderNode>
-        ref={virtuosoRef}
-        data={nodes as RenderNode[]}
-        data-testid="transcript"
-        className="transcript__scroller"
-        // Only follow when the user is already at the bottom (scrolling up to
-        // read is never interrupted). A newly-committed line scrolls SMOOTHLY;
-        // during active streaming we pin instantly ('auto') so rapid chunks
-        // don't stack overlapping smooth-scroll animations into lag/jank.
-        followOutput={(isAtBottom) => (isAtBottom ? (streamingText ? 'auto' : 'smooth') : false)}
-        // ~80px of slack so trackpad jitter / a sub-row nudge near the bottom
-        // doesn't flip stick-to-bottom off (default is a razor-thin 4px).
-        atBottomThreshold={80}
+      <div className="transcript__history-slot">
+        {atTop && hasOlder && <HistoryLoadStatus loading={loadingOlder} />}
+      </div>
+      <TranscriptViewport
+        key={workspaceId}
+        ref={navigationRef}
+        nodes={nodes}
+        rowKeys={rowKeys}
+        streaming={Boolean(streamingText || streamingReasoning)}
         scrollerRef={latest.scrollerRef}
-        totalListHeightChanged={latest.follow}
-        atTopStateChange={setAtTop}
-        atBottomStateChange={setAtBottom}
-        firstItemIndex={firstItemIndex}
-        // The end of the last row: a long answer opens on its newest line, so
-        // what arrives next is in reach and the list follows from there.
-        initialTopMostItemIndex={{ index: Math.max(0, nodes.length - 1), align: 'end' }}
-        {...(hasOlder && onReachedTop ? { startReached: onReachedTop } : {})}
-        computeItemKey={(_i, node) => keyOf(node)}
-        itemContent={(_i, node) => (
-          <Row
-            node={node}
-            streamingReasoning={node === liveWork && !streamingText ? streamingReasoning : undefined}
-            workspaceId={workspaceId}
-            onPreviewImage={onPreviewImage}
-            foldVersion={foldVersion}
-          />
-        )}
-        components={{
-          Header: TranscriptLead,
-          Footer: () => (
-            <div className="transcript__row transcript__tail">
-              {streamingText ? (
-                <TraceEntry kind="agent">
-                  <StreamingAssistant text={streamingText} />
-                </TraceEntry>
-              ) : streamingReasoning && !liveWork ? (
-                <TraceEntry kind="reasoning">
-                  <StreamingReasoning text={streamingReasoning} />
-                </TraceEntry>
-              ) : sending && !liveWork ? (
-                <TraceEntry kind="agent">
-                  <ThinkingIndicator />
-                </TraceEntry>
-              ) : null}
-            </div>
-          ),
-        }}
+        onNearStart={setAtTop}
+        onAtEnd={setAtBottom}
+        row={(node) => <Row
+          node={node}
+          workspaceId={workspaceId}
+          streamingReasoning={node === liveWork && !streamingText ? streamingReasoning : undefined}
+          onPreviewImage={onPreviewImage}
+          foldVersion={foldVersion}
+        />}
+        tail={streamingText || (!liveWork && (streamingReasoning || sending)) ? (
+          <div className="transcript__row">
+            {streamingText ? <TraceEntry kind="agent"><StreamingAssistant text={streamingText} /></TraceEntry>
+              : streamingReasoning ? <TraceEntry kind="reasoning"><StreamingReasoning text={streamingReasoning} /></TraceEntry>
+              : <TraceEntry kind="agent"><ThinkingIndicator /></TraceEntry>}
+          </div>
+        ) : null}
       />
       <JumpToLatest visible={!atBottom} unread={newBelow} onJump={jumpToLatest} />
     </div>
