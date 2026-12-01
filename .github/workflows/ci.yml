@@ -277,18 +277,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build tested runtime packages
-        shell: bash
-        run: |
-          pnpm --filter @moxxy/cli... build
-          pnpm --filter @moxxy/desktop-host... build
-          pnpm --filter @moxxy/plugin-plugins-admin... build
+        run: pnpm exec turbo run build --filter='!docs'
 
       # These suites include real temporary .cmd shims and local npm packages.
-      # They catch the Windows-only spawn/PATHEXT behavior without rebuilding
-      # Electron three times; full NSIS packaging stays on Node 22 above.
+      # They catch the Windows-only spawn/PATHEXT behavior without packaging Electron.
       - name: Test Windows process invocation
-        shell: bash
+        shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           pnpm --filter @moxxy/sdk exec vitest run src/process-invocation.test.ts
           pnpm --filter @moxxy/cli exec vitest run src/commands/update.test.ts
           pnpm --filter @moxxy/desktop-host exec vitest run src/cli-resolver.test.ts src/runner-pool.test.ts src/ipc/provider-login.test.ts
