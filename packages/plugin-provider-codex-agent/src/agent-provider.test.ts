@@ -227,6 +227,25 @@ describe('a turn on the Codex agent connection', () => {
     expect(codex.last.sent('thread/start')).toHaveLength(0);
   });
 
+  // Codex keeps the whole thread itself; sent back, a long thread's history was one message of
+  // hundreds of megabytes that the runner read whole and ran out of memory on.
+  it('resumes a long thread without Codex sending its history back, and Codex still knows the conversation', async () => {
+    const screenshotSized = 'x'.repeat(32 * 1024);
+    const { codex, session, pool } = connect(async (turn) =>
+      turn.say(turn.text === 'which word?' ? `You said ${turn.thread.history[0]?.slice(0, 9)}` : `${turn.text.slice(-9)} ${screenshotSized}`),
+    );
+    await collectTurn(session, 'remember MARMOT-55');
+    for (let n = 0; n < 3; n += 1) await collectTurn(session, `step ${n}`);
+    await pool.close(String(session.id));
+
+    const next = await collectTurn(session, 'which word?');
+
+    const [answer] = codex.last.answered('thread/resume');
+    expect(JSON.parse(answer ?? '{}').result.thread).toEqual({ id: 'thread-1' });
+    expect(answer?.length).toBeLessThan(4 * 1024);
+    expect(said(next)).toEqual(['You said MARMOT-55']);
+  });
+
   // U+2028 is valid raw inside a JSON string and Codex sends it so (a web search title in a
   // thread's history); a reader that ends lines there lost the whole message and the turn waited forever.
   it("shows Codex's answer whole when its text holds a line separator", async () => {
