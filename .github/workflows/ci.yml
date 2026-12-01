@@ -133,6 +133,9 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
+        env:
+          # Keep Windows realpath from resolving package files into the pnpm store.
+          npm_config_package_import_method: ${{ runner.os == 'Windows' && 'copy' || 'auto' }}
         run: pnpm install --frozen-lockfile
 
       - name: Provision desktop environment
@@ -274,17 +277,23 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        env:
+          npm_config_package_import_method: copy
         run: pnpm install --frozen-lockfile
 
       - name: Build tested runtime packages
-        run: pnpm exec turbo run build --filter='!docs'
+        shell: bash
+        run: |
+          pnpm --filter @moxxy/cli... build
+          pnpm --filter @moxxy/desktop-host... build
+          pnpm --filter @moxxy/plugin-plugins-admin... build
 
       # These suites include real temporary .cmd shims and local npm packages.
-      # They catch the Windows-only spawn/PATHEXT behavior without packaging Electron.
+      # They catch the Windows-only spawn/PATHEXT behavior without rebuilding
+      # Electron three times; full NSIS packaging stays on Node 22 above.
       - name: Test Windows process invocation
-        shell: pwsh
+        shell: bash
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
           pnpm --filter @moxxy/sdk exec vitest run src/process-invocation.test.ts
           pnpm --filter @moxxy/cli exec vitest run src/commands/update.test.ts
           pnpm --filter @moxxy/desktop-host exec vitest run src/cli-resolver.test.ts src/runner-pool.test.ts src/ipc/provider-login.test.ts
@@ -316,6 +325,8 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        env:
+          npm_config_package_import_method: copy
         run: pnpm install --frozen-lockfile
 
       - name: Install Chromium for browser integration tests
