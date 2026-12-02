@@ -1,5 +1,5 @@
 import type { MoxxyEvent, TurnId } from '@moxxy/sdk';
-import { isTurnSettled, isWorkingScreenshot, TURN_SETTLED_SUBTYPE, WORKING_SCREENSHOTS_PLUGIN_ID } from '@moxxy/sdk';
+import { isGoalMetEvent, isTurnSettled, isWorkingScreenshot, TURN_SETTLED_SUBTYPE, WORKING_SCREENSHOTS_PLUGIN_ID } from '@moxxy/sdk';
 import type { SessionRuntime } from './session-runtime.js';
 
 /**
@@ -13,10 +13,12 @@ import type { SessionRuntime } from './session-runtime.js';
  * `MOXXY_WORKING_SCREENSHOTS=keep` turns it off: nothing settles, nothing is
  * deleted, the model is sent every screenshot as before.
  */
-export async function settleWorkingScreenshots(session: SessionRuntime, turnId: TurnId): Promise<void> {
+export async function settleWorkingScreenshots(session: SessionRuntime, turnId: TurnId, modeName: string | undefined): Promise<void> {
   if (process.env['MOXXY_WORKING_SCREENSHOTS'] === 'keep') return;
+  if (modeName !== 'default' && modeName !== 'goal') return;
   const events = session.log.slice();
   if (!finishedNormally(events, turnId) || !hasOpenWorkingScreenshot(events)) return;
+  if (modeName === 'goal' && !events.some((event) => event.turnId === turnId && isGoalMetEvent(event))) return;
   await session.log.append({
     type: 'plugin_event',
     sessionId: session.id,

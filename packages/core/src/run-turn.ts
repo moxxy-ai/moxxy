@@ -29,6 +29,7 @@ export async function* runTurn(
   let done = false;
   let completed = false;
   let strategyError: unknown = null;
+  let modeName: string | undefined;
   // A mode can ask (via ctx.requestModeSwitch) to hand off to another mode
   // once this turn finishes — applied after the strategy drains, below.
   let requestedModeSwitch: string | null = null;
@@ -115,6 +116,7 @@ export async function* runTurn(
     await provider.prepareModel?.(model, { signal: effectiveSignal });
 
     const strategy = session.modes.getActive();
+    modeName = strategy.name;
     const previousModeName = session.modes.getPreviousActiveName();
     // The session's working dir + environment, mirrored onto the ModeContext
     // so the shared tool dispatcher can hand onToolCall hooks the real cwd/env
@@ -215,7 +217,7 @@ export async function* runTurn(
     if (strategyPromise) await strategyPromise;
     // A turn that finished normally settles the working screenshots still open.
     if (completed && !strategyError && !turnController.signal.aborted && !opts.signal?.aborted && !session.signal.aborted) {
-      await settleWorkingScreenshots(session, turnId).catch(() => undefined);
+      await settleWorkingScreenshots(session, turnId, modeName).catch(() => undefined);
     }
     // Apply a mode hand-off the strategy requested, now that the turn has
     // fully drained. Only on clean completion: a thrown turn (strategyError) OR

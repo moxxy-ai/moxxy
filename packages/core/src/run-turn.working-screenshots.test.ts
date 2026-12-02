@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ModeContext, MoxxyEvent, ProviderDef } from '@moxxy/sdk';
-import { defineMode, definePlugin, defineProvider, isTurnSettled, workingScreenshotFates } from '@moxxy/sdk';
+import { defineMode, definePlugin, defineProvider, GOAL_MODE_PLUGIN_ID, isTurnSettled, workingScreenshotFates } from '@moxxy/sdk';
 import { Session } from './session.js';
 import { collectTurn } from './run-turn.js';
 
-type Ending = 'end_turn' | 'error_event' | 'throw' | 'abort' | 'none';
+type Ending = 'end_turn' | 'error_event' | 'throw' | 'abort' | 'none' | 'goal_completed' | 'goal_abandoned';
 
 function noopProvider(): ProviderDef {
   const models = [{ id: 'noop-1' }];
@@ -16,9 +16,9 @@ function noopProvider(): ProviderDef {
 }
 
 /** A session whose mode takes `shots` working screenshots, then ends the way `ending` says. */
-function sessionWith(shots: number, ending: Ending, controller?: AbortController): Session {
+function sessionWith(shots: number, ending: Ending, controller?: AbortController, modeName = 'default'): Session {
   const mode = defineMode({
-    name: 'shooter',
+    name: modeName,
     run: async function* (ctx: ModeContext): AsyncIterable<MoxxyEvent> {
       const base = { sessionId: ctx.sessionId, turnId: ctx.turnId } as const;
       for (let i = 0; i < shots; i += 1) {
@@ -38,7 +38,10 @@ function sessionWith(shots: number, ending: Ending, controller?: AbortController
         await ctx.emit({ ...base, type: 'error', source: 'system', kind: 'provider_failed', message: 'down' } as never);
         return;
       }
-      if (ending === 'end_turn' || ending === 'abort') {
+      if (ending === 'goal_completed' || ending === 'goal_abandoned') {
+        await ctx.emit({ ...base, type: 'plugin_event', source: 'plugin', pluginId: GOAL_MODE_PLUGIN_ID, subtype: ending, payload: {} });
+        await ctx.emit({ ...base, type: 'assistant_message', source: 'system', content: 'Goal status', stopReason: 'end_turn' });
+      } else if (ending === 'end_turn' || ending === 'abort') {
         await ctx.emit({ ...base, type: 'assistant_message', source: 'model', content: '11', stopReason: 'end_turn' } as never);
       }
     },
@@ -46,7 +49,7 @@ function sessionWith(shots: number, ending: Ending, controller?: AbortController
   const session = new Session({ cwd: '/tmp', silent: true });
   session.pluginHost.registerStatic(definePlugin({ name: 'shooter-plugin', version: '0.0.0', providers: [noopProvider()], modes: [mode] }));
   session.providers.setActive('noop');
-  session.modes.setActive('shooter');
+  session.modes.setActive(modeName);
   return session;
 }
 
@@ -76,6 +79,28 @@ describe('runTurn — working screenshots', () => {
     const session = sessionWith(0, 'end_turn');
     await run(session);
     expect(settledCount(session)).toBe(0);
+  });
+
+  it.each(['plan', 'research', 'third-party'])('keeps screenshots open in %s mode', async (modeName) => {
+    const session = sessionWith(2, 'end_turn', undefined, modeName);
+    await collectTurn(session, 'inspect two screens');
+    const fates = workingScreenshotFates(session.log.slice());
+    expect(fates.closed.size).toBe(0);
+    expect(fates.kept.size).toBe(0);
+  });
+
+  it.each<Ending>(['end_turn', 'goal_abandoned'])('keeps screenshots open when a goal ends with %s', async (ending) => {
+    const session = sessionWith(2, ending, undefined, 'goal');
+    await collectTurn(session, 'inspect two screens');
+    expect(workingScreenshotFates(session.log.slice()).closed.size).toBe(0);
+  });
+
+  it('keeps only the last screenshot when the goal is met', async () => {
+    const session = sessionWith(2, 'goal_completed', undefined, 'goal');
+    await collectTurn(session, 'inspect two screens');
+    const fates = workingScreenshotFates(session.log.slice());
+    expect(fates.closed.size).toBe(1);
+    expect(fates.kept.size).toBe(1);
   });
 
   it.each<Ending>(['throw', 'error_event', 'abort', 'none'])('keeps the screenshots open when the turn ends by %s', async (ending) => {
