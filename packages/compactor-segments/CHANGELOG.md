@@ -1,5 +1,11 @@
 # @moxxy/compactor-segments
 
+## 0.0.34
+
+### Patch Changes
+
+- @moxxy/sdk@0.50.5
+
 ## 0.0.33
 
 ### Patch Changes

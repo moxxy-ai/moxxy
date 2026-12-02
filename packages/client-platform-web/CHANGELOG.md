@@ -1,5 +1,12 @@
 # @moxxy/client-platform-web
 
+## 0.1.94
+
+### Patch Changes
+
+- @moxxy/sdk@0.50.5
+- @moxxy/client-core@0.17.10
+
 ## 0.1.93
 
 ### Patch Changes

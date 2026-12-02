@@ -1,5 +1,15 @@
 # @moxxy/plugin-telegram
 
+## 0.50.5
+
+### Patch Changes
+
+- @moxxy/sdk@0.50.5
+- @moxxy/core@0.50.5
+- @moxxy/config@0.50.5
+- @moxxy/channel-kit@0.50.5
+- @moxxy/plugin-vault@0.50.5
+
 ## 0.50.4
 
 ### Patch Changes

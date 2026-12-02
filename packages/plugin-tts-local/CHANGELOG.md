@@ -1,5 +1,12 @@
 # @moxxy/plugin-tts-local
 
+## 0.50.5
+
+### Patch Changes
+
+- @moxxy/sdk@0.50.5
+- @moxxy/chat-model@0.5.17
+
 ## 0.50.4
 
 ### Patch Changes

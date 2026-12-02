@@ -1,5 +1,7 @@
 # @moxxy/sdk
 
+## 0.50.5
+
 ## 0.50.4
 
 ### Patch Changes
