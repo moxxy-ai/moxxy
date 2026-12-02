@@ -30,7 +30,8 @@ import {
 } from '@moxxy/sdk/server';
 import { createLogger, type Logger } from '../logger.js';
 import { isMoxxyEventShape } from './event-shape.js';
-import { readLines } from './jsonl-lines.js';
+import { readLineBytes, readLines } from './jsonl-lines.js';
+import { diskForm, eventFromLogLine, mediaDirOf, storePictures } from './stored-images.js';
 
 // `SessionSource`, `SessionMeta` and `EventPage` are the EventStore contract's
 // data shapes — defined in @moxxy/sdk so `EventStoreDef` can reference them.
@@ -64,6 +65,12 @@ export interface SessionPersistenceOpts {
    * of truth going dark, so they must be loud even when nothing injects one.
    */
   readonly logger?: Logger;
+  /**
+   * Keep each new picture in a file of its own beside the log (see
+   * `stored-images.ts`). On unless `MOXXY_SESSION_IMAGES=inline`, which keeps
+   * new pictures inline in the log as before; logs written either way read the same.
+   */
+  readonly storeImages?: boolean;
 }
 
 export function defaultSessionsDir(): string {
@@ -122,6 +129,10 @@ export class SessionPersistence {
   private readonly dir: string;
   private readonly id: string;
   private readonly logPath: string;
+  private readonly mediaDir: string;
+  private readonly storeImages: boolean;
+  /** Warn once that pictures went inline because their files could not be written. */
+  private imageStoreWarned = false;
   private meta: SessionMeta;
   private indexUpdateScheduled = false;
   /** Handle for the in-flight debounce timer, so `flush()` can cancel it. */
@@ -163,6 +174,8 @@ export class SessionPersistence {
     this.id = String(opts.sessionId);
     this.logger = opts.logger ?? createLogger();
     this.logPath = path.join(this.dir, `${this.id}.jsonl`);
+    this.mediaDir = mediaDirOf(this.dir, this.id);
+    this.storeImages = opts.storeImages ?? process.env['MOXXY_SESSION_IMAGES'] !== 'inline';
     const now = new Date().toISOString();
     this.meta = {
       version: SESSION_META_VERSION,
@@ -286,7 +299,6 @@ export class SessionPersistence {
       ...providerHeaderFromEvent(ownedEvent),
     };
     this.scheduleIndexWrite();
-    const line = JSON.stringify(ownedEvent) + '\n';
     // Never propagate a write error into the listener chain — but never
     // swallow it silently either: the JSONL is the session's source of
     // truth, so a failing disk must at least be loud.
@@ -297,10 +309,29 @@ export class SessionPersistence {
     // resolves on a machine without `~/.moxxy/sessions` would ENOENT, latch the
     // misleading "persistence degraded" warning, and lose that event. Because
     // `ready` is memoized, every later append pays nothing.
+    // A picture's file is written before the line that names it, inside the
+    // same queue, so a line on disk never points at a file not there yet.
     void this.writeQueue
-      .run(() => this.ensureReady().then(() => fs.appendFile(this.logPath, line, 'utf8')))
+      .run(() => this.ensureReady().then(async () => fs.appendFile(this.logPath, await this.lineFor(ownedEvent), 'utf8')))
       .then(() => this.noteWriteOk())
       .catch((err: unknown) => this.noteWriteFailure('append', err));
+  }
+
+  /** The event's log line: its pictures in their own files, or inline as before when they cannot be written. */
+  private async lineFor(event: MoxxyEvent): Promise<string> {
+    if (!this.storeImages) return JSON.stringify(event) + '\n';
+    try {
+      return JSON.stringify(diskForm(event, this.mediaDir, await storePictures(event, this.mediaDir))) + '\n';
+    } catch (err) {
+      if (!this.imageStoreWarned) {
+        this.imageStoreWarned = true;
+        this.logger.warn('pictures of this conversation are kept in its log: their files could not be written', {
+          path: this.mediaDir,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return JSON.stringify(event) + '\n';
+    }
   }
 
   /**
@@ -347,7 +378,14 @@ export class SessionPersistence {
     };
     this.scheduleIndexWrite();
     void this.writeQueue
-      .run(() => this.ensureReady().then(() => fs.writeFile(this.logPath, '', 'utf8')))
+      .run(() =>
+        this.ensureReady().then(async () => {
+          // The cleared conversation's pictures go with it; later ones are
+          // written after this, in queue order.
+          await fs.rm(this.mediaDir, { recursive: true, force: true });
+          await fs.writeFile(this.logPath, '', 'utf8');
+        }),
+      )
       .then(() => this.noteWriteOk())
       .catch((err: unknown) => this.noteWriteFailure('truncate', err));
   }
@@ -643,6 +681,7 @@ export async function restoreEvents(
 ): Promise<MoxxyEvent[]> {
   assertSafeSessionId(sessionId);
   const logPath = path.join(dir, `${sessionId}.jsonl`);
+  const mediaDir = mediaDirOf(dir, sessionId);
   const events: MoxxyEvent[] = [];
   let corruptLines = 0;
   let invalidShapeLines = 0;
@@ -652,7 +691,8 @@ export async function restoreEvents(
   // "did the file change under us" check before a repair rewrite.
   const readDigest = textDigest();
   try {
-    for await (const line of readLines(logPath)) {
+    for await (const { bytes, offset } of readLineBytes(logPath)) {
+      const line = bytes.toString('utf8');
       readDigest.add(line);
       if (!line.trim()) continue;
       let parsed: unknown;
@@ -674,7 +714,7 @@ export async function restoreEvents(
       const ownedEvent = eventForSession(parsed, sessionId);
       if (ownedEvent) {
         if (ownedEvent !== parsed) normalizedSessionIds += 1;
-        events.push(ownedEvent);
+        events.push(eventFromLogLine(ownedEvent, { logPath, bytes, offset, mediaDir, logger }));
       } else {
         foreignEvents += 1;
       }
@@ -748,10 +788,14 @@ export async function restoreEvents(
           path: logPath,
         });
       } else {
+        // Pictures stay where they were: inline ones inline, stored ones in their files.
         function* repairedLines(): Generator<string> {
-          for (const event of events) yield JSON.stringify(event) + '\n';
+          for (const event of events) yield JSON.stringify(diskForm(event, mediaDir)) + '\n';
         }
         await writeFileAtomic(logPath, repairedLines(), { mode: PRIVATE_FILE_MODE });
+        // The rewrite moved every line, and with them the inline pictures the
+        // restored events read from: read the clean log once more.
+        return await restoreEvents(sessionId, dir, logger);
       }
     } catch (err) {
       // Restore still succeeds — the in-memory log is repaired; only the
@@ -810,11 +854,12 @@ export async function readEventPage(
   // Parse the JSONL, skipping corrupt AND wrong-shape lines (one bad append
   // must not make the rest unreadable), same as restoreEvents. Read-only: we
   // never rewrite the file here.
+  const mediaDir = mediaDirOf(dir, sessionId);
   const all: MoxxyEvent[] = [];
   try {
-    for await (const line of readLines(logPath)) {
-      const parsed = parseEventLine(line);
-      if (isMoxxyEventShape(parsed)) all.push(parsed);
+    for await (const { bytes, offset } of readLineBytes(logPath)) {
+      const parsed = parseEventLine(bytes.toString('utf8'));
+      if (isMoxxyEventShape(parsed)) all.push(eventFromLogLine(parsed, { logPath, bytes, offset, mediaDir }));
     }
   } catch {
     // No log on disk yet → empty history, not an error.
@@ -942,6 +987,7 @@ export async function deleteSession(
 ): Promise<void> {
   assertSafeSessionId(sessionId);
   await fs.rm(path.join(dir, `${sessionId}.jsonl`), { force: true });
+  await fs.rm(mediaDirOf(dir, sessionId), { recursive: true, force: true });
   await fs.rm(metaPath(dir, sessionId), { force: true });
   metaCache.delete(metaPath(dir, sessionId));
 }
