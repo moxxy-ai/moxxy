@@ -69,7 +69,7 @@ export interface FakeThread {
    * running; only `thread/backgroundTerminals/terminate` (or closing) ends them.
    */
   readonly terminals: Map<string, { readonly processId: string; readonly command: string }>;
-  /** What the model said in the thread's turns; `thread/resume` sends it all back, as Codex 0.171 does. */
+  /** What the model said in the thread's turns; `thread/resume` sends it all back unless asked not to (`excludeTurns`), as Codex 0.155.1–0.172 do. */
   readonly history: string[];
 }
 
@@ -131,6 +131,8 @@ export class FakeCodex {
 
 export class FakeCodexServer {
   readonly requests: Array<{ readonly method: string; readonly params: Record<string, unknown> }> = [];
+  /** Every answer this Codex gave, in order, as it went over the wire. */
+  readonly answers: Array<{ readonly method: string; readonly line: string }> = [];
   readonly notifications: string[] = [];
   readonly threads = new Map<string, FakeThread>();
   readonly connection: CodexConnection;
@@ -158,6 +160,11 @@ export class FakeCodexServer {
         for (const client of this.mcpClients) void client.close();
       },
     };
+  }
+
+  /** The lines this Codex answered requests with this method, in order. */
+  answered(method: string): string[] {
+    return this.answers.filter((a) => a.method === method).map((a) => a.line);
   }
 
   /** Every request Moxxy made with this method, in order. */
@@ -221,6 +228,7 @@ export class FakeCodexServer {
     if (message.id === undefined || this.codex.silent) return;
     try {
       const { result, after } = await this.handle(message.method, params);
+      this.answers.push({ method: message.method, line: JSON.stringify({ id: message.id, result }) });
       this.write({ id: message.id, result });
       after?.();
     } catch (err) {
@@ -275,7 +283,7 @@ export class FakeCodexServer {
         const thread: FakeThread = { ...saved, sandbox: this.codex.defaults.sandbox ?? { type: 'dangerFullAccess' }, mcp: mcpOf(params.config), moxxyTools: [] };
         thread.moxxyTools = await this.readMoxxyTools(thread);
         this.threads.set(thread.id, thread);
-        return { result: threadResponse(thread, { withHistory: true }) };
+        return { result: threadResponse(thread, { withHistory: params.excludeTurns !== true }) };
       }
       case 'thread/settings/update': {
         const thread = this.threadOf(params);
