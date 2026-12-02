@@ -30,7 +30,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, openSync, promises as fs, readFileSync, readSync } from 'node:fs';
 import * as path from 'node:path';
 import { crc32 } from 'node:zlib';
-import type { MoxxyEvent } from '@moxxy/sdk';
+import { LAZY_STRING_LENGTHS, type MoxxyEvent } from '@moxxy/sdk';
 import { ensurePrivateDir, PRIVATE_FILE_MODE, writeFileAtomic } from '@moxxy/sdk/server';
 import type { Logger } from '../logger.js';
 
@@ -157,7 +157,13 @@ function lazyHolder(
     }
     out[key] = key in replace ? replace[key] : holder[key];
   }
-  if (source) origins.set(out, new Map([[slot, source]]));
+  if (source) {
+    origins.set(out, new Map([[slot, source]]));
+    // Sizing the result (elision, context estimates) must not read the picture.
+    Object.defineProperty(out, LAZY_STRING_LENGTHS, {
+      value: { [slot]: source.kind === 'log' ? source.length : source.ref.chars },
+    });
+  }
   return out;
 }
 

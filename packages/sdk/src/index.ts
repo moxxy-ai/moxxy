@@ -562,6 +562,7 @@ export {
   TINY_TURN_CHARS,
   type ElisionState,
 } from './elision-state.js';
+export { jsonLength, LAZY_STRING_LENGTHS } from './lazy-strings.js';
 export { supersedeOf, supersededCallIds, supersededStub, type Supersede } from './supersede.js';
 export {
   progressOf,

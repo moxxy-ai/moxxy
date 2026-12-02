@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   projectMessagesFromLog,
   toolImagesOf,
+  toolResultBytes,
   toolOutputForModel,
   type MoxxyEvent,
 } from '@moxxy/sdk';
@@ -170,6 +171,19 @@ describe('old logs: pictures inline in the log', () => {
     // A small picture costs less to keep than to look up.
     expect(isAccessor(outputOf(tiny), 'base64')).toBe(false);
     expect(toolOutputForModel(output).images.map((i) => i.data)).toEqual([main, more]);
+  });
+
+  it('sizes a screenshot for elision without reading it from the disk', async () => {
+    const dir = await makeTempDir();
+    seq = 0;
+    const events = [screenshot(picture(), [picture()]), nativeImage(picture())];
+    const file = await writeLog(dir, events);
+    const restored = await restoreEvents(SESSION, dir, quiet);
+    await fs.writeFile(file, '');
+
+    expect(restored.map((e) => toolResultBytes(outputOf(e)))).toEqual(
+      events.map((e) => JSON.stringify(outputOf(e)).length),
+    );
   });
 
   it('pages the same history from the log as before', async () => {
