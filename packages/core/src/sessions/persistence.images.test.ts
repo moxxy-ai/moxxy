@@ -275,6 +275,29 @@ describe('new pictures: a file of their own beside the log', () => {
     expect(isAccessor(outputOf(restored[1]), 'base64')).toBe(true);
   });
 
+  it('an old chat goes on: its inline pictures stay as they were, a new one gets its file', async () => {
+    const dir = await makeTempDir();
+    seq = 0;
+    const old = [say('from last year'), screenshot(picture(), [picture()]), attached(picture())];
+    const file = await writeLog(dir, old);
+    const oldBytes = await fs.readFile(file);
+
+    const log = new EventLog(await restoreEvents(SESSION, dir, quiet));
+    const persistence = new SessionPersistence({ sessionId: SESSION as never, cwd: '/tmp/p', dir, logger: quiet });
+    opened.push(persistence);
+    persistence.attach(log);
+    const fresh = picture();
+    const { id: _id, seq: _seq, ts: _ts, ...body } = screenshot(fresh) as unknown as Record<string, unknown>;
+    const added = await log.append(body as never);
+    await persistence.settleWrites();
+
+    const now = await fs.readFile(file);
+    expect(now.subarray(0, oldBytes.length).equals(oldBytes)).toBe(true);
+    expect(now.subarray(oldBytes.length).toString('utf8')).not.toContain(fresh);
+    expect(await fs.readdir(mediaDir(dir))).toHaveLength(1);
+    expect(json(await restoreEvents(SESSION, dir, quiet))).toEqual(json([...old, added]));
+  });
+
   it('a user picture has its own copy, so the conversation keeps it after the original is gone', async () => {
     const dir = await makeTempDir();
     seq = 0;
