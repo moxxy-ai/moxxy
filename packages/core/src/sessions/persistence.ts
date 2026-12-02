@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { createMutex, type Mutex, type MoxxyEvent, type SessionId } from '@moxxy/sdk';
+import { createMutex, isTurnSettled, workingScreenshotFates, type Mutex, type MoxxyEvent, type SessionId } from '@moxxy/sdk';
 import type { EventLogLike, EventPage, SessionMeta, SessionSource } from '@moxxy/sdk';
 import {
   ensurePrivateDir,
@@ -31,7 +31,7 @@ import {
 import { createLogger, type Logger } from '../logger.js';
 import { isMoxxyEventShape } from './event-shape.js';
 import { readLineBytes, readLines } from './jsonl-lines.js';
-import { diskForm, eventFromLogLine, mediaDirOf, storePictures } from './stored-images.js';
+import { diskForm, eventFromLogLine, mediaDirOf, storedFilesOf, storePictures } from './stored-images.js';
 
 // `SessionSource`, `SessionMeta` and `EventPage` are the EventStore contract's
 // data shapes — defined in @moxxy/sdk so `EventStoreDef` can reference them.
@@ -168,6 +168,13 @@ export class SessionPersistence {
    * write clears the latch (and re-arms the warning).
    */
   private writeDegraded = false;
+  /**
+   * The events that hold pictures in files, and the records of finished
+   * turns: what settles working screenshots (see the SDK's
+   * `working-screenshots.ts`). The files of each are in `filesBySeq`.
+   */
+  private pictureEvents: MoxxyEvent[] = [];
+  private readonly filesBySeq = new Map<number, ReadonlyArray<string>>();
 
   constructor(opts: SessionPersistenceOpts) {
     this.dir = opts.dir ?? defaultSessionsDir();
@@ -210,6 +217,11 @@ export class SessionPersistence {
     void this.ensureReady()
       .then(() => this.scheduleIndexWrite())
       .catch(() => undefined);
+    // A resumed conversation: note where its pictures are, and finish a
+    // cleanup a runner that stopped did not get to.
+    const restored = (log as { slice?: () => ReadonlyArray<MoxxyEvent> }).slice?.() ?? [];
+    for (const event of restored) this.notePictures(event, storedFilesOf(event, this.mediaDir));
+    if (this.pictureEvents.some(isTurnSettled)) this.enqueueCleanup();
     const unsub = log.subscribe((event) => {
       if (this.closed) return;
       this.enqueueAppend(event);
@@ -315,13 +327,46 @@ export class SessionPersistence {
       .run(() => this.ensureReady().then(async () => fs.appendFile(this.logPath, await this.lineFor(ownedEvent), 'utf8')))
       .then(() => this.noteWriteOk())
       .catch((err: unknown) => this.noteWriteFailure('append', err));
+    // Files are deleted only once the record of the finished turn is on disk.
+    if (isTurnSettled(ownedEvent)) this.enqueueCleanup();
+  }
+
+  /** Remember an event that holds pictures in files, or records a finished turn. */
+  private notePictures(event: MoxxyEvent, files: ReadonlyArray<string>): void {
+    if (files.length > 0) this.filesBySeq.set(event.seq, files);
+    if (files.length > 0 || isTurnSettled(event)) this.pictureEvents.push(event);
+  }
+
+  /**
+   * Delete the files of working screenshots a finished turn closed, unless a
+   * picture still open or kept is the same file. Rides the write queue, after
+   * the record that closed them; a file that cannot be deleted now (held open
+   * on Windows) is tried again at the next finished turn or resume.
+   */
+  private enqueueCleanup(): void {
+    void this.writeQueue.run(async () => {
+      // A copy: the fold is memoized on the array it is given, and this one grows.
+      const { closed } = workingScreenshotFates(this.pictureEvents.slice());
+      if (closed.size === 0) return;
+      const live = new Set<string>();
+      const dead = new Set<string>();
+      for (const [seq, files] of this.filesBySeq) for (const file of files) (closed.has(seq) ? dead : live).add(file);
+      for (const file of dead) {
+        if (live.has(file)) continue;
+        await fs.rm(path.join(this.mediaDir, file), { force: true }).catch(() => undefined);
+      }
+    });
   }
 
   /** The event's log line: its pictures in their own files, or inline as before when they cannot be written. */
   private async lineFor(event: MoxxyEvent): Promise<string> {
+    // Noted in queue order, so the record of a finished turn follows the pictures before it.
+    if (isTurnSettled(event)) this.notePictures(event, []);
     if (!this.storeImages) return JSON.stringify(event) + '\n';
     try {
-      return JSON.stringify(diskForm(event, this.mediaDir, await storePictures(event, this.mediaDir))) + '\n';
+      const onDisk = diskForm(event, this.mediaDir, await storePictures(event, this.mediaDir));
+      this.notePictures(event, storedFilesOf(onDisk, this.mediaDir));
+      return JSON.stringify(onDisk) + '\n';
     } catch (err) {
       if (!this.imageStoreWarned) {
         this.imageStoreWarned = true;
@@ -383,6 +428,8 @@ export class SessionPersistence {
           // The cleared conversation's pictures go with it; later ones are
           // written after this, in queue order.
           await fs.rm(this.mediaDir, { recursive: true, force: true });
+          this.pictureEvents = [];
+          this.filesBySeq.clear();
           await fs.writeFile(this.logPath, '', 'utf8');
         }),
       )

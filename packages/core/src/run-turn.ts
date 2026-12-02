@@ -1,6 +1,7 @@
 import type { EmittedEvent, LLMProvider, ModeContext, MoxxyEvent, RunTurnOptions } from '@moxxy/sdk';
 import { mentionedSkills, skillAttachment, toolsForMode, withoutTools } from '@moxxy/sdk';
 import type { SessionRuntime } from './session-runtime.js';
+import { settleWorkingScreenshots } from './settle-working-screenshots.js';
 import { createSubagentSpawner } from './subagents.js';
 import { resolveTurnModel } from './turn-model.js';
 
@@ -212,6 +213,10 @@ export async function* runTurn(
     // this `finally` blocks on `strategyPromise`.
     if (!completed) turnController.abort('runTurn iteration abandoned');
     if (strategyPromise) await strategyPromise;
+    // A turn that finished normally settles the working screenshots still open.
+    if (completed && !strategyError && !turnController.signal.aborted && !opts.signal?.aborted && !session.signal.aborted) {
+      await settleWorkingScreenshots(session, turnId).catch(() => undefined);
+    }
     // Apply a mode hand-off the strategy requested, now that the turn has
     // fully drained. Only on clean completion: a thrown turn (strategyError) OR
     // an ABANDONED turn (consumer broke out early — `completed` is false, and a
