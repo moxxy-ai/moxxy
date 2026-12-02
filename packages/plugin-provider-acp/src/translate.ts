@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentStepEvent, ContentBlock, FileDiffDisplay, TokenUsage, ToolImage } from '@moxxy/sdk';
-import { diffPathIn, fileDiffFromPatch, fileDiffFromText, imageToolOutput, parseUnifiedDiff, stepListOutput, stepsFromTodos } from '@moxxy/sdk';
+import { diffPathIn, fileDiffFromPatch, fileDiffFromText, imageToolOutput, parseUnifiedDiff, stepListOutput, stepsFromTodos, WORKING_RETENTION } from '@moxxy/sdk';
+import type { LentWorkingPictures } from '@moxxy/agent-connection-kit';
 import type { AcpContentBlock, AcpSessionUpdate, AcpToolCall, AcpToolKind, AcpUsage } from './protocol.js';
 
 /** A tool the agent runs itself, as Moxxy names it (`Bash`, `Read`, … so Moxxy's rules and formatting apply). */
@@ -33,10 +34,14 @@ export class AcpTurnTranslator {
   private plans = 0;
   private readonly planPrefix = randomUUID().slice(0, 8);
 
-  /** `cwd`: the project folder, which the paths of file diffs are shown relative to. */
+  /**
+   * `cwd`: the project folder, which the paths of file diffs are shown relative to.
+   * `lent`: the working screenshots Moxxy's tools lent the agent, so a copy its own tool reports is working too.
+   */
   constructor(
     private readonly moxxyToolPrefix: string,
     private readonly cwd = '',
+    private readonly lent?: LentWorkingPictures,
   ) {}
 
   update(update: AcpSessionUpdate): AgentStepEvent[] {
@@ -131,7 +136,7 @@ export class AcpTurnTranslator {
       const shown =
         steps ? stepListOutput(output, steps)
         : diff ? { forModel: output, display: diff }
-        : images.length > 0 ? imageToolOutput(output, images)
+        : images.length > 0 ? this.imageOutput(output, images)
         : output;
       events.push(
         update.status === 'completed'
@@ -163,6 +168,13 @@ export class AcpTurnTranslator {
     state.shown = shownCall(state.tool, state.kind, state.input);
     if (SUBAGENT_TOOLS.has(state.tool)) return [subagentStarted(callId, state.input)];
     return [{ type: 'tool_call', callId, name: state.shown.name, input: state.shown.input }];
+  }
+
+  /** A call's pictures; working when every one is a copy of a working screenshot Moxxy lent the agent. */
+  private imageOutput(text: string, images: ReadonlyArray<ToolImage>) {
+    const output = imageToolOutput(text, images);
+    const lent = this.lent;
+    return lent && images.every((image) => lent.has(image.base64)) ? { ...output, retention: WORKING_RETENTION } : output;
   }
 
   private isMoxxyTool(tool: string): boolean {

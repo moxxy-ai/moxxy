@@ -4,6 +4,7 @@ import { isContextWindowSize, waitFor, type AgentApprovalDecision, type AgentBac
 import {
   Inbox,
   JsonRpcError,
+  LentWorkingPictures,
   JsonRpcLineClient,
   agentModeFor,
   earlierConversationNote,
@@ -135,6 +136,8 @@ export function toolsLentTo(agent: AcpAgentSpec, tools: ReadonlyArray<ToolDef>):
  */
 export class AcpAgentSession implements LiveSession {
   private readonly inbox = new Inbox<Item>();
+  /** Working screenshots Moxxy's tools lent OpenCode, which its `execute` reports again. */
+  private readonly lentPictures = new LentWorkingPictures();
   private client: JsonRpcLineClient;
   private connection: AcpConnection;
   /** A replacement agent is loading the session: what it replays is history. */
@@ -351,6 +354,7 @@ export class AcpAgentSession implements LiveSession {
           this.listed,
           { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
           this.offered,
+          { lentPictures: this.lentPictures },
         ),
       );
       await this.mcp.announceTools({ signal: req.signal });
@@ -569,7 +573,7 @@ export class AcpAgentSession implements LiveSession {
 
   /** One prompt, read until the agent answers it. False when the turn is over without it (stopped, failed). */
   private async *prompt(input: ReadonlyArray<AcpContentBlock>, req: AgentStepRequest, declines: string[]): AsyncGenerator<AgentStepEvent, boolean> {
-    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd);
+    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures);
     this.client.request<AcpPromptResponse>('session/prompt', { sessionId: this.sessionId, prompt: input }).then(
       (result) => this.inbox.push({ kind: 'done', result }),
       (error: unknown) => this.inbox.push({ kind: 'failed', error }),
@@ -664,9 +668,10 @@ export class AcpAgentSession implements LiveSession {
         this.listed,
         { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
         this.offered,
+        { lentPictures: this.lentPictures },
       ),
     );
-    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd);
+    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures);
     // Already over (OpenCode's ACP lags its events), it is read to the end of what came.
     if (!this.agentBusy) this.settleSoon();
     try {
