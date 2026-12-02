@@ -347,6 +347,15 @@ describe('optional fields the model leaves empty', () => {
     expect(fake.received.map((request) => request.method)).toEqual(['box', 'capture']);
   });
 
+  it("marks a picture of the page as the agent's working view, cropped or whole", async () => {
+    const fake = fakeSidecar();
+    const picture = { mediaType: 'image/png', base64: 'AAAA', width: 410, height: 57, forModel: 'Picture.' };
+    fake.setReply((method) => (method === 'box' ? { x: 0, y: 0, width: 10, height: 10 } : picture));
+    const tools = buildAgentTools({ sidecarPath: '/fake.js', spawnFn: fake.spawn });
+    expect(await byName(tools, 'browser_capture').handler({ tab_id: 't1' }, ctx())).toMatchObject({ ...picture, retention: 'working' });
+    expect(await byName(tools, 'browser_capture').handler({ uid: '15', tab_id: 't1' }, ctx())).toMatchObject({ retention: 'working' });
+  });
+
   it('rejects a malformed element box instead of returning a picture of another region', async () => {
     const fake = fakeSidecar();
     fake.setReply(() => ({}));

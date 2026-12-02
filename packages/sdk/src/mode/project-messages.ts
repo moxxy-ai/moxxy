@@ -23,6 +23,7 @@ import {
   type ElisionState,
 } from '../elision-state.js';
 import { toolOutputForModel, type ToolImageBlock } from '../tool-output.js';
+import { closedScreenshotText, workingScreenshotFates } from '../working-screenshots.js';
 
 /** Appended to the system prompt while elision is active (see projection). */
 export const ELISION_SYSTEM_NOTE =
@@ -327,6 +328,8 @@ export function projectMessages(
   const resolvedCallIds = resolvedCallIdSet(allEvents.filter((e) => !compactionFor(e.seq)));
   const attachmentPrompts = attachmentPromptsBySeq(allEvents);
   const sentInFull = attachmentsSentInFull(allEvents, el, (seq) => compactionFor(seq) !== null, attachmentPrompts);
+  // Working screenshots a finished turn closed go as their words and a note.
+  const closedScreenshots = workingScreenshotFates(allEvents).closed;
   // callIds whose tool_use block is projected. A tool_result outside this set
   // answers a call a compaction summarized away (the result landed after later
   // turns began); providers reject a result with no matching call.
@@ -502,6 +505,8 @@ export function projectMessages(
               ' [It could not be shown again: newer attachments already fill what one request may carry.' +
               ' Ask the person to attach it again if you need it now.]';
           }
+        } else if (closedScreenshots.has(e.seq)) {
+          text = closedScreenshotText(e.output);
         } else {
           const forModel = toolOutputForModel(e.output);
           text = forModel.text;

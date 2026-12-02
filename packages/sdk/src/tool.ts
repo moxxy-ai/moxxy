@@ -22,6 +22,12 @@ export interface ToolImageResult {
   readonly mediaType: string;
   readonly base64: string;
   readonly forModel?: string;
+  /**
+   * `'working'`: a screenshot taken only to see where to act next. When the
+   * turn finishes, the newest is kept and the others are not kept (see
+   * `working-screenshots.ts`). Leave unset for a picture that is a result.
+   */
+  readonly retention?: 'working';
 }
 
 /**

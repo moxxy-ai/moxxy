@@ -65,6 +65,25 @@ describe('estimateContextTokens', () => {
     expect(estimateContextTokens(log)).toBe(30);
   });
 
+  it('counts a closed working screenshot as the note the model gets, not its picture', () => {
+    const shot = (seq: number, callId: string): MoxxyEvent =>
+      event(seq, {
+        type: 'tool_result',
+        turnId: tid,
+        source: 'tool',
+        callId: asToolCallId(callId),
+        ok: true,
+        output: { mediaType: 'image/jpeg', base64: 'A'.repeat(4000), forModel: 'Done.', retention: 'working' },
+      } as never);
+    const settled = event(3, { type: 'plugin_event', turnId: tid, source: 'system', pluginId: '@moxxy/working-screenshots', subtype: 'turn_settled', payload: {} } as never);
+    const open = estimateContextTokens(reader([shot(1, 'a'), shot(2, 'b')]));
+    const afterTurn = estimateContextTokens(reader([shot(1, 'a'), shot(2, 'b'), settled]));
+    const note = 'Done.\n[The screenshot from this step was not kept.]'.length;
+    // One picture closed (its note counts), the kept one counts as before.
+    expect(afterTurn).toBe(Math.ceil((note + (open * 4) / 2) / 4));
+    expect(afterTurn).toBeLessThan(open);
+  });
+
   it('measures a ToolDisplayResult by its short forModel, not the bulky display', () => {
     // A recent (not-yet-elided) file-diff tool_result: the model only ever
     // sees the short `forModel` string, but a previous version of eventChars

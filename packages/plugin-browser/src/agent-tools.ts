@@ -7,6 +7,12 @@ import { buildRunTool, type JevAccess, type RunToolOptions } from './run/run-too
 import { buildDeveloperTools } from './developer-tools.js';
 import type { Region } from './page/host.js';
 
+/** A page picture marked as the agent's working view; anything else as it came. */
+function asWorkingPicture(result: unknown): unknown {
+  if (typeof result !== 'object' || result === null || typeof (result as { mediaType?: unknown }).mediaType !== 'string') return result;
+  return { ...(result as Record<string, unknown>), retention: 'working' };
+}
+
 /**
  * The agent's view of the browser: read the page as structured text, act on
  * what was read, move between tabs.
@@ -282,10 +288,13 @@ export function buildAgentTools(deps?: BrowserSessionDeps, opts: AgentToolsOptio
         clip = z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() }).parse(box);
       }
       const result = await call('capture', { tab_id, ...(clip ? { clip } : {}) }, ctx);
-      if (!clip) return result;
+      // A picture of the page is the agent's working view: the newest of a
+      // finished turn is kept, the others are not (see working-screenshots.ts).
+      if (!clip) return asWorkingPicture(result);
       const picture = z.record(z.unknown()).parse(result);
       return {
         ...picture,
+        retention: 'working',
         cssBounds: clip,
         forModel: `${typeof picture.forModel === 'string' ? picture.forModel : 'Picture of selected element.'} Element capture bounds: ${clip.width}×${clip.height} CSS pixels.`,
       };
