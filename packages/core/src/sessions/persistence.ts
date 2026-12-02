@@ -851,24 +851,84 @@ export async function readEventPage(
 ): Promise<EventPage> {
   assertSafeSessionId(sessionId);
   const logPath = path.join(dir, `${sessionId}.jsonl`);
-  // Parse the JSONL, skipping corrupt AND wrong-shape lines (one bad append
-  // must not make the rest unreadable), same as restoreEvents. Read-only: we
-  // never rewrite the file here.
-  const mediaDir = mediaDirOf(dir, sessionId);
-  const all: MoxxyEvent[] = [];
+  // A repair can rewrite the log between finding the page and reading it: then read it again.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const page = await pageOfLines(logPath, opts);
+    if (!page) return { events: [], prevCursor: null };
+    const events = await eventsAtLines(logPath, mediaDirOf(dir, sessionId), page.events);
+    if (events) return { events, prevCursor: page.prevCursor };
+  }
+  throw new Error(`session log ${sessionId} kept changing while a page was read`);
+}
+
+/**
+ * Which lines of the log hold the page's events; null when there is no log yet
+ * (an empty history, not an error).
+ *
+ * Parses the JSONL, skipping corrupt AND wrong-shape lines (one bad append
+ * must not make the rest unreadable), same as restoreEvents. Read-only: we
+ * never rewrite the file here. Only where each event's line is kept: the page
+ * needs a few events, and holding every event of a long chat, pictures and
+ * all, cost as much memory as the log is long.
+ */
+async function pageOfLines(
+  logPath: string,
+  opts: { before: number | null; limit: number },
+): Promise<{ events: LineOfEvent[]; prevCursor: number | null } | null> {
+  const all: LineOfEvent[] = [];
   try {
     for await (const { bytes, offset } of readLineBytes(logPath)) {
       const parsed = parseEventLine(bytes.toString('utf8'));
-      if (isMoxxyEventShape(parsed)) all.push(eventFromLogLine(parsed, { logPath, bytes, offset, mediaDir }));
+      if (isMoxxyEventShape(parsed)) all.push({ seq: parsed.seq, id: parsed.id, offset, length: bytes.length });
     }
   } catch {
-    // No log on disk yet → empty history, not an error.
-    return { events: [], prevCursor: null };
+    return null;
   }
   // Delegate ALL paging (including the limit/cursor clamping) to pageEvents so
   // the disk and in-memory paths are identical by construction — no separate
   // limit handling here that could diverge from the in-memory page.
   return pageEvents(all, opts.before, opts.limit);
+}
+
+/** Where one event's line is in a log, and what it was when the log was read. */
+interface LineOfEvent {
+  readonly seq: number;
+  readonly id: string;
+  readonly offset: number;
+  readonly length: number;
+}
+
+/**
+ * The events on these lines, read in one go, their pictures read on demand;
+ * null when a line no longer holds the event it held.
+ */
+async function eventsAtLines(
+  logPath: string,
+  mediaDir: string,
+  lines: ReadonlyArray<LineOfEvent>,
+): Promise<MoxxyEvent[] | null> {
+  const first = lines[0];
+  const last = lines[lines.length - 1];
+  if (!first || !last) return [];
+  const span = Buffer.alloc(last.offset + last.length - first.offset);
+  // Opened for this read and closed at once, like a picture's read: a held
+  // handle would stop a repair from replacing the log on Windows.
+  const file = await fs.open(logPath, 'r');
+  let read: number;
+  try {
+    ({ bytesRead: read } = await file.read(span, 0, span.length, first.offset));
+  } finally {
+    await file.close();
+  }
+  if (read !== span.length) return null;
+  const events: MoxxyEvent[] = [];
+  for (const line of lines) {
+    const bytes = span.subarray(line.offset - first.offset, line.offset - first.offset + line.length);
+    const parsed = parseEventLine(bytes.toString('utf8'));
+    if (!isMoxxyEventShape(parsed) || parsed.seq !== line.seq || parsed.id !== line.id) return null;
+    events.push(eventFromLogLine(parsed, { logPath, bytes, offset: line.offset, mediaDir }));
+  }
+  return events;
 }
 
 /**
@@ -879,11 +939,11 @@ export async function readEventPage(
  * would see a discontinuity. `events` MUST be ordered oldest-first (the on-disk
  * / append order); `before`/`limit` follow {@link readEventPage}.
  */
-export function pageEvents(
-  events: ReadonlyArray<MoxxyEvent>,
+export function pageEvents<T extends { readonly seq: number }>(
+  events: ReadonlyArray<T>,
   before: number | null,
   limit: number,
-): EventPage {
+): { events: T[]; prevCursor: number | null } {
   const cap = Math.max(0, Math.floor(limit));
   // `pageEvents` is an exported public API (runner + disk paths call it), so it
   // must self-defend rather than trust every caller to pre-validate. A

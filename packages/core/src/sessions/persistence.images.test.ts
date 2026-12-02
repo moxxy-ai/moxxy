@@ -198,6 +198,29 @@ describe('old logs: pictures inline in the log', () => {
     expect(isAccessor(outputOf(page.events[0]), 'base64')).toBe(true);
   });
 
+  it('every page, at any size, holds the same events as the whole history, also past a broken line', async () => {
+    const dir = await makeTempDir();
+    seq = 0;
+    const events = [say('a'), screenshot(picture(), [picture()]), attached(picture()), say('b'), nativeImage(picture())];
+    const lines = json(events);
+    lines.splice(2, 0, '{"broken json');
+    await fs.writeFile(path.join(dir, `${SESSION}.jsonl`), `${lines.join('\n')}\n`);
+
+    for (let limit = 1; limit <= events.length + 1; limit += 1) {
+      const paged: MoxxyEvent[] = [];
+      let before: number | null = null;
+      for (;;) {
+        const page = await readEventPage(SESSION, { before, limit }, dir);
+        paged.unshift(...page.events);
+        if (page.prevCursor === null) break;
+        before = page.prevCursor;
+      }
+      expect(paged.map(plain)).toEqual(events.map(plain));
+    }
+    // Paging only reads: the broken line is still there for the next resume to repair.
+    expect(await logLines(dir)).toContain('{"broken json');
+  });
+
   it('a repaired log still gives every screenshot exactly', async () => {
     const dir = await makeTempDir();
     seq = 0;
