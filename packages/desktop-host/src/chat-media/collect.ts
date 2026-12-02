@@ -25,7 +25,7 @@ import { z } from 'zod/v3';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
-import { attachmentBytes, toolImagesOf, type MoxxyEvent, type UserPromptAttachment } from '@moxxy/sdk';
+import { attachmentBytes, isTurnSettled, isWorkingScreenshot, toolImagesOf, type MoxxyEvent, type UserPromptAttachment } from '@moxxy/sdk';
 import type { ChatMediaItem, ChatMediaOwner } from '@moxxy/desktop-ipc-contract';
 import { localMediaFilePath } from './local-file';
 
@@ -60,6 +60,8 @@ export interface ChatMediaState {
   readonly entries: ReadonlyArray<readonly [string, ChatMediaEntry]>;
   /** Calls still waiting on their result, by call id: the words for its images. */
   readonly calls: ReadonlyArray<readonly [string, string]>;
+  /** Working screenshots not settled yet, by seq. */
+  readonly working?: ReadonlyArray<number>;
 }
 
 const STATE_VERSION = 3;
@@ -105,6 +107,8 @@ const cachedState = z.object({
   version: z.literal(STATE_VERSION),
   entries: z.array(z.tuple([z.string(), cachedEntry])),
   calls: z.array(z.tuple([z.string(), z.string()])),
+  /** Seqs of working screenshots not settled yet; absent in a state saved before them. */
+  working: z.array(z.number()).optional(),
 });
 const CAPTION_CHARS = 300;
 /** Calls whose result never came (an aborted turn) must not pile up forever. */
@@ -114,10 +118,13 @@ export class ChatMediaCollector {
   private readonly byKey: Map<string, ChatMediaEntry>;
   private readonly calls: Map<string, string>;
   private readonly fingerprint: ImageFingerprint | undefined;
+  /** Working screenshots not settled yet, oldest first (see the SDK's `working-screenshots.ts`). */
+  private working: number[];
 
   constructor(state?: ChatMediaState, options: ChatMediaCollectorOptions = {}) {
     this.byKey = new Map(state?.entries ?? []);
     this.calls = new Map(state?.calls ?? []);
+    this.working = [...(state?.working ?? [])];
     this.fingerprint = options.fingerprint;
   }
 
@@ -126,7 +133,7 @@ export class ChatMediaCollector {
   }
 
   toJSON(): ChatMediaState {
-    return { version: STATE_VERSION, entries: [...this.byKey], calls: [...this.calls] };
+    return { version: STATE_VERSION, entries: [...this.byKey], calls: [...this.calls], working: [...this.working] };
   }
 
   /** Newest first. */
@@ -164,6 +171,7 @@ export class ChatMediaCollector {
         const call = this.calls.get(event.callId) ?? '';
         this.calls.delete(event.callId);
         if (!event.ok) return;
+        if (isWorkingScreenshot(event.output)) this.working.push(event.seq);
         const shown = toolImagesOf(event.output);
         if (!shown) return;
         const caption = captionOf(`${call} ${shown.text}`);
@@ -190,8 +198,22 @@ export class ChatMediaCollector {
         });
         return;
       }
+      case 'plugin_event':
+        if (isTurnSettled(event)) this.settleWorking();
+        return;
       default:
         return;
+    }
+  }
+
+  /** A turn finished: the newest working screenshot stays, the others leave the library. */
+  private settleWorking(): void {
+    this.working.pop();
+    const closed = new Set(this.working);
+    this.working = [];
+    if (closed.size === 0) return;
+    for (const [key, entry] of this.byKey) {
+      if (entry.item.owner === 'agent' && entry.item.kind === 'image' && closed.has(entry.item.seq)) this.byKey.delete(key);
     }
   }
 
