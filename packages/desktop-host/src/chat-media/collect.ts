@@ -134,6 +134,12 @@ export class ChatMediaCollector {
     return [...this.byKey.values()].reverse();
   }
 
+  /** The entry with this id and the key it is kept under: an image's key names its bytes ({@link imageKey}). */
+  find(id: string): { readonly key: string; readonly entry: ChatMediaEntry } | null {
+    for (const [key, entry] of this.byKey) if (entry.item.id === id) return { key, entry };
+    return null;
+  }
+
   add(event: MoxxyEvent, at: LineAt): void {
     switch (event.type) {
       case 'user_prompt':
@@ -162,7 +168,7 @@ export class ChatMediaCollector {
         if (!shown) return;
         const caption = captionOf(`${call} ${shown.text}`);
         shown.images.forEach((image, index) => {
-          const key = `img:${digest(image.base64)}`;
+          const key = imageKey(image.base64);
           const look = this.byKey.has(key) ? undefined : (this.fingerprint?.(image.base64) ?? undefined);
           if (look !== undefined) this.dropSameScreen(look);
           this.put(key, {
@@ -200,7 +206,7 @@ export class ChatMediaCollector {
         id: `a:${event.seq}:${index}`,
       };
       if (att.kind === 'image' && att.mediaType) {
-        this.put(`img:${digest(att.content)}`, {
+        this.put(imageKey(att.content), {
           item: {
             ...base,
             kind: 'image',
@@ -379,6 +385,11 @@ function inputWords(input: unknown): string[] {
 function attachmentName(att: UserPromptAttachment): string {
   if (att.name) return path.basename(att.name);
   return att.kind === 'document' ? 'document' : 'file';
+}
+
+/** The key an image is kept under: its bytes, so the same picture shows once and a key names what it shows. */
+export function imageKey(base64: string): string {
+  return `img:${digest(base64)}`;
 }
 
 function digest(content: string): string {

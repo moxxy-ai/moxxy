@@ -191,6 +191,53 @@ describe('ChatMediaStore', () => {
     expect(made).toBe(1);
   });
 
+  it('keeps a tile and its picture together when the log was rewritten in place', async () => {
+    const attach = (name: string, text: string) =>
+      event({
+        type: 'user_prompt',
+        text: 'look',
+        attachments: [{ kind: 'image', content: png(text), name, mediaType: 'image/gif' }],
+      });
+    await append(say('hello'), attach('alpha.gif', 'alpha'));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    const [tile] = await store.library(SESSION);
+    expect(tile?.item).toMatchObject({ id: 'a:1:0', name: 'alpha.gif' });
+
+    // A repair or another writer put a different picture on the same line:
+    // same size, same first line, same sequence number.
+    const before = (await stat(logPath())).size;
+    seq = 0;
+    await writeFile(logPath(), '');
+    await append(say('hello'), attach('bravo.gif', 'bravo'));
+    expect((await stat(logPath())).size).toBe(before);
+
+    const [after] = await store.library(SESSION);
+    expect(after?.item).toMatchObject({ id: 'a:1:0', name: 'bravo.gif' });
+    expect(await store.image(SESSION, 'a:1:0')).toEqual({ mediaType: 'image/gif', base64: png('bravo') });
+  });
+
+  it('notices a log rewritten under the index once it grew past where the index stopped', async () => {
+    const attach = (name: string, text: string) =>
+      event({
+        type: 'user_prompt',
+        text: 'look',
+        attachments: [{ kind: 'image', content: png(text), name, mediaType: 'image/gif' }],
+      });
+    await append(say('hello'), attach('alpha.gif', 'alpha'));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    expect((await store.library(SESSION)).map((e) => e.item.kind === 'image' && e.item.name)).toEqual(['alpha.gif']);
+
+    seq = 0;
+    await writeFile(logPath(), '');
+    await append(say('hello'), attach('bravo.gif', 'bravo'), attach('carol.gif', 'carol'));
+
+    expect((await store.library(SESSION)).map((e) => e.item.kind === 'image' && e.item.name)).toEqual([
+      'carol.gif',
+      'bravo.gif',
+    ]);
+    expect(await store.image(SESSION, 'a:1:0')).toEqual({ mediaType: 'image/gif', base64: png('bravo') });
+  });
+
   it('draws a small image whole when it cannot be resized', async () => {
     await append(
       event({

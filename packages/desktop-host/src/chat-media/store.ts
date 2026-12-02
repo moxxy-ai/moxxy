@@ -24,6 +24,7 @@ import { moxxyPath, writeFileAtomic } from '@moxxy/sdk/server';
 import type { ChatMediaImageData } from '@moxxy/desktop-ipc-contract';
 import {
   ChatMediaCollector,
+  imageKey,
   type ChatMediaEntry,
   type ChatMediaState,
   type ImageFingerprint,
@@ -49,11 +50,15 @@ interface Loaded {
   logSize: number;
   /** Fingerprint of the log's first line, to notice a cleared chat. */
   head: string;
+  /** Fingerprint of the bytes just before `logSize`, to notice a log rewritten under the index; empty when unknown. */
+  tail: string;
 }
 
 interface IndexFile {
   readonly logSize: number;
   readonly head: string;
+  /** Absent in an index from before it was kept. */
+  readonly tail?: string;
   readonly state: ChatMediaState;
 }
 
@@ -173,21 +178,34 @@ export class ChatMediaStore {
       return current;
     }
     const head = await firstLineFingerprint(log);
-    if (current.logSize > info.size || (current.logSize > 0 && current.head !== head)) current = this.fresh();
+    if (
+      current.logSize > info.size ||
+      (current.logSize > 0 && current.head !== head) ||
+      (current.tail !== '' && current.tail !== (await fingerprintBefore(log, current.logSize)))
+    )
+      current = this.fresh();
     this.loaded.set(sessionId, current);
     if (info.size > current.logSize) {
       const before = current.logSize;
       current.logSize = await scan(log, current.logSize, info.size, current.collector);
       current.head = head;
+      current.tail = await fingerprintBefore(log, current.logSize);
       if (current.logSize !== before) await this.writeIndex(sessionId, current);
     }
     return current;
   }
 
-  private async find(sessionId: string, id: string): Promise<{ readonly entry: ChatMediaEntry } | null> {
-    const current = await this.catchUp(sessionId);
-    const entry = current.collector.entries().find((candidate) => candidate.item.id === id);
-    return entry ? { entry } : null;
+  private async find(
+    sessionId: string,
+    id: string,
+  ): Promise<{ readonly key: string; readonly entry: ChatMediaEntry } | null> {
+    return (await this.catchUp(sessionId)).collector.find(id);
+  }
+
+  /** Forget the chat's index, so the next look reads its log again. */
+  private async rebuild(sessionId: string): Promise<void> {
+    this.loaded.set(sessionId, this.fresh());
+    await rm(this.indexPath(sessionId), { force: true });
   }
 
   /**
@@ -203,17 +221,30 @@ export class ChatMediaStore {
     const event = await readLine(this.logPath(sessionId), entry.at.offset, entry.at.length);
     if (event && event.seq === entry.item.seq) return event;
     if (!retry) return null;
-    this.loaded.set(sessionId, this.fresh());
-    await rm(this.indexPath(sessionId), { force: true });
+    await this.rebuild(sessionId);
     const again = await this.find(sessionId, entry.item.id);
     return again ? this.readEvent(sessionId, again.entry, false) : null;
   }
 
+  /**
+   * The picture a tile was listed with, or null. Its key names its bytes, so a
+   * line that now holds another picture (the log was rewritten) rebuilds the
+   * index, and the answer is still only ever that same picture.
+   */
   private async readImage(sessionId: string, id: string): Promise<ChatMediaImageData | null> {
     const found = await this.find(sessionId, id);
     if (!found || found.entry.item.kind !== 'image') return null;
-    const { entry } = found;
-    const event = await this.readEvent(sessionId, entry);
+    const image = await this.imageAt(sessionId, found.entry);
+    if (image && imageKey(image.base64) === found.key) return image;
+    await this.rebuild(sessionId);
+    const again = await this.find(sessionId, id);
+    if (!again || again.key !== found.key) return null;
+    const reread = await this.imageAt(sessionId, again.entry);
+    return reread && imageKey(reread.base64) === again.key ? reread : null;
+  }
+
+  private async imageAt(sessionId: string, entry: ChatMediaEntry): Promise<ChatMediaImageData | null> {
+    const event = await this.readEvent(sessionId, entry, false);
     if (event?.type === 'user_prompt') {
       const att = event.attachments?.[entry.index];
       return att && att.mediaType ? { mediaType: att.mediaType, base64: att.content } : null;
@@ -230,6 +261,7 @@ export class ChatMediaStore {
       collector: new ChatMediaCollector(undefined, { fingerprint: this.fingerprint }),
       logSize: 0,
       head: '',
+      tail: '',
     };
   }
 
@@ -249,6 +281,7 @@ export class ChatMediaStore {
         collector: ChatMediaCollector.fromJSON(raw.state, { fingerprint: this.fingerprint }),
         logSize: raw.logSize,
         head: raw.head,
+        tail: typeof raw.tail === 'string' ? raw.tail : '',
       };
     } catch {
       // Missing or unreadable: read the log again.
@@ -260,6 +293,7 @@ export class ChatMediaStore {
     const body: IndexFile = {
       logSize: current.logSize,
       head: current.head,
+      tail: current.tail,
       state: current.collector.toJSON(),
     };
     await mkdir(this.sessionCache(sessionId), { recursive: true });
@@ -364,6 +398,20 @@ async function readLine(log: string, offset: number, length: number): Promise<Mo
     return null;
   } finally {
     await handle?.close();
+  }
+}
+
+/** Fingerprint of the bytes that end at `end`; empty for an empty prefix. */
+async function fingerprintBefore(log: string, end: number): Promise<string> {
+  if (end <= 0) return '';
+  const handle = await open(log, 'r');
+  try {
+    const length = Math.min(HEAD_BYTES, end);
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, end - length);
+    return createHash('sha1').update(buffer.subarray(0, bytesRead)).digest('hex');
+  } finally {
+    await handle.close();
   }
 }
 
