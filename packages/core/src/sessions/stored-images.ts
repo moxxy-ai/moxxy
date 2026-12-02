@@ -57,8 +57,12 @@ type Source =
 export interface LogLineAt {
   /** The log file, for a picture read back from its place in it. */
   readonly logPath: string;
-  /** The line's bytes and where they start in the file. */
-  readonly bytes: Buffer;
+  /**
+   * The line's bytes and where they start in the file. Without them an inline
+   * picture stays the string it was parsed as: for a reader that holds the
+   * event only briefly, reading it back from the disk would cost twice.
+   */
+  readonly bytes?: Buffer;
   readonly offset: number;
   readonly mediaDir: string;
   readonly logger?: Logger;
@@ -161,7 +165,7 @@ function sourceOf(holder: Record<string, unknown>, slot: Slot, at: LogLineAt): S
   const ref = storedRefOf(holder[STORED_KEY[slot]]);
   if (ref) return { kind: 'media', dir: at.mediaDir, ref };
   const value = holder[slot];
-  if (typeof value !== 'string' || value.length < STORED_IMAGE_MIN_CHARS) return null;
+  if (!at.bytes || typeof value !== 'string' || value.length < STORED_IMAGE_MIN_CHARS) return null;
   // Base64 is ASCII and JSON writes it unescaped, so its bytes are in the line
   // as they are. Any place holding the same bytes holds the same picture.
   const index = at.bytes.indexOf(value, 0, 'latin1');

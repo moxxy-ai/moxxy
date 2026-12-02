@@ -72,6 +72,7 @@ export { IsolatorRegistry as ContributedIsolatorRegistry } from './registries/is
 export { EventStoreRegistry } from './registries/event-stores.js';
 export { ReflectorRegistry } from './registries/reflectors.js';
 export { jsonlEventStore } from './sessions/jsonl-event-store.js';
+export { eventFromLogLine, mediaDirOf, type LogLineAt } from './sessions/stored-images.js';
 export type {
   EventStoreDef,
   EventStoreSession,

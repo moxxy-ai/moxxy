@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rm, stat, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { isMoxxyEventShape, defaultSessionsDir } from '@moxxy/core';
+import { defaultSessionsDir, eventFromLogLine, isMoxxyEventShape, mediaDirOf } from '@moxxy/core';
 import { toolImagesOf, type MoxxyEvent } from '@moxxy/sdk';
 import { moxxyPath, writeFileAtomic } from '@moxxy/sdk/server';
 import type { ChatMediaImageData } from '@moxxy/desktop-ipc-contract';
@@ -187,7 +187,7 @@ export class ChatMediaStore {
     this.loaded.set(sessionId, current);
     if (info.size > current.logSize) {
       const before = current.logSize;
-      current.logSize = await scan(log, current.logSize, info.size, current.collector);
+      current.logSize = await scan(log, this.mediaDir(sessionId), current.logSize, info.size, current.collector);
       current.head = head;
       current.tail = await fingerprintBefore(log, current.logSize);
       if (current.logSize !== before) await this.writeIndex(sessionId, current);
@@ -218,7 +218,7 @@ export class ChatMediaStore {
     entry: ChatMediaEntry,
     retry = true,
   ): Promise<MoxxyEvent | null> {
-    const event = await readLine(this.logPath(sessionId), entry.at.offset, entry.at.length);
+    const event = await readLine(this.logPath(sessionId), this.mediaDir(sessionId), entry.at.offset, entry.at.length);
     if (event && event.seq === entry.item.seq) return event;
     if (!retry) return null;
     await this.rebuild(sessionId);
@@ -306,6 +306,10 @@ export class ChatMediaStore {
     return path.join(this.sessionsDir, `${sessionId}.jsonl`);
   }
 
+  private mediaDir(sessionId: string): string {
+    return mediaDirOf(this.sessionsDir, sessionId);
+  }
+
   private sessionCache(sessionId: string): string {
     return path.join(this.cacheDir, sessionId);
   }
@@ -341,7 +345,13 @@ async function withFileSize(entry: ChatMediaEntry): Promise<ChatMediaEntry> {
 }
 
 /** Feed the whole lines of `[from, to)` to the collector; returns where the last whole line ends. */
-async function scan(log: string, from: number, to: number, collector: ChatMediaCollector): Promise<number> {
+async function scan(
+  log: string,
+  mediaDir: string,
+  from: number,
+  to: number,
+  collector: ChatMediaCollector,
+): Promise<number> {
   const handle = await open(log, 'r');
   try {
     let consumed = from;
@@ -358,7 +368,7 @@ async function scan(log: string, from: number, to: number, collector: ChatMediaC
       while (newline !== -1) {
         const piece = data.subarray(lineStart, newline);
         const line = pending.length > 0 ? Buffer.concat([...pending, piece]) : piece;
-        consumeLine(line, pendingStart, collector);
+        consumeLine(line, { logPath: log, offset: pendingStart, mediaDir }, collector);
         pending = [];
         pendingStart = position + newline + 1;
         consumed = pendingStart;
@@ -374,26 +384,37 @@ async function scan(log: string, from: number, to: number, collector: ChatMediaC
   }
 }
 
-function consumeLine(line: Buffer, offset: number, collector: ChatMediaCollector): void {
-  if (!WANTED_TYPES.some((marker) => line.includes(marker))) return;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line.toString('utf8'));
-  } catch {
-    // A corrupt or half-written line: the rest of the log still counts.
-    return;
-  }
-  if (isMoxxyEventShape(parsed)) collector.add(parsed, { offset, length: line.length });
+interface LinePlace {
+  readonly logPath: string;
+  readonly offset: number;
+  readonly mediaDir: string;
 }
 
-async function readLine(log: string, offset: number, length: number): Promise<MoxxyEvent | null> {
+function consumeLine(line: Buffer, at: LinePlace, collector: ChatMediaCollector): void {
+  if (!WANTED_TYPES.some((marker) => line.includes(marker))) return;
+  const event = eventOfLine(line, at);
+  if (event) collector.add(event, { offset: at.offset, length: line.length });
+}
+
+/** The event a line holds, a picture kept in its own file read from there; null for a corrupt line. */
+function eventOfLine(bytes: Buffer, at: LinePlace): MoxxyEvent | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    // A corrupt or half-written line: the rest of the log still counts.
+    return null;
+  }
+  return isMoxxyEventShape(parsed) ? eventFromLogLine(parsed, at) : null;
+}
+
+async function readLine(log: string, mediaDir: string, offset: number, length: number): Promise<MoxxyEvent | null> {
   let handle: FileHandle | null = null;
   try {
     handle = await open(log, 'r');
     const buffer = Buffer.alloc(length);
     const { bytesRead } = await handle.read(buffer, 0, length, offset);
-    const parsed: unknown = JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'));
-    return isMoxxyEventShape(parsed) ? parsed : null;
+    return eventOfLine(buffer.subarray(0, bytesRead), { logPath: log, offset, mediaDir });
   } catch {
     return null;
   } finally {

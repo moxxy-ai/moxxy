@@ -3,6 +3,8 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } fr
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { EventLog, SessionPersistence } from '@moxxy/core';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 import { ChatMediaStore, type Thumbnailer } from './store';
@@ -316,5 +318,42 @@ describe('ChatMediaStore', () => {
     await store.sweep();
     expect(existsSync(path.join(cacheDir, SESSION))).toBe(false);
     expect(await readdir(cacheDir)).toEqual([]);
+  });
+
+  it('shows and opens pictures the conversation keeps in files of their own', async () => {
+    const quiet = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
+    const log = new EventLog();
+    const persistence = new SessionPersistence({ sessionId: SESSION as never, cwd: '/tmp/p', dir: sessionsDir, logger: quiet });
+    persistence.attach(log);
+    const [shot, more, photo] = [0, 1, 2].map(() => randomBytes(40 * 1024).toString('base64'));
+    await log.append({ type: 'tool_call_requested', sessionId: SESSION, turnId: 't', source: 'model', callId: 'c1', name: 'browser_capture', input: {} } as never);
+    await log.append({
+      type: 'tool_result',
+      sessionId: SESSION,
+      turnId: 't',
+      source: 'tool',
+      callId: 'c1',
+      ok: true,
+      output: { mediaType: 'image/png', base64: shot, moreImages: [{ mediaType: 'image/png', base64: more }] },
+    } as never);
+    await log.append({
+      type: 'user_prompt',
+      sessionId: SESSION,
+      turnId: 't2',
+      source: 'user',
+      text: 'and this one',
+      attachments: [{ kind: 'image', content: photo, name: 'photo.png', mediaType: 'image/png' }],
+    } as never);
+    await persistence.settleWrites();
+    await persistence.flush();
+    expect(await readFile(logPath(), 'utf8')).not.toContain(shot);
+
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    const library = await store.library(SESSION);
+
+    expect(library.map((entry) => entry.item.id)).toEqual(['a:2:0', 't:1:1', 't:1:0']);
+    expect(await store.image(SESSION, 't:1:0')).toEqual({ mediaType: 'image/png', base64: shot });
+    expect(await store.image(SESSION, 't:1:1')).toEqual({ mediaType: 'image/png', base64: more });
+    expect(await store.image(SESSION, 'a:2:0')).toEqual({ mediaType: 'image/png', base64: photo });
   });
 });
