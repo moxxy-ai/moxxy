@@ -1,5 +1,11 @@
 # @moxxy/desktop-ipc-contract
 
+## 0.18.9
+
+### Patch Changes
+
+- @moxxy/sdk@0.50.5
+
 ## 0.18.8
 
 ### Patch Changes

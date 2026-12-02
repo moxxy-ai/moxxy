@@ -1,5 +1,13 @@
 # @moxxy/plugin-provider-codex-agent
 
+## 0.50.5
+
+### Patch Changes
+
+- d889282: Codex no longer sends a conversation's whole history back to Moxxy when it opens an earlier thread (after a restart, a switch from another agent, or a change of tools), so a very long Codex conversation no longer ends in "runner disconnected" from running out of memory. Codex still keeps and uses the whole thread.
+  - @moxxy/sdk@0.50.5
+  - @moxxy/agent-connection-kit@0.2.8
+
 ## 0.50.4
 
 ### Patch Changes

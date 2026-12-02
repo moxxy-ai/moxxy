@@ -1,5 +1,11 @@
 # @moxxy/reflector-default
 
+## 0.27.47
+
+### Patch Changes
+
+- @moxxy/sdk@0.50.5
+
 ## 0.27.46
 
 ### Patch Changes

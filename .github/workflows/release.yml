@@ -323,6 +323,9 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
+        env:
+          # Keep Windows realpath from resolving package files into the pnpm store.
+          npm_config_package_import_method: ${{ runner.os == 'Windows' && 'copy' || 'auto' }}
         run: pnpm install --frozen-lockfile
 
       # Bake the Clerk publishable key BEFORE building. `pnpm build` runs

@@ -1,5 +1,13 @@
 # @moxxy/plugin-provider-zai
 
+## 0.50.5
+
+### Patch Changes
+
+- @moxxy/sdk@0.50.5
+- @moxxy/plugin-provider-anthropic@0.50.5
+- @moxxy/plugin-provider-openai@0.50.5
+
 ## 0.50.4
 
 ### Patch Changes

@@ -576,7 +576,11 @@ export class CodexAgentSession implements LiveSession {
     if (resume) {
       const loaded = await resumeAgentSession({
         label: 'Codex',
-        load: () => this.client.request<CodexThreadResponse>('thread/resume', { threadId: resume, cwd, config, ...(model ? { model } : {}) }),
+        // Codex keeps the thread and the model goes on with all of it; `excludeTurns` (0.155.1 and
+        // later) only stops Codex sending the turns back, which Moxxy never reads and which, for a
+        // long thread, were one message of hundreds of megabytes the runner ran out of memory on.
+        load: () =>
+          this.client.request<CodexThreadResponse>('thread/resume', { threadId: resume, cwd, config, excludeTurns: true, ...(model ? { model } : {}) }),
         gone: threadGone,
       });
       if (loaded.kind === 'loaded') {

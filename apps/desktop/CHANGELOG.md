@@ -1,5 +1,23 @@
 # @moxxy/desktop
 
+## 0.51.8
+
+### Patch Changes
+
+- c499ecd: Apply security fixes to the WebSocket and build dependencies while preserving desktop native builds with the updated archive library.
+- Updated dependencies [d889282]
+- Updated dependencies [c499ecd]
+  - @moxxy/cli@0.50.5
+  - @moxxy/sdk@0.50.5
+  - @moxxy/plugin-vault@0.50.5
+  - @moxxy/chat-model@0.5.17
+  - @moxxy/client-core@0.17.10
+  - @moxxy/client-platform-web@0.1.94
+  - @moxxy/desktop-host@0.18.9
+  - @moxxy/desktop-ipc-contract@0.18.9
+  - @moxxy/runner@0.2.79
+  - @moxxy/workflows-builder@0.1.75
+
 ## 0.51.7
 
 ### Patch Changes

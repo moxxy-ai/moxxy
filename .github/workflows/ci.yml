@@ -133,6 +133,9 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
+        env:
+          # Keep Windows realpath from resolving package files into the pnpm store.
+          npm_config_package_import_method: ${{ runner.os == 'Windows' && 'copy' || 'auto' }}
         run: pnpm install --frozen-lockfile
 
       - name: Provision desktop environment
@@ -274,6 +277,8 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        env:
+          npm_config_package_import_method: copy
         run: pnpm install --frozen-lockfile
 
       - name: Build tested runtime packages
@@ -320,6 +325,8 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        env:
+          npm_config_package_import_method: copy
         run: pnpm install --frozen-lockfile
 
       - name: Install Chromium for browser integration tests

@@ -1,5 +1,11 @@
 # @moxxy/chat-model
 
+## 0.5.17
+
+### Patch Changes
+
+- @moxxy/sdk@0.50.5
+
 ## 0.5.16
 
 ### Patch Changes
