@@ -109,11 +109,11 @@ describe("OpenCode's images", () => {
   });
 
   // OpenCode runs Moxxy's tools inside its own `execute` tool and reports their pictures again.
-  const executeReturning = (t: AcpTurnTranslator, data: string[]) => {
-    t.update({ sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'execute', kind: 'other', status: 'in_progress', rawInput: {} });
+  const executeReturning = (t: AcpTurnTranslator, data: string[], id = 'x1') => {
+    t.update({ sessionUpdate: 'tool_call', toolCallId: id, title: 'execute', kind: 'other', status: 'in_progress', rawInput: {} });
     const [result] = t.update({
       sessionUpdate: 'tool_call_update',
-      toolCallId: 'x1',
+      toolCallId: id,
       status: 'completed',
       content: [
         { type: 'content', content: { type: 'text', text: 'Clicked' } },
@@ -123,6 +123,19 @@ describe("OpenCode's images", () => {
     });
     return result;
   };
+
+  it('omits just the recalled image echoed by an active execute call, preserving its other images', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.update({ sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'execute', status: 'in_progress' });
+    t.noteToolResult('recall', { ok: true, output: {
+      restoredAttachment: { seq: 0, index: 0 }, base64: 'CARD', mediaType: 'image/jpeg',
+    } });
+
+    expect(executeReturning(t, ['CARD', 'CHART'])).toMatchObject({
+      output: { forModel: 'Clicked', base64: 'CHART' },
+    });
+    expect(executeReturning(t, ['CARD'], 'later')).toMatchObject({ output: { base64: 'CARD' } });
+  });
 
   it("mark a copy of Moxxy's working screenshots as working too, so it is not kept after the work", () => {
     const lent = new LentWorkingPictures();

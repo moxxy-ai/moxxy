@@ -1,5 +1,6 @@
 import {
   MoxxyError,
+  attachmentKey,
   asTurnId,
   conversationTurns,
   defineTool,
@@ -162,6 +163,9 @@ function recallAttachment(
   }
   const { seq, index, attachment: att } = found;
   const name = att.name ?? att.kind;
+  if (att.kind === 'image' && (att.omittedBytes !== undefined || !att.content)) {
+    throw new MoxxyError({ code: 'TOOL_ERROR', message: `recall: the attached image "${name}" is unavailable.` });
+  }
   if (att.kind !== 'image' && att.kind !== 'document') {
     return present(`[${att.kind} ${name}]\n${att.content}`, summarize);
   }
@@ -192,8 +196,12 @@ function renderToolResult(e: Extract<MoxxyEvent, { type: 'tool_result' }>): stri
 
 function renderEvent(e: MoxxyEvent): string {
   switch (e.type) {
-    case 'user_prompt':
-      return `[user] ${e.text}`;
+    case 'user_prompt': {
+      const images = (e.attachments ?? []).flatMap((att, index) => att.kind === 'image'
+        ? [`Attached: ${att.name ?? 'image'} — recall({ attachment: "${attachmentKey(e.seq, index)}" })`]
+        : []);
+      return [`[user] ${e.text}`, ...images].join('\n');
+    }
     case 'assistant_message':
       return `[assistant] ${e.content}`;
     case 'tool_call_requested':

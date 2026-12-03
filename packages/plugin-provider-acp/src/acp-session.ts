@@ -591,7 +591,7 @@ export class AcpAgentSession implements LiveSession {
         case 'idle':
           continue;
         case 'moxxy-tool':
-          item.resolve(await req.host.runTool(item.call));
+          await this.answerMoxxyTool(item, req, translator);
           continue;
         case 'request':
           yield* this.answer(item, req, translator, declines);
@@ -615,6 +615,12 @@ export class AcpAgentSession implements LiveSession {
           throw item.error;
       }
     }
+  }
+
+  private async answerMoxxyTool(item: Extract<Item, { kind: 'moxxy-tool' }>, req: AgentStepRequest, translator: AcpTurnTranslator): Promise<void> {
+    const outcome = await req.host.runTool(item.call);
+    translator.noteToolResult(item.call.name, outcome);
+    item.resolve(outcome);
   }
 
   /** What the agent asked of Moxxy, answered with the turn's host. */
@@ -687,7 +693,7 @@ export class AcpAgentSession implements LiveSession {
             yield* translator.finish();
             return;
           case 'moxxy-tool':
-            item.resolve(await req.host.runTool(item.call));
+            await this.answerMoxxyTool(item, req, translator);
             continue;
           case 'request': {
             const declines: string[] = [];
