@@ -1,5 +1,14 @@
 # @moxxy/plugin-tts-elevenlabs
 
+## 0.51.0
+
+### Patch Changes
+
+- Updated dependencies [31d5aa3]
+- Updated dependencies [e3b63ab]
+- Updated dependencies [f31e2fc]
+  - @moxxy/sdk@0.51.0
+
 ## 0.50.5
 
 ### Patch Changes

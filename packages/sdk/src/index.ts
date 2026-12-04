@@ -372,6 +372,16 @@ export {
 export { fileDiffFromText, fileDiffFromPatch, parseUnifiedDiff, diffPathIn, type PatchHunk } from './file-diff.js';
 export { agentComputerUseOf, type AgentComputerUse } from './agent-computer-use.js';
 export { toolOutputForModel, type ToolOutputForModel, type ToolImageBlock } from './tool-output.js';
+export {
+  WORKING_SCREENSHOTS_PLUGIN_ID,
+  TURN_SETTLED_SUBTYPE,
+  WORKING_RETENTION,
+  isWorkingScreenshot,
+  isTurnSettled,
+  workingScreenshotFates,
+  closedScreenshotText,
+  type WorkingScreenshotFates,
+} from './working-screenshots.js';
 export type {
   ViewNode,
   ViewAction,
@@ -581,6 +591,7 @@ export {
   TINY_TURN_CHARS,
   type ElisionState,
 } from './elision-state.js';
+export { jsonLength, LAZY_STRING_LENGTHS } from './lazy-strings.js';
 export { supersedeOf, supersededCallIds, supersededStub, type Supersede } from './supersede.js';
 export {
   progressOf,

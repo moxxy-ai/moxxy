@@ -1,5 +1,15 @@
 # @moxxy/agent-connection-kit
 
+## 0.2.9
+
+### Patch Changes
+
+- e7fe0d6: With OpenCode, the screenshots of Computer Use and Moxxy Browser are now temporary too. OpenCode runs Moxxy's tools inside its own `execute` tool and reports their pictures a second time; that copy was kept as an ordinary picture, so every screenshot file of the turn stayed on disk and in Media. A copy of a working screenshot is now working too, so after a finished turn only the newest one is left, as with Claude Code and Codex.
+- Updated dependencies [31d5aa3]
+- Updated dependencies [e3b63ab]
+- Updated dependencies [f31e2fc]
+  - @moxxy/sdk@0.51.0
+
 ## 0.2.8
 
 ### Patch Changes

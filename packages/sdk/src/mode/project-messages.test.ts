@@ -198,6 +198,59 @@ describe('projectMessagesFromLog tool_result stringify hardening', () => {
       { type: 'image', mediaType: 'image/jpeg', data: 'BBB' },
     ]);
   });
+
+  describe('working screenshots', () => {
+    const shotCall = (seq: number, callId: string): MoxxyEvent =>
+      event(seq, { type: 'tool_call_requested', turnId: t1, source: 'model', callId, name: 'computer_click', input: {} } as never);
+    const shotResult = (seq: number, callId: string, base64: string | (() => string)): MoxxyEvent => {
+      const output: Record<string, unknown> = { mediaType: 'image/jpeg', forModel: `Step ${callId}.`, retention: 'working' };
+      if (typeof base64 === 'string') output['base64'] = base64;
+      else Object.defineProperty(output, 'base64', { enumerable: true, get: base64 });
+      return event(seq, { type: 'tool_result', turnId: t1, source: 'tool', callId, ok: true, output } as never);
+    };
+    const settled = (seq: number): MoxxyEvent =>
+      event(seq, { type: 'plugin_event', turnId: t1, source: 'system', pluginId: '@moxxy/working-screenshots', subtype: 'turn_settled', payload: {} } as never);
+    const resultContent = (msgs: ReturnType<typeof projectMessagesFromLog>, callId: string) =>
+      msgs.find((m) => m.role === 'tool_result' && m.content.some((b) => b.type === 'tool_result' && b.toolUseId === callId))?.content;
+
+    function run(withSettled: boolean, read: () => string) {
+      const events = [
+        userPrompt(0, { text: 'add 4 and 7' }),
+        shotCall(1, 'a'),
+        shotResult(2, 'a', read),
+        shotCall(3, 'b'),
+        shotResult(4, 'b', 'BBB'),
+        event(5, { type: 'assistant_message', turnId: t1, source: 'model', content: '11', stopReason: 'end_turn' } as never),
+        ...(withSettled ? [settled(6)] : []),
+      ];
+      return projectMessagesFromLog({ log: reader(events) });
+    }
+
+    it('shows the model every screenshot of a turn that has not finished', () => {
+      const msgs = run(false, () => 'AAA');
+      expect(resultContent(msgs, 'a')).toEqual([
+        { type: 'tool_result', toolUseId: 'a', content: 'Step a.', isError: false },
+        { type: 'image', mediaType: 'image/jpeg', data: 'AAA' },
+      ]);
+    });
+
+    it('sends a closed screenshot as its words and a note, without reading the picture', () => {
+      const msgs = run(true, () => {
+        throw new Error('a closed screenshot was read');
+      });
+      expect(resultContent(msgs, 'a')).toEqual([
+        { type: 'tool_result', toolUseId: 'a', content: 'Step a.\n[The screenshot from this step was not kept.]', isError: false },
+      ]);
+      expect(resultContent(msgs, 'b')).toEqual([
+        { type: 'tool_result', toolUseId: 'b', content: 'Step b.', isError: false },
+        { type: 'image', mediaType: 'image/jpeg', data: 'BBB' },
+      ]);
+    });
+
+    it('sends the same request whether the closed picture can still be read or not', () => {
+      expect(run(true, () => 'AAA')).toEqual(run(true, () => ''));
+    });
+  });
 });
 
 describe('skillsWithinReach', () => {

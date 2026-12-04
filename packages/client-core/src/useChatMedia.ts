@@ -150,9 +150,9 @@ export async function readChatMediaImage(
   let base64 = '';
   for (;;) {
     const chunk = await api().invoke('chat.readMediaImage', { workspaceId, id, offset: base64.length });
-    if (!chunk) return null;
+    if (!chunk?.data) return null;
     base64 += chunk.data;
-    if (chunk.data.length === 0 || base64.length >= chunk.total)
-      return { mediaType: chunk.mediaType, base64 };
+    if (base64.length === chunk.total) return { mediaType: chunk.mediaType, base64 };
+    if (base64.length > chunk.total) return null;
   }
 }

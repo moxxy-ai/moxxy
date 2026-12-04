@@ -100,6 +100,9 @@ describe('useMediaPane', () => {
 
     act(() => result.current.preview?.close());
     expect(result.current.preview).toBeNull();
+    act(() => result.current.openImage('i1'));
+    expect(result.current.preview?.image).toBeNull();
+    await waitFor(() => expect(result.current.preview?.image?.base64).toBe('bytes-of-i1'));
   });
 
   it('opens a file through the host, and says so when it cannot', async () => {

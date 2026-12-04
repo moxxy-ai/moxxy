@@ -240,7 +240,11 @@ export function toolImagesOf(output: unknown): { readonly images: ReadonlyArray<
   const base64 = typeof o.base64 === 'string' ? o.base64 : o.type === 'image' && typeof o.data === 'string' ? o.data : null;
   if (base64 === null) return null;
   const more = Array.isArray(o.moreImages) ? o.moreImages.filter(isToolImage) : [];
-  return { images: [{ mediaType: o.mediaType, base64 }, ...more], text: typeof o.forModel === 'string' ? o.forModel : '' };
+  // An image with no bytes (a stored picture that could not be read back) is
+  // left out: a provider rejects an empty image, and with it every later turn.
+  const images = [{ mediaType: o.mediaType, base64 }, ...more].filter((image) => image.base64 !== '');
+  if (images.length === 0) return null;
+  return { images, text: typeof o.forModel === 'string' ? o.forModel : '' };
 }
 
 function isToolImage(x: unknown): x is ToolImage {

@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import type { AgentStepEvent, ContentBlock, FileDiffDisplay, TokenUsage, ToolImage } from '@moxxy/sdk';
-import { diffPathIn, fileDiffFromPatch, fileDiffFromText, imageToolOutput, parseUnifiedDiff, stepListOutput, stepsFromTodos } from '@moxxy/sdk';
+import { createHash, randomUUID } from 'node:crypto';
+import type { AgentStepEvent, AgentToolOutcome, ContentBlock, FileDiffDisplay, TokenUsage, ToolImage } from '@moxxy/sdk';
+import { diffPathIn, fileDiffFromPatch, fileDiffFromText, imageToolOutput, parseUnifiedDiff, restoredAttachmentRef, stepListOutput, stepsFromTodos, toolImagesOf, WORKING_RETENTION } from '@moxxy/sdk';
+import type { LentWorkingPictures } from '@moxxy/agent-connection-kit';
 import type { AcpContentBlock, AcpSessionUpdate, AcpToolCall, AcpToolKind, AcpUsage } from './protocol.js';
 
 /** A tool the agent runs itself, as Moxxy names it (`Bash`, `Read`, … so Moxxy's rules and formatting apply). */
@@ -16,6 +17,7 @@ interface CallState {
   input: Record<string, unknown>;
   shown: AcpShownCall | undefined;
   ended: boolean;
+  recalled?: Set<string>;
 }
 
 /**
@@ -33,11 +35,26 @@ export class AcpTurnTranslator {
   private plans = 0;
   private readonly planPrefix = randomUUID().slice(0, 8);
 
-  /** `cwd`: the project folder, which the paths of file diffs are shown relative to. */
+  /**
+   * `cwd`: the project folder, which the paths of file diffs are shown relative to.
+   * `lent`: the working screenshots Moxxy's tools lent the agent, so a copy its own tool reports is working too.
+   */
   constructor(
     private readonly moxxyToolPrefix: string,
     private readonly cwd = '',
+    private readonly lent?: LentWorkingPictures,
   ) {}
+
+  /** An enclosing execute may echo pixels after recall already recorded their reference. */
+  noteToolResult(name: string, outcome: AgentToolOutcome): void {
+    if (name !== 'recall' || !outcome.ok || !restoredAttachmentRef(outcome.output)) return;
+    const image = toolImagesOf(outcome.output)?.images[0];
+    if (!image) return;
+    const digest = imageDigest(image);
+    for (const call of this.calls.values()) {
+      if (call.tool === 'execute' && !call.ended) (call.recalled ??= new Set()).add(digest);
+    }
+  }
 
   update(update: AcpSessionUpdate): AgentStepEvent[] {
     switch (update.sessionUpdate) {
@@ -127,11 +144,13 @@ export class AcpTurnTranslator {
       const diff = update.status === 'completed' ? fileDiffOf(state.tool, state.input, update.rawOutput, this.cwd) : undefined;
       // OpenCode writes its whole todo list each time; the list it wrote is the result shown.
       const steps = update.status === 'completed' && state.tool === 'todowrite' ? stepsFromTodos(state.input.todos) : undefined;
-      const images = diff || steps ? [] : toolImages(update);
+      const recalled = state.recalled;
+      delete state.recalled;
+      const images = diff || steps ? [] : toolImages(update).filter((image) => !recalled?.has(imageDigest(image)));
       const shown =
         steps ? stepListOutput(output, steps)
         : diff ? { forModel: output, display: diff }
-        : images.length > 0 ? imageToolOutput(output, images)
+        : images.length > 0 ? this.imageOutput(output, images)
         : output;
       events.push(
         update.status === 'completed'
@@ -163,6 +182,13 @@ export class AcpTurnTranslator {
     state.shown = shownCall(state.tool, state.kind, state.input);
     if (SUBAGENT_TOOLS.has(state.tool)) return [subagentStarted(callId, state.input)];
     return [{ type: 'tool_call', callId, name: state.shown.name, input: state.shown.input }];
+  }
+
+  /** A call's pictures; working when every one is a copy of a working screenshot Moxxy lent the agent. */
+  private imageOutput(text: string, images: ReadonlyArray<ToolImage>) {
+    const output = imageToolOutput(text, images);
+    const lent = this.lent;
+    return lent && images.every((image) => lent.has(image.base64)) ? { ...output, retention: WORKING_RETENTION } : output;
   }
 
   private isMoxxyTool(tool: string): boolean {
@@ -262,6 +288,10 @@ function fileDiffOf(tool: string, input: Record<string, unknown>, rawOutput: unk
     return fileDiffFromText({ path, mode: 'create', before: '', after: input.content });
   }
   return undefined;
+}
+
+function imageDigest(image: ToolImage): string {
+  return createHash('sha256').update(image.base64).digest('hex');
 }
 
 /** The images of a finished call (an image file OpenCode read, screenshots an MCP tool returned), in order. */

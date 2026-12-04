@@ -202,7 +202,7 @@ describe('observation', () => {
     const { tools } = backend();
     await requestAccess(tools, { apps: ['TextEdit'], reason: 'Edit' });
     const first = await run(tools, 'computer_get_app_state', { app: 'textedit' }) as ToolImageResult;
-    expect(first).toMatchObject({ mediaType: 'image/png', base64: 'iVBORw0KGgo=' });
+    expect(first).toMatchObject({ mediaType: 'image/png', base64: 'iVBORw0KGgo=', retention: 'working' });
     expect(first.forModel).toContain('<app_content app="TextEdit" trust="untrusted">');
     expect(first.forModel).toContain('[1] text area value="hello" focused');
     expect(first.forModel).toMatch(/Screenshot 800x600/);

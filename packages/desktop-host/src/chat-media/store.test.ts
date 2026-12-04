@@ -3,6 +3,8 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } fr
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { EventLog, SessionPersistence } from '@moxxy/core';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 import { ChatMediaStore, type Thumbnailer } from './store';
@@ -59,6 +61,35 @@ const urls = async (store: ChatMediaStore): Promise<string[]> =>
   (await store.library(SESSION)).flatMap((entry) => (entry.item.kind === 'link' ? [entry.item.url] : []));
 
 describe('ChatMediaStore', () => {
+  it.each([true, false])('opens the restored file on the next try (initially present: %s)', async (present) => {
+    const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+    const base64 = image.toString('base64');
+    const file = createHash('sha256').update(image).digest('hex') + '.gif';
+    const dir = path.join(sessionsDir, SESSION + '.media');
+    const target = path.join(dir, file);
+    await mkdir(dir);
+    await append(event({
+      type: 'user_prompt', text: 'my picture',
+      attachments: [{
+        kind: 'image', name: 'picture.gif', mediaType: 'image/gif', content: '',
+        omittedBytes: image.length, storedContent: { file, chars: base64.length },
+      }],
+    }));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: async () => null });
+    const expected = { mediaType: 'image/gif', base64 };
+    if (present) {
+      await writeFile(target, image);
+      expect(await store.image(SESSION, 'a:0:0')).toEqual(expected);
+      await rm(target);
+    }
+    expect((await store.library(SESSION)).map(entry => entry.item.id)).toEqual(['a:0:0']);
+    expect(await store.image(SESSION, 'a:0:0')).toBeNull();
+    expect(await store.thumbnail(SESSION, 'a:0:0')).toBeNull();
+    await writeFile(target, image);
+    expect(await store.image(SESSION, 'a:0:0')).toEqual(expected);
+    expect(await store.thumbnail(SESSION, 'a:0:0')).toEqual(expected);
+  });
+
   it('replaces extracted attachments after clearing a chat and reusing its sequence numbers', async () => {
     const attach = (text: string) =>
       event({
@@ -191,6 +222,53 @@ describe('ChatMediaStore', () => {
     expect(made).toBe(1);
   });
 
+  it('keeps a tile and its picture together when the log was rewritten in place', async () => {
+    const attach = (name: string, text: string) =>
+      event({
+        type: 'user_prompt',
+        text: 'look',
+        attachments: [{ kind: 'image', content: png(text), name, mediaType: 'image/gif' }],
+      });
+    await append(say('hello'), attach('alpha.gif', 'alpha'));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    const [tile] = await store.library(SESSION);
+    expect(tile?.item).toMatchObject({ id: 'a:1:0', name: 'alpha.gif' });
+
+    // A repair or another writer put a different picture on the same line:
+    // same size, same first line, same sequence number.
+    const before = (await stat(logPath())).size;
+    seq = 0;
+    await writeFile(logPath(), '');
+    await append(say('hello'), attach('bravo.gif', 'bravo'));
+    expect((await stat(logPath())).size).toBe(before);
+
+    const [after] = await store.library(SESSION);
+    expect(after?.item).toMatchObject({ id: 'a:1:0', name: 'bravo.gif' });
+    expect(await store.image(SESSION, 'a:1:0')).toEqual({ mediaType: 'image/gif', base64: png('bravo') });
+  });
+
+  it('notices a log rewritten under the index once it grew past where the index stopped', async () => {
+    const attach = (name: string, text: string) =>
+      event({
+        type: 'user_prompt',
+        text: 'look',
+        attachments: [{ kind: 'image', content: png(text), name, mediaType: 'image/gif' }],
+      });
+    await append(say('hello'), attach('alpha.gif', 'alpha'));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    expect((await store.library(SESSION)).map((e) => e.item.kind === 'image' && e.item.name)).toEqual(['alpha.gif']);
+
+    seq = 0;
+    await writeFile(logPath(), '');
+    await append(say('hello'), attach('bravo.gif', 'bravo'), attach('carol.gif', 'carol'));
+
+    expect((await store.library(SESSION)).map((e) => e.item.kind === 'image' && e.item.name)).toEqual([
+      'carol.gif',
+      'bravo.gif',
+    ]);
+    expect(await store.image(SESSION, 'a:1:0')).toEqual({ mediaType: 'image/gif', base64: png('bravo') });
+  });
+
   it('draws a small image whole when it cannot be resized', async () => {
     await append(
       event({
@@ -269,5 +347,42 @@ describe('ChatMediaStore', () => {
     await store.sweep();
     expect(existsSync(path.join(cacheDir, SESSION))).toBe(false);
     expect(await readdir(cacheDir)).toEqual([]);
+  });
+
+  it('shows and opens pictures the conversation keeps in files of their own', async () => {
+    const quiet = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
+    const log = new EventLog();
+    const persistence = new SessionPersistence({ sessionId: SESSION as never, cwd: '/tmp/p', dir: sessionsDir, logger: quiet });
+    persistence.attach(log);
+    const [shot, more, photo] = [0, 1, 2].map(() => randomBytes(40 * 1024).toString('base64'));
+    await log.append({ type: 'tool_call_requested', sessionId: SESSION, turnId: 't', source: 'model', callId: 'c1', name: 'browser_capture', input: {} } as never);
+    await log.append({
+      type: 'tool_result',
+      sessionId: SESSION,
+      turnId: 't',
+      source: 'tool',
+      callId: 'c1',
+      ok: true,
+      output: { mediaType: 'image/png', base64: shot, moreImages: [{ mediaType: 'image/png', base64: more }] },
+    } as never);
+    await log.append({
+      type: 'user_prompt',
+      sessionId: SESSION,
+      turnId: 't2',
+      source: 'user',
+      text: 'and this one',
+      attachments: [{ kind: 'image', content: photo, name: 'photo.png', mediaType: 'image/png' }],
+    } as never);
+    await persistence.settleWrites();
+    await persistence.flush();
+    expect(await readFile(logPath(), 'utf8')).not.toContain(shot);
+
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    const library = await store.library(SESSION);
+
+    expect(library.map((entry) => entry.item.id)).toEqual(['a:2:0', 't:1:1', 't:1:0']);
+    expect(await store.image(SESSION, 't:1:0')).toEqual({ mediaType: 'image/png', base64: shot });
+    expect(await store.image(SESSION, 't:1:1')).toEqual({ mediaType: 'image/png', base64: more });
+    expect(await store.image(SESSION, 'a:2:0')).toEqual({ mediaType: 'image/png', base64: photo });
   });
 });

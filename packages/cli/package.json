@@ -1,6 +1,6 @@
 {
   "name": "@moxxy/cli",
-  "version": "0.50.5",
+  "version": "0.51.0",
   "description": "moxxy command-line agent: TUI, one-shot prompts, setup, services, and API-key or installed-CLI subscription providers.",
   "keywords": [
     "moxxy",

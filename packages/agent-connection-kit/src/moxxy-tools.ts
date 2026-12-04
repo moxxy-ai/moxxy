@@ -8,6 +8,7 @@ import {
   type ToolDef,
 } from '@moxxy/sdk';
 import { LOAD_SKILL, readSkill, skillTool } from './agent-skills.js';
+import type { LentWorkingPictures } from './lent-pictures.js';
 import type { McpCallResult, McpContent, McpTool, McpToolHandler } from './mcp-server.js';
 import { CALL_TOOL, DESCRIBE_TOOLS, FIND_TOOLS, callCatalogTool, catalogTools, isCatalogTool } from './tool-catalog.js';
 
@@ -58,6 +59,8 @@ export interface MoxxyToolsOptions {
    * their full descriptions are not sent with every request (see tool-catalog.ts).
    */
   readonly catalog?: boolean;
+  /** Told about every working screenshot a tool returns, for an agent that reports them again (see lent-pictures.ts). */
+  readonly lentPictures?: LentWorkingPictures;
 }
 
 /**
@@ -76,7 +79,11 @@ export function moxxyToolsHandler(
   const skill = skillTool(skills);
   const lent = options.catalog ? catalogTools(tools) : mcpToolsFrom(tools);
   const listed = skill ? [...lent, skill] : lent;
-  const run = (name: string, input: unknown) => host.runTool({ callId: `mcp_${randomUUID()}`, name, input });
+  const run = async (name: string, input: unknown) => {
+    const outcome = await host.runTool({ callId: `mcp_${randomUUID()}`, name, input });
+    if (outcome.ok) options.lentPictures?.note(outcome.output);
+    return outcome;
+  };
   return {
     instructions: moxxyInstructions([...tools.map((tool) => tool.name), ...(skill ? [skill.name] : [])], options.catalog && lent.length > 0),
     list: () => listed,

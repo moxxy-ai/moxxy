@@ -9,6 +9,7 @@ import {
 } from './elision-state.js';
 import { activeCompactionRanges } from './compaction-state.js';
 import type { ContextOverflow } from './context-overflow.js';
+import { closedScreenshotText, workingScreenshotFates } from './working-screenshots.js';
 import type { CompactorDef, TokenBudget } from './compactor.js';
 import type { EmittedEvent, MoxxyEvent } from './events.js';
 import type { EventLogReader } from './log.js';
@@ -54,12 +55,18 @@ export function estimateContextTokens(
   // (one folded into a coarser range) is neither counted here nor sent there.
   const compactedRanges = activeCompactionRanges(events);
   for (const range of compactedRanges) chars += range.summary.length;
+  // A closed working screenshot is sent as a note (see projection).
+  const closedScreenshots = workingScreenshotFates(events).closed;
   const isCompacted = (seq: number): boolean =>
     compactedRanges.some(({ from, to }) => seq >= from && seq <= to);
   for (const e of events) {
     if (isCompacted(e.seq)) continue;
     if (e.type === 'tool_result' && toolResultStubbed(e, el)) {
       chars += toolResultStubText(e, el).length;
+      continue;
+    }
+    if (e.type === 'tool_result' && closedScreenshots.has(e.seq) && !e.error) {
+      chars += closedScreenshotText(e.output).length;
       continue;
     }
     if ((e.type === 'user_prompt' || e.type === 'assistant_message') && conversationalStubbed(e, el)) {

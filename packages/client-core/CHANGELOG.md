@@ -1,5 +1,17 @@
 # @moxxy/client-core
 
+## 0.17.11
+
+### Patch Changes
+
+- Updated dependencies [31d5aa3]
+- Updated dependencies [e3b63ab]
+- Updated dependencies [f31e2fc]
+  - @moxxy/sdk@0.51.0
+  - @moxxy/chat-model@0.5.18
+  - @moxxy/desktop-ipc-contract@0.18.10
+  - @moxxy/workflows-builder@0.1.76
+
 ## 0.17.10
 
 ### Patch Changes

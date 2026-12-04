@@ -589,7 +589,9 @@ Images form a responsive square grid under quiet month headings. Only visible
 tiles and their immediate neighbours request thumbnails. A small spark marks
 an agent image without making its tile a different colour. Clicking opens the
 existing image preview, with previous/next controls and arrow keys through the
-filtered images. File and link rows share one layout: a quiet icon, a truncated
+filtered images. If an image file is unavailable, the pane shows a notice. Clicking
+the tile again retries the read, so restoring the file makes it available immediately.
+File and link rows share one layout: a quiet icon, a truncated
 name, then size or host and date. Missing local files say so and cannot open.
 Links open through the same link menu as in the chat; the library never fetches a page preview.
 Empty, loading, search-without-results and read-error states are distinct.

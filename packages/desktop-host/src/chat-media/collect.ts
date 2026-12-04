@@ -25,7 +25,8 @@ import { z } from 'zod/v3';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
-import { attachmentBytes, toolImagesOf, type MoxxyEvent, type UserPromptAttachment } from '@moxxy/sdk';
+import { attachmentBytes, isTurnSettled, isWorkingScreenshot, toolImagesOf, type MoxxyEvent, type UserPromptAttachment } from '@moxxy/sdk';
+import { storedAttachmentDigest } from '@moxxy/core';
 import type { ChatMediaItem, ChatMediaOwner } from '@moxxy/desktop-ipc-contract';
 import { localMediaFilePath } from './local-file';
 
@@ -60,9 +61,11 @@ export interface ChatMediaState {
   readonly entries: ReadonlyArray<readonly [string, ChatMediaEntry]>;
   /** Calls still waiting on their result, by call id: the words for its images. */
   readonly calls: ReadonlyArray<readonly [string, string]>;
+  /** Working screenshots not settled yet, by seq. */
+  readonly working?: ReadonlyArray<number>;
 }
 
-const STATE_VERSION = 3;
+const STATE_VERSION = 4;
 const itemBase = {
   id: z.string(),
   owner: z.enum(['me', 'agent']),
@@ -105,6 +108,8 @@ const cachedState = z.object({
   version: z.literal(STATE_VERSION),
   entries: z.array(z.tuple([z.string(), cachedEntry])),
   calls: z.array(z.tuple([z.string(), z.string()])),
+  /** Seqs of working screenshots not settled yet; absent in a state saved before them. */
+  working: z.array(z.number()).optional(),
 });
 const CAPTION_CHARS = 300;
 /** Calls whose result never came (an aborted turn) must not pile up forever. */
@@ -114,10 +119,13 @@ export class ChatMediaCollector {
   private readonly byKey: Map<string, ChatMediaEntry>;
   private readonly calls: Map<string, string>;
   private readonly fingerprint: ImageFingerprint | undefined;
+  /** Working screenshots not settled yet, oldest first (see the SDK's `working-screenshots.ts`). */
+  private working: number[];
 
   constructor(state?: ChatMediaState, options: ChatMediaCollectorOptions = {}) {
     this.byKey = new Map(state?.entries ?? []);
     this.calls = new Map(state?.calls ?? []);
+    this.working = [...(state?.working ?? [])];
     this.fingerprint = options.fingerprint;
   }
 
@@ -126,12 +134,18 @@ export class ChatMediaCollector {
   }
 
   toJSON(): ChatMediaState {
-    return { version: STATE_VERSION, entries: [...this.byKey], calls: [...this.calls] };
+    return { version: STATE_VERSION, entries: [...this.byKey], calls: [...this.calls], working: [...this.working] };
   }
 
   /** Newest first. */
   entries(): ChatMediaEntry[] {
     return [...this.byKey.values()].reverse();
+  }
+
+  /** The entry with this id and the key it is kept under: an image's key names its bytes ({@link imageKey}). */
+  find(id: string): { readonly key: string; readonly entry: ChatMediaEntry } | null {
+    for (const [key, entry] of this.byKey) if (entry.item.id === id) return { key, entry };
+    return null;
   }
 
   add(event: MoxxyEvent, at: LineAt): void {
@@ -158,11 +172,12 @@ export class ChatMediaCollector {
         const call = this.calls.get(event.callId) ?? '';
         this.calls.delete(event.callId);
         if (!event.ok) return;
+        if (isWorkingScreenshot(event.output)) this.working.push(event.seq);
         const shown = toolImagesOf(event.output);
         if (!shown) return;
         const caption = captionOf(`${call} ${shown.text}`);
         shown.images.forEach((image, index) => {
-          const key = `img:${digest(image.base64)}`;
+          const key = imageKey(image.base64);
           const look = this.byKey.has(key) ? undefined : (this.fingerprint?.(image.base64) ?? undefined);
           if (look !== undefined) this.dropSameScreen(look);
           this.put(key, {
@@ -184,8 +199,22 @@ export class ChatMediaCollector {
         });
         return;
       }
+      case 'plugin_event':
+        if (isTurnSettled(event)) this.settleWorking();
+        return;
       default:
         return;
+    }
+  }
+
+  /** A turn finished: the newest working screenshot stays, the others leave the library. */
+  private settleWorking(): void {
+    this.working.pop();
+    const closed = new Set(this.working);
+    this.working = [];
+    if (closed.size === 0) return;
+    for (const [key, entry] of this.byKey) {
+      if (entry.item.owner === 'agent' && entry.item.kind === 'image' && closed.has(entry.item.seq)) this.byKey.delete(key);
     }
   }
 
@@ -200,7 +229,8 @@ export class ChatMediaCollector {
         id: `a:${event.seq}:${index}`,
       };
       if (att.kind === 'image' && att.mediaType) {
-        this.put(`img:${digest(att.content)}`, {
+        const storedDigest = storedAttachmentDigest(att);
+        this.put(storedDigest ? `img:${storedDigest}` : imageKey(att.content), {
           item: {
             ...base,
             kind: 'image',
@@ -379,6 +409,11 @@ function inputWords(input: unknown): string[] {
 function attachmentName(att: UserPromptAttachment): string {
   if (att.name) return path.basename(att.name);
   return att.kind === 'document' ? 'document' : 'file';
+}
+
+/** The key an image is kept under: its bytes, so the same picture shows once and a key names what it shows. */
+export function imageKey(base64: string): string {
+  return `img:${createHash('sha256').update(base64, 'base64').digest('hex')}`;
 }
 
 function digest(content: string): string {

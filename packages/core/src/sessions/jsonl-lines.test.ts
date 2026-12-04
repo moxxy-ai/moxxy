@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { removeDir } from '@moxxy/vitest-preset/fs';
-import { readLines } from './jsonl-lines.js';
+import { readLineBytes, readLines } from './jsonl-lines.js';
 
 // readLines must hand back exactly what `readFile(file, 'utf8').split('\n')`
 // did, whatever the chunk size, so the session readers built on it keep their
@@ -91,5 +91,19 @@ describe('readLines', () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'moxxy-lines-'));
     tempDirs.push(dir);
     await expect(collect(readLines(dir))).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
+  it('gives each line its place in the file, whatever the chunk size', async () => {
+    const text = 'first\nsecond line ż\n\n{"x":1}\nlast';
+    const file = await fileWith(enc(text));
+    const whole = Buffer.from(text);
+    for (const size of [1, 3, 7, undefined]) {
+      for await (const line of readLineBytes(file, size)) {
+        expect(whole.subarray(line.offset, line.offset + line.bytes.length).equals(line.bytes)).toBe(true);
+      }
+      const offsets: number[] = [];
+      for await (const line of readLineBytes(file, size)) offsets.push(line.offset);
+      expect(offsets).toEqual([0, 6, 21, 22, 30]);
+    }
   });
 });
