@@ -530,10 +530,29 @@ export {
   runCompactionIfNeeded,
   runManualCompaction,
   resolveModelContext,
-  isContextOverflowError,
+  exceedsBudget,
   type ManualCompactionInput,
   type ManualCompactionResult,
 } from './compactor-helpers.js';
+export {
+  isContextOverflowError,
+  parseContextOverflow,
+  type ContextOverflow,
+} from './context-overflow.js';
+export {
+  compactFinishedTurnSteps,
+  finishedStepsOfRunningTurn,
+  type TurnStepsCompaction,
+  type TurnStepsOptions,
+  type TurnStepsWindow,
+} from './turn-steps.js';
+export {
+  forecastRequestTokens,
+  requestChars,
+  type ForecastInput,
+  type RequestForecast,
+  type RequestShape,
+} from './request-forecast.js';
 export {
   activeCompactionRanges,
   makeCompactionLookup,

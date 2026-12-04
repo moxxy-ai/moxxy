@@ -1231,9 +1231,21 @@ importers:
         specifier: workspace:*
         version: link:../sdk
     devDependencies:
+      '@moxxy/compactor-segments':
+        specifier: workspace:*
+        version: link:../compactor-segments
+      '@moxxy/compactor-summarize':
+        specifier: workspace:*
+        version: link:../compactor-summarize
       '@moxxy/core':
         specifier: workspace:*
         version: link:../core
+      '@moxxy/plugin-provider-local':
+        specifier: workspace:*
+        version: link:../plugin-provider-local
+      '@moxxy/plugin-provider-openai':
+        specifier: workspace:*
+        version: link:../plugin-provider-openai
       '@moxxy/testing':
         specifier: workspace:*
         version: link:../testing

@@ -7,7 +7,7 @@
  * context meter + usage modal). Each fold is O(1).
  */
 
-import type { MoxxyEvent } from '@moxxy/sdk';
+import type { ContextOverflow, MoxxyEvent } from '@moxxy/sdk';
 
 /**
  * Token accounting accumulated from `provider_response` events.
@@ -22,6 +22,15 @@ export interface UsageSnapshot {
   readonly totalCacheRead: number;
   readonly totalCacheCreation: number;
   readonly totalOutput: number;
+  /**
+   * `latestPrompt` was lowered by a compaction's own estimate of what it freed,
+   * not measured; true until the provider measures a request again.
+   */
+  readonly latestPromptEstimated: boolean;
+  /** Moxxy's forecast of the latest request it sent, in tokens (instructions, tools and history). */
+  readonly nextRequestEstimate: number | null;
+  /** Sizes the server gave when it last rejected a request as too big; cleared by the next measurement. */
+  readonly rejected: ContextOverflow | null;
 }
 
 /**
@@ -42,6 +51,9 @@ export const EMPTY_USAGE: UsageSnapshot = Object.freeze({
   totalCacheRead: 0,
   totalCacheCreation: 0,
   totalOutput: 0,
+  latestPromptEstimated: false,
+  nextRequestEstimate: null,
+  rejected: null,
 });
 
 /** Compact token count for notices — 1.2k / 3.4M / 812. */
@@ -77,12 +89,41 @@ export function recordUsage(prev: UsageSnapshot, e: ProviderResponse): UsageSnap
     perCall = next.length > PER_CALL_CAP ? next.slice(next.length - PER_CALL_CAP) : next;
   }
   return {
+    ...prev,
     latestPrompt: hasPrompt ? prompt : prev.latestPrompt,
+    // A measurement replaces any estimate and settles the last rejection.
+    latestPromptEstimated: hasPrompt ? false : prev.latestPromptEstimated,
+    rejected: hasPrompt ? null : prev.rejected,
     perCall,
     calls: prev.calls + 1,
     totalInput: prev.totalInput + (e.inputTokens ?? 0),
     totalCacheRead: prev.totalCacheRead + (e.cacheReadTokens ?? 0),
     totalCacheCreation: prev.totalCacheCreation + (e.cacheCreationTokens ?? 0),
     totalOutput: prev.totalOutput + (e.outputTokens ?? 0),
+  };
+}
+
+type ProviderRequest = Extract<MoxxyEvent, { type: 'provider_request' }>;
+type ErrorEvent = Extract<MoxxyEvent, { type: 'error' }>;
+
+/** Keep Moxxy's forecast of the request it is sending, or null when it carried none. */
+export function recordRequestForecast(prev: UsageSnapshot, e: ProviderRequest): UsageSnapshot | null {
+  if (e.estimatedInputTokens === undefined) return null;
+  return { ...prev, nextRequestEstimate: e.estimatedInputTokens };
+}
+
+/** Keep the sizes of a request the server rejected as too big, or null for any other error. */
+export function recordContextOverflow(prev: UsageSnapshot, e: ErrorEvent): UsageSnapshot | null {
+  if (!e.contextOverflow) return null;
+  return { ...prev, rejected: e.contextOverflow };
+}
+
+/** Lower the reading by what a compaction says it freed; it is an estimate until the next measurement. */
+export function recordCompaction(prev: UsageSnapshot, tokensSaved: number): UsageSnapshot | null {
+  if (tokensSaved <= 0 || prev.latestPrompt == null) return null;
+  return {
+    ...prev,
+    latestPrompt: Math.max(0, prev.latestPrompt - tokensSaved),
+    latestPromptEstimated: true,
   };
 }

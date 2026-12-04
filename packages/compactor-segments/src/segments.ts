@@ -98,6 +98,8 @@ export interface SegmentPlan {
   /** Context chars the window costs today. */
   readonly originalChars: number;
   readonly events: ReadonlyArray<MoxxyEvent>;
+  /** Live summaries the window swallows (finished steps summarized while the turn ran), oldest first. */
+  readonly nestedSummaries: ReadonlyArray<string>;
 }
 
 export interface ChapterPlan {
@@ -172,7 +174,7 @@ function planChapter(
 
 function planSegment(
   events: ReadonlyArray<MoxxyEvent>,
-  live: ReadonlyArray<{ from: number; to: number }>,
+  live: ReadonlyArray<{ from: number; to: number; summary: string }>,
   opts: SegmentOptions,
 ): SegmentPlan | null {
   const covered = (seq: number): boolean => live.some((r) => seq >= r.from && seq <= r.to);
@@ -243,6 +245,9 @@ function planSegment(
 
   const windowEvents = events.filter((e) => e.seq >= from && e.seq <= to && !covered(e.seq));
   if (!windowEvents.some(isProjected)) return null;
+  // A summary of steps written while one of these turns ran is replaced too, so
+  // its content has to reach the new record.
+  const nestedSummaries = live.filter((r) => r.from >= from && r.to <= to).map((r) => r.summary);
 
   return {
     kind: 'segment',
@@ -250,8 +255,10 @@ function planSegment(
     to,
     turnIds,
     ordinal: countSummaries(events, '[segment ') + 1,
-    originalChars: windowEvents.reduce((n, e) => n + contextChars(e), 0),
+    originalChars:
+      windowEvents.reduce((n, e) => n + contextChars(e), 0) + nestedSummaries.reduce((n, s) => n + s.length, 0),
     events: windowEvents,
+    nestedSummaries,
   };
 }
 

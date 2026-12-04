@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { SessionInfo } from '@moxxy/sdk';
+import type { ContextOverflow, SessionInfo } from '@moxxy/sdk';
 import { api } from './transport.js';
 import { chatStore, EMPTY_USAGE, type UsageSnapshot } from './chatStore.js';
 
@@ -43,6 +43,12 @@ export interface TokenSummary {
 export interface ContextUsage {
   /** Tokens in the latest prompt sent to the model, or null before any call. */
   readonly contextTokens: number | null;
+  /** `contextTokens` is a compaction's estimate, not a measurement, until the provider measures again. */
+  readonly contextEstimated: boolean;
+  /** Moxxy's forecast of the latest request it sent (instructions, tools, history), or null. */
+  readonly nextRequestTokens: number | null;
+  /** Sizes the server gave when it last rejected a request as too big, or null. */
+  readonly rejected: ContextOverflow | null;
   /** Active model's context window, or null when unknown. */
   readonly contextWindow: number | null;
   /** (contextTokens ?? 0) / contextWindow in [0, 1], or null when the window
@@ -134,6 +140,9 @@ export function useContextUsage(workspaceId: string | null): ContextUsage {
 
   return {
     contextTokens: usage.latestPrompt,
+    contextEstimated: usage.latestPromptEstimated,
+    nextRequestTokens: usage.nextRequestEstimate,
+    rejected: usage.rejected,
     contextWindow,
     fraction,
     summary,

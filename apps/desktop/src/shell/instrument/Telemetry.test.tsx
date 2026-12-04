@@ -210,3 +210,83 @@ describe('Telemetry account limit', () => {
     __setApiOverride(null);
   });
 });
+
+describe('Telemetry context reading', () => {
+  /**
+   * The gauge read 97% from the last accepted request, then the next request
+   * was rejected at 65 663 / 65 536: both were true, for different requests.
+   * The hover says which number is which, and what the server said.
+   */
+  const info = {
+    sessionId: 's1',
+    providers: [{ name: 'local', models: [{ id: 'kern', contextWindow: 65_536 }] }],
+    modes: [],
+    activeProvider: 'local',
+    activeMode: null,
+    activeModeBadge: null,
+  };
+  const api = {
+    invoke: async (cmd: string) => (cmd === 'session.info' ? info : null),
+    subscribe: () => () => {},
+  } as unknown as MoxxyApi;
+  let n = 0;
+  const send = (workspaceId: string, partial: Record<string, unknown>): void => {
+    n += 1;
+    chatStore.dispatch(workspaceId, {
+      type: 'event',
+      event: { id: `${workspaceId}-${n}`, seq: n, ts: n, turnId: 'T1', sessionId: 'S', source: 'system', ...partial } as unknown as MoxxyEvent,
+    });
+  };
+  const measured = (workspaceId: string, inputTokens: number) =>
+    send(workspaceId, { type: 'provider_response', provider: 'local', model: 'kern', inputTokens });
+  const contextTip = async (): Promise<string> => {
+    let tip = '';
+    await waitFor(() => {
+      const cell = screen.getByTestId('instrument-telemetry').querySelector<HTMLElement>('[data-cell="context"]');
+      if (!cell) throw new Error('no context cell yet');
+      tip = cell.getAttribute('data-tip') ?? '';
+    });
+    return tip;
+  };
+  const show = (workspaceId: string) =>
+    render(<Telemetry workspaceId={workspaceId} info={info} selectedModel="kern" disabled={false} onPick={() => {}} />);
+
+  it('names the last measured size and the forecast of the next request apart', async () => {
+    __setApiOverride(api);
+    measured('ctx-forecast', 63_607);
+    send('ctx-forecast', { type: 'provider_request', provider: 'local', model: 'kern', estimatedInputTokens: 65_900 });
+    show('ctx-forecast');
+
+    const tip = await contextTip();
+    expect(tip).toContain(`last measured ${(63_607).toLocaleString()}`);
+    expect(tip).toContain(`next request ~${(65_900).toLocaleString()}`);
+    __setApiOverride(null);
+  });
+
+  it('shows the sizes the server gave when it rejected a request', async () => {
+    __setApiOverride(api);
+    measured('ctx-rejected', 63_607);
+    send('ctx-rejected', {
+      type: 'error',
+      kind: 'retryable',
+      message: '400 request (65663 tokens) exceeds the available context size (65536 tokens), try increasing it',
+      contextOverflow: { requestedTokens: 65_663, limitTokens: 65_536 },
+    });
+    show('ctx-rejected');
+
+    const tip = await contextTip();
+    expect(tip).toContain(`rejected ${(65_663).toLocaleString()} / ${(65_536).toLocaleString()}`);
+    __setApiOverride(null);
+  });
+
+  it('marks the reading after a compaction as an estimate until the provider measures again', async () => {
+    __setApiOverride(api);
+    measured('ctx-estimate', 63_607);
+    send('ctx-estimate', { type: 'compaction', compactor: 'segments', replacedRange: [1, 4], summary: 's', tokensSaved: 30_000 });
+    show('ctx-estimate');
+
+    const tip = await contextTip();
+    expect(tip).toContain('estimate');
+    __setApiOverride(null);
+  });
+});

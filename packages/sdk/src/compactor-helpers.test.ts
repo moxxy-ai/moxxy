@@ -19,6 +19,7 @@ import {
   type MoxxyEvent,
   type MoxxyEventOfType,
   type MoxxyEventType,
+  type TokenBudget,
   type TurnId,
 } from './index.js';
 
@@ -134,6 +135,67 @@ describe('estimateContextTokens', () => {
     const recomputed = estimateContextTokens(log);
     const withState = estimateContextTokens(log, computeElisionState(events));
     expect(withState).toBe(recomputed);
+  });
+});
+
+describe('runCompactionIfNeeded after the server confirmed an overflow', () => {
+  // The server's word on a rejected request outranks the local estimate: the
+  // estimate (35 438) is exactly what failed to see the 65 663-token request.
+  function budgetSpy(): { compactor: CompactorDef; budgets: TokenBudget[] } {
+    const budgets: TokenBudget[] = [];
+    return {
+      budgets,
+      compactor: {
+        name: 'spy',
+        shouldCompact: (_log, budget) => {
+          budgets.push(budget);
+          return false;
+        },
+        compact: async (_events, ctx) => {
+          if (ctx) budgets.push(ctx.budget);
+          return { type: 'compaction', replacedRange: [0, 0], summary: 'summary', tokensSaved: 100 };
+        },
+      },
+    };
+  }
+
+  it('hands the compactor the confirmed overflow and the size the server reported', async () => {
+    const spy = budgetSpy();
+    const ctx = makeCtx({ compactor: spy.compactor, contextWindow: 65_536 });
+
+    await runCompactionIfNeeded(ctx, { force: true, overflow: { requestedTokens: 65_663, limitTokens: 65_536 } });
+
+    const budget = spy.budgets.at(-1);
+    expect(budget?.confirmedOverflow).toEqual({ requestedTokens: 65_663, limitTokens: 65_536 });
+    expect(budget?.estimatedTokens).toBeGreaterThanOrEqual(65_663);
+  });
+
+  it('marks an overflow the server reported without sizes', async () => {
+    const spy = budgetSpy();
+    const ctx = makeCtx({ compactor: spy.compactor, contextWindow: 65_536 });
+
+    await runCompactionIfNeeded(ctx, { force: true, overflow: {} });
+
+    expect(spy.budgets.at(-1)?.confirmedOverflow).toEqual({});
+  });
+
+  it('never marks the routine check before a request as an overflow', async () => {
+    const spy = budgetSpy();
+    const ctx = makeCtx({ compactor: spy.compactor, contextWindow: 65_536 });
+
+    await runCompactionIfNeeded(ctx);
+
+    expect(spy.budgets).toHaveLength(1);
+    expect(spy.budgets[0]?.confirmedOverflow).toBeUndefined();
+  });
+
+  it('sizes the budget by the forecast of the next request when the loop has one', async () => {
+    const spy = budgetSpy();
+    const ctx = makeCtx({ compactor: spy.compactor, contextWindow: 65_536 });
+
+    await runCompactionIfNeeded(ctx, { forecastTokens: 70_000 });
+
+    expect(spy.budgets[0]?.estimatedTokens).toBe(70_000);
   });
 });
 

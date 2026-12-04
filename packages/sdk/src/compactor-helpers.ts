@@ -8,6 +8,7 @@ import {
   type ElisionState,
 } from './elision-state.js';
 import { activeCompactionRanges } from './compaction-state.js';
+import type { ContextOverflow } from './context-overflow.js';
 import type { CompactorDef, TokenBudget } from './compactor.js';
 import type { EmittedEvent, MoxxyEvent } from './events.js';
 import type { EventLogReader } from './log.js';
@@ -70,7 +71,8 @@ export function estimateContextTokens(
   return Math.ceil(chars / 4);
 }
 
-function eventChars(e: MoxxyEvent): number {
+/** Characters one event adds to the projected context; shared with the turn-steps compaction. */
+export function eventChars(e: MoxxyEvent): number {
   switch (e.type) {
     case 'user_prompt': {
       let n = e.text.length;
@@ -209,9 +211,18 @@ function warnModelFallbackOnce(
  * no-op so a compactor bug can't kill the turn. Failures emit a non-fatal
  * `error` event for observability.
  */
+export interface CompactionRunOptions {
+  /** Skip the compactor's own threshold: the loop already knows room is needed. */
+  readonly force?: boolean;
+  /** The server rejected the last request as too big; its sizes outrank the estimate. */
+  readonly overflow?: ContextOverflow;
+  /** The loop's forecast of the next request, instructions and tools included. */
+  readonly forecastTokens?: number;
+}
+
 export async function runCompactionIfNeeded(
   ctx: ModeContext,
-  opts: { readonly force?: boolean } = {},
+  opts: CompactionRunOptions = {},
 ): Promise<boolean> {
   const compactor = ctx.compactor;
   if (!compactor) return false;
@@ -234,11 +245,7 @@ export async function runCompactionIfNeeded(
   // exact same state the rest of this iteration uses.
   const elisionState = computeElisionState(events);
 
-  const budget = {
-    contextWindow: resolved?.contextWindow ?? Number.MAX_SAFE_INTEGER,
-    estimatedTokens: estimateContextTokens(ctx.log, elisionState),
-    reserveForOutput: resolved?.reserveForOutput ?? 0,
-  } as const;
+  const budget = compactionBudget(resolved, estimateContextTokens(ctx.log, elisionState), opts);
 
   // `force` skips the threshold gate — used reactively after the provider
   // rejects a request for being over the context window (our estimate can
@@ -297,6 +304,68 @@ export async function runCompactionIfNeeded(
     });
     return false;
   }
+}
+
+/**
+ * The budget a compactor decides on. Three sources of size, largest wins: the
+ * history estimate, the loop's forecast of the whole next request, and the size
+ * the server reported when it rejected one. A server-reported limit below the
+ * advertised window is the real window. A model that does not say how long its
+ * replies get still needs room for one.
+ */
+function compactionBudget(
+  resolved: { readonly contextWindow: number; readonly reserveForOutput: number } | null,
+  historyEstimate: number,
+  opts: CompactionRunOptions,
+): TokenBudget {
+  const overflow = opts.overflow;
+  return {
+    ...requestRoom(resolved, overflow?.limitTokens),
+    estimatedTokens: Math.max(historyEstimate, opts.forecastTokens ?? 0, overflow?.requestedTokens ?? 0),
+    ...(overflow ? { confirmedOverflow: overflow } : {}),
+  };
+}
+
+/**
+ * The window a request must fit in and the room kept in it for the reply. A
+ * limit the server enforced below the advertised window is the real window; an
+ * unknown window is unbounded.
+ */
+export function requestRoom(
+  resolved: { readonly contextWindow: number; readonly reserveForOutput: number } | null,
+  serverLimit?: number,
+): { readonly contextWindow: number; readonly reserveForOutput: number } {
+  const advertised = resolved?.contextWindow ?? Number.MAX_SAFE_INTEGER;
+  const contextWindow = serverLimit !== undefined && serverLimit > 0 ? Math.min(advertised, serverLimit) : advertised;
+  return { contextWindow, reserveForOutput: replyReserve(resolved?.reserveForOutput ?? 0, contextWindow) };
+}
+
+/** Room kept for the reply when the model does not state its output limit. */
+const DEFAULT_REPLY_RESERVE = 4_096;
+/** A reply rarely needs the model's whole output limit; never give up more of the window than this for it. */
+const MAX_REPLY_SHARE = 0.2;
+
+/**
+ * Tokens of the window kept free for the reply: the model's stated output
+ * limit, or a small default for models that state none (local ones), but never
+ * more than a fifth of the window, so a 64K-output model is not compacted far
+ * below its window.
+ */
+export function replyReserve(stated: number, contextWindow: number): number {
+  if (contextWindow >= Number.MAX_SAFE_INTEGER) return Math.max(0, stated);
+  const wanted = stated > 0 ? stated : Math.min(DEFAULT_REPLY_RESERVE, Math.floor(contextWindow * 0.1));
+  return Math.min(wanted, Math.floor(contextWindow * MAX_REPLY_SHARE));
+}
+
+/**
+ * Does the next request need room freed before it is sent? True once the server
+ * has rejected one for its size, or when the forecast plus room for the reply no
+ * longer fits the window. Compactors use it to decide whether the running turn
+ * itself may be summarized.
+ */
+export function exceedsBudget(budget: TokenBudget): boolean {
+  if (budget.confirmedOverflow) return true;
+  return budget.estimatedTokens + budget.reserveForOutput > budget.contextWindow;
 }
 
 /**
@@ -413,27 +482,4 @@ export async function runManualCompaction(
   const eventsCompacted = events.filter((e) => e.seq >= fromSeq && e.seq <= toSeq).length;
 
   return { compacted: true, tokensSaved: result.tokensSaved, eventsCompacted };
-}
-
-/**
- * Heuristic: does this provider error mean "the request was too big for the
- * model's context window"? Providers phrase it many ways (OpenAI "maximum
- * context length is N tokens", Anthropic "prompt is too long", the runner's
- * own "input exceeds context window"), and it usually arrives as a
- * non-retryable 400 — so the turn loop matches on it to compact + retry
- * instead of dying.
- */
-const CONTEXT_OVERFLOW_PATTERNS: ReadonlyArray<RegExp> = [
-  /context[\s_-]{0,2}(window|length)/i,
-  /maximum context/i,
-  /context_length_exceeded/i,
-  /exceeds?\b[^.]{0,24}context/i,
-  /input[^.]{0,24}(exceeds|too long|too large|too many)/i,
-  /too many (input )?tokens/i,
-  /prompt is too long/i,
-  /reduce the length/i,
-];
-
-export function isContextOverflowError(message: string): boolean {
-  return CONTEXT_OVERFLOW_PATTERNS.some((re) => re.test(message));
 }

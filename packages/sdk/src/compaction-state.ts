@@ -12,6 +12,8 @@ export interface CompactionRange {
   readonly from: number;
   readonly to: number;
   readonly summary: string;
+  /** Summarizes finished steps of a turn, not earlier turns (see `CompactionEvent.withinTurn`). */
+  readonly withinTurn?: true;
 }
 
 /**
@@ -55,7 +57,13 @@ export function activeCompactionRanges(
       }
     }
     if (superseded) continue;
-    live.push({ from: range[0], to: range[1], summary: wellFormed[i]!.summary });
+    const event = wellFormed[i]!;
+    live.push({
+      from: range[0],
+      to: range[1],
+      summary: event.summary,
+      ...(event.withinTurn ? { withinTurn: true as const } : {}),
+    });
   }
   return live;
 }

@@ -88,3 +88,52 @@ describe('recordUsage', () => {
     expect(u.latestPrompt).toBe(calls);
   });
 });
+
+/**
+ * Two numbers, kept apart: what the provider measured for the last request it
+ * accepted, and what Moxxy expects the next one to be. A tool result can make
+ * the next request far bigger than the last measurement (97% measured, then a
+ * 65 663 / 65 536 rejection), and right after a compaction no measurement exists
+ * yet, so the meter shows an estimate until the provider measures again.
+ */
+describe('recordRequestForecast / recordContextOverflow', () => {
+  const request = (estimatedInputTokens?: number) =>
+    ({
+      type: 'provider_request', id: 'r', seq: 1, ts: 1, sessionId: 's', turnId: 't', source: 'system',
+      provider: 'local', model: 'kern', ...(estimatedInputTokens !== undefined ? { estimatedInputTokens } : {}),
+    }) as unknown as Extract<MoxxyEvent, { type: 'provider_request' }>;
+  const overflow = (contextOverflow: { requestedTokens?: number; limitTokens?: number }) =>
+    ({
+      type: 'error', id: 'x', seq: 2, ts: 2, sessionId: 's', turnId: 't', source: 'system', kind: 'retryable',
+      message: '400 request (65663 tokens) exceeds the available context size (65536 tokens), try increasing it',
+      contextOverflow,
+    }) as unknown as Extract<MoxxyEvent, { type: 'error' }>;
+
+  it('keeps the forecast of the next request beside the last measurement', async () => {
+    const { recordRequestForecast } = await import('./usage.js');
+    const measured = recordUsage(EMPTY_USAGE, providerResponse({ inputTokens: 155, cacheReadTokens: 63_452 }));
+    assertDefined(measured, 'measured');
+
+    const next = recordRequestForecast(measured, request(65_900));
+
+    expect(next?.latestPrompt).toBe(63_607);
+    expect(next?.nextRequestEstimate).toBe(65_900);
+  });
+
+  it('remembers the sizes the server gave when it rejected a request, until it measures one again', async () => {
+    const { recordContextOverflow } = await import('./usage.js');
+    const measured = recordUsage(EMPTY_USAGE, providerResponse({ inputTokens: 63_607 }));
+    assertDefined(measured, 'measured');
+
+    const rejected = recordContextOverflow(measured, overflow({ requestedTokens: 65_663, limitTokens: 65_536 }));
+    expect(rejected?.rejected).toEqual({ requestedTokens: 65_663, limitTokens: 65_536 });
+
+    assertDefined(rejected, 'rejected');
+    const again = recordUsage(rejected, providerResponse({ inputTokens: 20_000 }));
+    expect(again?.rejected).toBeNull();
+  });
+
+  it('starts with no forecast, no rejection and a measured (not estimated) reading', () => {
+    expect(EMPTY_USAGE).toMatchObject({ nextRequestEstimate: null, rejected: null, latestPromptEstimated: false });
+  });
+});

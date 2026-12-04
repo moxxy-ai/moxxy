@@ -270,6 +270,47 @@ describe('projectMessagesFromLog tool pairing across a compaction boundary', () 
   });
 });
 
+describe('projectMessagesFromLog steps of the current task replaced by a summary', () => {
+  // A summary written in the middle of a turn stands for steps the agent already
+  // took for THIS request. Calling them "earlier turns" invites the model to treat
+  // the request as new and redo work (a second write), so it must say so plainly.
+  const call = (seq: number, callId: string, name: string): MoxxyEvent =>
+    event(seq, { type: 'tool_call_requested', turnId: t1, source: 'model', callId, name, input: {} });
+  const result = (seq: number, callId: string, output: string): MoxxyEvent =>
+    event(seq, { type: 'tool_result', turnId: t1, source: 'tool', callId, ok: true, output });
+
+  it('keeps the request first and presents the summary as steps already done for it', () => {
+    const messages = projectMessagesFromLog({
+      log: reader([
+        userPrompt(0, { text: 'Write the note, then count its words.' }),
+        call(1, 'w', 'write_note'),
+        result(2, 'w', 'wrote notes.md'),
+        call(3, 'r', 'read_note'),
+        result(4, 'r', 'x'.repeat(5_000)),
+        event(5, {
+          type: 'compaction',
+          turnId: t1,
+          source: 'compactor',
+          compactor: 'segments',
+          replacedRange: [1, 4],
+          summary: 'Done: wrote notes.md. Next: count the words.',
+          tokensSaved: 1_000,
+          withinTurn: true,
+        } as Omit<MoxxyEvent, 'id' | 'seq' | 'ts' | 'sessionId'>),
+      ]),
+    });
+
+    expect(messages[0]).toEqual({ role: 'user', content: [{ type: 'text', text: 'Write the note, then count its words.' }] });
+    const summary = messages[1];
+    expect(summary?.role).toBe('user');
+    const text = summary?.content[0]?.type === 'text' ? summary.content[0].text : '';
+    expect(text).toContain('Done: wrote notes.md.');
+    expect(text).not.toContain('earlier turns');
+    expect(text.toLowerCase()).toContain('already');
+    expect(messages.flatMap((m) => m.content).some((b) => b.type === 'tool_result')).toBe(false);
+  });
+});
+
 describe('projectMessagesFromLog attachment budget', () => {
   const pdf = (name: string, chars: number) => ({
     kind: 'document' as const,

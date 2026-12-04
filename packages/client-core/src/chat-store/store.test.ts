@@ -291,6 +291,38 @@ describe('chatStore provider_response side-channel', () => {
   });
 });
 
+describe('chatStore context readings', () => {
+  it('calls the reading after a compaction an estimate until the provider measures again', () => {
+    const id = ws();
+    chatStore.dispatch(id, { type: 'event', event: providerResponse({ inputTokens: 1000 }) });
+    expect(chatStore.getUsage(id).latestPromptEstimated).toBe(false);
+
+    chatStore.dispatch(id, { type: 'event', event: compaction(300) });
+    expect(chatStore.getUsage(id)).toMatchObject({ latestPrompt: 700, latestPromptEstimated: true });
+
+    chatStore.dispatch(id, { type: 'event', event: providerResponse({ inputTokens: 800 }) });
+    expect(chatStore.getUsage(id)).toMatchObject({ latestPrompt: 800, latestPromptEstimated: false });
+  });
+
+  it('keeps the forecast of the next request and the sizes of a rejected one', () => {
+    const id = ws();
+    chatStore.dispatch(id, { type: 'event', event: evt('provider_request', { provider: 'local', model: 'kern', estimatedInputTokens: 65_900 }) });
+    chatStore.dispatch(id, {
+      type: 'event',
+      event: evt('error', {
+        kind: 'retryable',
+        message: '400 request (65663 tokens) exceeds the available context size (65536 tokens), try increasing it',
+        contextOverflow: { requestedTokens: 65_663, limitTokens: 65_536 },
+      }),
+    });
+
+    expect(chatStore.getUsage(id)).toMatchObject({
+      nextRequestEstimate: 65_900,
+      rejected: { requestedTokens: 65_663, limitTokens: 65_536 },
+    });
+  });
+});
+
 describe('chatStore compaction side-channel', () => {
   it('reduces latestPrompt by tokensSaved and appends a notice extension', () => {
     const id = ws();

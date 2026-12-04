@@ -1,5 +1,6 @@
 import type { EventId, PluginId, SessionId, SkillId, ToolCallId, TurnId } from './ids.js';
 import type { Principal } from './principal.js';
+import type { ContextOverflow } from './context-overflow.js';
 
 export type EventSource = 'user' | 'model' | 'tool' | 'plugin' | 'system' | 'compactor';
 
@@ -268,6 +269,12 @@ export interface CompactionEvent extends EventBase {
    * Surfaces may leave it out of the transcript; it still frees context.
    */
   readonly routine?: true;
+  /**
+   * The summary stands for finished steps of the turn that was still running
+   * (its request stays verbatim before it), not for earlier turns. Projection
+   * presents it as work already done for that request, so it is not redone.
+   */
+  readonly withinTurn?: true;
 }
 
 /**
@@ -310,6 +317,10 @@ export interface ProviderRequestEvent extends EventBase {
   readonly provider: string;
   readonly model: string;
   readonly inputTokens?: number;
+  /** Characters of the request as built (instructions, tool definitions, history): the base the provider's measurement is compared with. */
+  readonly requestChars?: number;
+  /** Moxxy's forecast of the request's size in tokens, made before sending it. */
+  readonly estimatedInputTokens?: number;
 }
 
 export interface ProviderResponseEvent extends EventBase {
@@ -347,6 +358,8 @@ export interface ErrorEvent extends EventBase {
   readonly type: 'error';
   readonly kind: 'retryable' | 'fatal' | 'tool_threw' | 'hook_failed' | 'provider_failed';
   readonly message: string;
+  /** The server rejected a request as too big for the window, with its sizes when it gave them. */
+  readonly contextOverflow?: ContextOverflow;
   readonly sourceEventId?: EventId;
   readonly attempt?: number;
 }

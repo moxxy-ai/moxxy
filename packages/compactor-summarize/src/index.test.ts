@@ -508,3 +508,116 @@ describe('summarizeCompactor', () => {
     expect(yields).toBeLessThan(10);
   });
 });
+
+function step(seq: number, turnId: string, partial: Record<string, unknown>): MoxxyEvent {
+  return { id: `s${seq}` as never, seq, ts: 0, sessionId: 'sess' as never, turnId: turnId as never, ...partial } as MoxxyEvent;
+}
+const askFor = (seq: number, turnId: string, text: string) => step(seq, turnId, { type: 'user_prompt', source: 'user', text });
+const callTool = (seq: number, turnId: string, callId: string, name: string) =>
+  step(seq, turnId, { type: 'tool_call_requested', source: 'model', callId, name, input: { path: 'notes.md' } });
+const toolOutput = (seq: number, turnId: string, callId: string, output: string) =>
+  step(seq, turnId, { type: 'tool_result', source: 'tool', callId, ok: true, output });
+const answer = (seq: number, turnId: string, content: string) =>
+  step(seq, turnId, { type: 'assistant_message', source: 'model', content, stopReason: 'end_turn' });
+
+describe('summarizeCompactor after the server confirmed an overflow', () => {
+  const events: MoxxyEvent[] = [
+    askFor(0, 'greet', 'czesc'),
+    answer(1, 'greet', 'Cześć!'),
+    askFor(2, 'big', 'Przeanalizuj projekt.'),
+    callTool(3, 'big', 'b1', 'Read'),
+    toolOutput(4, 'big', 'b1', 'k'.repeat(60_000)),
+    answer(5, 'big', 'Projekt ma pięć warstw.'),
+    askFor(6, 'active', 'Dodaj metodę authenticate do Service.'),
+    callTool(7, 'active', 'a1', 'Edit'),
+    toolOutput(8, 'active', 'a1', 'edited Service.ts'),
+  ];
+  const lowEstimate = { contextWindow: 65_536, estimatedTokens: 35_438, reserveForOutput: 4_000 };
+  const ctxWith = (budget: typeof lowEstimate & { confirmedOverflow?: { requestedTokens?: number; limitTokens?: number } }) => ({
+    log: { slice: () => events } as never,
+    budget,
+    signal: new AbortController().signal,
+  });
+
+  it('summarizes every turn but the running one, however low the estimate', async () => {
+    const compactor = createSummarizeCompactor({ summary: () => 'Asked: analysis. Outcome: five layers.' });
+    const result = await compactor.compact(
+      events,
+      ctxWith({ ...lowEstimate, confirmedOverflow: { requestedTokens: 65_663, limitTokens: 65_536 } }),
+    );
+
+    expect(result.replacedRange).toEqual([0, 5]);
+    expect(result.tokensSaved).toBeGreaterThan(0);
+  });
+
+  it('keeps its usual recent turns when nobody reported an overflow', async () => {
+    const compactor = createSummarizeCompactor({ summary: () => 'Asked: something.' });
+    const result = await compactor.compact(events, ctxWith(lowEstimate));
+
+    expect(result.tokensSaved).toBe(0);
+  });
+});
+
+describe('summarizeCompactor on the finished steps of the running turn', () => {
+  const oneLongTurn: MoxxyEvent[] = [
+    askFor(0, 'only', 'Write the note, then count its words.'),
+    callTool(1, 'only', 'w', 'write_note'),
+    toolOutput(2, 'only', 'w', 'wrote notes.md'),
+    callTool(3, 'only', 'r', 'read_note'),
+    toolOutput(4, 'only', 'r', 'n'.repeat(40_000)),
+  ];
+  const overWindow = { contextWindow: 8_192, estimatedTokens: 9_000, reserveForOutput: 1_000 };
+  const ctxFor = (events: ReadonlyArray<MoxxyEvent>, budget = overWindow) => ({
+    log: { slice: () => events } as never,
+    budget,
+    signal: new AbortController().signal,
+  });
+
+  it('summarizes the finished steps and keeps the request verbatim', async () => {
+    let digest = '';
+    const compactor = createSummarizeCompactor({
+      summary: (text) => {
+        digest = text;
+        return 'Done: wrote notes.md. Next: count the words.';
+      },
+    });
+    const result = await compactor.compact(oneLongTurn, ctxFor(oneLongTurn));
+
+    expect(result.replacedRange).toEqual([1, 4]);
+    expect(result.tokensSaved).toBeGreaterThan(0);
+    expect((result as { withinTurn?: true }).withinTurn).toBe(true);
+    expect(digest).toContain('wrote notes.md');
+  });
+
+  it('leaves a tool call without a result outside the summary', async () => {
+    const events = [...oneLongTurn, callTool(5, 'only', 'pending', 'count_words')];
+    const compactor = createSummarizeCompactor({ summary: () => 'Done: wrote notes.md.' });
+    const result = await compactor.compact(events, ctxFor(events));
+
+    expect(result.replacedRange).toEqual([1, 4]);
+  });
+
+  it('does not touch the running turn while the next request still fits', async () => {
+    const compactor = createSummarizeCompactor({ summary: () => 'Done.' });
+    const roomy = { contextWindow: 200_000, estimatedTokens: 12_000, reserveForOutput: 4_000 };
+    const result = await compactor.compact(oneLongTurn, ctxFor(oneLongTurn, roomy));
+
+    expect(result.tokensSaved).toBe(0);
+  });
+
+  it('writes nothing when the model could not produce a summary', async () => {
+    const failing = {
+      name: 'local',
+      models: [{ id: 'kern', contextWindow: 8_192, supportsTools: true, supportsStreaming: true }],
+      async *stream() {
+        yield { type: 'message_start' as const, model: 'kern' };
+        yield { type: 'error' as const, message: '503 model is loading', retryable: true };
+      },
+      countTokens: async () => 0,
+    };
+    const compactor = createSummarizeCompactor();
+    const result = await compactor.compact(oneLongTurn, { ...ctxFor(oneLongTurn), provider: failing, model: 'kern' });
+
+    expect(result.tokensSaved).toBe(0);
+  });
+});

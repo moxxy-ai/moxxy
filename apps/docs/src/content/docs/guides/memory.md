@@ -88,6 +88,22 @@ still drops, and only a compaction the context forced (or one you run
 with `/compact`) shows a "Context compacted" line, in the desktop and
 the terminal UI alike.
 
+One request can also outgrow the window on its own, when a tool returns a
+large result halfway through. Before every model call Moxxy sizes the whole
+request (instructions, tool definitions and history), using the tokens per
+character the provider measured for the previous call of the same model. If
+it would not fit with room left for the reply, the compactor first records
+older turns; when none are left, it summarizes the finished steps of the
+running request in a separate call without tools, as a hand-off note (what
+was done and must not be repeated, the results later steps need, the next
+step). The request itself stays word for word, a tool call still waiting for
+its result is never summarized, and nothing is written to the history unless
+the note came back, so no tool runs twice and the person does not have to
+say "continue". When a server still rejects a request for its size, the
+sizes it reports win over Moxxy's own count, and the request is sent again
+only once it is really smaller. A record written after the turn ends keeps
+the content of those notes.
+
 Nothing is deleted. `session_recall` searches those records offline;
 `recall({ turnId })` retrieves the exact original turn when detail is
 needed. `recentExchanges(log, n)` and `summarizeSession(log)` remain

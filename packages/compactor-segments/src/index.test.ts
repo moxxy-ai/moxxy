@@ -344,3 +344,171 @@ describe('session_recall', () => {
     expect(String(out)).toMatch(/still visible in your context/);
   });
 });
+
+/**
+ * Builders for one turn that works through tools, as a local model does it:
+ * the user asks, the model writes a file, then reads something big.
+ */
+function ev(seq: number, turnId: string, partial: Record<string, unknown>): MoxxyEvent {
+  return { id: `x${seq}` as never, seq, ts: 0, sessionId: 'sess' as never, turnId: turnId as never, ...partial } as MoxxyEvent;
+}
+const prompt = (seq: number, turnId: string, text: string) => ev(seq, turnId, { type: 'user_prompt', source: 'user', text });
+const call = (seq: number, turnId: string, callId: string, name: string) =>
+  ev(seq, turnId, { type: 'tool_call_requested', source: 'model', callId, name, input: { path: 'notes.md' } });
+const result = (seq: number, turnId: string, callId: string, output: string) =>
+  ev(seq, turnId, { type: 'tool_result', source: 'tool', callId, ok: true, output });
+const reply = (seq: number, turnId: string, content: string) =>
+  ev(seq, turnId, { type: 'assistant_message', source: 'model', content, stopReason: 'end_turn' });
+
+/** The session from the bug report, shrunk: a greeting, one big earlier task, and the active turn. */
+function overflowSession(): MoxxyEvent[] {
+  return [
+    prompt(0, 'greet', 'czesc'),
+    reply(1, 'greet', 'Cześć! W czym mogę pomóc?'),
+    prompt(2, 'big', 'Przeanalizuj projekt.'),
+    call(3, 'big', 'b1', 'Read'),
+    result(4, 'big', 'b1', 'k'.repeat(60_000)),
+    reply(5, 'big', 'Projekt ma pięć warstw.'),
+    prompt(6, 'active', 'Dodaj metodę authenticate do Service.'),
+    call(7, 'active', 'a1', 'Edit'),
+    result(8, 'active', 'a1', 'edited Service.ts'),
+  ];
+}
+
+describe('segments compactor: after the server confirmed an overflow', () => {
+  const lowEstimate = { contextWindow: 65_536, estimatedTokens: 35_438, reserveForOutput: 4_000 };
+
+  it('records the older turns even though the estimate says the window is half empty', async () => {
+    const events = overflowSession();
+    const record = await firstRecord(
+      events,
+      { summary: () => 'Asked: analysis. Outcome: five layers.' },
+      { ...lowEstimate, confirmedOverflow: { requestedTokens: 65_663, limitTokens: 65_536 } },
+    );
+
+    expect(record.tokensSaved).toBeGreaterThan(0);
+    expect(record.replacedRange[0]).toBe(0);
+    expect(record.replacedRange[1]).toBeGreaterThanOrEqual(5);
+    expect(record.replacedRange[1]).toBeLessThan(6);
+    expect(record.routine).toBeUndefined();
+  });
+
+  it('keeps the three recent turns verbatim when nobody reported an overflow', async () => {
+    const events = overflowSession();
+    const record = await firstRecord(events, { summary: () => 'Asked: something.' }, lowEstimate);
+
+    expect(record.tokensSaved).toBe(0);
+  });
+});
+
+describe('segments compactor: finished steps of the turn that is still running', () => {
+  // One request whose own steps fill the window: there is no earlier turn to
+  // summarize, so the finished steps of this one have to be.
+  function oneLongTurn(): MoxxyEvent[] {
+    return [
+      prompt(0, 'only', 'Write the note, then count its words.'),
+      call(1, 'only', 'w', 'write_note'),
+      result(2, 'only', 'w', 'wrote notes.md'),
+      call(3, 'only', 'r', 'read_note'),
+      result(4, 'only', 'r', 'n'.repeat(40_000)),
+    ];
+  }
+  const overWindow = { contextWindow: 8_192, estimatedTokens: 9_000, reserveForOutput: 1_000 };
+
+  it('summarizes the finished steps and keeps the request itself outside the summary', async () => {
+    let digest = '';
+    const record = await firstRecord(oneLongTurn(), {
+      summary: (text) => {
+        digest = text;
+        return 'Done: wrote notes.md. Read the note. Next: count the words.';
+      },
+    }, overWindow);
+
+    expect(record.replacedRange).toEqual([1, 4]);
+    expect(record.tokensSaved).toBeGreaterThan(0);
+    expect(record.routine).toBeUndefined();
+    expect((record as { withinTurn?: true }).withinTurn).toBe(true);
+    expect(digest).toContain('wrote notes.md');
+  });
+
+  it('leaves a tool call that has no result yet, with its id, outside the summary', async () => {
+    const events = [...oneLongTurn(), call(5, 'only', 'pending', 'count_words')];
+    const record = await firstRecord(events, { summary: () => 'Done: wrote notes.md.' }, overWindow);
+
+    expect(record.replacedRange).toEqual([1, 4]);
+  });
+
+  it('does not touch the running turn while the next request still fits', async () => {
+    const roomy = { contextWindow: 200_000, estimatedTokens: 12_000, reserveForOutput: 4_000 };
+    const record = await firstRecord(oneLongTurn(), { summary: () => 'Done.' }, roomy);
+
+    expect(record.tokensSaved).toBe(0);
+  });
+
+  it('summarizes the running turn when the server rejected the request, whatever the estimate', async () => {
+    const lowEstimate = {
+      contextWindow: 8_192,
+      estimatedTokens: 3_000,
+      reserveForOutput: 1_000,
+      confirmedOverflow: { requestedTokens: 9_000, limitTokens: 8_192 },
+    };
+    const record = await firstRecord(oneLongTurn(), { summary: () => 'Done: wrote notes.md.' }, lowEstimate);
+
+    expect(record.replacedRange).toEqual([1, 4]);
+  });
+
+  it('writes nothing when the model could not produce a summary', async () => {
+    const failing: LLMProvider = {
+      name: 'local',
+      models: [{ id: 'kern', contextWindow: 8_192, supportsTools: true, supportsStreaming: true }],
+      async *stream() {
+        yield { type: 'message_start', model: 'kern' };
+        yield { type: 'error', message: '503 model is loading', retryable: true };
+      },
+      countTokens: async () => 0,
+    };
+    const events = oneLongTurn();
+    const record = await createSegmentsCompactor().compact(events, {
+      log: reader(events),
+      budget: overWindow,
+      signal: new AbortController().signal,
+      provider: failing,
+      model: 'kern',
+    });
+
+    expect(record.tokensSaved).toBe(0);
+  });
+
+  it('carries the summary of those steps into the record of the turn once it is over', async () => {
+    let digest = '';
+    const events: MoxxyEvent[] = [
+      ...oneLongTurn(),
+      ev(5, 'only', {
+        type: 'compaction',
+        source: 'compactor',
+        compactor: 'segments',
+        replacedRange: [1, 4],
+        summary: 'STEPS: wrote notes.md, read 40 000 characters.',
+        tokensSaved: 9_000,
+        withinTurn: true,
+      }),
+      call(6, 'only', 'c', 'count_words'),
+      result(7, 'only', 'c', '6 812 words'),
+      // Big enough on its own for segments to record the turn (2 000 chars).
+      reply(8, 'only', `The note has 6 812 words. ${'w'.repeat(2_400)}`),
+      ...['second', 'third', 'fourth'].flatMap((label, i) => [
+        prompt(9 + i * 2, label, label),
+        reply(10 + i * 2, label, `${label} ${'x'.repeat(2_400)}`),
+      ]),
+    ];
+    const record = await firstRecord(events, {
+      summary: (text) => {
+        digest = text;
+        return 'Asked: note. Did: wrote, read, counted.';
+      },
+    });
+
+    expect(record.replacedRange[0]).toBe(0);
+    expect(digest).toContain('STEPS: wrote notes.md');
+  });
+});

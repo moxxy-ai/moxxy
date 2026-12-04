@@ -45,6 +45,14 @@ const compactor = createSummarizeCompactor({
 3. The session projects that event in place of the original turns next
    time the message history is folded.
 
+When the next request would not fit even so (the loop's forecast of the
+whole request plus room for the reply exceeds the window, or the server
+rejected the last one for its size), only the running turn is kept. If no
+earlier turn is left, the finished steps of the running turn are summarized
+instead, with the request kept verbatim and tool calls still waiting for a
+result left out; nothing is recorded if the model could not write the
+summary.
+
 This makes compaction idempotent — re-running it never double-summarizes.
 
 ## Exports

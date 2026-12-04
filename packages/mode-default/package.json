@@ -54,7 +54,11 @@
     "@moxxy/sdk": "workspace:*"
   },
   "devDependencies": {
+    "@moxxy/compactor-segments": "workspace:*",
+    "@moxxy/compactor-summarize": "workspace:*",
     "@moxxy/core": "workspace:*",
+    "@moxxy/plugin-provider-local": "workspace:*",
+    "@moxxy/plugin-provider-openai": "workspace:*",
     "@moxxy/testing": "workspace:*",
     "@moxxy/tsconfig": "workspace:*",
     "@moxxy/vitest-preset": "workspace:*",

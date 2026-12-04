@@ -1,7 +1,10 @@
 import {
   abortError,
+  activeCompactionRanges,
+  compactFinishedTurnSteps,
   defineCompactor,
   definePlugin,
+  exceedsBudget,
   summarizeWithProvider,
   toolResultBytes,
   type CompactContext,
@@ -68,8 +71,11 @@ export function createSummarizeCompactor(opts: SummarizeOptions = {}): Compactor
       // (see CompactionEvent), so resume from the first event whose seq is
       // past the previous high-water mark — NOT from `priorSeq + 1` as an
       // array index, which silently skips events once seq ≠ arrayIndex.
+      // A summary of steps written while a turn ran is not a high-water mark:
+      // that turn's request and later steps are still unsummarized, and the
+      // turn's own summary later swallows it.
       const priorSeq = events
-        .filter((e): e is MoxxyEvent & { type: 'compaction' } => e.type === 'compaction')
+        .filter((e): e is MoxxyEvent & { type: 'compaction' } => e.type === 'compaction' && !e.withinTurn)
         .reduce((max, e) => Math.max(max, e.replacedRange[1]), -1);
       const startIdx = events.findIndex((e) => e.seq > priorSeq);
 
@@ -77,7 +83,19 @@ export function createSummarizeCompactor(opts: SummarizeOptions = {}): Compactor
       const lastEvent = events[events.length - 1]!;
       const tail = startIdx < 0 ? [] : events.slice(startIdx);
       const turnIds = unique(tail.map((e) => e.turnId));
-      if (turnIds.length <= keepRecent) {
+      // When the next request does not fit (or the server already said so), only
+      // the running turn stays whole; if it is the only one, its finished steps
+      // are summarized instead.
+      const overBudget = ctx?.budget !== undefined && exceedsBudget(ctx.budget);
+      const keep = overBudget ? 1 : keepRecent;
+      if (turnIds.length <= keep) {
+        const steps = overBudget
+          ? await compactFinishedTurnSteps(events, ctx, {
+              compactor: 'summarize-old-turns',
+              ...(opts.summary ? { summary: opts.summary } : {}),
+            })
+          : null;
+        if (steps) return steps;
         return {
           type: 'compaction',
           sessionId: firstEvent.sessionId,
@@ -102,7 +120,7 @@ export function createSummarizeCompactor(opts: SummarizeOptions = {}): Compactor
       // from projection. Stopping at the first kept event keeps each emitted
       // range honest; any trailing old turns are picked up on the next call once
       // the high-water mark advances.
-      const toCompact = new Set(turnIds.slice(0, turnIds.length - keepRecent));
+      const toCompact = new Set(turnIds.slice(0, turnIds.length - keep));
       const slice: MoxxyEvent[] = [];
       for (const e of tail) {
         if (!toCompact.has(e.turnId)) break;
@@ -112,8 +130,21 @@ export function createSummarizeCompactor(opts: SummarizeOptions = {}): Compactor
       // is always in `toCompact` (turnIds.length > keepRecent ≥ 1).
       const sliceFirst = slice[0]!;
       const sliceLast = slice[slice.length - 1]!;
+      // Steps of a compacted turn may already be summarized; that summary is
+      // replaced too, so it goes into the digest in place of the raw steps.
+      const nested = activeCompactionRanges(events).filter(
+        (r) => r.from >= sliceFirst.seq && r.to <= sliceLast.seq,
+      );
+      const nestedFor = (seq: number) => nested.find((r) => seq >= r.from && seq <= r.to);
+      const told = new Set<(typeof nested)[number]>();
       const text = slice
-        .map((e) => describeEvent(e))
+        .map((e) => {
+          const range = nestedFor(e.seq);
+          if (!range) return describeEvent(e);
+          if (told.has(range)) return null;
+          told.add(range);
+          return `[earlier steps, summarized] ${range.summary}`;
+        })
         .filter(Boolean)
         .join('\n');
       const summary = opts.summary
@@ -128,7 +159,9 @@ export function createSummarizeCompactor(opts: SummarizeOptions = {}): Compactor
       // `estimateContextTokens`'s heuristic) — NOT the old fabricated
       // `slice.length * 30`. A summary longer than the original reports 0 and
       // the dispatcher discards the compaction.
-      const originalChars = slice.reduce((n, e) => n + contextChars(e), 0);
+      const originalChars =
+        slice.reduce((n, e) => n + (nestedFor(e.seq) ? 0 : contextChars(e)), 0) +
+        nested.reduce((n, r) => n + r.summary.length, 0);
       const tokensSaved = Math.max(0, Math.ceil((originalChars - summary.length) / 4));
       return {
         type: 'compaction',

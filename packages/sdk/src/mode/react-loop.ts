@@ -1,4 +1,5 @@
-import { isContextOverflowError, runCompactionIfNeeded } from '../compactor-helpers.js';
+import { runCompactionIfNeeded } from '../compactor-helpers.js';
+import { parseContextOverflow, type ContextOverflow } from '../context-overflow.js';
 import { runElisionIfNeeded } from '../elision-helpers.js';
 import type { MoxxyEvent } from '../events.js';
 import type { ModeContext } from '../mode.js';
@@ -14,6 +15,7 @@ import { nextBackoffMs, sleepWithAbort } from './abort-backoff.js';
 import { emitAbort, emitError, runCheckpointGate } from './checkpoint-gate.js';
 import { runAgentStepLoop } from './agent-step-loop.js';
 import { collectProviderStream } from './collect-stream.js';
+import { projectWithinWindow } from './request-fit.js';
 import { buildSystemPromptWithSkills, projectMessages, skillsWithinReach } from './project-messages.js';
 import { createStuckLoopDetector } from './stuck-loop.js';
 
@@ -117,6 +119,12 @@ export async function* runReactLoop(
   // turn can recover from multiple transient episodes.
   let reactiveCompactions = 0;
   let consecutiveRetries = 0;
+  // The last rejection for size: the characters of the refused request (a
+  // retry must be smaller) and the limit the server enforced (it stays the
+  // real window for the rest of the turn, even when the catalog says more).
+  let rejectedChars: number | undefined;
+  let rejectedOverflow: ContextOverflow | undefined;
+  let serverLimit: number | undefined;
 
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     if (ctx.signal.aborted) {
@@ -172,10 +180,32 @@ export async function* runReactLoop(
       ? []
       : skillsWithinReach(ctx.skills.list(), ctx.tools.list().map((tool) => tool.name));
     const systemPrompt = buildSystemPromptWithSkills(ctx.systemPrompt, availableSkills);
-    const { messages, stablePrefixIndex } = projectMessages(ctx, {
-      ...(systemPrompt ? { systemPrompt } : {}),
-      ...(volatileText ? { trailingUserText: volatileText } : {}),
-    });
+    // Size the whole request before sending it; when it would not fit, the
+    // compactor makes room (finished steps of this turn included) first.
+    const { messages, stablePrefixIndex, forecast } = await projectWithinWindow(
+      ctx,
+      () =>
+        projectMessages(ctx, {
+          ...(systemPrompt ? { systemPrompt } : {}),
+          ...(volatileText ? { trailingUserText: volatileText } : {}),
+        }),
+      serverLimit,
+    );
+    if (ctx.signal.aborted) {
+      yield await emitAbort(ctx, 'signal aborted');
+      return;
+    }
+    // After a rejection, re-send only a request that really got smaller: the
+    // same size would hit the same wall.
+    if (rejectedChars !== undefined && forecast.chars >= rejectedChars) {
+      yield await emitError(
+        ctx,
+        'fatal',
+        `${prefix}context window exceeded and compaction could not make the request smaller; not sending it again`,
+        rejectedOverflow,
+      );
+      return;
+    }
 
     const projectionMs=performance.now()-projectionStarted;
     yield await ctx.emit({
@@ -185,6 +215,8 @@ export async function* runReactLoop(
       source: 'system',
       provider: ctx.provider.name,
       model: ctx.model,
+      requestChars: forecast.chars,
+      estimatedInputTokens: forecast.tokens,
     });
 
     const { text, toolUses, stopReason, error, usage, reasoning, timing } = await collectProviderStream(
@@ -225,26 +257,38 @@ export async function* runReactLoop(
     });
 
     if (error) {
-      const overflow = isContextOverflowError(error.message);
-      // The request was too big for the model's window: our token estimate
-      // lagged the provider's real tokenizer, so the proactive compactor
-      // didn't fire. Force a compaction and retry rather than dying.
-      if (overflow && reactiveCompactions < MAX_REACTIVE_COMPACTIONS) {
-        const compacted = await runCompactionIfNeeded(ctx, { force: true });
-        if (compacted) {
-          // Only count an attempt that actually compacted against the budget —
-          // a no-op (overflow lives in the un-compactable recent tail) must
-          // not deny a later, genuinely compactable overflow its retry.
-          reactiveCompactions += 1;
-          yield await emitError(ctx, 'retryable', 'context window exceeded — compacted older turns, retrying');
-          continue;
+      const overflow = parseContextOverflow(error.message);
+      // The request was too big for the model's window: the forecast lagged
+      // the provider's real tokenizer, or the server holds less than it
+      // advertises. Its sizes outrank the forecast: compact with them, then
+      // retry only once the request is really smaller (checked above).
+      if (overflow) {
+        if (overflow.limitTokens !== undefined) serverLimit = overflow.limitTokens;
+        if (reactiveCompactions < MAX_REACTIVE_COMPACTIONS) {
+          const compacted = await runCompactionIfNeeded(ctx, {
+            force: true,
+            overflow,
+            forecastTokens: forecast.tokens,
+          });
+          if (compacted) {
+            // Only count an attempt that actually compacted against the budget —
+            // a no-op (overflow lives in the un-compactable recent tail) must
+            // not deny a later, genuinely compactable overflow its retry.
+            reactiveCompactions += 1;
+            rejectedChars = forecast.chars;
+            rejectedOverflow = overflow;
+            yield await emitError(ctx, 'retryable', overflowNotice(overflow), overflow);
+            continue;
+          }
         }
+        // A context overflow that can't be compacted further is fatal regardless
+        // of the provider's `retryable` flag: some providers mark "reduce the
+        // length" errors retryable, but the prompt cannot shrink, so a retry
+        // just re-sends the identical over-budget request and overflows again.
+        yield await emitError(ctx, 'fatal', `${prefix}${error.message}`, overflow);
+        return;
       }
-      // A context overflow that can't be compacted further is fatal regardless
-      // of the provider's `retryable` flag: some providers mark "reduce the
-      // length" errors retryable, but the prompt cannot shrink, so a retry
-      // just re-sends the identical over-budget request and overflows again.
-      if (!error.retryable || overflow) {
+      if (!error.retryable) {
         yield await emitError(ctx, 'fatal', `${prefix}${error.message}`);
         return;
       }
@@ -275,6 +319,8 @@ export async function* runReactLoop(
     // Clean provider call — reset the overflow-recovery + retry budgets.
     reactiveCompactions = 0;
     consecutiveRetries = 0;
+    rejectedChars = undefined;
+    rejectedOverflow = undefined;
 
     // Finalize the reasoning summary for THIS call BEFORE any exit decision or
     // tool/assistant emits, so the log order is reasoning → tool_use → text
@@ -396,6 +442,14 @@ export async function* runReactLoop(
     'fatal',
     `${opts.strategyName} mode loop exceeded maxIterations (${maxIterations})`,
   );
+}
+
+function overflowNotice(overflow: ContextOverflow): string {
+  const sizes =
+    overflow.requestedTokens !== undefined && overflow.limitTokens !== undefined
+      ? ` (${overflow.requestedTokens} / ${overflow.limitTokens} tokens)`
+      : '';
+  return `context window exceeded${sizes} — compacted the context, retrying`;
 }
 
 function defaultStuckNudge(trip: StuckTripInfo): string {

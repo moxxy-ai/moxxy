@@ -1,4 +1,5 @@
 import { asPluginId } from '../ids.js';
+import type { ContextOverflow } from '../context-overflow.js';
 import type { MoxxyEvent } from '../events.js';
 import type { ModeContext } from '../mode.js';
 import type { StopReason } from '../provider-utils.js';
@@ -170,6 +171,7 @@ export async function emitError(
   ctx: ModeContext,
   kind: 'retryable' | 'fatal',
   message: string,
+  contextOverflow?: ContextOverflow,
 ): Promise<MoxxyEvent> {
   return ctx.emit({
     type: 'error',
@@ -178,6 +180,7 @@ export async function emitError(
     source: 'system',
     kind,
     message,
+    ...(contextOverflow ? { contextOverflow } : {}),
   });
 }
 

@@ -1,6 +1,7 @@
 import {
   abortError,
   activeCompactionRanges,
+  compactFinishedTurnSteps,
   defineCompactor,
   definePlugin,
   defineTool,
@@ -69,7 +70,7 @@ const CHAPTER_SYSTEM_PROMPT =
 
 export interface SegmentsCompactorOptions extends Partial<SegmentOptions> {
   /** Custom summarizer, for tests and offline hosts. */
-  readonly summary?: (text: string, kind: 'segment' | 'chapter') => Promise<string> | string;
+  readonly summary?: (text: string, kind: 'segment' | 'chapter' | 'steps') => Promise<string> | string;
 }
 
 /**
@@ -113,7 +114,16 @@ export function createSegmentsCompactor(opts: SegmentsCompactorOptions = {}): Co
         throw new Error('segments: compact() called with no events');
       }
       const plan = planCompaction(events, effectiveOptions(ctx?.budget));
-      if (!plan) return noOp(events);
+      if (!plan) {
+        // No earlier turn left to record, yet the next request does not fit:
+        // summarize the finished steps of the turn that is still running.
+        const custom = opts.summary;
+        const steps = await compactFinishedTurnSteps(events, ctx, {
+          compactor: 'segments',
+          ...(custom ? { summary: (digest: string) => custom(digest, 'steps') } : {}),
+        });
+        return steps ?? noOp(events);
+      }
 
       const summary =
         plan.kind === 'segment'
@@ -144,7 +154,11 @@ export function createSegmentsCompactor(opts: SegmentsCompactorOptions = {}): Co
 }
 
 function underPressure(budget: TokenBudget | undefined): boolean {
-  return budget !== undefined && budget.contextWindow > 0 && budget.estimatedTokens > PRESSURE_RATIO * budget.contextWindow;
+  if (budget === undefined) return false;
+  // The server already rejected a request for its size: the estimate below is
+  // what missed it, so it cannot be trusted to say there is room.
+  if (budget.confirmedOverflow) return true;
+  return budget.contextWindow > 0 && budget.estimatedTokens > PRESSURE_RATIO * budget.contextWindow;
 }
 
 /** Longest stretch of one message kept verbatim in a record, and of all of them together. */
@@ -178,7 +192,9 @@ async function summarizeSegment(
   ctx: CompactContext | undefined,
   custom: SegmentsCompactorOptions['summary'],
 ): Promise<string> {
-  const digest = buildDigest(plan.events);
+  const digest = [...plan.nestedSummaries.map((s) => `[earlier steps, summarized] ${s}`), buildDigest(plan.events)]
+    .filter(Boolean)
+    .join('\n');
   const said = userLines(plan.events, Math.min(USER_LINES_CHARS, Math.floor(plan.originalChars * USER_LINES_RATIO)));
   const header = said ? `${segmentHeader(plan)}\n${said}` : segmentHeader(plan);
   const body = custom

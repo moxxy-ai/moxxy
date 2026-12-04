@@ -3,6 +3,7 @@ import type { ModeContext } from '../mode.js';
 import type { StopReason } from '../provider-utils.js';
 import { applyLazyTools, shouldGateTools } from '../tool-gating.js';
 import type { ProviderCallTiming, ReasoningReplayItem } from '../events.js';
+import type { ToolDef } from '../tool.js';
 import { providerTiming } from './provider-timing.js';
 
 /**
@@ -63,6 +64,23 @@ export interface StreamResult {
 }
 
 /**
+ * The messages and tool definitions a call sends: tools only when the caller
+ * wants them and the model supports them, then lazy gating. The loop sizes the
+ * request with the same function, so the forecast counts what is really sent.
+ */
+export function requestPayload(
+  ctx: ModeContext,
+  messages: ReadonlyArray<ProviderMessage>,
+  includeTools?: boolean,
+): { readonly messages: ReadonlyArray<ProviderMessage>; readonly tools?: ReadonlyArray<ToolDef> } {
+  const descriptor = ctx.provider.models.find((model) => model.id === ctx.model);
+  const tools = includeTools === false || descriptor?.supportsTools === false ? undefined : ctx.tools.list();
+  if (!tools) return { messages };
+  if (!shouldGateTools(ctx.lazyTools, tools.length)) return { messages, tools };
+  return applyLazyTools(messages, tools, ctx.log);
+}
+
+/**
  * Pulls a provider stream, emits `assistant_chunk` events for text deltas,
  * collects tool_use blocks, and returns the final `{text, toolUses, stopReason}`.
  * Runs `onBeforeProviderCall` lifecycle hooks before the call.
@@ -106,16 +124,7 @@ export async function collectProviderStream(
   // Lazy tool gating (opt-in) then sends only always-on + loaded schemas and
   // indexes the rest in the system prompt. It runs BEFORE cache planning since
   // it rewrites the system message and the tool list.
-  let effectiveMessages = messages;
-  let toolList: ReadonlyArray<import('../tool.js').ToolDef> | undefined =
-    opts.includeTools === false || descriptor?.supportsTools === false
-      ? undefined
-      : ctx.tools.list();
-  if (toolList && shouldGateTools(ctx.lazyTools, toolList.length)) {
-    const gated = applyLazyTools(messages, toolList, ctx.log);
-    effectiveMessages = gated.messages;
-    toolList = gated.tools;
-  }
+  const { messages: effectiveMessages, tools: toolList } = requestPayload(ctx, messages, opts.includeTools);
 
   // Ask the active cache strategy where to place prompt-cache breakpoints.
   // The strategy is provider-neutral (returns CacheHints); the provider

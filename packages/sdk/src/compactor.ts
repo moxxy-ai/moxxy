@@ -1,3 +1,4 @@
+import type { ContextOverflow } from './context-overflow.js';
 import type { CompactionEvent, MoxxyEvent } from './events.js';
 import type { EventLogReader } from './log.js';
 import type { LLMProvider } from './provider.js';
@@ -6,6 +7,12 @@ export interface TokenBudget {
   readonly contextWindow: number;
   readonly estimatedTokens: number;
   readonly reserveForOutput: number;
+  /**
+   * Set only after the server rejected the last request as too big for the
+   * window: the estimate above missed it, so a compactor must not let a low
+   * estimate stop it from freeing room. Carries the server's sizes when given.
+   */
+  readonly confirmedOverflow?: ContextOverflow;
 }
 
 export interface CompactContext {

@@ -9,6 +9,7 @@ import { useModelTuning } from '../../chat/agent-picker/useModelTuning';
 import { UsagePanel } from '../../chat/composer/UsagePanel';
 import { useAccountLimit } from '../../chat/useAccountLimit';
 import { ContextMeter, contextLevel } from './ContextMeter';
+import { contextTip } from './contextTip';
 
 /**
  * The run's telemetry, in the instrument bar.
@@ -89,7 +90,7 @@ export function Telemetry({
             data-cell="context"
             data-level={contextLevel(fraction)}
             data-tip-side="bottom"
-            data-tip={contextTip(fraction, usage.contextTokens, usage.contextWindow)}
+            data-tip={contextTip(fraction, usage)}
           >
             {/* No label either: a segmented gauge is self-evidently a gauge, and
                 the hover carries what it measures. The meter itself keeps an
@@ -162,18 +163,6 @@ export function Telemetry({
       )}
     </>
   );
-}
-
-/** The precise reading, for the hover. The ticks are the glanceable form; this
- *  is what you check when the ticks made you look. */
-function contextTip(
-  fraction: number,
-  used: number | null,
-  window: number | null,
-): string {
-  const pct = `${Math.round(fraction * 100)}% of the context window`;
-  if (used == null || window == null) return pct;
-  return `${pct} · ${used.toLocaleString()} / ${window.toLocaleString()} tokens`;
 }
 
 /**

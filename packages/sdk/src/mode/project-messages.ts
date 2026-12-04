@@ -275,6 +275,17 @@ export interface ProjectedMessages {
   readonly stablePrefixIndex: number;
 }
 
+/**
+ * How a summary introduces itself to the model. Finished steps of the running
+ * request must read as work already done for it, or the model may take the
+ * request as new and repeat a write it already made.
+ */
+function compactionLabel(range: CompactionRange): string {
+  return range.withinTurn
+    ? '[steps already taken for the request above, summarized; their changes are done, do not repeat them]'
+    : '[summary of earlier turns]';
+}
+
 export function projectMessagesFromLog(
   ctx: Pick<ModeContext, 'log'>,
   opts: ProjectMessagesOptions = {},
@@ -386,7 +397,7 @@ export function projectMessages(
         pendingReasoning = null;
         messages.push({
           role: 'user',
-          content: [{ type: 'text', text: `[summary of earlier turns]\n${compaction.summary}` }],
+          content: [{ type: 'text', text: `${compactionLabel(compaction)}\n${compaction.summary}` }],
         });
         recordStable(compaction.to);
       }

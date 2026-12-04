@@ -117,7 +117,15 @@ import {
   type QueuedTurn,
   type Slot,
 } from './state.js';
-import { EMPTY_USAGE, formatTokensShort, recordUsage, type UsageSnapshot } from './usage.js';
+import {
+  EMPTY_USAGE,
+  formatTokensShort,
+  recordCompaction,
+  recordContextOverflow,
+  recordRequestForecast,
+  recordUsage,
+  type UsageSnapshot,
+} from './usage.js';
 
 class ChatStore {
   private slots = new Map<string, Slot>();
@@ -565,6 +573,24 @@ class ChatStore {
       return;
     }
 
+    // provider_request is not rendered either; it carries Moxxy's forecast of
+    // the request being sent, the meter's second number.
+    if (action.type === 'event' && action.event.type === 'provider_request') {
+      const next = recordRequestForecast(slot.usage, action.event);
+      if (next) {
+        slot.usage = next;
+        this.emit();
+      }
+      return;
+    }
+
+    // A rejection for size keeps the server's numbers for the meter; the error
+    // itself still renders below.
+    if (action.type === 'event' && action.event.type === 'error') {
+      const next = recordContextOverflow(slot.usage, action.event);
+      if (next) slot.usage = next;
+    }
+
     // compaction summarizes old turns and shrinks the live context. It's not a
     // rendered event either, so: drop the context meter by the freed tokens,
     // and surface a visible notice in the transcript when the context forced
@@ -573,12 +599,7 @@ class ChatStore {
     if (action.type === 'event' && action.event.type === 'compaction') {
       const saved = action.event.tokensSaved ?? 0;
       if (saved > 0) {
-        if (slot.usage.latestPrompt != null) {
-          slot.usage = {
-            ...slot.usage,
-            latestPrompt: Math.max(0, slot.usage.latestPrompt - saved),
-          };
-        }
+        slot.usage = recordCompaction(slot.usage, saved) ?? slot.usage;
         if (!action.event.routine) {
           slot.rt.extensions = [
             ...slot.rt.extensions,
