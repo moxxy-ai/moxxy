@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } fr
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { EventLog, SessionPersistence } from '@moxxy/core';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { removeDir } from '@moxxy/vitest-preset/fs';
@@ -61,6 +61,35 @@ const urls = async (store: ChatMediaStore): Promise<string[]> =>
   (await store.library(SESSION)).flatMap((entry) => (entry.item.kind === 'link' ? [entry.item.url] : []));
 
 describe('ChatMediaStore', () => {
+  it.each([true, false])('opens the restored file on the next try (initially present: %s)', async (present) => {
+    const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+    const base64 = image.toString('base64');
+    const file = createHash('sha256').update(image).digest('hex') + '.gif';
+    const dir = path.join(sessionsDir, SESSION + '.media');
+    const target = path.join(dir, file);
+    await mkdir(dir);
+    await append(event({
+      type: 'user_prompt', text: 'my picture',
+      attachments: [{
+        kind: 'image', name: 'picture.gif', mediaType: 'image/gif', content: '',
+        omittedBytes: image.length, storedContent: { file, chars: base64.length },
+      }],
+    }));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: async () => null });
+    const expected = { mediaType: 'image/gif', base64 };
+    if (present) {
+      await writeFile(target, image);
+      expect(await store.image(SESSION, 'a:0:0')).toEqual(expected);
+      await rm(target);
+    }
+    expect((await store.library(SESSION)).map(entry => entry.item.id)).toEqual(['a:0:0']);
+    expect(await store.image(SESSION, 'a:0:0')).toBeNull();
+    expect(await store.thumbnail(SESSION, 'a:0:0')).toBeNull();
+    await writeFile(target, image);
+    expect(await store.image(SESSION, 'a:0:0')).toEqual(expected);
+    expect(await store.thumbnail(SESSION, 'a:0:0')).toEqual(expected);
+  });
+
   it('replaces extracted attachments after clearing a chat and reusing its sequence numbers', async () => {
     const attach = (text: string) =>
       event({

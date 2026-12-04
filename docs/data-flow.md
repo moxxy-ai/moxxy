@@ -53,7 +53,7 @@ Moxxy's side of it stays on the machine: the agent reaches Moxxy's tools over an
 | Data | Location | Mode |
 |---|---|---|
 | Conversation transcripts | `~/.moxxy/sessions/<id>.jsonl` | `0600`, dir `0700` |
-| Pictures of a conversation (screenshots, attached pictures) | `~/.moxxy/sessions/<id>.media/<sha256>.<ext>`, original bytes; older transcripts keep theirs inline | `0600`, dir `0700` |
+| Pictures of a conversation (screenshots, attached pictures) | `~/.moxxy/sessions/<id>.media/<sha256>.<ext>` holds original bytes. Older transcripts keep their images inline. A completed regular turn or successful goal keeps the newest open working screenshot and removes the other working files. Goals waiting for input keep their screenshots. | `0600`, dir `0700` |
 | Session metadata | `~/.moxxy/sessions/<id>.json` | `0600` |
 | Secrets | `~/.moxxy/vault.json` (AES-256-GCM) | `0600` |
 | Vault master key | OS keychain, or `~/.moxxy/vault.key` | `0600` |

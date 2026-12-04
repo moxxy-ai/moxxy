@@ -235,12 +235,13 @@ export class ChatMediaStore {
     const found = await this.find(sessionId, id);
     if (!found || found.entry.item.kind !== 'image') return null;
     const image = await this.imageAt(sessionId, found.entry);
+    if (image?.base64 === '') return null;
     if (image && imageKey(image.base64) === found.key) return image;
     await this.rebuild(sessionId);
     const again = await this.find(sessionId, id);
     if (!again || again.key !== found.key) return null;
     const reread = await this.imageAt(sessionId, again.entry);
-    return reread && imageKey(reread.base64) === again.key ? reread : null;
+    return reread?.base64 && imageKey(reread.base64) === again.key ? reread : null;
   }
 
   private async imageAt(sessionId: string, entry: ChatMediaEntry): Promise<ChatMediaImageData | null> {
@@ -392,12 +393,13 @@ interface LinePlace {
 
 function consumeLine(line: Buffer, at: LinePlace, collector: ChatMediaCollector): void {
   if (!WANTED_TYPES.some((marker) => line.includes(marker))) return;
-  const event = eventOfLine(line, at);
-  if (event) collector.add(event, { offset: at.offset, length: line.length });
+  const event = parseEvent(line);
+  if (!event) return;
+  // Attachment references already carry the digest and size needed by the index.
+  collector.add(event.type === 'user_prompt' ? event : eventFromLogLine(event, at), { offset: at.offset, length: line.length });
 }
 
-/** The event a line holds, a picture kept in its own file read from there; null for a corrupt line. */
-function eventOfLine(bytes: Buffer, at: LinePlace): MoxxyEvent | null {
+function parseEvent(bytes: Buffer): MoxxyEvent | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(bytes.toString('utf8'));
@@ -405,7 +407,7 @@ function eventOfLine(bytes: Buffer, at: LinePlace): MoxxyEvent | null {
     // A corrupt or half-written line: the rest of the log still counts.
     return null;
   }
-  return isMoxxyEventShape(parsed) ? eventFromLogLine(parsed, at) : null;
+  return isMoxxyEventShape(parsed) ? parsed : null;
 }
 
 async function readLine(log: string, mediaDir: string, offset: number, length: number): Promise<MoxxyEvent | null> {
@@ -414,7 +416,8 @@ async function readLine(log: string, mediaDir: string, offset: number, length: n
     handle = await open(log, 'r');
     const buffer = Buffer.alloc(length);
     const { bytesRead } = await handle.read(buffer, 0, length, offset);
-    return eventOfLine(buffer.subarray(0, bytesRead), { logPath: log, offset, mediaDir });
+    const event = parseEvent(buffer.subarray(0, bytesRead));
+    return event ? eventFromLogLine(event, { logPath: log, offset, mediaDir }) : null;
   } catch {
     return null;
   } finally {

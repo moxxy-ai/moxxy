@@ -1,6 +1,7 @@
 import { AGENT_ACCOUNT_LIMIT_SUBTYPE, recordedAccountLimit, sameAccountLimit, withKnownReset } from '../agent-account-limit.js';
 import { AGENT_CONTEXT_WINDOW_SUBTYPE, isContextWindowSize, recordedContextWindows } from '../agent-context-window.js';
 import { AGENT_NO_REPLY_SUBTYPE } from '../agent-no-reply.js';
+import { restoredAttachmentRef, type RestoredAttachmentOutput } from '../attachment-payload.js';
 import { agentActivityRecord, type SubagentNames } from '../agent-work.js';
 import { AGENT_CONNECTION_PLUGIN_ID, AGENT_GOAL_SUBTYPE, AGENT_SESSION_SUBTYPE, SUBAGENTS_PLUGIN_ID, agentSessionFromEvents } from '../agent-step.js';
 import {
@@ -550,7 +551,26 @@ async function runMoxxyTool(
     if (event.type === 'tool_call_denied' && event.decidedBy === 'resolver') refused = true;
     if (event.type === 'tool_result') result = event;
   }
-  if (result && result.type === 'tool_result' && result.ok) return { ok: true, output: result.output };
+  if (result && result.type === 'tool_result' && result.ok) {
+    // The log keeps recall's pointer. An external agent only receives this tool reply.
+    const ref = call.name === 'recall' ? restoredAttachmentRef(result.output) : null;
+    if (ref) {
+      const prompt = ctx.log.at(ref.seq);
+      const attachment = prompt?.type === 'user_prompt' ? prompt.attachments?.[ref.index] : undefined;
+      if (!attachment) return { ok: false, message: 'The recalled attachment is unavailable.' };
+      if (attachment.kind === 'image') {
+        return {
+          ok: true,
+          output: {
+            ...(result.output as RestoredAttachmentOutput),
+            mediaType: attachment.mediaType ?? 'image/png',
+            base64: attachment.content,
+          },
+        };
+      }
+    }
+    return { ok: true, output: result.output };
+  }
   const message = result && result.type === 'tool_result' && result.error ? result.error.message : 'the tool failed';
   const endsTurn = refused && ctx.tools.get(call.name)?.refusalEndsTurn !== undefined;
   return { ok: false, message, ...(endsTurn ? { endsTurn: true } : {}) };

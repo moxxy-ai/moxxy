@@ -27,10 +27,10 @@
  */
 
 import { createHash } from 'node:crypto';
-import { closeSync, openSync, promises as fs, readFileSync, readSync } from 'node:fs';
+import { closeSync, openSync, promises as fs, readFileSync, readSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 import { crc32 } from 'node:zlib';
-import { LAZY_STRING_LENGTHS, type MoxxyEvent } from '@moxxy/sdk';
+import { isWorkingScreenshot, LAZY_STRING_LENGTHS, type MoxxyEvent } from '@moxxy/sdk';
 import { ensurePrivateDir, PRIVATE_FILE_MODE, writeFileAtomic } from '@moxxy/sdk/server';
 import type { Logger } from '../logger.js';
 
@@ -46,6 +46,8 @@ export function mediaDirOf(dir: string, sessionId: string): string {
 interface StoredRef {
   readonly file: string;
   readonly chars: number;
+  /** A working screenshot: its file is deleted once a finished turn closes it, so a missing file is expected. */
+  readonly working?: true;
 }
 
 /** Where a restored picture's base64 is read from. */
@@ -181,9 +183,9 @@ function sourceOf(holder: Record<string, unknown>, slot: Slot, at: LogLineAt): S
 
 function storedRefOf(value: unknown): StoredRef | null {
   if (!isRecord(value)) return null;
-  const { file, chars } = value;
+  const { file, chars, working } = value;
   if (typeof file !== 'string' || typeof chars !== 'number' || !Number.isSafeInteger(chars) || chars < 0) return null;
-  return { file, chars };
+  return working === true ? { file, chars, working } : { file, chars };
 }
 
 /** Recently read pictures, so one reader asking twice (a size, then the bytes) reads the disk once. */
@@ -191,18 +193,37 @@ const recent = new Map<string, string>();
 const RECENT_MAX_CHARS = 32 * 1024 * 1024;
 let recentChars = 0;
 
+/** The digest in an on-disk attachment reference also identifies an unavailable picture. */
+export function storedAttachmentDigest(attachment: unknown): string | undefined {
+  if (!isRecord(attachment)) return undefined;
+  const ref = storedRefOf(attachment[STORED_KEY.content]);
+  return ref && STORED_FILE.test(ref.file) ? ref.file.slice(0, 64) : undefined;
+}
+
+function sourceCacheKey(source: Source): string | null {
+  if (source.kind === 'log') return `${source.file}\0${source.offset}\0${source.crc}`;
+  if (!STORED_FILE.test(source.ref.file)) return null;
+  const file = path.join(source.dir, source.ref.file);
+  // A removed or replaced picture must not still open from the previous click's cache.
+  const info = statSync(file);
+  return `${file}\0${source.ref.chars}\0${info.ino}\0${info.size}\0${info.mtimeMs}\0${info.ctimeMs}`;
+}
+
 function readSource(source: Source, logger: Logger | undefined): string {
-  const key = source.kind === 'log' ? `${source.file}\0${source.offset}\0${source.crc}` : `${source.dir}\0${source.ref.file}`;
-  const cached = recent.get(key);
-  if (cached !== undefined) {
-    recent.delete(key);
-    recent.set(key, cached);
-    return cached;
-  }
+  let key: string | null = null;
   let value: string | null;
   try {
+    key = sourceCacheKey(source);
+    const cached = key === null ? undefined : recent.get(key);
+    if (key !== null && cached !== undefined) {
+      recent.delete(key);
+      recent.set(key, cached);
+      return cached;
+    }
     value = source.kind === 'log' ? readFromLog(source) : readFromMedia(source);
-  } catch {
+  } catch (err) {
+    // A closed working screenshot's file is deleted on purpose: no picture, nothing to warn about.
+    if (source.kind === 'media' && source.ref.working && (err as NodeJS.ErrnoException).code === 'ENOENT') return '';
     value = null;
   }
   if (value === null) {
@@ -211,7 +232,7 @@ function readSource(source: Source, logger: Logger | undefined): string {
     });
     return '';
   }
-  remember(key, value);
+  if (key !== null) remember(key, value);
   return value;
 }
 
@@ -256,6 +277,8 @@ interface PictureSlot {
   readonly holder: Record<string, unknown>;
   readonly slot: Slot;
   readonly mediaType: string;
+  /** Part of a working screenshot result (see the SDK's `working-screenshots.ts`). */
+  readonly working: boolean;
 }
 
 /** Every picture of an event that could be kept apart, where it sits. */
@@ -264,19 +287,20 @@ function pictureSlots(event: MoxxyEvent): PictureSlot[] {
   if (event.type === 'tool_result') {
     const output = event.output;
     if (!isRecord(output) || typeof output['mediaType'] !== 'string') return slots;
-    slots.push({ holder: output, slot: output['type'] === 'image' ? 'data' : 'base64', mediaType: output['mediaType'] });
+    const working = event.ok && isWorkingScreenshot(output);
+    slots.push({ holder: output, slot: output['type'] === 'image' ? 'data' : 'base64', mediaType: output['mediaType'], working });
     const more = output['moreImages'];
     if (Array.isArray(more)) {
       for (const item of more as unknown[]) {
         if (isRecord(item) && typeof item['mediaType'] === 'string') {
-          slots.push({ holder: item, slot: 'base64', mediaType: item['mediaType'] });
+          slots.push({ holder: item, slot: 'base64', mediaType: item['mediaType'], working });
         }
       }
     }
   } else if (event.type === 'user_prompt' && Array.isArray(event.attachments)) {
     for (const att of event.attachments as unknown[]) {
       if (isRecord(att) && att['kind'] === 'image' && typeof att['mediaType'] === 'string') {
-        slots.push({ holder: att, slot: 'content', mediaType: att['mediaType'] });
+        slots.push({ holder: att, slot: 'content', mediaType: att['mediaType'], working: false });
       }
     }
   }
@@ -296,10 +320,11 @@ function storedIn(holder: object, slot: Slot, mediaDir: string): StoredRef | nul
  */
 export async function storePictures(event: MoxxyEvent, mediaDir: string): Promise<ReadonlyMap<string, StoredRef>> {
   const stored = new Map<string, StoredRef>();
-  for (const { holder, slot, mediaType } of pictureSlots(event)) {
+  for (const { holder, slot, mediaType, working } of pictureSlots(event)) {
     if (storedIn(holder, slot, mediaDir)) continue;
     const base64 = holder[slot];
-    if (typeof base64 !== 'string' || base64.length < STORED_IMAGE_MIN_CHARS || stored.has(base64)) continue;
+    // A working screenshot goes to a file whatever its size: only a file can be deleted once it is closed.
+    if (typeof base64 !== 'string' || base64 === '' || (!working && base64.length < STORED_IMAGE_MIN_CHARS) || stored.has(base64)) continue;
     const bytes = Buffer.from(base64, 'base64');
     if (bytes.toString('base64') !== base64) continue;
     const file = `${sha256(bytes)}.${extensionOf(mediaType)}`;
@@ -309,7 +334,7 @@ export async function storePictures(event: MoxxyEvent, mediaDir: string): Promis
       await ensurePrivateDir(mediaDir);
       await writeFileAtomic(target, bytes, { mode: PRIVATE_FILE_MODE });
     }
-    stored.set(base64, { file, chars: base64.length });
+    stored.set(base64, working ? { file, chars: base64.length, working } : { file, chars: base64.length });
   }
   return stored;
 }
@@ -353,6 +378,19 @@ export function diskForm(event: MoxxyEvent, mediaDir: string, stored: ReadonlyMa
     return { ...event, attachments } as MoxxyEvent;
   }
   return event;
+}
+
+/**
+ * The files in `mediaDir` an event's pictures are kept in: read from a restored
+ * event's origins, or from the references of an event in its disk form.
+ */
+export function storedFilesOf(event: MoxxyEvent, mediaDir: string): string[] {
+  const files: string[] = [];
+  for (const { holder, slot } of pictureSlots(event)) {
+    const ref = storedIn(holder, slot, mediaDir) ?? storedRefOf(holder[STORED_KEY[slot]]);
+    if (ref && STORED_FILE.test(ref.file) && !files.includes(ref.file)) files.push(ref.file);
+  }
+  return files;
 }
 
 /** `holder` with its string at `slot` replaced, in the same place, by the reference. */

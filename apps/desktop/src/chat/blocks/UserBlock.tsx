@@ -25,7 +25,7 @@ function ImageThumb({
   // A large image reaches the window without its bytes; until they are read
   // back (or if they cannot be), it shows as a labelled chip.
   const base64 = useAttachmentContent(att, seq, index);
-  if (base64 === null) return <FileChip att={att} />;
+  if (!base64) return <FileChip att={att} />;
   const image = {
     name: att.name ?? 'attached image',
     mediaType: att.mediaType ?? 'image/png',

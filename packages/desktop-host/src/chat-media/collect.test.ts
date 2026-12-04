@@ -346,4 +346,46 @@ describe('ChatMediaCollector', () => {
       }),
     ]);
   });
+
+  describe('working screenshots', () => {
+    const shot = (callId: string, base64: string): MoxxyEvent[] => [
+      ev('tool_call_requested', { callId: callId as never, name: 'computer_click', input: {} }),
+      ev('tool_result', { callId: callId as never, ok: true, output: { mediaType: 'image/jpeg', base64, retention: 'working' } }),
+    ];
+    const settled = (): MoxxyEvent =>
+      ({ ...ev('plugin_event', { pluginId: '@moxxy/working-screenshots' as never, subtype: 'turn_settled', payload: {} }), source: 'system' }) as MoxxyEvent;
+    const agentSeqs = (collector: ChatMediaCollector) => items(collector).filter((item) => item.owner === 'agent').map((item) => item.seq);
+
+    it('shows every screenshot while the turn runs, and only the last once it finished', () => {
+      const events = [...shot('c1', PNG_A), ...shot('c2', PNG_B), ...shot('c3', PNG_C)];
+      const running = collect(events);
+      expect(agentSeqs(running)).toEqual([5, 3, 1]);
+      nextSeq = 0;
+      const finished = collect([...shot('c1', PNG_A), ...shot('c2', PNG_B), ...shot('c3', PNG_C), settled()]);
+      expect(agentSeqs(finished)).toEqual([5]);
+    });
+
+    it('leaves a photo the person sent alone, even when a closed screenshot had the same bytes', () => {
+      const collector = collect([
+        ev('user_prompt', { text: 'mine', attachments: [{ kind: 'image', content: PNG_A, mediaType: 'image/png', name: 'mine.png' }] }),
+        ...shot('c1', PNG_B),
+        ...shot('c2', PNG_C),
+        settled(),
+      ]);
+      expect(items(collector).map((item) => item.owner)).toEqual(['agent', 'me']);
+    });
+
+    it('settles screenshots it saw before a round trip through JSON', () => {
+      const first = collect([...shot('c1', PNG_A), ...shot('c2', PNG_B)]);
+      const resumed = ChatMediaCollector.fromJSON(JSON.parse(JSON.stringify(first.toJSON())));
+      resumed.add(settled(), { offset: 900, length: 50 });
+      expect(agentSeqs(resumed)).toEqual([3]);
+    });
+
+    it('reads an older saved state, from before working screenshots, as having none open', () => {
+      const state = collect([...shot('c1', PNG_A)]).toJSON() as unknown as Record<string, unknown>;
+      delete state['working'];
+      expect(() => ChatMediaCollector.fromJSON(state)).not.toThrow();
+    });
+  });
 });

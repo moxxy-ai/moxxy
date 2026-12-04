@@ -65,8 +65,13 @@ type Handlers = { readonly [N in ToolName]: (input: Input<N>, ctx: ToolContext) 
 
 const turnKey = (sessionId: string, turnId: string) => JSON.stringify([sessionId, turnId]);
 
+/**
+ * A screenshot is the agent's working view of the screen: when the turn
+ * finishes, the newest is kept and the others are not (see the SDK's
+ * `working-screenshots.ts`).
+ */
 function withImage(text: string, image: HelperImage | undefined): string | ToolImageResult {
-  return image ? { mediaType: image.mediaType, base64: image.base64, forModel: text } : text;
+  return image ? { mediaType: image.mediaType, base64: image.base64, forModel: text, retention: 'working' } : text;
 }
 
 /** Long enough for an app to read the gesture as a drag, not a click. */
