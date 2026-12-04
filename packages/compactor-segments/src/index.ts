@@ -5,6 +5,7 @@ import {
   defineCompactor,
   definePlugin,
   defineTool,
+  exceedsBudget,
   summarizeWithProvider,
   z,
   type CompactContext,
@@ -155,9 +156,9 @@ export function createSegmentsCompactor(opts: SegmentsCompactorOptions = {}): Co
 
 function underPressure(budget: TokenBudget | undefined): boolean {
   if (budget === undefined) return false;
-  // The server already rejected a request for its size: the estimate below is
-  // what missed it, so it cannot be trusted to say there is room.
-  if (budget.confirmedOverflow) return true;
+  // The server rejected a request for its size, or the next request passed
+  // the point where the loop makes room: only the running turn stays whole.
+  if (exceedsBudget(budget)) return true;
   return budget.contextWindow > 0 && budget.estimatedTokens > PRESSURE_RATIO * budget.contextWindow;
 }
 

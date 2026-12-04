@@ -125,6 +125,9 @@ export async function* runReactLoop(
   let rejectedChars: number | undefined;
   let rejectedOverflow: ContextOverflow | undefined;
   let serverLimit: number | undefined;
+  // Forecast right after the last attempt to make room this turn: a nearly full
+  // context is compacted again only once it has grown well past it.
+  let roomMadeAt: number | undefined;
 
   for (let iteration = 1; iteration <= maxIterations; iteration++) {
     if (ctx.signal.aborted) {
@@ -180,17 +183,22 @@ export async function* runReactLoop(
       ? []
       : skillsWithinReach(ctx.skills.list(), ctx.tools.list().map((tool) => tool.name));
     const systemPrompt = buildSystemPromptWithSkills(ctx.systemPrompt, availableSkills);
-    // Size the whole request before sending it; when it would not fit, the
-    // compactor makes room (finished steps of this turn included) first.
-    const { messages, stablePrefixIndex, forecast } = await projectWithinWindow(
+    // Size the whole request before sending it; when it nearly fills the window,
+    // the compactor makes room (finished steps of this turn included) first.
+    const fitted = await projectWithinWindow(
       ctx,
       () =>
         projectMessages(ctx, {
           ...(systemPrompt ? { systemPrompt } : {}),
           ...(volatileText ? { trailingUserText: volatileText } : {}),
         }),
-      serverLimit,
+      {
+        ...(serverLimit !== undefined ? { serverLimit } : {}),
+        ...(roomMadeAt !== undefined ? { roomMadeAt } : {}),
+      },
     );
+    const { messages, stablePrefixIndex, forecast } = fitted;
+    roomMadeAt = fitted.roomMadeAt;
     if (ctx.signal.aborted) {
       yield await emitAbort(ctx, 'signal aborted');
       return;

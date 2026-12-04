@@ -90,13 +90,16 @@ the terminal UI alike.
 
 One request can also outgrow the window on its own, when a tool returns a
 large result halfway through. Before every model call Moxxy sizes the whole
-request (instructions, tool definitions and history), using the tokens per
-character the provider measured for the previous call of the same model. If
-it would not fit with room left for the reply, the compactor first records
-older turns; when none are left, it summarizes the finished steps of the
-running request in a separate call without tools, as a hand-off note (what
-was done and must not be repeated, the results later steps need, the next
-step). The request itself stays word for word, a tool call still waiting for
+request (instructions, tool definitions and history): the provider's count of
+the previous request stands for everything it covered, and only what was added
+since (a tool result, the model's reply) is estimated, with the tokens per
+character earlier additions cost. Once the request passes 90% of the window
+left after room for the reply, the compactor first records older turns; when
+none are left, it summarizes the finished steps of the running request in a
+separate call without tools, as a hand-off note (what was done and must not be
+repeated, the results later steps need, the next step). It does not try again
+until the context has grown by another twentieth of the window, and steps too
+short to shorten are not sent for a summary at all. The request itself stays word for word, a tool call still waiting for
 its result is never summarized, and nothing is written to the history unless
 the note came back, so no tool runs twice and the person does not have to
 say "continue". When a server still rejects a request for its size, the

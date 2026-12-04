@@ -110,6 +110,12 @@ export const TURN_STEPS_SYSTEM_PROMPT =
   'Be dense and factual. Never invent anything that is not in the steps.';
 
 const STEPS_MAX_TOKENS = 900;
+/**
+ * Steps shorter than this are not worth a model call: the hand-off note would
+ * be about as long as what it replaces. Matches the segments compactor's floor
+ * for recording a turn.
+ */
+const MIN_STEPS_CHARS = 2_000;
 /** Longest summary kept, whatever the steps it replaces cost. */
 const STEPS_MAX_SUMMARY_CHARS = 6_000;
 const SUMMARY_INPUT_CEILING = 48_000;
@@ -169,8 +175,8 @@ export interface TurnStepsOptions {
 
 /**
  * Summarize the finished steps of the running turn when the next request does
- * not fit. Null when the request fits, when there is nothing to summarize, or
- * when no usable summary came back: the history is only replaced by a real
+ * not fit. Null when the request fits, when the steps are too short to be worth
+ * a summary call, or when no usable summary came back: the history is only replaced by a real
  * summary, never by a truncated copy of the steps.
  */
 export async function compactFinishedTurnSteps(
@@ -180,7 +186,7 @@ export async function compactFinishedTurnSteps(
 ): Promise<TurnStepsCompaction | null> {
   if (!ctx || !exceedsBudget(ctx.budget)) return null;
   const window = finishedStepsOfRunningTurn(events);
-  if (!window) return null;
+  if (!window || window.originalChars < MIN_STEPS_CHARS) return null;
   const digest = turnStepsDigest(window);
   const written = opts.summary
     ? await opts.summary(digest)

@@ -38,7 +38,6 @@ import { defaultModePlugin } from './index.js';
 
 const WINDOW = 12_000;
 const CHARS_PER_TOKEN = 2;
-const REPORT_CHARS = 30_000;
 const PROMPT = 'Write the report to report.md, then count its lines.';
 const SUMMARY = 'Done: wrote report.md once (do not write it again). Next: count its lines.';
 
@@ -139,6 +138,8 @@ let dir: string;
 let session: Session | undefined;
 let writes = 0;
 let counts = 0;
+/** Size of the report `write_report` returns. */
+let reportChars = 30_000;
 
 function tools(): Plugin {
   return definePlugin({
@@ -152,7 +153,7 @@ function tools(): Plugin {
         handler: async (input) => {
           writes += 1;
           await appendFile(join(dir, input.path), 'report line\n');
-          return `report.md written. Full report follows:\n${'r'.repeat(REPORT_CHARS)}`;
+          return `report.md written. Full report follows:\n${'r'.repeat(reportChars)}`;
         },
       }),
       defineTool({
@@ -185,6 +186,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'moxxy-mid-turn-'));
   writes = 0;
   counts = 0;
+  reportChars = 30_000;
 });
 
 afterEach(async () => {
@@ -273,6 +275,50 @@ describe.each([
     expect(writes).toBe(1);
     expect(server.rejected.length).toBeLessThanOrEqual(1);
     expect(events.filter((e) => e.type === 'error' && e.kind === 'fatal')).toHaveLength(1);
+  });
+});
+
+describe.each([
+  ['segments', segmentsCompactorPlugin],
+  ['summarize-old-turns', summarizeCompactorPlugin],
+] as const)('a request that nearly fills the window on the %s compactor', (name, plugin) => {
+  it('summarizes the finished steps while it works, before the window is full', async () => {
+    // The next request still fits (about 10 400 of 12 000 tokens, 1 000 kept for
+    // the reply) but is past 90% of what is usable. Codex compacts here, between
+    // the steps of the same request, so the following steps have room.
+    reportChars = 19_700;
+    const server = new ModelServer(steps(), { reportsUsage: true });
+    const s = sessionWith(server, plugin);
+    s.compactors.setActive(name);
+
+    const events = await collectTurn(s, PROMPT, { model: 'kern' });
+
+    expect(server.rejected).toEqual([]);
+    expect(writes).toBe(1);
+    expect(counts).toBe(1);
+    expect(events.some((e) => e.type === 'error' && e.kind === 'fatal')).toBe(false);
+    expect(compactions(s.log.slice())[0]).toMatchObject({ withinTurn: true });
+    expect(server.summaries.length).toBeGreaterThanOrEqual(1);
+    const next = server.work[1];
+    expect(textOf(next as ProviderRequest)).toContain(PROMPT);
+    expect(textOf(next as ProviderRequest)).not.toContain('r'.repeat(1_000));
+  });
+
+  it('does not ask for a summary on every step when the request itself nearly fills the window', async () => {
+    // A long pasted request, short tool results: nothing in the steps is worth a
+    // summary call, however full the context is.
+    reportChars = 100;
+    const server = new ModelServer(steps(), { reportsUsage: true });
+    const s = sessionWith(server, plugin);
+    s.compactors.setActive(name);
+
+    const events = await collectTurn(s, `${PROMPT}\n${'p'.repeat(19_000)}`, { model: 'kern' });
+
+    expect(server.rejected).toEqual([]);
+    expect(server.summaries).toEqual([]);
+    expect(writes).toBe(1);
+    expect(counts).toBe(1);
+    expect(events.some((e) => e.type === 'error' && e.kind === 'fatal')).toBe(false);
   });
 });
 

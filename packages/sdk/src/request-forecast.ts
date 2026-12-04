@@ -10,10 +10,15 @@ import type { ToolDef } from './tool.js';
  * The old estimate counted only the history at four characters per token. A
  * local model's tokenizer can be twice as dense, and the instructions and tool
  * definitions ride on every request, so a session the server measured at
- * 63 607 tokens looked like 35 438 and the next request was rejected. The
- * forecast sizes the whole request (instructions, tool definitions, history)
- * and converts characters with the density the provider's last measurement of
- * the same model showed.
+ * 63 607 tokens looked like 35 438 and the next request was rejected.
+ *
+ * Counted the way Codex counts: the provider's last count stands for the whole
+ * request it measured, and only what was added since (a tool result, the
+ * model's reply) is estimated. The added characters are converted with the
+ * density of earlier additions (tokens added per character added between two
+ * measured requests), which the JSON tool definitions and the instructions do
+ * not skew; with fewer than two measurements, with the density of the whole
+ * last request. An estimate can only be wrong by part of the added slice.
  */
 
 export interface RequestShape {
@@ -46,19 +51,54 @@ export interface RequestForecast {
 const DEFAULT_TOKENS_PER_CHAR = 1 / 4;
 /** No text tokenizes denser than a token per character; more means images or audio inflated the measurement. */
 const MAX_TOKENS_PER_CHAR = 1;
+/** No tokenizer packs text looser than six characters per token. */
+const MIN_TOKENS_PER_CHAR = 1 / 6;
+/** Measurements looked at for the density of additions. */
+const DENSITY_WINDOW = 6;
+/** A smaller addition says more about message framing than about the tokenizer. */
+const MIN_ADDITION_CHARS = 500;
 
 export function forecastRequestTokens(input: ForecastInput): RequestForecast {
   const chars = requestChars(input.request);
-  const anchor = lastMeasurement(input.log.slice(), input.provider, input.model);
+  const history = measurements(input.log.slice(), input.provider, input.model);
+  const anchor = history[0];
   if (!anchor) {
     return { tokens: Math.ceil(chars * DEFAULT_TOKENS_PER_CHAR), chars, basis: 'estimated' };
   }
-  const density = Math.min(MAX_TOKENS_PER_CHAR, anchor.tokens / anchor.chars);
-  return {
-    tokens: Math.ceil(chars * density),
-    chars,
-    basis: anchor.rewrittenSince ? 'estimated' : 'measured',
-  };
+  const whole = Math.min(MAX_TOKENS_PER_CHAR, anchor.tokens / anchor.chars);
+  const added = chars - anchor.chars;
+  if (anchor.rewrittenSince || added < 0) {
+    // The context was rewritten (or shrank) since the count: no part of it is
+    // known exactly any more, so scale the whole request.
+    return {
+      tokens: Math.ceil(chars * whole),
+      chars,
+      basis: anchor.rewrittenSince ? 'estimated' : 'measured',
+    };
+  }
+  const density = additionDensity(history) ?? whole;
+  return { tokens: anchor.tokens + Math.ceil(added * density), chars, basis: 'measured' };
+}
+
+/**
+ * Tokens per character of what was added between consecutive measured
+ * requests of the same context, or null when no such pair exists.
+ */
+function additionDensity(history: ReadonlyArray<Measurement>): number | null {
+  let tokens = 0;
+  let chars = 0;
+  for (let i = 0; i + 1 < history.length; i++) {
+    const newer = history[i];
+    const older = history[i + 1];
+    if (!newer || !older || newer.rewrittenSinceOlder) continue;
+    const addedChars = newer.chars - older.chars;
+    const addedTokens = newer.tokens - older.tokens;
+    if (addedChars < MIN_ADDITION_CHARS || addedTokens <= 0) continue;
+    tokens += addedTokens;
+    chars += addedChars;
+  }
+  if (chars === 0) return null;
+  return Math.min(MAX_TOKENS_PER_CHAR, Math.max(MIN_TOKENS_PER_CHAR, tokens / chars));
 }
 
 /** Characters a request carries: instructions, tool definitions and every message. */
@@ -104,34 +144,44 @@ function jsonLength(value: unknown): number {
 interface Measurement {
   readonly tokens: number;
   readonly chars: number;
+  /** A compaction or elision rewrote the context after this request. */
   readonly rewrittenSince: boolean;
+  /** A compaction or elision came between the previous measured request and this one. */
+  readonly rewrittenSinceOlder: boolean;
 }
 
 /**
- * The newest size the provider gave for a request of this provider and model,
- * paired with that request's characters: a response's usage, or the size in a
- * rejection for overflowing the window, which is the server's own count too.
- * A compaction or elision after that request means the next one is no longer
- * that request plus a tail.
+ * The sizes the provider gave for requests of this provider and model, newest
+ * first, each paired with that request's characters: a response's usage, or
+ * the size in a rejection for overflowing the window, which is the server's
+ * own count too. Stops at a request of another model or one without a size.
  */
-function lastMeasurement(
-  events: ReadonlyArray<MoxxyEvent>,
-  provider: string,
-  model: string,
-): Measurement | null {
-  for (let i = events.length - 1; i >= 0; i--) {
+function measurements(events: ReadonlyArray<MoxxyEvent>, provider: string, model: string): Measurement[] {
+  const found: Array<{ tokens: number; chars: number; requestIndex: number }> = [];
+  for (let i = events.length - 1; i >= 0 && found.length < DENSITY_WINDOW; i--) {
     const e = events[i];
     if (!e) continue;
     const tokens = measuredTokens(e, provider, model);
     if (tokens <= 0) continue;
     const requestIndex = requestBefore(events, i);
     const request = requestIndex < 0 ? undefined : events[requestIndex];
-    if (request?.type !== 'provider_request' || request.provider !== provider || request.model !== model) return null;
-    if (!request.requestChars || request.requestChars <= 0) return null;
-    const rewrittenSince = events.slice(requestIndex + 1).some((x) => x.type === 'compaction' || x.type === 'elision');
-    return { tokens, chars: request.requestChars, rewrittenSince };
+    if (request?.type !== 'provider_request' || request.provider !== provider || request.model !== model) break;
+    if (!request.requestChars || request.requestChars <= 0) break;
+    // A rejection and the response before it can name the same request; keep the newest.
+    if (found.some((m) => m.requestIndex === requestIndex)) continue;
+    found.push({ tokens, chars: request.requestChars, requestIndex });
   }
-  return null;
+  const rewriteBetween = (from: number, to: number): boolean =>
+    events.slice(from + 1, to).some((x) => x.type === 'compaction' || x.type === 'elision');
+  return found.map((m, i) => {
+    const older = found[i + 1];
+    return {
+      tokens: m.tokens,
+      chars: m.chars,
+      rewrittenSince: rewriteBetween(m.requestIndex, events.length),
+      rewrittenSinceOlder: older ? rewriteBetween(older.requestIndex, m.requestIndex) : true,
+    };
+  });
 }
 
 function measuredTokens(e: MoxxyEvent, provider: string, model: string): number {

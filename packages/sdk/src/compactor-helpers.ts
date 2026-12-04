@@ -343,12 +343,12 @@ export function requestRoom(
 /** Room kept for the reply when the model does not state its output limit. */
 const DEFAULT_REPLY_RESERVE = 4_096;
 /** A reply rarely needs the model's whole output limit; never give up more of the window than this for it. */
-const MAX_REPLY_SHARE = 0.2;
+const MAX_REPLY_SHARE = 0.1;
 
 /**
  * Tokens of the window kept free for the reply: the model's stated output
  * limit, or a small default for models that state none (local ones), but never
- * more than a fifth of the window, so a 64K-output model is not compacted far
+ * more than a tenth of the window, so a 64K-output model is not compacted far
  * below its window.
  */
 export function replyReserve(stated: number, contextWindow: number): number {
@@ -358,14 +358,22 @@ export function replyReserve(stated: number, contextWindow: number): number {
 }
 
 /**
+ * Share of the usable window (the window minus room for the reply) at which
+ * room is made. Like Codex's 90% auto-compact limit: early enough that the
+ * steps still to come in the running request fit, late enough not to summarize
+ * work the model may still need verbatim.
+ */
+const COMPACT_AT_SHARE = 0.9;
+
+/**
  * Does the next request need room freed before it is sent? True once the server
- * has rejected one for its size, or when the forecast plus room for the reply no
- * longer fits the window. Compactors use it to decide whether the running turn
- * itself may be summarized.
+ * has rejected one for its size, or when the forecast passes 90% of the window
+ * left after room for the reply. Compactors use it to decide whether only the
+ * running turn stays whole, and whether its own finished steps may be summarized.
  */
 export function exceedsBudget(budget: TokenBudget): boolean {
   if (budget.confirmedOverflow) return true;
-  return budget.estimatedTokens + budget.reserveForOutput > budget.contextWindow;
+  return budget.estimatedTokens > COMPACT_AT_SHARE * (budget.contextWindow - budget.reserveForOutput);
 }
 
 /**
