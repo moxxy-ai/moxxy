@@ -82,6 +82,8 @@ Provider keys such as `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are detected auto
 | `MOXXY_VAULT_PASSPHRASE` | Supplies a headless vault passphrase instead of using the OS keychain. |
 | `MOXXY_NO_KEYCHAIN` | Set to `1` to keep the vault off the OS keychain: the key is read from and written to `~/.moxxy/vault.key` only. The test suite sets it. |
 | `MOXXY_SESSION_ID` | Resumes a specific persisted session when running `moxxy serve`. |
+| `MOXXY_SESSION_IMAGES=inline` | Keeps each new picture of a conversation inline in its transcript, as before, instead of in a file of its own under `~/.moxxy/sessions/<id>.media/`. Transcripts written either way read the same. |
+| `MOXXY_WORKING_SCREENSHOTS=keep` | Keeps every screenshot Computer Use and Moxxy Browser take while working, as before, and sends them all to the model. By default, when a turn finishes, the newest is kept and the others are deleted; the model is told in their place that the screenshot was not kept. A stopped or failed turn keeps them until a later turn finishes. |
 | `MOXXY_RUNNER_SOCKET` | Overrides the runner's Unix socket path. A socket path longer than the system binds (103 bytes on macOS, 107 on Linux) — this one, or one under a deep `MOXXY_HOME` — moves to a short name in the per-user runtime or temp folder; when neither is private to the user, the runner refuses to start and says to shorten `MOXXY_HOME`. |
 | `MOXXY_RUNNER_STRICT_ABORT=1` | Denies cross-client turn aborts instead of allowing and audit-logging them. |
 | `MOXXY_NO_CORE_UPDATE=1` | Disables registration of Tier 2 core self-update tools. |

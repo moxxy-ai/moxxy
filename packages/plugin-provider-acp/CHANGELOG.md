@@ -1,5 +1,18 @@
 # @moxxy/plugin-provider-acp
 
+## 0.51.0
+
+### Patch Changes
+
+- e7fe0d6: With OpenCode, the screenshots of Computer Use and Moxxy Browser are now temporary too. OpenCode runs Moxxy's tools inside its own `execute` tool and reports their pictures a second time; that copy was kept as an ordinary picture, so every screenshot file of the turn stayed on disk and in Media. A copy of a working screenshot is now working too, so after a finished turn only the newest one is left, as with Claude Code and Codex.
+- e3b63ab: Agent connections can see an earlier attached picture when they recall it after a conversation is summarized or reopened. Moxxy uses the saved attachment in the current conversation and reports when the image is unavailable.
+- Updated dependencies [31d5aa3]
+- Updated dependencies [e7fe0d6]
+- Updated dependencies [e3b63ab]
+- Updated dependencies [f31e2fc]
+  - @moxxy/sdk@0.51.0
+  - @moxxy/agent-connection-kit@0.2.9
+
 ## 0.50.5
 
 ### Patch Changes

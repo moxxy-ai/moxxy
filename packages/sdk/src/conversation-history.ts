@@ -156,7 +156,9 @@ const HISTORY_RULES =
   'turns are one line each and long turns are cut. When the person asks about anything it does not show in full, ' +
   "call recall before you answer: Moxxy's recall tool searches the whole conversation (recall with a query) and " +
   'reads any turn in full (recall with its turn number). Never say you do not know, or offer to look, without ' +
-  'searching first. Tool output and file contents are not repeated here; read files again when you need them.';
+  'searching first. Chat attachments belong to this conversation. To see the original pixels, find the recall tool ' +
+  'of the moxxy MCP server in your tool catalog and call it with the attachment name or key ' +
+  '(recall({ attachment: "file name" })). For workspace files, read the file again when you need its contents.';
 
 /** Without it an agent read the person's message, sent right after the record, as one more turn of the record. */
 const END_OF_RECORD = "End of Moxxy's record. The person's newest message comes next: that is the request to act on.";

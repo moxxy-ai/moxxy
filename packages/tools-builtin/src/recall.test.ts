@@ -211,6 +211,13 @@ describe('recall of an earlier attachment', () => {
     prompt(1, [{ kind: 'image', content: 'IMG', mediaType: 'image/png', name: 'shot.png' }]),
   ];
 
+  it('gives an image key when reading the original turn, without embedding its bytes', () => {
+    const turn = recallTool.handler({ turn: 1 }, ctx(log));
+    expect(turn).toContain('recall({ attachment: "1:0" })');
+    expect(turn).toContain('shot.png');
+    expect(turn).not.toContain('IMG');
+  });
+
   it('restores an image or document by name as a pointer the projection fills in, never copying the bytes', () => {
     const out = recallTool.handler({ attachment: 'Umowa.pdf' }, ctx(log));
     expect(out).toEqual({

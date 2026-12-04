@@ -1,6 +1,6 @@
 {
   "name": "fixture-recorder",
-  "version": "0.0.92",
+  "version": "0.0.93",
   "private": true,
   "description": "Record real Anthropic interactions into JSONL fixtures for the moxxy test harness.",
   "type": "module",

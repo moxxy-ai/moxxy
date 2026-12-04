@@ -1,6 +1,7 @@
 import type { MoxxyEvent } from './events.js';
 import { supersededCallIds, supersededStub } from './supersede.js';
 import { isToolDisplayResult } from './tool-display.js';
+import { jsonLength } from './lazy-strings.js';
 
 /**
  * Shared elision decision logic — the single source of truth for "is this event
@@ -23,7 +24,7 @@ export function toolResultBytes(output: unknown, errorMessage?: string): number 
   // and the bulky `display` payload never trips elision.
   if (isToolDisplayResult(output)) return output.forModel.length;
   try {
-    return JSON.stringify(output ?? '').length;
+    return jsonLength(output);
   } catch {
     return 0;
   }
