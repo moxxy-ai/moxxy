@@ -26,6 +26,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { attachmentBytes, isTurnSettled, isWorkingScreenshot, toolImagesOf, type MoxxyEvent, type UserPromptAttachment } from '@moxxy/sdk';
+import { storedAttachmentDigest } from '@moxxy/core';
 import type { ChatMediaItem, ChatMediaOwner } from '@moxxy/desktop-ipc-contract';
 import { localMediaFilePath } from './local-file';
 
@@ -64,7 +65,7 @@ export interface ChatMediaState {
   readonly working?: ReadonlyArray<number>;
 }
 
-const STATE_VERSION = 3;
+const STATE_VERSION = 4;
 const itemBase = {
   id: z.string(),
   owner: z.enum(['me', 'agent']),
@@ -228,7 +229,8 @@ export class ChatMediaCollector {
         id: `a:${event.seq}:${index}`,
       };
       if (att.kind === 'image' && att.mediaType) {
-        this.put(imageKey(att.content), {
+        const storedDigest = storedAttachmentDigest(att);
+        this.put(storedDigest ? `img:${storedDigest}` : imageKey(att.content), {
           item: {
             ...base,
             kind: 'image',
@@ -411,7 +413,7 @@ function attachmentName(att: UserPromptAttachment): string {
 
 /** The key an image is kept under: its bytes, so the same picture shows once and a key names what it shows. */
 export function imageKey(base64: string): string {
-  return `img:${digest(base64)}`;
+  return `img:${createHash('sha256').update(base64, 'base64').digest('hex')}`;
 }
 
 function digest(content: string): string {

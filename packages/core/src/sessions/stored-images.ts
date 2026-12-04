@@ -27,7 +27,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { closeSync, openSync, promises as fs, readFileSync, readSync } from 'node:fs';
+import { closeSync, openSync, promises as fs, readFileSync, readSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 import { crc32 } from 'node:zlib';
 import { isWorkingScreenshot, LAZY_STRING_LENGTHS, type MoxxyEvent } from '@moxxy/sdk';
@@ -193,16 +193,33 @@ const recent = new Map<string, string>();
 const RECENT_MAX_CHARS = 32 * 1024 * 1024;
 let recentChars = 0;
 
+/** The digest in an on-disk attachment reference also identifies an unavailable picture. */
+export function storedAttachmentDigest(attachment: unknown): string | undefined {
+  if (!isRecord(attachment)) return undefined;
+  const ref = storedRefOf(attachment[STORED_KEY.content]);
+  return ref && STORED_FILE.test(ref.file) ? ref.file.slice(0, 64) : undefined;
+}
+
+function sourceCacheKey(source: Source): string | null {
+  if (source.kind === 'log') return `${source.file}\0${source.offset}\0${source.crc}`;
+  if (!STORED_FILE.test(source.ref.file)) return null;
+  const file = path.join(source.dir, source.ref.file);
+  // A removed or replaced picture must not still open from the previous click's cache.
+  const info = statSync(file);
+  return `${file}\0${source.ref.chars}\0${info.ino}\0${info.size}\0${info.mtimeMs}\0${info.ctimeMs}`;
+}
+
 function readSource(source: Source, logger: Logger | undefined): string {
-  const key = source.kind === 'log' ? `${source.file}\0${source.offset}\0${source.crc}` : `${source.dir}\0${source.ref.file}`;
-  const cached = recent.get(key);
-  if (cached !== undefined) {
-    recent.delete(key);
-    recent.set(key, cached);
-    return cached;
-  }
+  let key: string | null = null;
   let value: string | null;
   try {
+    key = sourceCacheKey(source);
+    const cached = key === null ? undefined : recent.get(key);
+    if (key !== null && cached !== undefined) {
+      recent.delete(key);
+      recent.set(key, cached);
+      return cached;
+    }
     value = source.kind === 'log' ? readFromLog(source) : readFromMedia(source);
   } catch (err) {
     // A closed working screenshot's file is deleted on purpose: no picture, nothing to warn about.
@@ -215,7 +232,7 @@ function readSource(source: Source, logger: Logger | undefined): string {
     });
     return '';
   }
-  remember(key, value);
+  if (key !== null) remember(key, value);
   return value;
 }
 

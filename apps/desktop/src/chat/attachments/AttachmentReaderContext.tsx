@@ -18,9 +18,10 @@ async function readWhole(workspaceId: string, seq: number, index: number): Promi
   let content = '';
   for (;;) {
     const chunk = await api().invoke('chat.readAttachment', { workspaceId, seq, index, offset: content.length });
-    if (!chunk) throw new Error(`attachment ${seq}:${index} is not readable`);
+    if (!chunk?.data) throw new Error(`attachment ${seq}:${index} is not readable`);
     content += chunk.data;
-    if (content.length >= chunk.total || chunk.data.length === 0) return content;
+    if (content.length === chunk.total) return content;
+    if (content.length > chunk.total) throw new Error(`attachment ${seq}:${index} has an inconsistent size`);
   }
 }
 

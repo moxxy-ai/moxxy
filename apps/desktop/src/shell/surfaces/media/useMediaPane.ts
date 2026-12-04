@@ -94,7 +94,7 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
       (whole) => {
         if (!live) return;
         if (!whole) {
-          setNotice('This image is no longer in the chat.');
+          setNotice('Cannot open this image. The file is unavailable.');
           setPreviewId(null);
           return;
         }
@@ -114,6 +114,7 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
 
   const openImage = useCallback((id: string) => {
     setNotice(null);
+    setPreviewImage(null);
     setPreviewId(id);
   }, []);
 
@@ -135,7 +136,7 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
     const index = images.findIndex((item) => item.id === previewId);
     const step = (by: number) => () => {
       const target = images[index + by];
-      if (target) setPreviewId(target.id);
+      if (target) openImage(target.id);
     };
     return {
       image: previewImage?.id === previewId ? previewImage.image : null,
@@ -146,7 +147,7 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
       next: step(1),
       close: () => setPreviewId(null),
     };
-  }, [previewId, previewImage, images]);
+  }, [previewId, previewImage, images, openImage]);
 
   return {
     kind,

@@ -4,6 +4,14 @@ import { AttachmentReaderContext } from '../attachments/AttachmentReaderContext'
 import { UserBlock } from './UserBlock';
 
 describe('UserBlock with attachments whose bytes stayed in the runner', () => {
+  it('shows the attachment label when an image has no bytes to preview', () => {
+    render(<UserBlock text="photo" attachments={[
+      { kind: 'image', content: '', name: 'photo.png', mediaType: 'image/png' },
+    ]} />);
+    expect(screen.queryByRole('button', { name: 'Preview attached image photo.png' })).toBeNull();
+    expect(screen.getByText('photo.png')).toBeTruthy();
+  });
+
   it('labels a left-out document with its real size', () => {
     render(
       <UserBlock
