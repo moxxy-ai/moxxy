@@ -212,7 +212,13 @@ import type {
 /** v35: question.shareEnv privately saves a value for a pending vault request. */
 /** v36: the native Clerk callback bridge ships in the immutable desktop bootstrap, requiring a full installer. */
 /** v37: the chat's agent's own MCP servers Moxxy also has, the person's pick of copy, a test of a saved Moxxy entry, and adding an entry by hand. */
-export const RUNNER_PROTOCOL_VERSION = 37;
+/**
+ * v38: no wire change. A new picture is now kept in a file beside the session
+ * log (`<id>.media/`) and the log line names it; a runner from before reads such
+ * a line as one without a picture. This bump sends every older desktop through
+ * the installer, so the app it falls back to reads those files too.
+ */
+export const RUNNER_PROTOCOL_VERSION = 38;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is

@@ -155,6 +155,22 @@ describe('images in a tool result', () => {
     expect(toolImagesOf(null)).toBeNull();
   });
 
+  it('leave out an image with no bytes, so a model is never sent an empty picture', () => {
+    expect(toolImagesOf({ mediaType: 'image/png', base64: '', forModel: 'Screenshot' })).toBeNull();
+    expect(toolImagesOf({ type: 'image', mediaType: 'image/jpeg', data: '' })).toBeNull();
+    expect(
+      toolImagesOf({
+        mediaType: 'image/png',
+        base64: '',
+        forModel: 'Two screenshots',
+        moreImages: [
+          { mediaType: 'image/png', base64: 'TWO' },
+          { mediaType: 'image/png', base64: '' },
+        ],
+      }),
+    ).toEqual({ images: [{ mediaType: 'image/png', base64: 'TWO' }], text: 'Two screenshots' });
+  });
+
   it('are what an agent connection hands over: the text the agent read and every image, in order', () => {
     const shots = [
       { mediaType: 'image/jpeg', base64: 'ONE' },
