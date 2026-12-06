@@ -168,6 +168,9 @@ export interface SessionInfo {
   /** Tool calls run without asking in this conversation (see `auto-approve.ts`).
    *  Absent from runners that predate the shared switch. */
   readonly autoApprove?: boolean;
+  /** The folder this conversation works in when it is not the workspace folder (see `working-directory.ts`);
+   *  null when it works in the workspace folder. Absent from runners that predate it. */
+  readonly workingDirectory?: string | null;
   /**
    * How deeply the model thinks in this conversation: a set effort, `default` when reasoning is on at the
    * provider's own default effort, null when it is off. Absent from older runners.

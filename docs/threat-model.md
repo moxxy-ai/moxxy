@@ -62,6 +62,7 @@ This assumes the operator controls `/etc`. On a machine where the user is root, 
 | Control | Defends against | Does **not** defend against |
 |---|---|---|
 | Per-tool permission gating | A1, A2 (at call time) | A human who approves everything |
+| Workspace-scoped allowances resolve paths where the tool runs | A1 using a chat folder outside the workspace to turn a relative path into an unasked read there | A chat folder picked inside the workspace (it is the workspace) |
 | Install-time script ban | A2 at install | The plugin's own code once loaded |
 | Owner-only state (`0700`/`0600`) | A4 disclosure | A6 |
 | Channel authentication (tokens, HMAC, pairing) | Unauthenticated remote traffic | A stolen token |

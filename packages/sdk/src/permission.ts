@@ -79,6 +79,13 @@ export interface PermissionContext {
   readonly askPerson?: boolean;
   readonly skillContext?: string;
   readonly sessionId: string;
+  /**
+   * The folder the call runs in when the chat has its own (see
+   * `working-directory.ts`): relative paths in the call resolve against it.
+   * Absent means the session's folder. Rules scoped to the workspace still
+   * measure against the workspace folder.
+   */
+  readonly cwd?: string;
 }
 
 export interface PermissionResolver {

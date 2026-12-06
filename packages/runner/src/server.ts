@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Session } from '@moxxy/core';
 import { newTurnId } from '@moxxy/core';
-import { asTurnId, autoApproveSwitch, createMutex, eventForClient } from '@moxxy/sdk';
+import { asTurnId, autoApproveSwitch, createMutex, eventForClient, workingDirectorySwitch } from '@moxxy/sdk';
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -78,6 +78,7 @@ import {
   handleSessionReadAttachment,
   handleSessionRecordExchange,
   handleSessionSetAutoApprove,
+  handleSessionSetWorkingDirectory,
   handleSessionStopBackgroundWork,
   handlePermissionAddAllow,
   handleCommandRun,
@@ -197,7 +198,7 @@ export class RunnerServer {
       }
       // Auto-approve is read from the info snapshot; refresh it on every
       // switch, whichever client (or in-process channel) made it.
-      if (autoApproveSwitch(event) !== null) this.broadcastInfo();
+      if (autoApproveSwitch(event) !== null || workingDirectorySwitch(event) !== undefined) this.broadcastInfo();
     });
     // Mirror a log wipe to every attached client. Subscribing to the log's
     // clear listener (rather than broadcasting inside handleSessionReset)
@@ -290,6 +291,7 @@ export class RunnerServer {
     peer.handle(RunnerMethod.SessionReadAttachment, (raw) => handleSessionReadAttachment(ctx, raw));
     peer.handle(RunnerMethod.SessionRecordExchange, (raw) => handleSessionRecordExchange(ctx, raw));
     peer.handle(RunnerMethod.SessionSetAutoApprove, (raw) => handleSessionSetAutoApprove(ctx, raw));
+    peer.handle(RunnerMethod.SessionSetWorkingDirectory, (raw) => handleSessionSetWorkingDirectory(ctx, raw));
     peer.handle(RunnerMethod.SessionStopBackgroundWork, (raw) => handleSessionStopBackgroundWork(ctx, raw));
     peer.handle(RunnerMethod.SetResolver, (raw) => this.handleSetResolver(client, raw));
     peer.handle(RunnerMethod.QuestionShareEnv, async (raw) => {

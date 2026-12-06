@@ -4,6 +4,7 @@ import type { StopReason } from '../provider-utils.js';
 import { applyLazyTools, shouldGateTools } from '../tool-gating.js';
 import type { ProviderCallTiming, ReasoningReplayItem } from '../events.js';
 import type { ToolDef } from '../tool.js';
+import { workingDirectoryOf } from '../working-directory.js';
 import { providerTiming } from './provider-timing.js';
 
 /**
@@ -169,8 +170,9 @@ export async function collectProviderStream(
     sessionId: ctx.sessionId,
     // Thread the session's real cwd/env (mirrored on ModeContext) so path-based
     // policy/security `onBeforeProviderCall` hooks see the true per-session
-    // values rather than blank placeholders — matching the dispatchToolCall path.
-    cwd: ctx.cwd,
+    // values rather than blank placeholders — matching the dispatchToolCall path,
+    // the chat's own folder included.
+    cwd: workingDirectoryOf(ctx),
     log: ctx.log,
     env: ctx.env,
     services: ctx.services,

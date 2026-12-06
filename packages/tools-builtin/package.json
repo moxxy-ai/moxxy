@@ -34,6 +34,8 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@moxxy/compactor-segments": "workspace:*",
+    "@moxxy/compactor-summarize": "workspace:*",
     "@moxxy/core": "workspace:*",
     "@moxxy/mode-default": "workspace:*",
     "@moxxy/testing": "workspace:*",

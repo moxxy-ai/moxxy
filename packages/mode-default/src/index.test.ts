@@ -517,10 +517,13 @@ describe('defaultMode end-to-end', () => {
     // The hook saw an UNSET req.system (no duplicated prompt) and its
     // injection arrived verbatim.
     expect(req.system).toBe('[memory note] consider consolidating');
-    // The composed system prompt still rides as the leading system message.
+    // The composed system prompt still rides as the leading system message,
+    // once, followed by the folder the tools run in.
     const first = req.messages[0]!;
     expect(first.role).toBe('system');
-    expect(first.content[0]).toMatchObject({ type: 'text', text: 'BASE PROMPT' });
+    const text = first.content[0]?.type === 'text' ? first.content[0].text : '';
+    expect(text.startsWith('BASE PROMPT\n\nWorking directory: ')).toBe(true);
+    expect(text.split('BASE PROMPT')).toHaveLength(2);
   });
 
   it('leaves req.system unset when no hook injects system text', async () => {

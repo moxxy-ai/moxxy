@@ -83,6 +83,13 @@ export interface ModeContext {
    * truth to the hook layer so the two never disagree.
    */
   readonly cwd: string;
+  /**
+   * The folder the person gave this chat, when it is not `cwd` (see
+   * `working-directory.ts`); read once at the start of the turn. Moxxy's own
+   * loop names it in every request and runs tools there by default. Agent
+   * connections run their own tools and do not use it.
+   */
+  readonly workingDirectory?: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly model: string;
   /** User-supplied context-window estimate for a custom model, if known. */

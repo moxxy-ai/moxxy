@@ -550,6 +550,16 @@ export class RemoteSession implements ClientSession {
   }
 
   /**
+   * Give the conversation its own folder, or null for the workspace folder
+   * again (v39). The new state arrives with the next `info.changed`. GATED so
+   * an older runner reports an actionable "update the CLI" error.
+   */
+  async setWorkingDirectory(path: string | null): Promise<void> {
+    this.requireServerProtocol(39, 'A folder of its own for a chat');
+    await this.peer.request(RunnerMethod.SessionSetWorkingDirectory, { path });
+  }
+
+  /**
    * Stop one work the agent runs in the background (v29); `false` when it runs
    * no such work. The list without it arrives with the next `info.changed`.
    */

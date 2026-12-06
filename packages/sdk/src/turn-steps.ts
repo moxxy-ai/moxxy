@@ -34,13 +34,12 @@ const isProjected = (e: MoxxyEvent): boolean => PROJECTED.has(e.type);
 
 /**
  * The finished steps of the running turn, or null when there are none new to
- * summarize. The running turn is the turn of the latest event; its request is
- * its last `user_prompt`.
+ * summarize. Search from that turn's last `user_prompt`.
  */
-export function finishedStepsOfRunningTurn(events: ReadonlyArray<MoxxyEvent>): TurnStepsWindow | null {
-  const last = events[events.length - 1];
-  if (!last) return null;
-  const turnId = last.turnId;
+export function finishedStepsOfRunningTurn(
+  events: ReadonlyArray<MoxxyEvent>,
+  turnId = events.at(-1)?.turnId,
+): TurnStepsWindow | null {
   let promptIndex = -1;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
@@ -185,7 +184,7 @@ export async function compactFinishedTurnSteps(
   opts: TurnStepsOptions,
 ): Promise<TurnStepsCompaction | null> {
   if (!ctx || !exceedsBudget(ctx.budget)) return null;
-  const window = finishedStepsOfRunningTurn(events);
+  const window = finishedStepsOfRunningTurn(events, ctx.activeTurnId);
   if (!window || window.originalChars < MIN_STEPS_CHARS) return null;
   const digest = turnStepsDigest(window);
   const written = opts.summary
@@ -215,7 +214,7 @@ export async function compactFinishedTurnSteps(
   const lastEvent = events[events.length - 1];
   return {
     type: 'compaction',
-    ...(lastEvent ? { sessionId: lastEvent.sessionId, turnId: lastEvent.turnId } : {}),
+    ...(lastEvent ? { sessionId: lastEvent.sessionId, turnId: ctx.activeTurnId ?? lastEvent.turnId } : {}),
     source: 'compactor',
     compactor: opts.compactor,
     replacedRange: [window.from, window.to],

@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type {
   AgentActivity,
@@ -71,6 +71,9 @@ import {
   autoApproveRecorded,
   evaluateToolRule,
   isSelectableMode,
+  WORKING_DIRECTORY_PLUGIN_ID,
+  WORKING_DIRECTORY_SUBTYPE,
+  workingDirectoryFromEvents,
 } from '@moxxy/sdk';
 import type {
   ApprovalResolver,
@@ -513,6 +516,31 @@ export class Session implements ClientSession, SessionRuntime {
     });
   }
 
+  /** The folder this conversation works in when the person gave it its own, else null (the
+   *  workspace folder, `cwd`). A fold over the log: a reset conversation is back in the workspace
+   *  folder, a resumed one keeps its choice, and no compaction touches it. */
+  get workingDirectory(): string | null {
+    return workingDirectoryFromEvents(this.log.ofType('plugin_event'));
+  }
+
+  /** Give this conversation its own folder (an existing directory, by its full path), or null to
+   *  work in the workspace folder again. Recorded in the log so every attached client sees it; a
+   *  turn already running keeps the folder it started with. */
+  async setWorkingDirectory(path: string | null): Promise<void> {
+    const chosen = path === null ? null : await existingDirectory(path);
+    const recorded = chosen === resolve(this.cwd) ? null : chosen;
+    if (recorded === this.workingDirectory) return;
+    await this.log.append({
+      type: 'plugin_event',
+      sessionId: this.id,
+      turnId: newTurnId(),
+      source: 'user',
+      pluginId: WORKING_DIRECTORY_PLUGIN_ID,
+      subtype: WORKING_DIRECTORY_SUBTYPE,
+      payload: { path: recorded },
+    });
+  }
+
   /** Install/replace the generic approval resolver. Pass null to clear. */
   setApprovalResolver(resolver: ApprovalResolver | null): void {
     this.approvalResolver = resolver;
@@ -911,6 +939,7 @@ export class Session implements ClientSession, SessionRuntime {
       hasSynthesizer: this.synthesizers.list().length > 0,
       activeSynthesizer: this.synthesizers.getActiveName(),
       autoApprove: this.autoApprove,
+      workingDirectory: this.workingDirectory,
       reasoningEffort: reasoningEffortOf(this.turnReasoning()),
       fast: this.fast,
       ...(defaultModel !== undefined ? { defaultModel } : {}),
@@ -947,7 +976,7 @@ function wrapWithPolicy(
   const policyDecision = async (call: PendingToolCall, ctx?: PermissionContext): Promise<PermissionDecision | null> => {
     const policy = engine.check(call);
     if (policy) return policy;
-    return evaluateWorkspaceToolRule(ctx?.toolPermission ?? getToolRule(call.name), call, cwd);
+    return evaluateWorkspaceToolRule(ctx?.toolPermission ?? getToolRule(call.name), call, cwd, ctx?.cwd ?? cwd);
   };
   // Use a Proxy so any extra methods on the underlying resolver
   // (`abortAll`, channel-specific helpers) remain accessible — only
@@ -981,13 +1010,21 @@ function wrapWithPolicy(
   });
 }
 
+/**
+ * A rule scoped to the workspace allows a call only while every path it names
+ * stays in the workspace folder (`cwd`). Paths resolve against the folder the
+ * call runs in (`callCwd`: the chat's own folder when it has one), so what is
+ * checked is what the tool opens; a chat folder outside the workspace gets no
+ * standing allowance and its calls are asked about as before.
+ */
 async function evaluateWorkspaceToolRule(
   rule: PermissionRule | undefined,
   call: PendingToolCall,
   cwd: string,
+  callCwd: string,
 ): Promise<PermissionDecision | null> {
   if (!rule?.workspace) return evaluateToolRule(rule, call);
-  if (!(await pathsStayInWorkspace(rule, call, cwd))) return null;
+  if (!(await pathsStayInWorkspace(rule, call, cwd, callCwd))) return null;
   const { workspace: _workspace, ...unscopedRule } = rule;
   return evaluateToolRule(unscopedRule, call);
 }
@@ -996,6 +1033,7 @@ async function pathsStayInWorkspace(
   rule: PermissionRule,
   call: PendingToolCall,
   cwd: string,
+  callCwd: string,
 ): Promise<boolean> {
   const scope = rule.workspace;
   if (!scope) return true;
@@ -1007,11 +1045,12 @@ async function pathsStayInWorkspace(
     return false;
   }
   for (const pathInput of scope.pathInputs) {
-    const value = input[pathInput.key];
-    if (value === undefined && pathInput.defaultToWorkspace) continue;
+    const given = input[pathInput.key];
+    // A missing input means the folder the call runs in.
+    const value = given === undefined && pathInput.defaultToWorkspace ? '.' : given;
     if (typeof value !== 'string') return false;
     try {
-      const target = await realpath(resolve(cwd, value));
+      const target = await realpath(resolve(callCwd, value));
       const fromWorkspace = relative(workspace, target);
       if (
         fromWorkspace === '..' ||
@@ -1025,6 +1064,16 @@ async function pathsStayInWorkspace(
     }
   }
   return true;
+}
+
+/** The full path of an existing directory, or an error naming why it cannot be a working folder. */
+async function existingDirectory(path: string): Promise<string> {
+  if (!isAbsolute(path)) throw new Error(`working directory must be a full path: ${path}`);
+  const full = resolve(path);
+  const info = await stat(full).catch(() => null);
+  if (!info) throw new Error(`working directory does not exist: ${full}`);
+  if (!info.isDirectory()) throw new Error(`working directory is not a folder: ${full}`);
+  return full;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

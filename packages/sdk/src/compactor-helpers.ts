@@ -279,6 +279,7 @@ export async function runCompactionIfNeeded(
   try {
     const result = await compactor.compact(events, {
       log: ctx.log,
+      activeTurnId: ctx.turnId,
       budget,
       signal: ctx.signal,
       // Hand the compactor the session's provider/model so the default

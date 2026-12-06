@@ -100,6 +100,9 @@ export interface ClientSession extends SessionLike {
   /** Switch the conversation's auto-approve (read it from `getInfo().autoApprove`).
    *  Optional: a client of a runner without the shared switch has none. */
   setAutoApprove?(enabled: boolean): Promise<void>;
+  /** Give the conversation its own folder, or null for the workspace folder again (read it from
+   *  `getInfo().workingDirectory`). The folder must exist. Optional: a client of a runner without it has none. */
+  setWorkingDirectory?(path: string | null): Promise<void>;
   /** Stop one work the agent runs in the background (`AgentBackgroundWork.id`); `false` when it runs none such.
    *  Optional: a client of a runner that cannot pass it on has none. */
   stopBackgroundWork?(workId: string): Promise<boolean>;

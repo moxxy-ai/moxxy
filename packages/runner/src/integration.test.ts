@@ -2112,6 +2112,38 @@ describe('conversation auto-approve (protocol v21)', () => {
   });
 });
 
+describe("the conversation's own folder (protocol v39)", () => {
+  it('a client gives the conversation its own folder and every attached client sees it', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'moxxy-chat-folder-'));
+    try {
+      const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('unused')] }));
+      const desktop = await attach(socketPath, 'desktop');
+      const bot = await attach(socketPath, 'discord');
+      expect(desktop.getInfo().workingDirectory).toBeNull();
+
+      await desktop.setWorkingDirectory(folder);
+
+      expect(session.getInfo().workingDirectory).toBe(folder);
+      await waitFor(() => bot.getInfo().workingDirectory === folder);
+
+      await bot.setWorkingDirectory(null);
+      await waitFor(() => desktop.getInfo().workingDirectory === null);
+    } finally {
+      await removeDir(folder);
+    }
+  });
+
+  it('refuses a folder that does not exist and keeps the workspace folder', async () => {
+    const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('unused')] }));
+    const desktop = await attach(socketPath, 'desktop');
+
+    await expect(desktop.setWorkingDirectory(path.join(os.tmpdir(), 'moxxy-no-such-folder'))).rejects.toThrow(
+      /does not exist/,
+    );
+    expect(session.getInfo().workingDirectory).toBeNull();
+  });
+});
+
 describe("the agent's background work (protocol v29)", () => {
   function agent(): FakeAgentProvider {
     return new FakeAgentProvider(async function* () {

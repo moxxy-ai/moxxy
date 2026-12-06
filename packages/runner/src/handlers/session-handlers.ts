@@ -8,6 +8,7 @@ import {
   sessionReadAttachmentParamsSchema,
   sessionRecordExchangeParamsSchema,
   sessionSetAutoApproveParamsSchema,
+  sessionSetWorkingDirectoryParamsSchema,
   sessionStopBackgroundWorkParamsSchema,
   sessionSetReasoningParamsSchema,
   sessionSetFastParamsSchema,
@@ -137,6 +138,16 @@ export async function handleSessionSetAutoApprove(
 ): Promise<Record<string, never>> {
   const { enabled } = sessionSetAutoApproveParamsSchema.parse(raw);
   await ctx.session.setAutoApprove(enabled);
+  return {};
+}
+
+/** Give the conversation its own folder, or the workspace folder again (v39); the log records it for every client. */
+export async function handleSessionSetWorkingDirectory(
+  ctx: HandlerContext,
+  raw: unknown,
+): Promise<Record<string, never>> {
+  const { path } = sessionSetWorkingDirectoryParamsSchema.parse(raw);
+  await ctx.session.setWorkingDirectory(path);
   return {};
 }
 

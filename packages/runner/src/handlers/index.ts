@@ -47,6 +47,7 @@ export {
   handleSessionReadAttachment,
   handleSessionRecordExchange,
   handleSessionSetAutoApprove,
+  handleSessionSetWorkingDirectory,
   handleSessionStopBackgroundWork,
   handlePermissionAddAllow,
   handleCommandRun,

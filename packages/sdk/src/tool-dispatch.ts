@@ -7,9 +7,10 @@ import type { ToolCallVerdict } from './hooks.js';
 // barrel here closes that loop into a real import cycle.
 import type { CollectedToolUse } from './mode/collect-stream.js';
 import type { StuckLoopDetector, StuckSignal } from './mode/stuck-loop.js';
+import { workingDirectoryOf } from './working-directory.js';
 
 export type ToolDispatchContext = Pick<ModeContext,
-  'sessionId' | 'turnId' | 'cwd' | 'env' | 'services' | 'log' | 'hooks' |
+  'sessionId' | 'turnId' | 'cwd' | 'workingDirectory' | 'env' | 'services' | 'log' | 'hooks' |
   'permissions' | 'tools' | 'signal' | 'subagents' | 'emit'>;
 
 /**
@@ -36,13 +37,17 @@ export async function* dispatchToolCall(
   // post-run failure (the tool ran — possibly with side effects — but emitting
   // its success result threw). The two warrant different log wording.
   let executed = false;
+  // The folder the tool runs in (the chat's own one, else the workspace): the
+  // hooks, the permission check and the tool itself all resolve relative paths
+  // against this one folder, so what is checked is what runs.
+  const cwd = workingDirectoryOf(ctx);
   try {
     const verdict = await ctx.hooks.dispatchToolCall({
       sessionId: ctx.sessionId,
       // Hand the hook the session's real cwd/env (mirrored onto ModeContext by
       // run-turn / the subagent runtime). Previously hardcoded '' / {}, which
       // silently defeated path-based onToolCall policy/security hooks.
-      cwd: ctx.cwd,
+      cwd,
       log: ctx.log,
       env: ctx.env,
       services: ctx.services,
@@ -63,6 +68,7 @@ export async function* dispatchToolCall(
       sessionId: String(ctx.sessionId),
       turnId: String(ctx.turnId),
       ...(offered?.permission ? { toolPermission: offered.permission } : {}),
+      ...(cwd !== ctx.cwd ? { cwd } : {}),
     };
     const decision = await ctx.permissions.check(
       { callId: asToolCallId(t.id), name: t.name, input: actualInput },
@@ -112,6 +118,7 @@ export async function* dispatchToolCall(
     try {
       const output = await ctx.tools.execute(t.name, actualInput, ctx.signal, {
         callId: t.id,
+        cwd,
         sessionId: String(ctx.sessionId),
         turnId: String(ctx.turnId),
         log: ctx.log,

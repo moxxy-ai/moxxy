@@ -97,7 +97,10 @@ describe('planCompaction: the verbatim window', () => {
       ...fatTurn(6, 't4', 'four'),
       compaction(8, [0, 1], '[segment 1 · turn t1 · seq 0-1]\nrecord'),
     ];
-    const plan = planCompaction(events, opts);
+    // t2–t4 are still the three recent turns. Recording t1 used a separate
+    // id, but only a fifth conversation turn can move t2 out of the window.
+    expect(planCompaction(events, opts)).toBeNull();
+    const plan = planCompaction([...events, ...fatTurn(9, 't5', 'five')], opts);
     expect(plan).toMatchObject({ kind: 'segment', from: 2, to: 3 });
   });
 });

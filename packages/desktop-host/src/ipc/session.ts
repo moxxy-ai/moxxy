@@ -202,6 +202,35 @@ export function registerSessionHandlers(
     await mustDriver(id).setAutoApprove(enabled);
     broadcastHostEvent('session.autoApprove.changed', { workspaceId: id, enabled });
   });
+  handle('session.pickWorkingDirectory', async ({ workspaceId }) => {
+    const { session } = resolveCtx(pool, { workspaceId });
+    const info = session.getInfo();
+    if (info.workingDirectory === undefined) {
+      throw new IpcError('runner-error', 'This Moxxy cannot give a chat its own folder; update it first');
+    }
+    const window =
+      BrowserWindowApi.getFocusedWindow() ?? BrowserWindowApi.getAllWindows()[0];
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Choose the folder this chat works in',
+      defaultPath: info.workingDirectory ?? info.cwd,
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const result = window
+      ? await dialog.showOpenDialog(window, opts)
+      : await dialog.showOpenDialog(opts);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const picked = result.filePaths[0];
+    assertDefined(picked, 'a folder path is present when filePaths is non-empty');
+    // Picked in the system dialog: the person's consent to work there, the
+    // provenance rule attachments follow too. Tools in a folder outside the
+    // workspace are still asked about as any outside path is.
+    await session.setWorkingDirectory(picked);
+    return picked;
+  });
+  handle('session.clearWorkingDirectory', async ({ workspaceId }) => {
+    const { session } = resolveCtx(pool, { workspaceId });
+    await session.setWorkingDirectory(null);
+  });
   handle('session.stopBackgroundWork', async ({ workspaceId, workId }) => {
     const id = workspaceId ?? pool.activeWorkspaceId();
     if (!id) return false;

@@ -449,10 +449,14 @@ function buildChildContext(
   // the child ModeContext so its tool dispatcher hands onToolCall hooks the
   // real cwd/env (matching the parent turn) rather than empty placeholders.
   const parentAppCtx = parentSession.appContext();
+  // A child works in the conversation's own folder too, so its relative paths
+  // reach the same files as the parent's.
+  const workingDirectory = parentSession.workingDirectory;
   return {
     sessionId: childSessionId,
     turnId: childTurnId,
     cwd: parentAppCtx.cwd,
+    ...(workingDirectory ? { workingDirectory } : {}),
     env: parentAppCtx.env,
     services: parentAppCtx.services,
     model,

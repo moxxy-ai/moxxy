@@ -122,12 +122,16 @@ export async function* runTurn(
     // so the shared tool dispatcher can hand onToolCall hooks the real cwd/env
     // (path-based policy hooks gate on these) instead of empty placeholders.
     const appCtx = session.appContext();
+    // The chat's own folder, when the person gave it one: read once, so a change
+    // made while the turn runs applies from the next turn.
+    const workingDirectory = session.workingDirectory;
     const questions = session.questions;
     const reasoning = session.turnReasoning();
     const ctx: ModeContext = {
       sessionId: session.id,
       turnId,
       cwd: appCtx.cwd,
+      ...(workingDirectory ? { workingDirectory } : {}),
       env: appCtx.env,
       services: appCtx.services,
       model,

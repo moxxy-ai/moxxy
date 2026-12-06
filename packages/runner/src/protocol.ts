@@ -218,7 +218,8 @@ import type {
  * a line as one without a picture. This bump sends every older desktop through
  * the installer, so the app it falls back to reads those files too.
  */
-export const RUNNER_PROTOCOL_VERSION = 38;
+/** v39: `session.setWorkingDirectory` gives the conversation its own folder; `SessionInfo.workingDirectory` reports it (additive). */
+export const RUNNER_PROTOCOL_VERSION = 39;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -276,6 +277,12 @@ export const RunnerMethod = {
    * every client of the session; the change arrives as an `info.changed`.
    */
   SessionSetAutoApprove: 'session.setAutoApprove',
+  /**
+   * client->server: give the conversation its own folder, or null for the
+   * workspace folder again (v39). Shared by every client of the session; the
+   * change arrives as an `info.changed`.
+   */
+  SessionSetWorkingDirectory: 'session.setWorkingDirectory',
   /**
    * client->server: stop one work the agent runs in the background (v29);
    * the list without it arrives as an `info.changed`.
@@ -551,6 +558,11 @@ export interface SessionSetAutoApproveParams {
   readonly enabled: boolean;
 }
 
+/** Params for `session.setWorkingDirectory` (v39): a full path of an existing folder, or null. */
+export interface SessionSetWorkingDirectoryParams {
+  readonly path: string | null;
+}
+
 /** Params for `session.stopBackgroundWork` (v29). */
 export interface SessionStopBackgroundWorkParams {
   readonly workId: string;
@@ -814,6 +826,7 @@ export const sessionRecordExchangeParamsSchema = z
   );
 
 export const sessionSetAutoApproveParamsSchema = z.object({ enabled: z.boolean() }).strict();
+export const sessionSetWorkingDirectoryParamsSchema = z.object({ path: z.string().min(1).max(4096).nullable() }).strict();
 export const sessionStopBackgroundWorkParamsSchema = z.object({ workId: z.string().min(1) }).strict();
 
 export const providerSetActiveParamsSchema = z.object({

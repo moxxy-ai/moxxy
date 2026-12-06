@@ -95,4 +95,6 @@ export interface SessionRuntime {
   readonly defaultModels?: Readonly<Record<string, string>>;
   startTurn(): { turnId: TurnId };
   appContext(): AppContext;
+  /** The folder the person gave this conversation, else null (the workspace folder, `cwd`). */
+  readonly workingDirectory: string | null;
 }

@@ -4,6 +4,7 @@ import { runElisionIfNeeded } from '../elision-helpers.js';
 import type { MoxxyEvent } from '../events.js';
 import type { ModeContext } from '../mode.js';
 import { usageEventFields } from '../token-accounting.js';
+import { workingDirectoryNote, workingDirectoryOf } from '../working-directory.js';
 import {
   emitRequestsAndDetectStuck,
   emitRequestsAndNudgeOnStuck,
@@ -182,7 +183,14 @@ export async function* runReactLoop(
     const availableSkills = descriptor?.supportsTools === false
       ? []
       : skillsWithinReach(ctx.skills.list(), ctx.tools.list().map((tool) => tool.name));
-    const systemPrompt = buildSystemPromptWithSkills(ctx.systemPrompt, availableSkills);
+    // Every request names the folder the tools run in. The instructions are
+    // rebuilt for each request, so no compaction can drop the folder, even when
+    // the request and every summary name only relative paths.
+    const directoryNote = workingDirectoryNote(workingDirectoryOf(ctx), ctx.cwd);
+    const systemPrompt = buildSystemPromptWithSkills(
+      ctx.systemPrompt ? `${ctx.systemPrompt}\n\n${directoryNote}` : directoryNote,
+      availableSkills,
+    );
     // Size the whole request before sending it; when it nearly fills the window,
     // the compactor makes room (finished steps of this turn included) first.
     const fitted = await projectWithinWindow(

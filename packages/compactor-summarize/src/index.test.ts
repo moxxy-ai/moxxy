@@ -589,6 +589,30 @@ describe('summarizeCompactor on the finished steps of the running turn', () => {
     expect(digest).toContain('wrote notes.md');
   });
 
+  it('does not take a setting switched before the request for an earlier turn', async () => {
+    // Auto-approve, or the chat's own folder, chosen before the first request:
+    // logged under its own turn id, though it sends the model nothing.
+    const setting = {
+      id: 'p0' as never,
+      seq: 0,
+      ts: 0,
+      type: 'plugin_event',
+      sessionId: 'sess' as never,
+      turnId: 'setting' as never,
+      source: 'user',
+      pluginId: '@moxxy/working-directory',
+      subtype: 'working_directory',
+      payload: { path: '/tmp/copy' },
+    } as MoxxyEvent;
+    const events = [setting, ...oneLongTurn.map((e) => ({ ...e, seq: e.seq + 1 }))];
+    const compactor = createSummarizeCompactor({ summary: () => 'Done: wrote notes.md. Next: count the words.' });
+    const result = await compactor.compact(events, ctxFor(events));
+
+    expect(result.replacedRange).toEqual([2, 5]);
+    expect(result.tokensSaved).toBeGreaterThan(0);
+    expect((result as { withinTurn?: true }).withinTurn).toBe(true);
+  });
+
   it('leaves a tool call without a result outside the summary', async () => {
     const events = [...oneLongTurn, callTool(5, 'only', 'pending', 'count_words')];
     const compactor = createSummarizeCompactor({ summary: () => 'Done: wrote notes.md.' });

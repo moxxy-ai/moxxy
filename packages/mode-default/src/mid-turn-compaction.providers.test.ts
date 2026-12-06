@@ -48,6 +48,7 @@ interface Exchange {
   readonly tokens: number;
   readonly tools: boolean;
   readonly rejected: boolean;
+  readonly messages: readonly unknown[];
 }
 
 let server: Server | undefined;
@@ -72,11 +73,11 @@ async function startServer(script: ServerScript): Promise<{ baseURL: string; exc
       res.end('404 page not found');
       return;
     }
-    const body = JSON.parse(raw) as { tools?: unknown[] };
+    const body = JSON.parse(raw) as { tools?: unknown[]; messages?: unknown[]; input?: unknown[] };
     const tokens = Math.ceil(raw.length / CHARS_PER_TOKEN);
     const tools = (body.tools?.length ?? 0) > 0;
     const rejected = tokens > script.limit;
-    exchanges.push({ url: req.url ?? '', tokens, tools, rejected });
+    exchanges.push({ url: req.url ?? '', tokens, tools, rejected, messages: body.messages ?? body.input ?? [] });
     if (rejected) return overflow(res, script, tokens);
     if (!tools) return reply(res, script.wire, { text: 'Done: wrote report.md once (do not write it again). Next: count its lines.' }, tokens);
     const step = STEPS[accepted] ?? 'answer';
@@ -239,9 +240,14 @@ afterEach(async () => {
 async function run(script: ServerScript): Promise<{ events: ReadonlyArray<MoxxyEvent>; log: ReadonlyArray<MoxxyEvent>; exchanges: Exchange[] }> {
   const { baseURL, exchanges } = await startServer(script);
   const { provider, model } = client(script.wire, baseURL, script.advertised ?? WINDOW);
-  session = createFakeSession({ provider, cwd: dir, plugins: [defaultModePlugin, tools(), segmentsCompactorPlugin] });
-  const events = await collectTurn(session, PROMPT, { model });
-  return { events, log: session.log.slice(), exchanges };
+  const s = createFakeSession({ provider, cwd: dir, plugins: [defaultModePlugin, tools(), segmentsCompactorPlugin] });
+  session = s;
+  const unsubscribe = s.log.subscribe((event) => {
+    if (event.type === 'provider_request' && !s.autoApprove) return s.setAutoApprove(true);
+  });
+  const events = await collectTurn(s, PROMPT, { model });
+  unsubscribe();
+  return { events, log: s.log.slice(), exchanges };
 }
 
 function expectFinishedOnce(events: ReadonlyArray<MoxxyEvent>, log: ReadonlyArray<MoxxyEvent>): void {
@@ -255,11 +261,15 @@ function expectFinishedOnce(events: ReadonlyArray<MoxxyEvent>, log: ReadonlyArra
 }
 
 describe.each(['local', 'api'] as const)('one long request through the %s provider', (wire) => {
-  it('summarizes the finished steps before sending a request that would not fit', async () => {
+  it('sends the original user message after compacting finished steps with Auto-approve on', async () => {
     const { events, log, exchanges } = await run({ wire, limit: WINDOW });
 
     expect(exchanges.filter((x) => x.rejected)).toEqual([]);
     expectFinishedOnce(events, log);
+    const content = wire === 'local' ? PROMPT : [{ type: 'input_text', text: PROMPT }];
+    const work = exchanges.filter((exchange) => exchange.tools);
+    expect(work).toHaveLength(3);
+    for (const exchange of work) expect(exchange.messages).toContainEqual({ role: 'user', content });
     expect(await readFile(join(dir, 'report.md'), 'utf8')).toBe('report line\n');
   });
 

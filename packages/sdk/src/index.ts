@@ -147,6 +147,15 @@ export {
 } from './auto-approve.js';
 
 export {
+  WORKING_DIRECTORY_PLUGIN_ID,
+  WORKING_DIRECTORY_SUBTYPE,
+  workingDirectoryFromEvents,
+  workingDirectoryNote,
+  workingDirectoryOf,
+  workingDirectorySwitch,
+} from './working-directory.js';
+
+export {
   QUESTION_PLUGIN_ID,
   QUESTION_ASKED,
   QUESTION_RESOLVED,

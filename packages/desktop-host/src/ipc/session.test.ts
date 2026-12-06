@@ -32,9 +32,12 @@ import path from 'node:path';
 // (STT + vault). None is exercised here, so stub everything so the tests need no
 // GUI / keychain. One combined mock that provides every electron member either
 // suite touches.
+const { showOpenDialog } = vi.hoisted(() => ({
+  showOpenDialog: vi.fn(async (..._args: unknown[]) => ({ canceled: true, filePaths: [] as string[] })),
+}));
 vi.mock('electron', () => ({
   ipcMain: { handle: () => undefined },
-  dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+  dialog: { showOpenDialog },
   BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
 }));
 // Control the in-process (Codex) transcriber + vault the voice FALLBACK path
@@ -252,6 +255,60 @@ describe('session.setAutoApprove handler', () => {
       drivers.delete('ws-auto');
       off();
     }
+  });
+});
+
+describe("the chat's own folder", () => {
+  function setup(): { handlers: Map<string, Handler>; setWorkingDirectory: ReturnType<typeof vi.fn> } {
+    const setWorkingDirectory = vi.fn(async (_path: string | null) => undefined);
+    const remote = {
+      getInfo: () => ({ ...sessionInfo('s-folder'), cwd: '/work/navikrs', workingDirectory: null }),
+      setWorkingDirectory,
+    };
+    const pool = {
+      activeWorkspaceId: () => 'ws-folder',
+      get: () => ({ remote: () => remote }),
+    } as unknown as RunnerPool;
+    const { bus, handlers } = fakeBus();
+    setActiveBus(bus);
+    registerSessionHandlers(pool);
+    return { handlers, setWorkingDirectory };
+  }
+
+  it('gives the chat the folder the person picked in the system dialog', async () => {
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/benchmarks/Kern'] });
+    const { handlers, setWorkingDirectory } = setup();
+    const pick = handlers.get('session.pickWorkingDirectory');
+    assertDefined(pick, 'session.pickWorkingDirectory handler');
+
+    await expect(pick({ workspaceId: 'ws-folder' })).resolves.toBe('/benchmarks/Kern');
+
+    expect(setWorkingDirectory).toHaveBeenCalledWith('/benchmarks/Kern');
+    // The dialog opens on the folder the chat works in now.
+    expect(showOpenDialog.mock.calls.at(-1)?.at(-1)).toMatchObject({
+      defaultPath: '/work/navikrs',
+      properties: expect.arrayContaining(['openDirectory']),
+    });
+  });
+
+  it('changes nothing when the dialog is closed without a pick', async () => {
+    const { handlers, setWorkingDirectory } = setup();
+    const pick = handlers.get('session.pickWorkingDirectory');
+    assertDefined(pick, 'session.pickWorkingDirectory handler');
+
+    await expect(pick({ workspaceId: 'ws-folder' })).resolves.toBeNull();
+
+    expect(setWorkingDirectory).not.toHaveBeenCalled();
+  });
+
+  it('takes the chat back to the workspace folder', async () => {
+    const { handlers, setWorkingDirectory } = setup();
+    const clear = handlers.get('session.clearWorkingDirectory');
+    assertDefined(clear, 'session.clearWorkingDirectory handler');
+
+    await clear({ workspaceId: 'ws-folder' });
+
+    expect(setWorkingDirectory).toHaveBeenCalledWith(null);
   });
 });
 

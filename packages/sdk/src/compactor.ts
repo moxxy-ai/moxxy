@@ -1,6 +1,7 @@
 import type { ContextOverflow } from './context-overflow.js';
 import type { CompactionEvent, MoxxyEvent } from './events.js';
 import type { EventLogReader } from './log.js';
+import type { TurnId } from './ids.js';
 import type { LLMProvider } from './provider.js';
 
 export interface TokenBudget {
@@ -17,6 +18,8 @@ export interface TokenBudget {
 
 export interface CompactContext {
   readonly log: EventLogReader;
+  /** Turn asking for room. The last log entry can belong to a setting or an earlier turn's summary. */
+  readonly activeTurnId?: TurnId;
   readonly budget: TokenBudget;
   readonly signal: AbortSignal;
   /**

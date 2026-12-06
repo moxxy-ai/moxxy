@@ -179,14 +179,12 @@ function planSegment(
 ): SegmentPlan | null {
   const covered = (seq: number): boolean => live.some((r) => seq >= r.from && seq <= r.to);
 
-  // Distinct turns in log order. The LAST `keepRecentTurns` of them (which
-  // includes the in-progress turn, since it is appending right now) stay
-  // verbatim. This is what keeps "no, the other one" answerable without a
-  // recall round-trip.
+  // Only turns contributing to the conversation take a slot in the recent
+  // window. A setting switched mid-turn has its own id but adds no message.
   const turnOrder: string[] = [];
   const seen = new Set<string>();
   for (const e of events) {
-    if (!seen.has(e.turnId)) {
+    if (isProjected(e) && !seen.has(e.turnId)) {
       seen.add(e.turnId);
       turnOrder.push(e.turnId);
     }

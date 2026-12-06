@@ -82,7 +82,11 @@ export function createSummarizeCompactor(opts: SummarizeOptions = {}): Compactor
       const firstEvent = events[0]!;
       const lastEvent = events[events.length - 1]!;
       const tail = startIdx < 0 ? [] : events.slice(startIdx);
-      const turnIds = unique(tail.map((e) => e.turnId));
+      // Only turns that sent the model something count. A setting switched
+      // between requests (auto-approve, the chat's own folder) is logged under
+      // its own turn id: counted as a turn, it became the "older turn" to
+      // summarize, which saves nothing, so the running turn's steps never were.
+      const turnIds = unique(tail.filter(reachesModel).map((e) => e.turnId));
       // When the next request does not fit (or the server already said so), only
       // the running turn stays whole; if it is the only one, its finished steps
       // are summarized instead.
@@ -123,11 +127,12 @@ export function createSummarizeCompactor(opts: SummarizeOptions = {}): Compactor
       const toCompact = new Set(turnIds.slice(0, turnIds.length - keep));
       const slice: MoxxyEvent[] = [];
       for (const e of tail) {
-        if (!toCompact.has(e.turnId)) break;
+        if (reachesModel(e) && !toCompact.has(e.turnId)) break;
         slice.push(e);
       }
-      // The leading run is non-empty: `tail[0]`'s turnId is `turnIds[0]`, which
-      // is always in `toCompact` (turnIds.length > keepRecent ≥ 1).
+      // The leading run is non-empty: the first event the model reads belongs to
+      // `turnIds[0]`, which is always in `toCompact` (turnIds.length > keep ≥ 1);
+      // events before it send the model nothing and ride along in the range.
       const sliceFirst = slice[0]!;
       const sliceLast = slice[slice.length - 1]!;
       // Steps of a compacted turn may already be summarized; that summary is
@@ -196,6 +201,13 @@ function providerSummary(text: string, ctx?: CompactContext): Promise<string | n
     ...(ctx?.model ? { model: ctx.model } : {}),
     ...(ctx?.signal ? { signal: ctx.signal } : {}),
   });
+}
+
+/** Event types the model reads; the rest (settings, iterations, usage) send it nothing. */
+const MODEL_INPUT_TYPES = new Set(['user_prompt', 'assistant_message', 'reasoning_message', 'tool_call_requested', 'tool_result']);
+
+function reachesModel(e: MoxxyEvent): boolean {
+  return MODEL_INPUT_TYPES.has(e.type);
 }
 
 function describeEvent(e: MoxxyEvent): string | null {

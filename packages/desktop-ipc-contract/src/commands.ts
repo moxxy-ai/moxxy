@@ -325,6 +325,14 @@ export interface IpcCommands {
     workspaceId?: string;
     enabled: boolean;
   }) => Promise<void>;
+  /** Let the person pick, in the system folder dialog, the folder the
+   *  workspace's conversation works in (a copy of the project, say). The pick
+   *  is the consent: the renderer never names a path. Resolves to the folder,
+   *  or null when the dialog was closed; `session.info.changed` reports it to
+   *  every surface through `SessionInfo.workingDirectory`. */
+  'session.pickWorkingDirectory': (args: { workspaceId?: string }) => Promise<string | null>;
+  /** Take the workspace's conversation back to the workspace folder. */
+  'session.clearWorkingDirectory': (args: { workspaceId?: string }) => Promise<void>;
   /** Stop one work the agent of the workspace's conversation runs in the
    *  background (`SessionInfo.backgroundWork`); `false` when it runs no such
    *  work. Every client sees the list without it through `session.info.changed`. */

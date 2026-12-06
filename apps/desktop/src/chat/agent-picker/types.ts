@@ -56,6 +56,8 @@ export interface SessionInfo {
   readonly skills?: ReadonlyArray<SkillInfo>;
   /** The run's actions, which its / menu offers beside the modes and the skills. */
   readonly commands?: ReadonlyArray<CommandInfo>;
+  /** The chat's own folder; null in the workspace folder. Absent from older runners. */
+  readonly workingDirectory?: string | null;
 }
 
 /**

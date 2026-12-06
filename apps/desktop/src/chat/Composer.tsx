@@ -40,6 +40,7 @@ import {
   type ComposerAttachment,
 } from './composer/useComposerAttachments';
 import { useComposerSubmit } from './composer/useComposerSubmit';
+import { useChatFolder } from './composer/useChatFolder';
 import { useAttachmentImagePreviews } from './image-preview/useAttachmentImagePreviews';
 import type { ImagePreviewItem } from './image-preview/types';
 import { DEFAULT_MODE, modeMeta } from './modes/mode-meta';
@@ -176,6 +177,8 @@ export function Composer({
   const autoApprove = useSyncExternalStore(chatStore.subscribe, () =>
     chatStore.getAutoApprove(workspaceId),
   );
+  // The folder this chat works in when it has its own (a copy of the project).
+  const chatFolder = useChatFolder(workspaceId, agent.info);
   // Every mode but the default one is said above the field, the same way.
   const mode = useActiveMode(workspaceId, agent.info);
   const inMode = mode !== null && mode !== DEFAULT_MODE;
@@ -310,6 +313,17 @@ export function Composer({
       active: autoApprove,
     },
   ];
+  if (chatFolder.available) {
+    overflowItems.push({
+      icon: 'folder',
+      label: chatFolder.folder ? 'Change chat folder' : 'Chat folder',
+      active: chatFolder.folder !== null,
+      onClick: () => void chatFolder.pick(),
+    });
+    if (chatFolder.folder !== null) {
+      overflowItems.push({ icon: 'folder', label: 'Use workspace folder', onClick: () => void chatFolder.clear() });
+    }
+  }
   if (!voiceModeActive) {
     overflowItems.push({
       icon: 'phone',
@@ -360,6 +374,8 @@ export function Composer({
           autoApprove={autoApprove}
           goalArmed={goalArmed}
           onStandDownGoal={closeGoal}
+          folder={chatFolder.folder}
+          onLeaveFolder={() => void chatFolder.clear()}
         />
         {(attachments.length > 0 || queued.length > 0) && (
           <div className="cmdbar__pending">
@@ -384,6 +400,7 @@ export function Composer({
           </div>
         )}
         {attachError && <ComposerAlert text={attachError} onDismiss={dismissAttachError} />}
+        {chatFolder.error && <ComposerAlert text={chatFolder.error} onDismiss={chatFolder.dismissError} />}
         {compacting && (
           <div className="cmdbar__notice" role="status">
             <span className="spinner" aria-hidden />
