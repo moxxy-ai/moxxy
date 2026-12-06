@@ -27,6 +27,7 @@ import { useStickToLatest } from './useStickToLatest';
 import type { ImagePreviewItem } from './image-preview/types';
 import { transcriptNodes } from './transcript-nodes';
 import { WorkGroupView } from './WorkGroupView';
+import { useSelectionMenu } from './useSelectionMenu';
 import { ModeTranscriptContext } from './modes/ModeTranscriptContext';
 import { PlanNextContext, type AnswerPlan } from './modes/plan-next';
 import { readModeEvents } from './modes/mode-events';
@@ -194,6 +195,8 @@ export function Transcript({
 
   const latest = useStickToLatest(navigationRef);
   const jumpToLatest = latest.stick;
+  // Right-click a selection in the chat: a small "Copy" menu at the pointer.
+  const selectionMenu = useSelectionMenu();
   // Streamed text and steps of the live row grow the list without a new row.
   const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork?.steps ?? 0}`;
   useEffect(() => {
@@ -268,7 +271,7 @@ export function Transcript({
     <AgentWorkLinkProvider workspaceId={workspaceId ?? null}>
     {/* Relative wrapper so the jump-to-latest button can float over the
         scroller without joining the virtualised content. */}
-    <div className="transcript">
+    <div className="transcript" onContextMenu={selectionMenu.onContextMenu}>
       <div className="transcript__history-slot">
         {atTop && hasOlder && <HistoryLoadStatus loading={loadingOlder} />}
       </div>
@@ -299,6 +302,7 @@ export function Transcript({
         ) : null}
       />
       <JumpToLatest visible={!atBottom} unread={newBelow} onJump={jumpToLatest} />
+      {selectionMenu.menu}
     </div>
     </AgentWorkLinkProvider>
     </AttachmentReaderProvider>
