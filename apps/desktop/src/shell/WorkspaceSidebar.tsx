@@ -18,6 +18,7 @@ import { useLiveSessions } from './workspace-sidebar/useLiveSessions';
 import { useSessionActivity } from '@/attention/useSessionActivity';
 import { NameWorkspaceModal } from './workspace-sidebar/NameWorkspaceModal';
 import { RenameSidebarItemModal } from './workspace-sidebar/RenameSidebarItemModal';
+import { openSessionNameModal } from './workspace-sidebar/sessionNameModalStore';
 import { SidebarChannelsSection } from './SidebarChannels';
 
 /** Stable empty set: while filtering every folder is force-expanded, and a fresh
@@ -105,16 +106,11 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
     if (desk) await desks.setActive(desk.id);
   };
 
-  const onNewSession = async (deskId: string): Promise<void> => {
+  const onNewSession = (deskId: string): void => {
     // ADD another conversation under that workspace (unlike `/new`, which
-    // resets the current one in place) and foreground it right away.
-    setSessionBusyDeskId(deskId);
-    try {
-      const session = await desks.createSession(deskId);
-      if (session) await desks.setActiveSession(session.id);
-    } finally {
-      setSessionBusyDeskId(null);
-    }
+    // resets the current one in place). The user names it first — an empty
+    // name creates nothing, and Cancel/Escape leaves the list untouched.
+    openSessionNameModal(deskId);
   };
 
   return (

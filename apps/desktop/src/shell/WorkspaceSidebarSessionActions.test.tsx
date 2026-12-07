@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { Desk } from '@moxxy/desktop-ipc-contract';
 import { reloadSidebarCollapsedFromStorage } from '@/lib/useSidebarCollapsed';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
+import { getSessionNameModalState } from './workspace-sidebar/sessionNameModalStore';
 
 const mocks = vi.hoisted(() => ({
   desksApi: {} as Record<string, unknown>,
@@ -130,10 +131,12 @@ describe('WorkspaceSidebar session actions', () => {
     expect(screen.getByTestId('index-column').querySelector('.index-col__title')?.textContent).toBe('Workspaces');
   });
 
-  it('starts a new run in the current workspace from the sidebar head', async () => {
+  it('opens the naming modal for a new run from the sidebar head', () => {
     renderSidebar();
     fireEvent.click(screen.getByTestId('session-new'));
-    expect(mocks.desksApi.createSession).toHaveBeenCalledWith('desk-1');
+    // The name is asked for first — an empty name creates nothing.
+    expect(getSessionNameModalState().deskId).toBe('desk-1');
+    expect(mocks.desksApi.createSession).not.toHaveBeenCalled();
   });
 
   it('starts a new workspace from the end of the list', () => {

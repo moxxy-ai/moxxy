@@ -35,6 +35,7 @@ import { ComputerControlStrip } from '../computer-control/ComputerControlStrip';
 import { useAgentComputer } from '../computer-control/useAgentComputer';
 import { usesComputer } from '../computer-control/panel-model';
 import { useComputerPreview } from '../computer-control/useComputerPreview';
+import { useCrossChatSend } from './useCrossChatSend';
 import { ComputerPreviewPip } from '../computer-control/ComputerPreviewPip';
 
 interface ChatSurfaceProps {
@@ -167,6 +168,9 @@ export function ChatSurface({
   const agentComputer = useAgentComputer(chat.events, chat.activeTurnId !== null, activeAgentName);
   const activeSessionName =
     activeDesk?.sessions.find((sn) => sn.id === activeDesk.activeSessionId)?.name ?? null;
+  // Cross-chat routing: a `#` token in the draft sends the message to another
+  // session in the same desk, not the current one.
+  const crossChatSend = useCrossChatSend(workspaceId, desks.desks, chat.send);
   // The run's state, as the bar reports it. `awaiting` outranks `running`
   // because a blocked run is the one thing the supervisor has to act on.
   const runState: RunState = waitingOnPerson
@@ -356,7 +360,7 @@ export function ChatSurface({
           turnSteps={turnSteps}
           workspaceId={workspaceId}
           onOpenVoiceCall={voiceCall.open}
-          onSend={(p, atts) => void chat.send(p, atts)}
+          onSend={(p, atts) => void crossChatSend(p, atts)}
           onAbort={() => void chat.abort()}
           onPreviewImage={imagePreview.open}
         />

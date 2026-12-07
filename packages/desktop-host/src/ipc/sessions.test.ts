@@ -104,6 +104,7 @@ const invoke = (channel: string, args?: unknown): Promise<unknown> => {
 describe('sessions.* handlers', () => {
   it('registers the full command set', () => {
     expect([...handlers.keys()].sort()).toEqual([
+      'session.ensureRunner',
       'sessions.create',
       'sessions.list',
       'sessions.remove',

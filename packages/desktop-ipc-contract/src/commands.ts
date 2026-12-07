@@ -278,6 +278,10 @@ export interface IpcCommands {
   /** Returns the runner's SessionInfo snapshot for the workspace.
    *  Defaults to the active workspace. */
   'session.info': (args?: { workspaceId?: string }) => Promise<SessionInfo | null>;
+  /** Ensure a runner is started for the given session, without changing the
+   *  active session. Used by cross-chat routing to bring up a target session's
+   *  runner before sending it a turn. */
+  'session.ensureRunner': (args: { workspaceId: string }) => Promise<void>;
   'computer.snapshot': (args: {workspaceId: string}) => Promise<{workspaceId: string; turns: ReadonlyArray<ComputerControlSnapshot>}>;
   'computer.control': (args: ComputerControlCommand & {workspaceId: string}) => Promise<void>;
   /** Issue a new turn. Defaults to the active workspace; pass a

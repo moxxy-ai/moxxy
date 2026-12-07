@@ -287,6 +287,7 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   // with an oversized string. All currently-valid payloads (a short turn id, an
   // optional workspace slug, an optional desk id, or no arg at all) still pass.
   'session.info': z.object({ workspaceId: optionalWorkspace }).optional(),
+  'session.ensureRunner': z.object({ workspaceId: z.string().min(1).max(256) }),
   'computer.snapshot': z.object({workspaceId: z.string().min(1).max(160)}).strict(),
   'computer.control': computerControlCommandSchema.extend({workspaceId: z.string().min(1).max(160)}).strict(),
   'session.abortTurn': z.object({
