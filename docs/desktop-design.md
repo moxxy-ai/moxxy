@@ -374,6 +374,39 @@ sent as written.
 `useSlashMenu.ts` what a pick does, and `SlashMenu.tsx` draws it. The desktop
 composer and the Mini Chat use the same three.
 
+### The # menu (cross-chat routing)
+
+A `#` word in the field opens a menu above it with the other sessions in the
+same workspace that answer it, by name. Typing narrows it, the arrows move,
+Enter or Tab picks, Escape closes it and keeps the draft. A pick puts `#name`
+in the field, ready for the rest of the prompt. Unlike the @ skill picker (which
+is pure — skills are static), the # menu needs the live session list from the
+desks store, so it takes that as input (`chat/composer/useHashPicker.ts`,
+`useComposerHash.ts`).
+
+The `#` token is also the routing: when a draft contains a `#` token that names
+another session in the same workspace, the message is sent to that session
+instead of the current one. Names with spaces work (`#agent B`), matched
+longest-first so `#agent B` doesn't collide with a shorter `#agent`. The target
+session runs one round, and the sender's chat receives the attributed result (a
+synthetic user_prompt + assistant_message pair) so the sender can see what was
+asked and answered; the target's chat receives a synthetic user_prompt
+attributed to the sender (`[from <sender>] …`) so it shows the message it
+received. Before the turn is sent, the target's runner is brought up if it
+isn't running yet (`session.ensureRunner`), so a session that was never
+foregrounded still runs. The routing is explicit: only a `#` token that matches
+a session triggers it. A plain `#123` (no matching session) sends normally
+(`chat/crossChatRouting.ts`, `chat/useCrossChatSend.ts`).
+
+### Naming a new session
+
+Creating a session (chat) asks for its name first. The sidebar's "New session"
+button and the ⌘N / Ctrl+N hotkey both open the same naming modal
+(`shell/workspace-sidebar/NameSessionModal.tsx`, opened through
+`sessionNameModalStore.ts`). The name is required — an empty name leaves the
+Create button disabled, so nothing is created until the user confirms a name,
+and Cancel or Escape leaves the list untouched.
+
 ### Modes
 
 Plan, goal and research are drawn with the same pieces as the default mode,

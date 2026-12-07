@@ -32,6 +32,8 @@ import { runSessionCommand } from './command-palette/run-command';
 import { stepsForCommand } from './command-palette/steppers';
 import type { CommandInfo } from './command-palette/types';
 import { useComposerMentions } from './composer/useComposerMentions';
+import { useComposerHash } from './composer/useComposerHash';
+import { useDesks } from '@moxxy/client-core';
 import { useAutoGrow } from './composer/useAutoGrow';
 import { getSessionDraft, setSessionDraft } from './composer/sessionDrafts';
 import { useDictation } from './composer/useDictation';
@@ -160,6 +162,11 @@ export function Composer({
 
   const setDraftEmpty = useCallback(() => setDraft(''), [setDraft]);
   const mentions = useComposerMentions(agent.info?.skills, draft, setDraft, taRef);
+  // The # menu: other sessions in the same workspace, picked by typing #name.
+  const desks = useDesks();
+  const currentDesk = desks.desks.find((d) => d.sessions.some((s) => s.id === workspaceId));
+  const workspaceSessions = currentDesk?.sessions ?? [];
+  const hash = useComposerHash(workspaceSessions, workspaceId, draft, setDraft, taRef);
   const closeGoal = useCallback(() => setGoalArmed(false), []);
 
   const inFlight = activeTurnId !== null || sending;
@@ -253,7 +260,7 @@ export function Composer({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     // An open menu has the arrows, Enter/Tab and Escape before anything else.
-    if (slash.handleKey(e) || mentions.handleKey(e)) return;
+    if (slash.handleKey(e) || mentions.handleKey(e) || hash.handleKey(e)) return;
     // Enter alone submits; Shift+Enter inserts a newline (the browser
     // default). ⌘↵ / Ctrl+↵ also submit so terminal-muscle-memory
     // users aren't surprised.
@@ -395,6 +402,18 @@ export function Composer({
           {mentions.open && (
             <MentionMenu options={mentions.options} active={mentions.active} onPick={mentions.pick} />
           )}
+          {hash.open && (
+            <MentionMenu
+              options={hash.options.map((o) => ({
+                name: o.name,
+                token: o.token,
+                label: o.name,
+                description: '',
+              }))}
+              active={hash.active}
+              onPick={hash.pick}
+            />
+          )}
           <OverflowMenu highlighted={autoApprove || inMode} items={overflowItems} />
           <textarea
             ref={taRef}
@@ -405,8 +424,12 @@ export function Composer({
             onChange={(e) => {
               setDraft(e.target.value);
               mentions.trackCaret(e.target);
+              hash.trackCaret(e.target);
             }}
-            onSelect={(e) => mentions.trackCaret(e.currentTarget)}
+            onSelect={(e) => {
+              mentions.trackCaret(e.currentTarget);
+              hash.trackCaret(e.currentTarget);
+            }}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             placeholder={composerPlaceholder({

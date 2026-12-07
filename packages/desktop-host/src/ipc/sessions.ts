@@ -72,6 +72,25 @@ export function registerSessionsHandlers(pool: RunnerPool, desks: DeskStore): vo
     await broadcastDesksChanged(desks);
     return renamed;
   });
+
+  // Ensure a session's runner is started WITHOUT changing the active session.
+  // Cross-chat routing uses this to bring up a target session's runner before
+  // sending it a turn, so a session that was never foregrounded still runs.
+  // Waits for the runner to actually connect (the supervisor spawns + connects
+  // asynchronously), so a follow-up `session.runTurn` doesn't race the spawn.
+  handle('session.ensureRunner', async ({ workspaceId }) => {
+    const desk = await desks.deskForSession(workspaceId);
+    if (!desk) throw new Error(`no desk for session ${workspaceId}`);
+    const supervisor = await pool.getOrCreate(workspaceId, cwdForSession(desk, workspaceId));
+    // Wait for the runner to connect (or fail) before returning, so the
+    // caller's `session.runTurn` doesn't race the spawn.
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const phase = supervisor.snapshot().phase.phase;
+      if (phase === 'connected' || phase === 'cli-missing' || phase === 'failed') break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  });
 }
 
 async function broadcastDesksChanged(desks: DeskStore): Promise<void> {

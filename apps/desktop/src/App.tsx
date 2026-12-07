@@ -56,6 +56,8 @@ import { useSessionInfoReady } from './app-session-readiness';
 import { useAttention } from './attention/useAttention';
 import { Toasts } from './notices/ToastStack';
 import { useAppNotices } from './notices/useAppNotices';
+import { useSessionNameModal, closeSessionNameModal } from './shell/workspace-sidebar/sessionNameModalStore';
+import { NameSessionModal } from './shell/workspace-sidebar/NameSessionModal';
 
 /**
  * Top-level shell. Runner startup is non-blocking: persisted desks/history can
@@ -118,7 +120,8 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
   // Prime the authoritative desk overview independently of runner startup. Its
   // shared store also points connectionStore at the persisted active session,
   // letting the shell + disk-backed transcript render before a pool snapshot.
-  const { desks, setActiveSession } = useDesks();
+  const desksStore = useDesks();
+  const { desks, setActiveSession } = desksStore;
   const activeWorkspaceId = useActiveWorkspaceId();
   const { snapshot, hasEverConnected, retry } = useConnection(activeWorkspaceId);
   const phase = snapshot?.phase;
@@ -451,6 +454,7 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
       {paletteOpen && (
         <ShellPalette workspaceId={activeWorkspaceId} onClose={() => setPaletteOpen(false)} />
       )}
+      <SessionNameModalHost desks={desksStore} />
       {!connected && <ReconnectBanner label={describeConnectionPhase(shellPhase)} />}
       {/* The runner BLOCKS on permission/approval asks. ChatSurface renders
           them in the chat view and AgentTaskModal claims the surface while a
@@ -517,5 +521,26 @@ function ReconnectBanner({ label }: { readonly label: string }): JSX.Element {
       <MoxxyMark size={28} className="moxxy-avatar-loader moxxy-avatar-loader--sm" />
       {label}
     </div>
+  );
+}
+
+/**
+ * Renders the "name the new session" modal when the module-level store says
+ * one is open. Shared by the sidebar's "New session" button and the ⌘N hotkey.
+ */
+function SessionNameModalHost({ desks }: { readonly desks: ReturnType<typeof useDesks> }): JSX.Element | null {
+  const state = useSessionNameModal();
+  if (!state.deskId) return null;
+  return (
+    <NameSessionModal
+      onCancel={closeSessionNameModal}
+      onSubmit={(name) => {
+        closeSessionNameModal();
+        void (async () => {
+          const session = await desks.createSession(state.deskId!, name.trim());
+          if (session) await desks.setActiveSession(session.id);
+        })();
+      }}
+    />
   );
 }
