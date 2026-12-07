@@ -145,6 +145,9 @@ not cover onboarding.
 Menus are one component, `shell/menu/PopoverMenu.tsx`, positioned by
 `shell/menu/usePopover.ts`. A menu opened with the pointer grows from the
 control that opened it. A menu opened from the keyboard appears at once.
+A context menu has no control to grow from: `shell/menu/usePointerMenu.ts`
+draws it at the pointer, below it or above when there is no room, and closes
+it on a press outside, Escape, the wheel, a resize or the window losing focus.
 
 Tooltips are one layer, `components/tip/TipLayer.tsx`, mounted once at the
 root. A control asks for one with `data-tip` (and `data-tip-side` for the side
@@ -248,6 +251,16 @@ default browser), Copy link. For a file on this computer: Open, Show in Finder
 Cmd-click on a Mac, Ctrl-click elsewhere, skips the menu and does the usual
 thing: a page in the default browser, a file in its app. Right-click opens the
 menu too. A link the app cannot open (`mailto:`) reads as plain text.
+
+Right-click text selected in a message, the person's or the agent's, and a
+small menu with Copy opens at the pointer, in the main chat and the mini chat
+alike (`chat/useSelectionMenu.ts`, wired in `chat/Transcript.tsx`). Copy puts
+the selection on the clipboard as the keyboard shortcut would: the words
+shown, line breaks between paragraphs and code lines, no Markdown marks and
+no button labels. A right-click on a link opens only the link menu, also
+inside a selection; one in a text field, or with nothing selected, is left
+alone. When the clipboard refuses the text, an error toast says so in the
+main window.
 
 The Mini Chat leaves Open in Moxxy browser out of a page's menu: the Moxxy
 browser is in the main window, and opening a page there would pull that window

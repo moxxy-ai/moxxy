@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { Transcript } from './Transcript';
@@ -170,5 +170,26 @@ describe('transcript navigation', () => {
     const next = screen.getByTestId('transcript');
     expect(next).not.toBe(el);
     await waitFor(() => expect(distanceToEnd(next)).toBeLessThan(2));
+  });
+});
+
+describe('copying a selection from the transcript', () => {
+  it('opens the Copy menu on a right-click in a selected answer and copies that fragment', async () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(view([userPrompt('q', 'Pytanie'), assistantMessage('a', 'Początek. Skopiuj tylko ten fragment. Koniec.')]));
+    const answer = await screen.findByText('Początek. Skopiuj tylko ten fragment. Koniec.');
+    const text = answer.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(text, text.data.indexOf('Skopiuj'));
+    range.setEnd(text, text.data.indexOf(' Koniec'));
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    fireEvent.contextMenu(answer, { clientX: 120, clientY: 160 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('Skopiuj tylko ten fragment.'));
+    window.getSelection()?.removeAllRanges();
   });
 });

@@ -28,6 +28,7 @@ import type { ImagePreviewItem } from './image-preview/types';
 import { transcriptNodes } from './transcript-nodes';
 import { WorkGroupView } from './WorkGroupView';
 import { useSelectionMenu } from './useSelectionMenu';
+import { PopoverMenu } from '@/shell/menu/PopoverMenu';
 import { ModeTranscriptContext } from './modes/ModeTranscriptContext';
 import { PlanNextContext, type AnswerPlan } from './modes/plan-next';
 import { readModeEvents } from './modes/mode-events';
@@ -302,7 +303,7 @@ export function Transcript({
         ) : null}
       />
       <JumpToLatest visible={!atBottom} unread={newBelow} onJump={jumpToLatest} />
-      {selectionMenu.menu}
+      <PopoverMenu popover={selectionMenu.popover} label="Selection" entries={selectionMenu.entries} />
     </div>
     </AgentWorkLinkProvider>
     </AttachmentReaderProvider>

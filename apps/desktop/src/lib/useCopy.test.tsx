@@ -39,6 +39,20 @@ describe('useCopy', () => {
     expect(result.current.copied).toBe(false);
   });
 
+  it('tells its caller whether the clipboard took the text', async () => {
+    const { result } = renderHook(() => useCopy());
+    let took: boolean | undefined;
+    await act(async () => {
+      took = await result.current.copy('hello');
+    });
+    expect(took).toBe(true);
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    await act(async () => {
+      took = await result.current.copy('hello');
+    });
+    expect(took).toBe(false);
+  });
+
   it('leaves no timer behind when its owner goes away', async () => {
     const { result, unmount } = renderHook(() => useCopy());
     await act(() => result.current.copy('hello'));
