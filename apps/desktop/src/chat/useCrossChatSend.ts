@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import type { Desk, DeskSession } from '@moxxy/desktop-ipc-contract';
-import { routeToSession } from './crossChatRouting';
+import { matchHashToken, routeToSession } from './crossChatRouting';
 
 /**
  * The composer's send, with cross-chat routing: a `#` token in the draft that
@@ -15,10 +15,11 @@ export function useCrossChatSend<TArgs extends unknown[]>(
 ): (prompt: string, ...args: TArgs) => void {
   return useCallback(
     (prompt: string, ...args: TArgs): void => {
-      const target = findTargetSession(workspaceId, desks, prompt);
+      const sessions = desks.flatMap((d) => d.sessions);
+      const target = matchHashToken(prompt, sessions, workspaceId);
       if (target !== null) {
         const sender = findSessionName(workspaceId, desks);
-        void routeToSession(workspaceId, sender ?? workspaceId, target.id, prompt);
+        void routeToSession(workspaceId, sender ?? workspaceId, target.sessionId, prompt);
         return;
       }
       send(prompt, ...args);
@@ -35,23 +36,6 @@ function findSessionName(
   for (const desk of desks) {
     for (const s of desk.sessions) {
       if (s.id === workspaceId) return s.name;
-    }
-  }
-  return null;
-}
-
-/** The session a `#` token in `text` names, or null. */
-function findTargetSession(
-  workspaceId: string,
-  desks: ReadonlyArray<Desk>,
-  text: string,
-): DeskSession | null {
-  const m = /(?:^|\s)#([^\s#]+)/.exec(text);
-  if (m === null) return null;
-  const name = m[1]!.toLowerCase();
-  for (const desk of desks) {
-    for (const s of desk.sessions) {
-      if (s.id !== workspaceId && s.name.toLowerCase() === name) return s;
     }
   }
   return null;
