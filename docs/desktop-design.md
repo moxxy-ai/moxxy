@@ -111,6 +111,15 @@ between yet. It is one form on the sidebar's ground: the mark and a card
 programmed: no screen says provider, CLI, npm, PATH, vault, OAuth or SDK, and
 `StartStep.test.tsx` holds that.
 
+The same "nothing to move between yet" state appears after the last workspace
+is removed (MOXXY-42): the desk list is empty, so the chat surface is replaced
+by a "No workspace" screen (`shell/NoWorkspaceScreen.tsx`) — the mark, one
+sentence, and a "New workspace" button that runs the same pick-folder → name →
+create flow the sidebar uses. The deleted conversation is never visible and the
+composer is never reachable. The removal confirmation says plainly that the
+workspace's conversations are permanently deleted and its folder's files are
+kept (`shell/WorkspaceSidebar.tsx`).
+
 Most people see one screen, the question "How do you want to start?"
 (`onboarding/steps/StartStep.tsx`). Its answers are whole-row buttons
 (`onboarding/chrome/ChoiceRow.tsx`):
