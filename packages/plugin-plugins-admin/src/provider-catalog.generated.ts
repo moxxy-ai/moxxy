@@ -19,6 +19,23 @@ export const PROVIDER_PLUGIN_CATALOG = [
     }
   },
   {
+    "id": "provider-ai-gateway",
+    "packageName": "@moxxy/plugin-provider-ai-gateway",
+    "installSpec": "@moxxy/plugin-provider-ai-gateway",
+    "label": "Vercel AI Gateway",
+    "description": "Every model on the Vercel AI Gateway (OpenAI, Anthropic, Google, xAI and more) with one key. Needs an AI Gateway API key (moxxy init or /vault).",
+    "provides": [
+      {
+        "category": "provider",
+        "name": "ai-gateway"
+      }
+    ],
+    "provider": {
+      "auth": "key",
+      "defaultModel": "anthropic/claude-sonnet-5.5"
+    }
+  },
+  {
     "id": "provider-anthropic",
     "packageName": "@moxxy/plugin-provider-anthropic",
     "installSpec": "@moxxy/plugin-provider-anthropic",

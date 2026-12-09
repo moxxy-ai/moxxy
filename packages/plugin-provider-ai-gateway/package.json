@@ -1,0 +1,82 @@
+{
+  "name": "@moxxy/plugin-provider-ai-gateway",
+  "version": "0.51.0",
+  "description": "Vercel AI Gateway LLMProvider plugin for moxxy. Reaches every model the Gateway offers with one key through the Vercel AI SDK, which only carries the request: the moxxy harness keeps the loop, tools and permissions.",
+  "keywords": [
+    "moxxy",
+    "agent",
+    "provider",
+    "vercel",
+    "ai-gateway",
+    "ai-sdk",
+    "llm"
+  ],
+  "homepage": "https://moxxy.ai",
+  "bugs": {
+    "url": "https://github.com/moxxy-ai/moxxy/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moxxy-ai/moxxy.git",
+    "directory": "packages/plugin-provider-ai-gateway"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf dist .turbo"
+  },
+  "moxxy": {
+    "plugin": {
+      "entry": "./dist/index.js",
+      "kind": "provider"
+    },
+    "catalog": {
+      "label": "Vercel AI Gateway",
+      "description": "Every model on the Vercel AI Gateway (OpenAI, Anthropic, Google, xAI and more) with one key. Needs an AI Gateway API key (moxxy init or /vault).",
+      "provides": [
+        {
+          "category": "provider",
+          "name": "ai-gateway"
+        }
+      ],
+      "provider": {
+        "auth": "key",
+        "defaultModel": "anthropic/claude-sonnet-5.5"
+      }
+    }
+  },
+  "dependencies": {
+    "@moxxy/sdk": "workspace:*",
+    "ai": "7.1.2",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@ai-sdk/provider": "4.0.40",
+    "@moxxy/core": "workspace:*",
+    "@moxxy/mode-default": "workspace:*",
+    "@moxxy/tsconfig": "workspace:*",
+    "@moxxy/vitest-preset": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

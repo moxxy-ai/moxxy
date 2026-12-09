@@ -44,6 +44,7 @@ PLUGINS=(
   @moxxy/plugin-provider-google
   @moxxy/plugin-provider-xai
   @moxxy/plugin-provider-zai
+  @moxxy/plugin-provider-ai-gateway
   @moxxy/plugin-provider-local
   @moxxy/mode-goal
   @moxxy/mode-deep-research

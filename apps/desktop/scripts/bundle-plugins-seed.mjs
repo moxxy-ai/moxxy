@@ -41,6 +41,7 @@ const SEED_PLUGINS = [
   'plugin-provider-google',
   'plugin-provider-xai',
   'plugin-provider-zai',
+  'plugin-provider-ai-gateway',
   'plugin-provider-local',
   // Claude Pro/Max sign-in — the desktop signs in through it, so it must be
   // registered before the user picks it (not installed on demand).
