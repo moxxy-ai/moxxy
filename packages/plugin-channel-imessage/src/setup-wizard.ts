@@ -48,7 +48,6 @@ export async function runImessageWizard(ctx: ChannelSubcommandContext): Promise<
     validate: (v) => {
       if (!v || !v.trim()) return 'required';
       try {
-        // eslint-disable-next-line no-new
         new URL(v.trim());
         return undefined;
       } catch {

@@ -11,8 +11,8 @@
  */
 
 import { useState } from 'react';
-import { api, useChannels } from '@moxxy/client-core';
-import { Button, Icon, Skeleton, TextInput } from '@moxxy/desktop-ui';
+import { api } from '@moxxy/client-core';
+import { Button, Icon, TextInput } from '@moxxy/desktop-ui';
 import type { ChannelDescriptor, ChannelEntry } from '@moxxy/desktop-ipc-contract';
 import { QrCode } from '../components/QrCode';
 

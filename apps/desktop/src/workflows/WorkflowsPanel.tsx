@@ -310,14 +310,3 @@ export function WorkflowsPanel(): JSX.Element {
     </>
   );
 }
-
-function pill(bg: string): React.CSSProperties {
-  return {
-    fontSize: 'var(--type-meta)',
-    padding: '0.25rem 0.7rem',
-    color: 'var(--color-bg)',
-    background: bg,
-    borderRadius: 'var(--radius-block)',
-    fontWeight: 600,
-  };
-}

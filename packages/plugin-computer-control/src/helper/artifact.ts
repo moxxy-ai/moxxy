@@ -136,7 +136,7 @@ async function readBounded(file: string, limit: number): Promise<Buffer> {
   } catch (error) {
     // O_NOFOLLOW reports a symlink as ELOOP.
     if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
-      throw new Error('Computer Use artifact exceeds size limit');
+      throw new Error('Computer Use artifact exceeds size limit', { cause: error });
     }
     throw error;
   } finally {

@@ -24,7 +24,7 @@ export async function readBoundedFile(file: string, limit: number, invalid: stri
     return await handle.readFile();
   } catch (error) {
     // O_NOFOLLOW reports a symlink as ELOOP.
-    if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw new Error(invalid);
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw new Error(invalid, { cause: error });
     throw error;
   } finally {
     await handle?.close();

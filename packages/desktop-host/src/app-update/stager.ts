@@ -520,8 +520,8 @@ async function stageOne(
       gunzipSync(gz, { maxOutputLength: MAX_INFLATED_BYTES }).toString('utf8'),
     ) as BundlePayload;
   } catch (e) {
-    if (e instanceof RangeError) throw new Error('bundle payload too large');
-    throw new Error('bundle payload is corrupt');
+    if (e instanceof RangeError) throw new Error('bundle payload too large', { cause: e });
+    throw new Error('bundle payload is corrupt', { cause: e });
   }
   if (payload.version !== manifest.version || !payload.files || typeof payload.files !== 'object') {
     throw new Error('bundle payload does not match its manifest');

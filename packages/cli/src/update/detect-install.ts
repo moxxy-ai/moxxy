@@ -40,7 +40,7 @@ export interface DetectOpts {
 export function detectInstall(opts: DetectOpts = {}): InstallInfo {
   const fromUrl = opts.fromUrl ?? import.meta.url;
   const ua = opts.userAgent ?? process.env.npm_config_user_agent ?? '';
-  let installPath: string | null = null;
+  let installPath: string | null;
   try {
     installPath = fileURLToPath(fromUrl);
   } catch {

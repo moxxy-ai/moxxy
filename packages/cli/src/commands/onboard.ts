@@ -170,7 +170,7 @@ export async function runOnboardCommand(argv: ParsedArgv): Promise<number> {
   );
   const choices = buildChannelChoices(installedChannels);
 
-  let picked: OnboardChannelChoice | null = null;
+  let picked: OnboardChannelChoice | null;
   if (preset) {
     picked = choices.find((c) => c.value === preset) ?? null;
     if (!picked) {

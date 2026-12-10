@@ -87,7 +87,7 @@ const methods = {
   'preview.stop': () => ({ stopped: true }),
   list_apps: ({ query, limit }) => {
     const matching = apps.filter((app) => !query || `${app.name} ${app.id}`.toLowerCase().includes(query.toLowerCase()));
-    return { apps: matching.slice(0, limit).map(({ also, ...app }) => app), truncated: matching.length > limit };
+    return { apps: matching.slice(0, limit).map(({ also: _also, ...app }) => app), truncated: matching.length > limit };
   },
   resolve_apps: ({ names }) => ({
     apps: names.map((request) => {

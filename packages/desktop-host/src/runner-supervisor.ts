@@ -495,7 +495,7 @@ export class RunnerSupervisor extends EventEmitter {
           `protocol mismatch on attach (${msg}); killing stale runner and respawning (recovery ${this.mismatchRecoveries})`,
         );
         await this.killForeignRunner();
-        throw new Error(`stale runner replaced (${msg})`);
+        throw new Error(`stale runner replaced (${msg})`, { cause: err });
       }
       throw err;
     }

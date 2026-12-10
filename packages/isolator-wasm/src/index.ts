@@ -207,6 +207,7 @@ async function invoke(
     throw new Error(
       `[security:wasm] failed to compile/instantiate module '${call.moduleRef!.url}': ` +
         `${(e as Error).message}`,
+      { cause: e },
     );
   }
   const exports = instance.exports as WasmMemoryExports;
@@ -273,6 +274,7 @@ async function invoke(
   } catch (e) {
     throw new Error(
       `[security:wasm] handler output is not valid JSON: ${(e as Error).message}`,
+      { cause: e },
     );
   }
 }
@@ -628,7 +630,7 @@ function reserveScratch(memory: WebAssembly.Memory, size: number): number {
     try {
       result = memory.grow(required - have);
     } catch (e) {
-      throw new Error(`[security:wasm] scratch memory.grow failed: ${(e as Error).message}`);
+      throw new Error(`[security:wasm] scratch memory.grow failed: ${(e as Error).message}`, { cause: e });
     }
     if (result === -1) {
       throw new Error(`[security:wasm] scratch memory.grow failed (memory maximum reached)`);
@@ -840,7 +842,7 @@ async function fetchWasmBytes(url: string, signal: AbortSignal): Promise<Uint8Ar
           // leaking the bare URIError out of the isolator boundary.
           Buffer.from(decodeURIComponent(data), 'binary');
     } catch (e) {
-      throw new Error(`[security:wasm] malformed data URL: ${(e as Error).message}`);
+      throw new Error(`[security:wasm] malformed data URL: ${(e as Error).message}`, { cause: e });
     }
     if (bytes.length > MAX_OUTPUT_BYTES) {
       throw new Error(
@@ -854,7 +856,7 @@ async function fetchWasmBytes(url: string, signal: AbortSignal): Promise<Uint8Ar
     try {
       filePath = fileURLToPath(url);
     } catch (e) {
-      throw new Error(`[security:wasm] malformed file: URL '${url}': ${(e as Error).message}`);
+      throw new Error(`[security:wasm] malformed file: URL '${url}': ${(e as Error).message}`, { cause: e });
     }
     // Cap by the on-disk size BEFORE reading so a multi-gigabyte local `.wasm`
     // can't force an unbounded `readFile` allocation (parity with the remote
@@ -863,7 +865,7 @@ async function fetchWasmBytes(url: string, signal: AbortSignal): Promise<Uint8Ar
     try {
       handle = await fs.open(filePath, 'r');
     } catch (e) {
-      throw new Error(`[security:wasm] cannot open module '${filePath}': ${(e as Error).message}`);
+      throw new Error(`[security:wasm] cannot open module '${filePath}': ${(e as Error).message}`, { cause: e });
     }
     try {
       const size = (await handle.stat()).size;

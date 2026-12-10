@@ -498,6 +498,7 @@ export async function repairTransientSeedDependencies(
   } catch (error) {
     throw new Error(
       `Invalid plugin workspace manifest ${manifestPath}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
     );
   }
   const parsed = pluginWorkspaceManifestSchema.safeParse(decoded);

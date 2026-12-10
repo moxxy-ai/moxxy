@@ -80,7 +80,6 @@ export const SessionView: React.FC<SessionViewProps> = ({
   getVault,
   getChannels,
   model,
-  version,
   updateAvailable,
   initialPrompt,
   initialNotice,

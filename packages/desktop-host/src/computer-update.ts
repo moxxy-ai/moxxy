@@ -368,7 +368,7 @@ export async function activateComputerUpdate(
       return {backupPath:update.backupPath};
     } catch (error) {
       if (newMoved) {
-        if (await computerTreeHash(update.targetPath) !== update.stagedHash) throw new Error('Computer Use recovery needs review: installed files were modified; previous copy preserved');
+        if (await computerTreeHash(update.targetPath) !== update.stagedHash) throw new Error('Computer Use recovery needs review: installed files were modified; previous copy preserved', { cause: error });
         await fs.rename(update.targetPath,path.join(update.transactionPath,'rejected'));
       }
       if (oldMoved) await fs.rename(update.backupPath,update.targetPath);

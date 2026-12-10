@@ -84,7 +84,7 @@ describe('IngestHttpServer', () => {
     h = await makeServer({ maxBodyBytes: 16 });
     // readRequestBody may destroy the socket at the cap, so accept 413 or a
     // dropped connection — what MUST hold is that the handler never ran.
-    let status = 0;
+    let status: number;
     try {
       const res = await fetch(`${h.base}${EVENTS}`, {
         method: 'POST',

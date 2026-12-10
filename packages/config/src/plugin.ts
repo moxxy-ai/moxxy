@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { z, createMutex, defineTool, definePlugin, type Plugin } from '@moxxy/sdk';
 import { moxxyPath, writeFileAtomic } from '@moxxy/sdk/server';
 import { findUpward, loadConfig } from './loader.js';
-import { moxxyConfigSchema, type MoxxyConfig } from './schema.js';
+import { type MoxxyConfig } from './schema.js';
 import { setConfigValue } from './config-writer.js';
 
 /**
@@ -66,13 +66,6 @@ function scopeDefaultPath(scope: Scope, cwd: string): string {
 function isOutsideCwd(target: string, cwd: string): boolean {
   const rel = path.relative(path.resolve(cwd), path.resolve(target));
   return rel.startsWith('..') || path.isAbsolute(rel);
-}
-
-async function readDoc(filePath: string): Promise<{ doc: import('yaml').Document.Parsed; text: string }> {
-  const text = await fs.readFile(filePath, 'utf8').catch(() => '');
-  const yamlMod = (await import('yaml')) as typeof import('yaml');
-  const doc = yamlMod.parseDocument(text);
-  return { doc, text };
 }
 
 function parseDotPath(p: string): Array<string | number> {

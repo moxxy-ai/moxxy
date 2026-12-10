@@ -175,7 +175,7 @@ export class SignalSidecar {
     try {
       child = spawnFn(binary, args);
     } catch (err) {
-      throw new Error(`failed to spawn ${binary}: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`failed to spawn ${binary}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
     this.child = child;
     this.exited = false;
@@ -222,6 +222,7 @@ export class SignalSidecar {
       throw new Error(
         `signal-cli daemon failed its health check: ${err instanceof Error ? err.message : String(err)}` +
           this.stderrTailSuffix(),
+        { cause: err },
       );
     }
     this.client = client;
@@ -468,7 +469,7 @@ export async function listSignalAccounts(opts: {
   try {
     child = spawnFn(binary, ['--output=json', 'listAccounts']);
   } catch (err) {
-    throw new Error(`failed to spawn ${binary}: ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`failed to spawn ${binary}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
   let out = '';
   child.stdout?.on('data', (chunk: Buffer | string) => {

@@ -780,7 +780,6 @@ export class IncrementalFold {
     if (FOLD_DEV_CHECKS && hashEventIds(events, this.prefixLength) !== (this.foldedHash >>> 0)) {
       // An interior event was rewritten in place — the immutable-log invariant
       // was violated. Force a rebuild so the tree can't fold stale, and shout.
-      // eslint-disable-next-line no-console
       console.warn(
         '[chat-model] IncrementalFold: folded-prefix integrity check failed — ' +
           'an interior event was rewritten in place (violates the append-only log invariant). ' +

@@ -22,7 +22,6 @@ async function temporaryMoxxyHome(): Promise<string> {
 }
 
 afterEach(async () => {
-  const { rm } = await import('node:fs/promises');
   await Promise.all(temporaryDirectories.splice(0).map((directory) => (
     removeDir(directory)
   )));

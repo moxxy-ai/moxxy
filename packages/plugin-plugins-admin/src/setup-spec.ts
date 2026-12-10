@@ -34,7 +34,7 @@ export async function listPluginSetups(): Promise<
   ReadonlyArray<{ packageName: string; setup: PluginSetupSpec }>
 > {
   const modules = path.join(userPluginsDir(), 'node_modules');
-  let names: string[] = [];
+  const names: string[] = [];
   try {
     for (const entry of await fs.readdir(modules)) {
       if (entry.startsWith('.')) continue;

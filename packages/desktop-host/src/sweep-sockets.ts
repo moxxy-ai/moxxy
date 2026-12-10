@@ -38,7 +38,7 @@ export async function sweepStaleSockets(): Promise<SweepLog> {
   const dirs = candidateDirs();
   for (const dir of dirs) {
     if (!existsSync(dir)) continue;
-    let entries: string[] = [];
+    let entries: string[];
     try {
       entries = readdirSync(dir);
     } catch (e) {

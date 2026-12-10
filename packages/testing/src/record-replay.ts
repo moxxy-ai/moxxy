@@ -138,6 +138,7 @@ export class RecordedProvider implements LLMProvider {
       throw new Error(
         `RecordedProvider: unparseable fixture at ${file} (test='${this.testName}'): ` +
           `${err instanceof Error ? err.message : String(err)}`,
+        { cause: err },
       );
     }
     // A syntactically valid but wrong-shaped fixture (hand-edited, partially

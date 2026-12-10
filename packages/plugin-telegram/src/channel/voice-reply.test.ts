@@ -7,7 +7,8 @@ import { asTurnId, type MoxxyEvent } from '@moxxy/sdk';
 import type { ClientSession as Session } from '@moxxy/sdk';
 import { loadVoiceReplies, saveVoiceReplies, TELEGRAM_VOICE_REPLIES_KEY } from '../keys.js';
 import { runSlash } from './slash-handler.js';
-import { runUserTurn } from './turn-runner.js';
+import { runUserTurn, type TurnRunnerDeps } from './turn-runner.js';
+import type { Context } from 'grammy';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
 describe('telegram voice-replies vault flag round-trip', () => {
@@ -46,9 +47,9 @@ function slashSession(opts: { synth?: unknown } = {}): Session {
   } as unknown as Session;
 }
 
-function slashCtx(): { ctx: any; replies: string[] } {
+function slashCtx(): { ctx: Context; replies: string[] } {
   const replies: string[] = [];
-  return { replies, ctx: { reply: async (t: string) => void replies.push(t) } };
+  return { replies, ctx: { reply: async (t: string) => void replies.push(t) } as unknown as Context };
 }
 
 describe('/voice slash command', () => {
@@ -142,7 +143,7 @@ function turnSession(
 
 /** A frame-pump stand-in that captures the final assistant text the same way the
  *  real renderer does (assistant_message overwrites the body). */
-function fakeFramePump(): { framePump: any; flushedFinal: boolean[] } {
+function fakeFramePump(): { framePump: TurnRunnerDeps['framePump']; flushedFinal: boolean[] } {
   let body = '';
   const flushedFinal: boolean[] = [];
   const framePump = {
@@ -158,10 +159,10 @@ function fakeFramePump(): { framePump: any; flushedFinal: boolean[] } {
       snapshot: () => ({ body }),
     },
   };
-  return { framePump, flushedFinal };
+  return { framePump: framePump as unknown as TurnRunnerDeps['framePump'], flushedFinal };
 }
 
-const typingNoop = { start: () => {}, stop: () => {} } as any;
+const typingNoop = { start: () => {}, stop: () => {} } as unknown as TurnRunnerDeps['typing'];
 
 describe('turn-runner speakReply seam (final assistant text, voice replies on)', () => {
   it('calls speakReply with the final assistant body AFTER flushing the text', async () => {
@@ -172,7 +173,7 @@ describe('turn-runner speakReply seam (final assistant text, voice replies on)',
       emit({ type: 'assistant_message', content: 'Hello there.' });
     });
     await runUserTurn(
-      { reply: async () => {} } as any,
+      { reply: async () => {} } as unknown as Context,
       {
         session,
         bot: null,
@@ -193,7 +194,7 @@ describe('turn-runner speakReply seam (final assistant text, voice replies on)',
       emit({ type: 'tool_call_requested', callId: 'c1', name: 'read', input: {} });
     });
     await runUserTurn(
-      { reply: async () => {} } as any,
+      { reply: async () => {} } as unknown as Context,
       { session, bot: null, framePump, typing: typingNoop, speakReply: async (t) => void seen.push(t) },
       { chatId: 1, text: 'hi', model: undefined, controller: new AbortController(), turnId: asTurnId('t2'), spoken: true },
     );
@@ -206,7 +207,7 @@ describe('turn-runner speakReply seam (final assistant text, voice replies on)',
     const session = turnSession((emit) => emit({ type: 'assistant_message', content: 'Done.' }));
     await expect(
       runUserTurn(
-        { reply: async (t: string) => void replies.push(t) } as any,
+        { reply: async (t: string) => void replies.push(t) } as unknown as Context,
         {
           session,
           bot: null,

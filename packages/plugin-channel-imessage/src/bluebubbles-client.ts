@@ -83,6 +83,7 @@ export class BlueBubblesClient implements BlueBubblesClientLike {
       throw new Error(
         `Cannot reach the BlueBubbles server at ${this.base}. Is it running on this Mac? ` +
           `(${err instanceof Error ? err.message : String(err)})`,
+        { cause: err },
       );
     }
     if (res.status === 401 || res.status === 403) {

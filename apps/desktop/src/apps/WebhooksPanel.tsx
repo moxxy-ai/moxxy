@@ -9,20 +9,10 @@
  */
 
 import { useWebhooks } from '@moxxy/client-core';
-import { Button, Icon, Skeleton } from '@moxxy/desktop-ui';
-import type { WebhookSummary } from '@moxxy/desktop-ipc-contract';
+import { Icon, Skeleton } from '@moxxy/desktop-ui';
 import { StateToggle } from '../components/StateToggle';
 import { TargetSessionPicker } from './TargetSessionPicker';
 import { InstrumentBar } from '../shell/InstrumentBar';
-
-/** One-line activity summary: fires + last fire time + model override. */
-function activityLabel(w: WebhookSummary): string {
-  const parts: string[] = [`${w.fireCount} ${w.fireCount === 1 ? 'fire' : 'fires'}`];
-  if (w.lastFiredAt) parts.push(`last ${new Date(w.lastFiredAt).toLocaleString()}`);
-  if (w.lastResult) parts.push(`result: ${w.lastResult}`);
-  if (w.model) parts.push(w.model);
-  return parts.join(' · ');
-}
 
 export function WebhooksPanel(): JSX.Element {
   const hooks = useWebhooks();

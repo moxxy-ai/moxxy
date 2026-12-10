@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { App } from 'electron';
 import { DESKTOP_APP_HOST } from '@moxxy/desktop-host';
 import { RENDERER_HOST, pinRendererHostToLoopback } from './renderer-host.js';

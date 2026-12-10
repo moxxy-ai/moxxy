@@ -7,7 +7,7 @@ import {
 
 export type { PermissionPromptHandler };
 
-export interface InteractivePermissionResolverOptions extends DeferredPermissionResolverOptions {}
+export type InteractivePermissionResolverOptions = DeferredPermissionResolverOptions;
 
 /**
  * Build a PermissionResolver around an interactive prompt. Thin alias over

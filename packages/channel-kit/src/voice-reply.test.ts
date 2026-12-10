@@ -42,7 +42,7 @@ function makeSpawn(opts: {
   output?: Buffer;
   transcodeCode?: number;
   transcodeError?: boolean;
-}): { spawn: any; calls: string[][] } {
+}): { spawn: typeof import('node:child_process').spawn; calls: string[][] } {
   const calls: string[][] = [];
   const spawn = (cmd: string, args: string[]) => {
     calls.push([cmd, ...args]);
@@ -78,7 +78,8 @@ function makeSpawn(opts: {
     });
     return child;
   };
-  return { spawn, calls };
+  // A stand-in child process: only the parts the ffmpeg runner reads.
+  return { spawn: spawn as unknown as typeof import('node:child_process').spawn, calls };
 }
 
 describe('toSpeech — markdown → spoken text, as the app reads it aloud', () => {

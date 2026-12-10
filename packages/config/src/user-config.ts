@@ -461,7 +461,7 @@ export async function loadDisabledProviders(
  * The bad file is left in place for the user to inspect.
  */
 async function readUserConfigDoc(configPath: string): Promise<Document> {
-  let raw = '';
+  let raw: string;
   try {
     raw = await fs.readFile(configPath, 'utf8');
   } catch (err) {

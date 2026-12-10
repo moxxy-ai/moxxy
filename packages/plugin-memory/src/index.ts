@@ -47,7 +47,7 @@ export {
 } from './consolidate.js';
 import { memoryConsolidatePlugin as memoryConsolidatePluginRef } from './consolidate.js';
 
-export interface BuildMemoryPluginOptions extends MemoryStoreOptions {}
+export type BuildMemoryPluginOptions = MemoryStoreOptions;
 
 export function buildMemoryPlugin(opts: BuildMemoryPluginOptions = {}): { plugin: Plugin; store: MemoryStore } {
   const store = new MemoryStore(opts);

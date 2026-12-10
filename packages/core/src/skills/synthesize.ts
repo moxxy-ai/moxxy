@@ -182,6 +182,7 @@ async function writeUniqueSkill(dir: string, base: string, data: string): Promis
       if (n > MAX_ATTEMPTS) {
         throw new Error(
           `synthesize_skill: could not find a free filename for "${base}" after ${MAX_ATTEMPTS} attempts`,
+          { cause: err },
         );
       }
     }

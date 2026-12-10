@@ -259,6 +259,7 @@ async function loadDefaultFactory(cacheDir?: string): Promise<PipelineFactory> {
       "@moxxy/plugin-embeddings-transformers: failed to load '@huggingface/transformers'. " +
         'Make sure the dependency is installed (it ships ONNX binaries that need a successful install). ' +
         `Original error: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
     );
   }
 }
