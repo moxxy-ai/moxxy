@@ -162,6 +162,35 @@ describe('useModelTuning', () => {
     expect(result.current.effortLevels).toEqual(['off', 'low', 'medium', 'high', 'xhigh']);
   });
 
+  it('does not save a reported Default as a user choice when changing Fast', async () => {
+    installApi();
+    const { result } = renderHook(() => useModelTuning('ws', infoWith({ reasoningEffort: 'default' }), 'gpt-6-luna'));
+
+    await act(() => result.current.setFast(true));
+
+    expect(JSON.parse(localStorage.getItem('moxxy.model.tuning.v2') ?? 'null')).toEqual({ ws: { fast: true } });
+  });
+
+  it('offers Default and keeps Off available only on Gateway models that support it', () => {
+    const info = infoWith({
+      activeProvider: 'ai-gateway',
+      providers: [{ name: 'ai-gateway', models: [
+        { id: 'vendor/always', supportsReasoning: true, reasoningCanDisable: false },
+        { id: 'vendor/toggle', supportsReasoning: true, reasoningCanDisable: true },
+      ] }],
+    });
+    const { result, rerender } = renderHook(({ model }) => useModelTuning('ws', info, model), {
+      initialProps: { model: 'vendor/always' },
+    });
+
+    expect(result.current.effort).toBe('default');
+    expect(result.current.effortLevels).toEqual(['default', 'low', 'medium', 'high', 'xhigh']);
+
+    rerender({ model: 'vendor/toggle' });
+    expect(result.current.effort).toBe('off');
+    expect(result.current.effortLevels).toEqual(['off', 'default', 'low', 'medium', 'high', 'xhigh']);
+  });
+
   it('offers an agent connection no Off: the agent always thinks, from Low up', () => {
     installApi();
     const agent = infoWith({

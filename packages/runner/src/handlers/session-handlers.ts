@@ -28,8 +28,8 @@ export function handleModeSetActive(ctx: HandlerContext, raw: unknown): Record<s
 
 /**
  * Set the session's reasoning/thinking effort (v9). Mirrors the CLI's proven
- * `config.context.reasoning` path: `off` clears the preference, the others map
- * onto `session.reasoning = { effort }`. `run-turn` forwards it to each turn's
+ * `config.context.reasoning` path: `off` clears the preference, `default` uses
+ * the model's own effort, and explicit levels set `{ effort }`. `run-turn` forwards it to each turn's
  * ModeContext, and `collectProviderStream` gates it on the active model's
  * `supportsReasoning` flag — so a provider that ignores the knob is unaffected.
  * Broadcast the fresh snapshot so attached clients reflect the new effort.
@@ -39,7 +39,7 @@ export function handleSessionSetReasoning(
   raw: unknown,
 ): Record<string, never> {
   const { effort } = sessionSetReasoningParamsSchema.parse(raw);
-  ctx.session.reasoning = effort === 'off' ? undefined : { effort };
+  ctx.session.reasoning = effort === 'off' ? undefined : effort === 'default' ? true : { effort };
   ctx.broadcastInfo();
   return {};
 }

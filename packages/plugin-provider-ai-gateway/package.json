@@ -31,6 +31,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./catalog": {
+      "types": "./dist/models.d.ts",
+      "import": "./dist/models.js"
     }
   },
   "files": [
@@ -59,8 +63,7 @@
         }
       ],
       "provider": {
-        "auth": "key",
-        "defaultModel": "anthropic/claude-sonnet-5.5"
+        "auth": "key"
       }
     }
   },

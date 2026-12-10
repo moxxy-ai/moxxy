@@ -1,5 +1,3 @@
-/** Shape of the Gateway's model list, shared by the catalog code and its generated snapshot. */
-
 /** One entry of the Gateway's `/v1/models` list (only the fields Moxxy reads). */
 export interface GatewayModelEntry {
   readonly id: string;

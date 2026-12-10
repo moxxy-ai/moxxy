@@ -17,6 +17,7 @@ export interface ProviderInfo {
   readonly models: ReadonlyArray<{
     readonly id: string;
     readonly supportsReasoning?: boolean;
+    readonly reasoningCanDisable?: boolean;
     readonly supportsFast?: boolean;
   }>;
   readonly supportsLiveModelDiscovery?: boolean;

@@ -2,19 +2,16 @@
  * The Gateway's model catalog, as Moxxy needs it.
  *
  * The Gateway publishes every model with its limits and abilities at
- * `GET /v1/models` (public, no key). Moxxy turns the language models that can
- * call tools into `ModelDescriptor`s, so the picker, compaction and the
- * image/document checks work from the Gateway's own data.
+ * `GET /v1/models` (public, no key). The picker and harness use the Gateway's
+ * descriptors for tool support, context budgets and accepted attachments.
  */
 import type { ModelDescriptor, ReasoningEffort } from '@moxxy/sdk';
-import { FALLBACK_CATALOG } from './fallback-catalog.generated.js';
 import type { GatewayModelEntry } from './catalog-entry.js';
 
 export type { GatewayModelEntry };
 
 export const DEFAULT_GATEWAY_BASE_URL = 'https://ai-gateway.vercel.sh/v1';
 const CATALOG_TIMEOUT_MS = 10_000;
-
 
 /** The effort levels the AI SDK's `reasoning` setting accepts, lowest first. */
 const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -24,11 +21,7 @@ const FAST_SUFFIX = '-fast';
 const BATCH_SUFFIX = '-batch';
 
 function isOfferable(entry: GatewayModelEntry): boolean {
-  return (
-    entry.type === 'language' &&
-    (entry.tags?.includes('tool-use') ?? false) &&
-    !entry.id.endsWith(BATCH_SUFFIX)
-  );
+  return entry.type === 'language' && !entry.id.endsWith(BATCH_SUFFIX);
 }
 
 /** The `-fast` twin of `id`, when the catalog lists one. */
@@ -39,23 +32,25 @@ export function fastTwin(entries: ReadonlyArray<GatewayModelEntry>, id: string):
 
 function toDescriptor(entry: GatewayModelEntry, entries: ReadonlyArray<GatewayModelEntry>): ModelDescriptor {
   const input = entry.modalities?.input ?? [];
+  const supportsReasoning = entry.tags?.includes('reasoning') === true || (entry.reasoning_options?.length ?? 0) > 0;
   return {
     id: entry.id,
     contextWindow: entry.context_window ?? 0,
     ...(entry.max_tokens ? { maxOutputTokens: entry.max_tokens } : {}),
-    supportsTools: true,
+    supportsTools: entry.tags?.includes('tool-use') ?? false,
     supportsStreaming: true,
     supportsImages: input.includes('image'),
     supportsDocuments: input.includes('pdf'),
     supportsAudio: input.includes('audio'),
-    supportsReasoning: entry.tags?.includes('reasoning') ?? false,
+    supportsReasoning,
+    ...(supportsReasoning ? { reasoningCanDisable: canStopThinking(entry) } : {}),
     supportsFast: fastTwin(entries, entry.id) !== undefined,
   };
 }
 
 /**
- * The models Moxxy offers: language models that can call tools. Batch-only
- * ids and `-fast` twins are left out — fast mode picks the twin by itself.
+ * Chat models. Batch-only ids are served separately, and fast mode selects
+ * the `-fast` twin from the model's existing entry.
  */
 export function toModelCatalog(entries: ReadonlyArray<GatewayModelEntry>): ModelDescriptor[] {
   const ids = new Set(entries.map((e) => e.id));
@@ -64,10 +59,6 @@ export function toModelCatalog(entries: ReadonlyArray<GatewayModelEntry>): Model
     .filter((e) => !(e.id.endsWith(FAST_SUFFIX) && ids.has(e.id.slice(0, -FAST_SUFFIX.length))))
     .map((e) => toDescriptor(e, entries));
 }
-
-/** Offered before the live list is read, and whenever it cannot be. */
-export const fallbackCatalog: ReadonlyArray<GatewayModelEntry> = FALLBACK_CATALOG;
-export const fallbackModels: ReadonlyArray<ModelDescriptor> = toModelCatalog(FALLBACK_CATALOG);
 
 /**
  * The effort to send. A model that lists its effort levels gets the closest
@@ -86,6 +77,36 @@ export function pickReasoningEffort(
   const sorted = [...offered].sort((a, b) => rank(a) - rank(b));
   const below = sorted.filter((e) => rank(e) <= rank(effort));
   return below.at(-1) ?? sorted[0]!;
+}
+
+/** The AI SDK's `reasoning` call setting. */
+export type GatewayReasoning = GatewayEffort | 'none' | 'provider-default';
+
+/** Whether Moxxy can switch this model's thinking off through the Gateway. */
+function canStopThinking(entry: GatewayModelEntry): boolean {
+  return (entry.reasoning_options ?? []).some(
+    (o) => o.type === 'toggle' || (o.type === 'effort' && (o.values ?? []).includes('none')),
+  );
+}
+
+/**
+ * Moxxy's reasoning switch, as the AI SDK's `reasoning` setting.
+ *
+ * - off (`undefined` / `false`): `'none'` for a model that can stop thinking;
+ *   nothing for a model that always thinks or never does, so the Gateway
+ *   keeps its own behaviour instead of refusing the call;
+ * - on without a level (`true` / `{}`): the model's own default depth;
+ * - on with a level: that level, moved to one the model offers.
+ */
+export function reasoningSetting(
+  entry: GatewayModelEntry | undefined,
+  reasoning: { readonly effort?: ReasoningEffort } | boolean | undefined,
+): GatewayReasoning | undefined {
+  if (reasoning === undefined || reasoning === false) {
+    return entry && canStopThinking(entry) ? 'none' : undefined;
+  }
+  if (reasoning === true || reasoning.effort === undefined) return 'provider-default';
+  return pickReasoningEffort(entry, reasoning.effort);
 }
 
 function isEntry(value: unknown): value is GatewayModelEntry {

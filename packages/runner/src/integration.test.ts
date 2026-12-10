@@ -6,7 +6,7 @@
  */
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { platformSocket } from './socket-path.js';
 import {
@@ -28,6 +28,7 @@ import {
   defineSynthesizer,
   defineTool,
   defineTranscriber,
+  waitFor as waitForEvent,
   z,
 } from '@moxxy/sdk';
 import { HISTORY_PAGE_MAX_CHARS, asToolCallId, assertDefined } from '@moxxy/sdk';
@@ -529,6 +530,24 @@ describe('runner end-to-end', () => {
     await waitFor(() => session.reasoning === undefined);
     for await (const _event of remote.runTurn('think less')) void _event;
     expect(provider.received.at(-1)?.reasoning).toBeUndefined();
+  });
+
+  it('shares the provider-default reasoning choice with every attached client', async () => {
+    const socketPath = tmpSocket();
+    const session = new Session({ cwd: process.cwd(), logger: silentLogger });
+    servers.push(await startRunnerServer(session, { socketPath }));
+    const remote = await attach(socketPath);
+    const observer = await attach(socketPath);
+
+    await remote.providerAdmin.setReasoning('default');
+
+    expect(session.turnReasoning()).toBe(true);
+    const reported = await waitForEvent(() => observer.getInfo().reasoningEffort === 'default' || undefined, {
+      wakeOn: [(wake) => observer.onInfoChanged(wake)],
+      timeoutMs: 2000,
+    });
+    expect(reported).toEqual({ status: 'ready', value: true });
+    expect(remote.getInfo().reasoningEffort).toBe('default');
   });
 
   it('switches the session to fast mode, which every client sees and the provider receives (v24)', async () => {
@@ -1205,7 +1224,7 @@ describe('provider management (protocol v7)', () => {
   }
 
   it('provider.setEnabled disables in the live registry, persists, and pushes info', async () => {
-    await withTempHome(async (home) => {
+    await withTempHome(async () => {
       const socketPath = tmpSocket();
       const provider = new FakeProvider({ script: [textReply('hi')] });
       const session = buildSession(provider);
@@ -1238,7 +1257,7 @@ describe('provider management (protocol v7)', () => {
     // parallel; the desktop can toggle two providers in quick succession) write
     // DIFFERENT fields; the writer's mutex serializes them so the second reads
     // the doc including the first's write — BOTH disables land, neither lost.
-    await withTempHome(async (home) => {
+    await withTempHome(async () => {
       const socketPath = tmpSocket();
       const provider = new FakeProvider({ script: [textReply('hi')] });
       const session = buildSession(provider);
@@ -1285,7 +1304,7 @@ describe('provider management (protocol v7)', () => {
     // persists `plugins.provider.items.<name>.enabled` — different fields, both
     // serialized by the config writer's mutex. A setActive racing a toggle must
     // not clobber the other; both effects persist.
-    await withTempHome(async (home) => {
+    await withTempHome(async () => {
       const socketPath = tmpSocket();
       const provider = new FakeProvider({ script: [textReply('hi')] });
       const session = buildSession(provider);

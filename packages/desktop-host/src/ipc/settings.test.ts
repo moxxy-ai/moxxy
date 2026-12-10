@@ -44,6 +44,7 @@ describe('settings.providerCatalog', () => {
     expect(await catalog()).toEqual([
       { name: 'anthropic', kind: 'api' },
       { name: 'openai', kind: 'api' },
+      { name: 'ai-gateway', kind: 'api' },
       { name: 'claude-code', kind: 'agent' },
       { name: 'codex-agent', kind: 'agent' },
       { name: 'opencode', kind: 'agent' },

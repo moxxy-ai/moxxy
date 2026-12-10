@@ -12,12 +12,17 @@ import type { ProviderCatalogEntry } from '@moxxy/desktop-ipc-contract';
 /** Shown until `settings.providerCatalog` answers. */
 const FALLBACK: ReadonlyArray<string> = ['anthropic', 'openai'];
 
-const LABEL: Readonly<Record<string, string>> = { anthropic: 'Anthropic', openai: 'OpenAI' };
+const LABEL: Readonly<Record<string, string>> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  'ai-gateway': 'Vercel AI Gateway',
+};
 
 /** Where each known service hands out keys, opened from "Where do I get a key?". */
 const KEY_PAGE: Readonly<Record<string, string>> = {
   anthropic: 'https://console.anthropic.com/settings/keys',
   openai: 'https://platform.openai.com/api-keys',
+  'ai-gateway': 'https://vercel.com/docs/ai-gateway/authentication-and-byok/api-keys',
 };
 
 export function serviceLabel(name: string): string {

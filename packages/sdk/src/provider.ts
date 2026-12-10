@@ -187,6 +187,8 @@ export interface ModelDescriptor {
    * for this model. When false, `ProviderRequest.reasoning` is ignored.
    */
   readonly supportsReasoning?: boolean;
+  /** Whether the provider advertises an off setting for this reasoning model. */
+  readonly reasoningCanDisable?: boolean;
   /** Whether the provider can serve this model on a faster tier (see `ProviderRequest.fast`). */
   readonly supportsFast?: boolean;
   /**
@@ -219,6 +221,12 @@ export interface LLMProvider {
     model: string,
     options?: { readonly signal?: AbortSignal },
   ): Promise<void>;
+  /**
+   * Optional: wait for a model list the provider reads at runtime. The runtime
+   * calls it only when a turn has no model to pick yet (nothing named, nothing
+   * set, `models` still empty), then picks again.
+   */
+  loadModels?(options?: { readonly signal?: AbortSignal }): Promise<void>;
   stream(req: ProviderRequest): AsyncIterable<ProviderEvent>;
   /**
    * Present on an agent connection: run one turn of the vendor's own coding

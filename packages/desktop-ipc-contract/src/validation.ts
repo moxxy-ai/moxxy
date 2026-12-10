@@ -497,7 +497,7 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   // can't push an arbitrary string through to the runner / provider request.
   'settings.setReasoning': z.object({
     workspaceId: optionalWorkspace,
-    effort: z.enum(['off', 'low', 'medium', 'high', 'xhigh']),
+    effort: z.enum(['off', 'default', 'low', 'medium', 'high', 'xhigh']),
   }),
   'settings.mcpSources': z.object({ workspaceId: optionalWorkspace }).optional(),
   'settings.mcpSetSource': z.object({ workspaceId: optionalWorkspace, name: z.string().min(1).max(256), source: z.enum(['moxxy', 'agent']) }).strict(),

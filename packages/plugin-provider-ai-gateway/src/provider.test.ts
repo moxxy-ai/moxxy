@@ -40,7 +40,7 @@ function providerFor(model: MockLanguageModelV4, catalog?: GatewayModelEntry[]) 
       used.push(id);
       return model;
     },
-    ...(catalog ? { catalog } : {}),
+    loadCatalog: async () => catalog ?? [],
   });
   return { provider, used };
 }
@@ -202,6 +202,30 @@ describe('AiGatewayProvider.stream: request settings', () => {
   });
 });
 
+describe('AiGatewayProvider.stream: the reasoning switch', () => {
+  const thinker: GatewayModelEntry = {
+    id: MODEL,
+    type: 'language',
+    context_window: 200_000,
+    tags: ['tool-use', 'reasoning'],
+    reasoning_options: [{ type: 'toggle' }],
+  };
+
+  it('turns the model’s thinking off while Moxxy has reasoning off', async () => {
+    const model = modelStreaming([finish('stop')]);
+    const { provider } = providerFor(model, [thinker]);
+    await collect(provider.stream(userAsk));
+    expect(model.doStreamCalls[0]!.reasoning).toBe('none');
+  });
+
+  it('lets the model think at its own depth when reasoning is on without a level', async () => {
+    const model = modelStreaming([finish('stop')]);
+    const { provider } = providerFor(model, [thinker]);
+    await collect(provider.stream({ ...userAsk, reasoning: true }));
+    expect(model.doStreamCalls[0]!.reasoning).toBe('provider-default');
+  });
+});
+
 describe('AiGatewayProvider.stream: reasoning', () => {
   it('streams reasoning and keeps each part’s metadata for the next call', async () => {
     const { provider } = providerFor(
@@ -357,36 +381,81 @@ describe('AiGatewayProvider', () => {
     expect(() => new AiGatewayProvider({ apiKey: '  ' })).toThrow(/AI_GATEWAY_API_KEY/);
   });
 
-  it('estimates tokens without a network call', async () => {
+  it('does not estimate tokens: real usage comes from the Gateway with each answer', async () => {
     const { provider } = providerFor(modelStreaming([]));
-    const n = await provider.countTokens({ model: MODEL, messages: userAsk.messages, system: 'x'.repeat(400) });
-    expect(n).toBeGreaterThanOrEqual(100);
+    await expect(provider.countTokens({ model: MODEL, messages: userAsk.messages })).resolves.toBe(0);
   });
 
-  it('publishes the Gateway’s data for a model picked outside the built-in list', async () => {
-    const entry: GatewayModelEntry = {
-      id: 'acme/new-model',
-      type: 'language',
-      context_window: 64_000,
-      max_tokens: 8_000,
-      tags: ['tool-use'],
-    };
-    const provider = new AiGatewayProvider({ apiKey: 'k', languageModel: () => modelStreaming([]), loadCatalog: async () => [entry] });
-    expect(provider.models.some((m) => m.id === 'acme/new-model')).toBe(false);
-    await provider.prepareModel('acme/new-model');
-    expect(provider.models.find((m) => m.id === 'acme/new-model')).toMatchObject({ contextWindow: 64_000, maxOutputTokens: 8_000 });
-  });
-
-  it('keeps working on the built-in list when the Gateway catalog cannot be read', async () => {
+  it('has no models until it has read them from the Gateway', async () => {
+    const entry: GatewayModelEntry = { id: 'acme/new-model', type: 'language', context_window: 64_000, max_tokens: 8_000, tags: ['tool-use'] };
+    let reads = 0;
     const provider = new AiGatewayProvider({
       apiKey: 'k',
       languageModel: () => modelStreaming([]),
       loadCatalog: async () => {
+        reads += 1;
+        return [entry];
+      },
+    });
+    expect(provider.models).toEqual([]);
+    await provider.prepareModel('acme/new-model');
+    expect(provider.models).toEqual([expect.objectContaining({ id: 'acme/new-model', contextWindow: 64_000, maxOutputTokens: 8_000 })]);
+    expect(reads).toBe(1);
+  });
+
+  it('starts reading the list as soon as it is connected, before any turn', async () => {
+    let reads = 0;
+    new AiGatewayProvider({
+      apiKey: 'k',
+      languageModel: () => modelStreaming([]),
+      loadCatalog: async () => {
+        reads += 1;
+        return [];
+      },
+    });
+    await Promise.resolve();
+    expect(reads).toBe(1);
+  });
+
+  it('lets a turn with no model chosen wait for the list, and reads again after a failed read', async () => {
+    const lists: Array<() => Promise<GatewayModelEntry[]>> = [
+      async () => {
+        throw new Error('offline');
+      },
+      async () => [{ id: 'acme/listed', type: 'language', context_window: 1_000, tags: ['tool-use'] }],
+    ];
+    const provider = new AiGatewayProvider({
+      apiKey: 'k',
+      languageModel: () => modelStreaming([]),
+      loadCatalog: () => (lists.shift() ?? (async () => []))(),
+    });
+    await provider.loadModels();
+    expect(provider.models.map((m) => m.id)).toEqual(['acme/listed']);
+  });
+
+  it('reads the list again for a model released after the last read', async () => {
+    const lists: GatewayModelEntry[][] = [[], [{ id: 'acme/brand-new', type: 'language', context_window: 1_000, tags: ['tool-use'] }]];
+    const provider = new AiGatewayProvider({
+      apiKey: 'k',
+      languageModel: () => modelStreaming([]),
+      loadCatalog: async () => lists.shift() ?? [],
+    });
+    await provider.prepareModel('acme/brand-new');
+    expect(provider.models.map((m) => m.id)).toEqual(['acme/brand-new']);
+  });
+
+  it('still runs the chosen model when the Gateway list cannot be read', async () => {
+    const model = modelStreaming([{ type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'ok' }, finish('stop')]);
+    const provider = new AiGatewayProvider({
+      apiKey: 'k',
+      languageModel: () => model,
+      loadCatalog: async () => {
         throw new Error('offline');
       },
     });
-    const before = provider.models.length;
-    await expect(provider.prepareModel('acme/whatever')).resolves.toBeUndefined();
-    expect(provider.models.length).toBe(before);
+    await expect(provider.prepareModel(MODEL)).resolves.toBeUndefined();
+    expect(provider.models).toEqual([]);
+    const events = await collect(provider.stream(userAsk));
+    expect(events.at(-1)).toMatchObject({ type: 'message_end', stopReason: 'end_turn' });
   });
 });

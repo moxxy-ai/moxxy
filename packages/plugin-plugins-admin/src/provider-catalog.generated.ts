@@ -31,8 +31,7 @@ export const PROVIDER_PLUGIN_CATALOG = [
       }
     ],
     "provider": {
-      "auth": "key",
-      "defaultModel": "anthropic/claude-sonnet-5.5"
+      "auth": "key"
     }
   },
   {

@@ -35,6 +35,7 @@
     "@moxxy/model-fetch": "workspace:*",
     "@moxxy/plugin-browser": "workspace:*",
     "@moxxy/plugin-computer-control": "workspace:*",
+    "@moxxy/plugin-provider-ai-gateway": "workspace:*",
     "@moxxy/plugin-provider-local": "workspace:*",
     "@moxxy/plugin-provider-openai": "workspace:*",
     "@moxxy/plugin-scheduler": "workspace:*",

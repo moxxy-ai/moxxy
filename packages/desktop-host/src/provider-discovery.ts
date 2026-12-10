@@ -21,12 +21,15 @@ import type { ModelDescriptor, SessionInfo } from '@moxxy/sdk';
 import { moxxyHome } from '@moxxy/sdk/server';
 import type { VaultStore } from '@moxxy/plugin-vault';
 import { discoverLocalModelDescriptors } from '@moxxy/plugin-provider-local';
+// The catalog entry point only: the AI SDK itself stays out of the main process.
+import { fetchGatewayCatalog, toModelCatalog } from '@moxxy/plugin-provider-ai-gateway/catalog';
 import { openAICompatModelsURL } from '@moxxy/plugin-provider-openai';
 
 /** Bound the live `/v1/models` request so a hung provider can't wedge the
  *  IPC handler (and the Settings model picker) indefinitely. */
 const MODELS_FETCH_TIMEOUT_MS = 15_000;
-let discoveredLocalModels: ReadonlyArray<ModelDescriptor> = [];
+/** The last catalog read per provider (Ollama, Vercel AI Gateway), for session.info. */
+const discoveredModels = new Map<string, ReadonlyArray<ModelDescriptor>>();
 
 /**
  * The vault API key is about to ride on this baseURL's request — only attach it
@@ -215,8 +218,20 @@ export async function fetchProviderModels(
     readonly signal?: AbortSignal;
     /** Where a stored vendor's key is read; only a stored vendor needs one. */
     readonly vault?: Pick<VaultStore, 'get'>;
+    /** The Gateway's API base; defaults to Vercel's. */
+    readonly aiGatewayBaseURL?: string;
   } = {},
 ): Promise<ReadonlyArray<string>> {
+  if (providerName === 'ai-gateway') {
+    // Public list, no key: every model the Gateway offers, with its limits.
+    const entries = await fetchGatewayCatalog({
+      ...(options.aiGatewayBaseURL ? { baseURL: options.aiGatewayBaseURL } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    const descriptors = toModelCatalog(entries);
+    discoveredModels.set(providerName, descriptors);
+    return descriptors.map((descriptor) => descriptor.id);
+  }
   if (providerName === 'local') {
     const { config } = await readProviderItem(providerName);
     const baseURL = typeof config['baseURL'] === 'string' ? config['baseURL'] : undefined;
@@ -224,7 +239,7 @@ export async function fetchProviderModels(
       baseURL ? { baseURL } : {},
       options.signal ? { signal: options.signal } : {},
     );
-    discoveredLocalModels = descriptors;
+    discoveredModels.set(providerName, descriptors);
     return descriptors.map((descriptor) => descriptor.id);
   }
   const stored = await readStoredProviders();
@@ -262,16 +277,15 @@ export async function fetchProviderModels(
   return ids.sort();
 }
 
-/** Overlay the desktop's last validated Ollama catalog onto runner metadata. */
-export function mergeDiscoveredLocalModels(info: SessionInfo): SessionInfo {
-  if (discoveredLocalModels.length === 0) return info;
+/** Overlay the desktop's last read live catalogs (Ollama, AI Gateway) onto runner metadata. */
+export function mergeDiscoveredModels(info: SessionInfo): SessionInfo {
+  if (discoveredModels.size === 0) return info;
   return {
     ...info,
-    providers: info.providers.map((provider) => (
-      provider.name === 'local'
-        ? { ...provider, models: discoveredLocalModels }
-        : provider
-    )),
+    providers: info.providers.map((provider) => {
+      const models = discoveredModels.get(provider.name);
+      return models && models.length > 0 ? { ...provider, models } : provider;
+    }),
   };
 }
 
@@ -300,7 +314,7 @@ export async function resolveLocalModelForTurn(): Promise<string> {
     ? item.config['baseURL']
     : undefined;
   const descriptors = await discoverLocalModelDescriptors(baseURL ? { baseURL } : {});
-  discoveredLocalModels = descriptors;
+  discoveredModels.set('local', descriptors);
   return requireAvailableLocalModel(item.model, descriptors.map((descriptor) => descriptor.id));
 }
 

@@ -47,7 +47,7 @@ export function makeProviderAdminView(ctx: ViewContext): ProviderAdminClientView
       await peer.request(RunnerMethod.ProviderConfigure, { name, patch });
     },
     setReasoning: async (effort) => {
-      requireServerProtocol(9, 'Setting reasoning effort');
+      requireServerProtocol(effort === 'default' ? 39 : 9, 'Setting reasoning effort');
       await peer.request(RunnerMethod.SessionSetReasoning, { effort });
     },
     setFast: async (enabled) => {

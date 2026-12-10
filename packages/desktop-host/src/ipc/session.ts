@@ -114,8 +114,8 @@ export function registerSessionHandlers(
   handle('session.info', async (args) => {
     const session = await waitForRemoteSession(pool, args?.workspaceId);
     if (!session) return null;
-    const { mergeDiscoveredLocalModels } = await import('../provider-discovery.js');
-    return mergeDiscoveredLocalModels(session.getInfo());
+    const { mergeDiscoveredModels } = await import('../provider-discovery.js');
+    return mergeDiscoveredModels(session.getInfo());
   });
   handle('session.runTurn', async ({
     workspaceId,

@@ -43,7 +43,7 @@ export function registerMcpSetupHandlers(pool: RunnerPool): void {
       if (helper.getInfo().activeProvider !== info.activeProvider) {
         await helper.setActiveProvider(info.activeProvider);
       }
-      if (info.reasoningEffort !== 'default') {
+      if (info.reasoningEffort !== helper.getInfo().reasoningEffort) {
         await helper.providerAdmin.setReasoning(info.reasoningEffort ?? 'off');
       }
       if (info.fast !== undefined) await helper.providerAdmin.setFast(info.fast);

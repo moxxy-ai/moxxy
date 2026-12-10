@@ -218,7 +218,8 @@ import type {
  * a line as one without a picture. This bump sends every older desktop through
  * the installer, so the app it falls back to reads those files too.
  */
-export const RUNNER_PROTOCOL_VERSION = 38;
+/** v39: `session.setReasoning` accepts `default` to let a model choose its reasoning effort. */
+export const RUNNER_PROTOCOL_VERSION = 39;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -488,11 +489,9 @@ export interface ModeSetActiveParams {
   readonly name: string;
 }
 
-/** Reasoning-effort levels accepted by `session.setReasoning` (v9). `off` clears
- *  the preference (no reasoning requested); the others map to
- *  `session.reasoning = { effort }`, the CLI's proven `config.context.reasoning`
- *  shape. */
-export type ReasoningEffortLevel = 'off' | 'low' | 'medium' | 'high' | 'xhigh';
+/** `off` clears the reasoning preference, `default` enables it at the model's
+ *  own effort (v39), and the other levels set an explicit effort. */
+export type ReasoningEffortLevel = 'off' | 'default' | 'low' | 'medium' | 'high' | 'xhigh';
 export interface SessionSetReasoningParams {
   readonly effort: ReasoningEffortLevel;
 }
@@ -777,7 +776,7 @@ export const questionAnswerParamsSchema = z
 export const modeSetActiveParamsSchema = z.object({ name: z.string() });
 
 export const sessionSetReasoningParamsSchema = z.object({
-  effort: z.enum(['off', 'low', 'medium', 'high', 'xhigh']),
+  effort: z.enum(['off', 'default', 'low', 'medium', 'high', 'xhigh']),
 });
 
 export const sessionSetFastParamsSchema = z.object({ enabled: z.boolean() });

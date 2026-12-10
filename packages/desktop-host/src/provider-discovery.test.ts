@@ -21,7 +21,7 @@ import {
   readAdminProviderNames,
   readAdminProviderDetails,
   fetchProviderModels,
-  mergeDiscoveredLocalModels,
+  mergeDiscoveredModels,
   requireAvailableLocalModel,
 } from './provider-discovery';
 import { removeDirSync } from '@moxxy/vitest-preset/fs';
@@ -243,7 +243,7 @@ describe('fetchProviderModels', () => {
           }],
         }],
       } as unknown as SessionInfo;
-      expect(mergeDiscoveredLocalModels(info).providers[0]?.models).toContainEqual(
+      expect(mergeDiscoveredModels(info).providers[0]?.models).toContainEqual(
         expect.objectContaining({
           id: 'SpeakLeash/bielik-11b-v3.0-instruct:Q8_0',
           contextWindow: 4_096,
@@ -251,6 +251,43 @@ describe('fetchProviderModels', () => {
       );
       expect(requests).toContain('/v1/models');
       expect(requests).toContain('/api/ps');
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  });
+
+  it('lists every Vercel AI Gateway model from the Gateway itself, with its limits for session.info', async () => {
+    const requests: Array<{ url: string; auth: string | undefined }> = [];
+    const server = createServer((request, response) => {
+      requests.push({ url: request.url ?? '', auth: request.headers.authorization });
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({
+        data: [
+          { id: 'acme/thinker', type: 'language', context_window: 400_000, max_tokens: 32_000, tags: ['tool-use', 'reasoning'] },
+          { id: 'acme/thinker-fast', type: 'language', context_window: 400_000, tags: ['tool-use'] },
+          { id: 'acme/embedder', type: 'embedding' },
+        ],
+      }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address() as AddressInfo;
+    try {
+      await expect(
+        fetchProviderModels('ai-gateway', { aiGatewayBaseURL: `http://127.0.0.1:${address.port}/v1` }),
+      ).resolves.toEqual(['acme/thinker']);
+      // The list is public: no key leaves the machine for it.
+      expect(requests).toEqual([{ url: '/v1/models', auth: undefined }]);
+      const info = {
+        activeProvider: 'ai-gateway',
+        providers: [{ name: 'ai-gateway', models: [] }],
+      } as unknown as SessionInfo;
+      expect(mergeDiscoveredModels(info).providers[0]?.models).toEqual([
+        expect.objectContaining({ id: 'acme/thinker', contextWindow: 400_000, supportsReasoning: true, supportsFast: true }),
+      ]);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => {

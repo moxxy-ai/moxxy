@@ -37,7 +37,7 @@ export function registerSettingsHandlers(pool: RunnerPool, deps: SettingsHandler
     // provisioned on first sign-in) are always pickable. Admin-registered ones
     // come from the unified config so the onboarding dropdown reflects whatever
     // the user already added via `provider_add` (zai, openrouter, …).
-    const builtins = ['anthropic', 'openai', 'claude-code', 'codex-agent', 'opencode'];
+    const builtins = ['anthropic', 'openai', 'ai-gateway', 'claude-code', 'codex-agent', 'opencode'];
     const { readAdminProviderNames } = await import('../provider-discovery');
     const admin = await readAdminProviderNames();
     const seen = new Set<string>();

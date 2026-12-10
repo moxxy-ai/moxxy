@@ -78,7 +78,12 @@ export async function* runTurn(
     let model: string;
     try {
       provider = session.providers.getActive();
-      const resolvedModel = resolveTurnModel(session, provider, opts.model);
+      let resolvedModel = resolveTurnModel(session, provider, opts.model);
+      if (!resolvedModel && provider.loadModels) {
+        // A provider that reads its models at runtime may not have them yet.
+        await provider.loadModels({ signal: opts.signal ? AbortSignal.any([session.signal, opts.signal]) : session.signal });
+        resolvedModel = resolveTurnModel(session, provider, opts.model);
+      }
       if (!resolvedModel) {
         throw new Error(
           `Active provider '${provider.name}' has no models configured`,

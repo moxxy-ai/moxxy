@@ -1,12 +1,11 @@
 import { definePlugin, defineProvider } from '@moxxy/sdk';
 import { createGateway } from 'ai';
 import { AiGatewayProvider, type AiGatewayProviderConfig } from './provider.js';
-import { fallbackModels } from './models.js';
-import { AI_GATEWAY_KEY_NAME, AI_GATEWAY_PROVIDER, AI_GATEWAY_STARTER_MODEL } from './constants.js';
+import { AI_GATEWAY_KEY_NAME, AI_GATEWAY_PROVIDER } from './constants.js';
 import { toErrorEvent } from './errors.js';
 
 export { AiGatewayProvider, type AiGatewayProviderConfig };
-export { fallbackModels, fetchGatewayCatalog, toModelCatalog, type GatewayModelEntry } from './models.js';
+export { fetchGatewayCatalog, toModelCatalog, type GatewayModelEntry } from './models.js';
 export { AI_GATEWAY_KEY_NAME, AI_GATEWAY_PROVIDER } from './constants.js';
 
 function pickConfig(config: Record<string, unknown>): AiGatewayProviderConfig {
@@ -33,8 +32,10 @@ async function validateGatewayKey(apiKey: string): Promise<{ ok: true } | { ok: 
 
 export const aiGatewayProviderDef = defineProvider({
   name: AI_GATEWAY_PROVIDER,
-  models: [...fallbackModels],
-  starterModel: AI_GATEWAY_STARTER_MODEL,
+  // No built-in list: the client reads every model from the Gateway once a
+  // key is connected (see AiGatewayProvider).
+  models: [],
+  supportsLiveModelDiscovery: true,
   auth: {
     kind: 'apiKey',
     envVar: AI_GATEWAY_KEY_NAME,

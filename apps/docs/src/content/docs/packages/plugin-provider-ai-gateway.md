@@ -27,8 +27,9 @@ The desktop app and `install.sh` ship it with the other providers.
 
 ## Auth
 
-Create a key in the Vercel dashboard (AI Gateway → API Keys) and store it as
-`AI_GATEWAY_API_KEY` (`moxxy init`, `/vault`, or the desktop provider settings).
+Create a key in the Vercel dashboard (AI Gateway → API Keys). Choose Vercel AI
+Gateway in the desktop setup's **I have an API key** form, or store the key as
+`AI_GATEWAY_API_KEY` with `moxxy init`, `/vault`, or the desktop provider settings.
 The provider only uses that key: it refuses to start without one, so the AI SDK
 never falls back to an environment variable or a Vercel OIDC token on its own.
 Billing, spend limits and bring-your-own-key for single vendors are set in the
@@ -45,14 +46,31 @@ session.providers.setActive('ai-gateway', { apiKey: process.env.AI_GATEWAY_API_K
 
 ## Models
 
-The picker starts from a built-in list of popular models
-(`src/fallback-catalog.generated.ts`, refreshed with
-`node packages/plugin-provider-ai-gateway/scripts/refresh-fallback-catalog.mjs`).
-When a conversation runs a model that list lacks, the provider reads the
-Gateway's public model list (`GET https://ai-gateway.vercel.sh/v1/models`, no key)
-and takes that model's context window, output limit and abilities from it.
-Only language models that can call tools are offered; `-batch` models and
-`-fast` twins are left out.
+Nothing is built in. Until a key is connected the provider is not offered at
+all; once it is, every model comes from the Gateway's public model list
+(`GET https://ai-gateway.vercel.sh/v1/models`, no key sent), together with its
+context window, output limit, inputs and reasoning options. The provider reads
+the list as soon as it is connected and again when a conversation asks for a
+model released since. The desktop model picker reads the same list
+(`@moxxy/plugin-provider-ai-gateway/catalog`, which does not load the AI SDK).
+The picker lists conversational language models. Models without tool support
+receive text turns through the same harness. Fast mode selects the fast twin
+of its model. Embedding and batch models serve separate workloads.
+
+## Reasoning
+
+Moxxy's reasoning switch reaches every Gateway model through the AI SDK's
+`reasoning` setting:
+
+| Moxxy | Sent to the Gateway |
+| --- | --- |
+| off (the default) | `none` for a model that can stop thinking; nothing for one that always thinks or never does |
+| on, no level | `provider-default`: the model's own depth |
+| on, a level | that level, moved to the closest one the model lists |
+
+Use the desktop conversation's Effort menu to choose Default or a specific
+level. The menu offers Off when the catalog lists an off setting. Switching
+models keeps the conversation's chosen preference.
 
 ## What is supported
 
@@ -61,7 +79,7 @@ Only language models that can call tools are offered; `-batch` models and
 | Text, tool calls with streamed input | AI SDK stream parts → Moxxy events |
 | Images, PDFs, audio | sent when the model's Gateway entry lists that input |
 | Images returned by a tool (screenshots) | inside the tool result |
-| Reasoning effort | AI SDK `reasoning`, moved to the closest level the model lists |
+| Reasoning on/off and effort | AI SDK `reasoning` (see Reasoning above) |
 | Reasoning replay | each reasoning part's provider metadata (signatures, encrypted content) is kept and sent back |
 | Fast mode | runs the model's `-fast` twin when the Gateway has one |
 | Prompt cache | Moxxy's cache hints become Anthropic `cacheControl` markers on `anthropic/*` models; other vendors cache by themselves |
@@ -71,5 +89,6 @@ Only language models that can call tools are offered; `-batch` models and
 ## Limits
 
 - Reasoning another provider produced is not replayed to a Gateway model (its signatures cannot be verified there).
-- Token counting is an estimate (~4 characters per token); the Gateway has no count endpoint.
-- The desktop model picker shows the built-in list; a model outside it is used by typing its id.
+- No token estimate before a call: the harness works from the usage the Gateway reports with each answer, and the Vercel dashboard shows the exact counts.
+- A model that always thinks cannot be switched off; Moxxy sends it no reasoning setting and it keeps thinking.
+- The first message waits for the catalog. If no model is picked, the conversation starts with the first tool-capable model in the catalog, or the first available chat model if none supports tools.

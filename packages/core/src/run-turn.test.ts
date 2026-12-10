@@ -147,6 +147,46 @@ describe('runTurn turnId filtering', () => {
     });
   });
 
+  it('waits for a provider still reading its model list before giving up on a model', async () => {
+    const clientModels: Array<{ id: string; contextWindow: number; supportsTools: boolean; supportsStreaming: boolean }> = [];
+    let loads = 0;
+    const client = {
+      name: 'gateway',
+      models: clientModels,
+      loadModels: async () => {
+        loads += 1;
+        clientModels.push({ id: 'vendor/listed-first', contextWindow: 128_000, supportsTools: true, supportsStreaming: true });
+      },
+      stream: async function* () {},
+      countTokens: async () => 0,
+    };
+    const session = new Session({ cwd: '/tmp', silent: true });
+    session.pluginHost.registerStatic(definePlugin({
+      name: 'listed-at-runtime-test',
+      version: '0.0.0',
+      providers: [defineProvider({ name: 'gateway', models: [], createClient: () => client })],
+      modes: [defineMode({
+        name: 'model-echo',
+        run: async function* (ctx: ModeContext): AsyncIterable<MoxxyEvent> {
+          await ctx.emit({
+            type: 'assistant_message',
+            sessionId: ctx.sessionId,
+            turnId: ctx.turnId,
+            source: 'assistant',
+            text: ctx.model,
+          });
+        },
+      })],
+    }));
+    session.providers.setActive('gateway');
+    session.modes.setActive('model-echo');
+
+    const events = await collectTurn(session, 'hello');
+
+    expect(loads).toBe(1);
+    expect(events.find((event) => event.type === 'assistant_message')).toMatchObject({ text: 'vendor/listed-first' });
+  });
+
   it('continues the last resolved session model when no model override is supplied', async () => {
     const models = [{ id: 'noop-default' }, { id: 'noop-sticky' }];
     const session = new Session({ cwd: '/tmp', silent: true });
@@ -383,13 +423,11 @@ describe('runTurn turnId filtering', () => {
     // creating the session — getActive() will throw before we touch the log.
     session.modes.unregister('marker');
 
-    let listenerCountBefore = 0;
-    let listenerCountAfter = 0;
     // Peek at the listener set size via subscribing/unsubscribing a no-op
     // (subscribe returns identity-keyed unsubscribers; we infer the leak by
     // running runTurn many times and checking the log still works normally).
     const probe = session.log.subscribe(() => {});
-    listenerCountBefore = 1;
+    const listenerCountBefore = 1;
     probe();
 
     let threw = false;
@@ -403,7 +441,7 @@ describe('runTurn turnId filtering', () => {
     expect(threw).toBe(true);
 
     const probe2 = session.log.subscribe(() => {});
-    listenerCountAfter = 1;
+    const listenerCountAfter = 1;
     probe2();
 
     // If runTurn leaked its subscription, the EventLog's listener count would

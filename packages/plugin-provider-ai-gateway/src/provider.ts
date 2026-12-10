@@ -17,17 +17,11 @@ import { toGatewayPrompt } from './messages.js';
 import { toGatewayTools } from './tools.js';
 import { toProviderEvents } from './stream.js';
 import { toErrorEvent } from './errors.js';
+import { AI_GATEWAY_KEY_NAME, AI_GATEWAY_PROVIDER } from './constants.js';
 import {
-  AI_GATEWAY_DEFAULT_MODEL,
-  AI_GATEWAY_KEY_NAME,
-  AI_GATEWAY_PROVIDER,
-  AI_GATEWAY_STARTER_MODEL,
-} from './constants.js';
-import {
-  fallbackCatalog,
   fastTwin,
   fetchGatewayCatalog,
-  pickReasoningEffort,
+  reasoningSetting,
   toModelCatalog,
   type GatewayModelEntry,
 } from './models.js';
@@ -37,12 +31,10 @@ export interface AiGatewayProviderConfig {
   readonly apiKey?: string;
   /** Gateway AI endpoint override (the AI SDK's `baseURL`). */
   readonly baseURL?: string;
-  /** The model a request without one runs on. */
+  /** The model a request without one runs on (the person's `model` setting). */
   readonly defaultModel?: string;
   /** Builds the model for an id. Defaults to the AI SDK Gateway provider. */
   readonly languageModel?: (modelId: string) => LanguageModel;
-  /** The catalog to start from. Defaults to the built-in list. */
-  readonly catalog?: ReadonlyArray<GatewayModelEntry>;
   /** Reads the live catalog. Defaults to the Gateway's public `/v1/models`. */
   readonly loadCatalog?: (signal?: AbortSignal) => Promise<ReadonlyArray<GatewayModelEntry>>;
 }
@@ -55,75 +47,83 @@ function requireKey(apiKey: string | undefined): string {
   return key;
 }
 
-function estimateChars(req: Pick<ProviderRequest, 'messages' | 'system' | 'tools'>): number {
-  let chars = req.system?.length ?? 0;
-  for (const message of req.messages) {
-    for (const block of message.content) {
-      if (block.type === 'text' || block.type === 'reasoning') chars += block.text.length;
-      else if (block.type === 'tool_result') chars += block.content.length;
-      else if (block.type === 'tool_use') chars += JSON.stringify(block.input ?? {}).length + block.name.length;
-      // Media cost tokens by size on the vendor's side, not by base64 length.
-      else chars += 4_000;
-    }
-  }
-  for (const tool of req.tools ?? []) chars += tool.name.length + tool.description.length + 200;
-  return chars;
-}
-
+/**
+ * The models come from the Gateway itself: the list is read as soon as the
+ * provider is connected, never guessed. Until it arrives the provider offers
+ * no models; a list that cannot be read is tried again for the next model.
+ */
 export class AiGatewayProvider implements LLMProvider {
   readonly name = AI_GATEWAY_PROVIDER;
-  readonly starterModel = AI_GATEWAY_STARTER_MODEL;
-  private readonly modelList: ModelDescriptor[];
-  private entries: ReadonlyArray<GatewayModelEntry>;
-  private readonly defaultModel: string;
+  private readonly modelList: ModelDescriptor[] = [];
+  private entries: ReadonlyArray<GatewayModelEntry> = [];
+  private readonly defaultModel: string | undefined;
   private readonly languageModel: (modelId: string) => LanguageModel;
   private readonly loadCatalog: (signal?: AbortSignal) => Promise<ReadonlyArray<GatewayModelEntry>>;
+  /** The first read, started on connect. */
+  private firstLoad: Promise<void>;
 
   constructor(config: AiGatewayProviderConfig) {
     const apiKey = requireKey(config.apiKey);
-    this.entries = config.catalog ?? fallbackCatalog;
-    this.modelList = toModelCatalog(this.entries);
-    this.defaultModel = config.defaultModel ?? AI_GATEWAY_DEFAULT_MODEL;
+    this.defaultModel = config.defaultModel;
     if (config.languageModel) {
       this.languageModel = config.languageModel;
     } else {
       const gateway = createGateway({ apiKey, ...(config.baseURL ? { baseURL: config.baseURL } : {}) });
       this.languageModel = (id) => gateway(id);
     }
-    this.loadCatalog = config.loadCatalog ?? ((signal) => fetchGatewayCatalog(signal ? { signal } : {}));
+    this.loadCatalog = config.loadCatalog ?? ((signal) => fetchGatewayCatalog({ baseURL: config.baseURL, signal }));
+    this.firstLoad = this.refresh();
   }
 
   get models(): ReadonlyArray<ModelDescriptor> {
     return this.modelList;
   }
 
+  get starterModel(): string | undefined {
+    return this.modelList.find((model) => model.supportsTools)?.id;
+  }
+
   /**
    * Publish the Gateway's own limits for a model before the harness sizes the
-   * turn — also for an id the built-in list does not have. A catalog that
-   * cannot be read leaves the current list as it is.
+   * turn. Waits for the list read on connect, and reads it again when the
+   * model is not on it (released since, or the first read failed).
    */
   async prepareModel(model: string, options: { readonly signal?: AbortSignal } = {}): Promise<void> {
+    await this.firstLoad;
     if (this.modelList.some((m) => m.id === model) || options.signal?.aborted) return;
+    await this.refresh(options.signal);
+  }
+
+  /** Wait for the list read on connect; read again when that one came back empty. */
+  async loadModels(options: { readonly signal?: AbortSignal } = {}): Promise<void> {
+    await this.firstLoad;
+    if (this.modelList.length === 0 && !options.signal?.aborted) await this.refresh(options.signal);
+  }
+
+  /** Read the Gateway's list and publish it; a failed read keeps the current one. */
+  private async refresh(signal?: AbortSignal): Promise<void> {
     let entries: ReadonlyArray<GatewayModelEntry>;
     try {
-      entries = await this.loadCatalog(options.signal);
+      entries = await this.loadCatalog(signal);
     } catch {
       return;
     }
-    if (options.signal?.aborted || entries.length === 0) return;
+    if (signal?.aborted || entries.length === 0) return;
     this.entries = entries;
-    for (const descriptor of toModelCatalog(entries)) {
-      const index = this.modelList.findIndex((m) => m.id === descriptor.id);
-      if (index >= 0) this.modelList.splice(index, 1, descriptor);
-      else this.modelList.push(descriptor);
-    }
+    // Same array object: the harness and the pickers hold on to `models`.
+    this.modelList.splice(0, this.modelList.length, ...toModelCatalog(entries));
   }
 
   async *stream(req: ProviderRequest): AsyncIterable<ProviderEvent> {
+    await this.firstLoad;
     const model = req.model || this.defaultModel;
+    if (!model) {
+      yield { type: 'error', message: 'AI Gateway: no model chosen. Pick one of the Gateway models first.', retryable: false };
+      return;
+    }
     const entry = this.entries.find((e) => e.id === model);
     const runModel = (req.fast && fastTwin(this.entries, model)) || model;
-    const effort = typeof req.reasoning === 'object' ? req.reasoning.effort : undefined;
+    const reasoning = reasoningSetting(entry, req.reasoning);
     const prompt = toGatewayPrompt({ ...req, model });
     const tools = toGatewayTools(req.tools, { cache: prompt.cacheTools });
 
@@ -141,7 +141,7 @@ export class AiGatewayProvider implements LLMProvider {
         onError: () => {},
         ...(req.maxTokens !== undefined ? { maxOutputTokens: req.maxTokens } : {}),
         ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
-        ...(effort ? { reasoning: pickReasoningEffort(entry, effort) } : {}),
+        ...(reasoning ? { reasoning } : {}),
         ...(req.signal ? { abortSignal: req.signal } : {}),
       });
       yield* toProviderEvents(result.stream, req.signal);
@@ -150,8 +150,11 @@ export class AiGatewayProvider implements LLMProvider {
     }
   }
 
-  async countTokens(req: Pick<ProviderRequest, 'model' | 'messages' | 'system' | 'tools'>): Promise<number> {
-    // The Gateway has no token-count endpoint; the shared ~4 chars/token rule.
-    return Math.ceil(estimateChars(req) / 4);
+  /**
+   * Not estimated. The harness sizes turns from the usage the Gateway reports
+   * with every answer, and the Vercel dashboard shows the exact counts.
+   */
+  async countTokens(): Promise<number> {
+    return 0;
   }
 }

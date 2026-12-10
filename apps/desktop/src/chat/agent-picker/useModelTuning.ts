@@ -17,11 +17,13 @@ import { SESSION_INFO_REFRESH_EVENT, type SessionInfo } from './types';
 export const EFFORT_LEVELS: ReadonlyArray<ReasoningEffort> = ['off', 'low', 'medium', 'high', 'xhigh'];
 
 /**
- * The levels an effort menu offers: `default` only while it is the effort, since it cannot be asked for.
- * An agent connection always thinks, so it has no Off and starts from Low (the runner runs it at Low until one is set).
+ * Models with known reasoning controls offer Default. An agent connection
+ * always thinks and starts at Low until an effort is set.
  */
-export function effortLevelsFor(effort: EffortLevel, opts: { readonly agent?: boolean } = {}): ReadonlyArray<EffortLevel> {
+export function effortLevelsFor(effort: EffortLevel, opts: { readonly agent?: boolean; readonly canDisableReasoning?: boolean } = {}): ReadonlyArray<EffortLevel> {
   if (opts.agent === true) return EFFORT_LEVELS.slice(1);
+  if (opts.canDisableReasoning === false) return ['default', ...EFFORT_LEVELS.slice(1)];
+  if (opts.canDisableReasoning === true) return ['off', 'default', ...EFFORT_LEVELS.slice(1)];
   return effort === 'default' ? ['off', 'default', ...EFFORT_LEVELS.slice(1)] : EFFORT_LEVELS;
 }
 
@@ -37,9 +39,8 @@ interface Shown {
   readonly fast: boolean;
 }
 
-/** What a new runner gets back: the provider's default effort cannot be asked for, so it is not kept. */
 interface Choice {
-  readonly effort?: ReasoningEffort;
+  readonly effort?: EffortLevel;
   readonly fast: boolean;
 }
 
@@ -48,7 +49,7 @@ export const isSettableEffort = (effort: EffortLevel | undefined): effort is Rea
 function choiceOf(parsed: unknown): Choice | null {
   if (!parsed || typeof parsed !== 'object') return null;
   const { effort, fast } = parsed as Partial<Choice>;
-  return { ...(isSettableEffort(effort) ? { effort } : {}), fast: fast === true };
+  return { ...(effort === 'default' || isSettableEffort(effort) ? { effort } : {}), fast: fast === true };
 }
 
 function readStored(key: string): unknown {
@@ -69,9 +70,11 @@ function readChoice(workspaceId: string): Choice | null {
   return choiceOf(readChoices()[workspaceId]) ?? choiceOf(readStored(SHARED_CHOICE_KEY));
 }
 
-function saveChoice(workspaceId: string, { effort, fast }: Shown): void {
+function saveChoice(workspaceId: string, reported: Shown, pending: Partial<Choice>): void {
   try {
-    const choice: Choice = { ...(isSettableEffort(effort) ? { effort } : {}), fast };
+    const effort = pending.effort ?? reported.effort;
+    const keepEffort = effort !== 'default' || pending.effort === 'default' || readChoice(workspaceId)?.effort === 'default';
+    const choice: Choice = { ...(keepEffort ? { effort } : {}), fast: pending.fast ?? reported.fast };
     localStorage.setItem(CHOICES_KEY, JSON.stringify({ ...readChoices(), [workspaceId]: choice }));
   } catch {
     // Not remembered for the next runner; the runner itself has the value.
@@ -89,7 +92,6 @@ export function forgetSharedTuningChoice(): void {
 
 export interface ModelTuning {
   readonly effort: EffortLevel;
-  /** The levels the effort menu offers: `default` only while it is the effort. */
   readonly effortLevels: ReadonlyArray<EffortLevel>;
   readonly fast: boolean;
   /** The model in use thinks before answering, so its effort can be set. */
@@ -109,7 +111,7 @@ export interface ModelTuning {
  * turn on. An unknown model id (a custom or live one) offers what any of its
  * provider's models do.
  */
-function offers(info: SessionInfo, model: string | null): { reasoning: boolean; fast: boolean } {
+function offers(info: SessionInfo, model: string | null) {
   const provider = info.providers.find((p) => p.name === info.activeProvider);
   const models = provider?.models ?? [];
   const inUse = model ?? info.defaultModel ?? null;
@@ -117,6 +119,7 @@ function offers(info: SessionInfo, model: string | null): { reasoning: boolean; 
   const candidates = descriptor ? [descriptor] : models;
   return {
     reasoning: candidates.some((m) => m.supportsReasoning === true),
+    canDisableReasoning: descriptor?.reasoningCanDisable,
     fast: candidates.some((m) => m.supportsFast === true),
   };
 }
@@ -149,7 +152,7 @@ export function useModelTuning(workspaceId: string, info: SessionInfo, model: st
         const now = { ...latest.current.pending, ...change };
         latest.current.pending = now;
         setPending(now);
-        saveChoice(workspaceId, { ...latest.current.reported, ...now });
+        saveChoice(workspaceId, latest.current.reported, now);
         window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT));
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -176,20 +179,26 @@ export function useModelTuning(workspaceId: string, info: SessionInfo, model: st
   }, [info.sessionId]);
 
   const offered = offers(info, model);
-  const effort = pending.effort ?? reported.effort;
+  const selectedEffort = pending.effort ?? reported.effort;
+  const effort = selectedEffort === 'off' && offered.canDisableReasoning === false ? 'default' : selectedEffort;
   const fast = pending.fast ?? reported.fast;
   const agent = info.providers.some((p) => p.name === info.activeProvider && p.agentName !== undefined);
+  const effortLevels = effortLevelsFor(effort, { agent, canDisableReasoning: offered.canDisableReasoning });
   return {
     effort,
-    effortLevels: effortLevelsFor(effort, { agent }),
+    effortLevels,
     fast,
     canSetEffort: offered.reasoning,
     canSetFast: offered.fast,
     fastInUse: fast && offered.fast,
     busy: inFlight > 0,
     error,
-    // `default` cannot be asked for: the menu shows it only as the effort the runner reported.
-    setEffort: (level) => (isSettableEffort(level) ? apply({ effort: level }) : Promise.resolve()),
+    setEffort: (level) => {
+      if (offered.canDisableReasoning !== undefined ? effortLevels.includes(level) : isSettableEffort(level)) {
+        return apply({ effort: level });
+      }
+      return Promise.resolve();
+    },
     setFast: (enabled) => apply({ fast: enabled }),
   };
 }

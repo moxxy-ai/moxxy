@@ -22,7 +22,6 @@ session.providers.setActive('ai-gateway', { apiKey: process.env.AI_GATEWAY_API_K
 | `src/tools.ts` | Moxxy tools → AI SDK tools without `execute` |
 | `src/stream.ts` | AI SDK stream parts → Moxxy events |
 | `src/errors.ts` | errors → Moxxy `error` events |
-| `src/models.ts` | Gateway catalog → model descriptors, effort, fast twins |
-| `src/fallback-catalog.generated.ts` | built-in model list (`scripts/refresh-fallback-catalog.mjs`) |
+| `src/models.ts` | Gateway catalog → model descriptors, reasoning setting, fast twins (also exported as `./catalog`) |
 
 Docs: `apps/docs/src/content/docs/packages/plugin-provider-ai-gateway.md`.

@@ -16,7 +16,6 @@ import { defaultModePlugin } from '@moxxy/mode-default';
 import { definePlugin, defineProvider, defineTool, withAgentConduct } from '@moxxy/sdk';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 import { AiGatewayProvider } from './provider.js';
-import { fallbackModels } from './models.js';
 
 const MODEL = 'anthropic/claude-haiku-4.5';
 const done = { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 3, text: 3, reasoning: 0 } };
@@ -62,8 +61,15 @@ describe('Moxxy harness on the AI Gateway provider', () => {
         providers: [
           defineProvider({
             name: 'ai-gateway',
-            models: [...fallbackModels],
-            createClient: () => new AiGatewayProvider({ apiKey: 'k', languageModel: () => gatewayModel }),
+            models: [],
+            createClient: () =>
+              new AiGatewayProvider({
+                apiKey: 'k',
+                languageModel: () => gatewayModel,
+                loadCatalog: async () => [
+                  { id: MODEL, type: 'language', context_window: 200_000, max_tokens: 64_000, tags: ['tool-use'] },
+                ],
+              }),
           }),
         ],
       }),

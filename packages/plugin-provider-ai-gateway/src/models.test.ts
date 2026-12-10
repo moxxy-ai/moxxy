@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { AiGatewayProvider } from './provider.js';
 import {
-  fallbackModels,
   fetchGatewayCatalog,
   pickReasoningEffort,
+  reasoningSetting,
   toModelCatalog,
   type GatewayModelEntry,
 } from './models.js';
@@ -41,9 +42,10 @@ const audio: GatewayModelEntry = {
 };
 
 describe('toModelCatalog', () => {
-  it('keeps language models that can call tools, without batch or fast twins', () => {
-    const ids = toModelCatalog([haiku, opus, opusFast, opusBatch, noTools, embedding]).map((m) => m.id);
-    expect(ids).toEqual(['anthropic/claude-haiku-4.5', 'anthropic/claude-opus-5.5']);
+  it('includes chat models with or without tools and groups fast twins with the main model', () => {
+    const models = toModelCatalog([haiku, opus, opusFast, opusBatch, noTools, embedding]);
+    expect(models.map((m) => m.id)).toEqual([haiku.id, opus.id, noTools.id]);
+    expect(models[2]?.supportsTools).toBe(false);
   });
 
   it('describes each model from the Gateway’s own data', () => {
@@ -58,23 +60,24 @@ describe('toModelCatalog', () => {
       supportsDocuments: true,
       supportsAudio: false,
       supportsReasoning: true,
+      reasoningCanDisable: true,
       supportsFast: false,
     });
     expect(o?.supportsFast).toBe(true);
     expect(o?.supportsDocuments).toBe(false);
+    expect(o?.reasoningCanDisable).toBe(false);
     expect(g?.supportsAudio).toBe(true);
     expect(g?.supportsImages).toBe(false);
     expect(g?.supportsReasoning).toBe(false);
+    expect(g?.reasoningCanDisable).toBeUndefined();
   });
 
-  it('ships a usable offline catalog', () => {
-    expect(fallbackModels.length).toBeGreaterThan(0);
-    for (const model of fallbackModels) {
-      expect(model.id).toMatch(/^[a-z0-9-]+\/.+/);
-      expect(model.contextWindow).toBeGreaterThan(0);
-      expect(model.supportsTools).toBe(true);
-    }
+  it('uses explicit reasoning options even when the Gateway omits the reasoning tag', () => {
+    const entry = { ...haiku, tags: ['tool-use'] };
+    expect(toModelCatalog([entry])[0]).toMatchObject({ supportsReasoning: true, reasoningCanDisable: true });
+    expect(reasoningSetting(entry, false)).toBe('none');
   });
+
 });
 
 describe('pickReasoningEffort', () => {
@@ -99,6 +102,37 @@ describe('pickReasoningEffort', () => {
 
   it('passes the effort through for a model the catalog does not know', () => {
     expect(pickReasoningEffort(undefined, 'xhigh')).toBe('xhigh');
+  });
+});
+
+describe('reasoningSetting: Moxxy’s reasoning switch reaches every Gateway model', () => {
+  const toggleable: GatewayModelEntry = { ...haiku };
+  const offViaEffort: GatewayModelEntry = {
+    ...opus,
+    reasoning_options: [{ type: 'effort', values: ['none', 'low', 'high'] }],
+  };
+  const alwaysThinks: GatewayModelEntry = opus;
+  const noReasoning: GatewayModelEntry = audio;
+
+  it('turns reasoning off when Moxxy has it off and the model can stop thinking', () => {
+    expect(reasoningSetting(toggleable, undefined)).toBe('none');
+    expect(reasoningSetting(offViaEffort, false)).toBe('none');
+  });
+
+  it('sends nothing for a model that cannot stop thinking, or does not think', () => {
+    expect(reasoningSetting(alwaysThinks, undefined)).toBeUndefined();
+    expect(reasoningSetting(noReasoning, undefined)).toBeUndefined();
+    expect(reasoningSetting(undefined, undefined)).toBeUndefined();
+  });
+
+  it('asks for the model’s own depth when reasoning is on without a level', () => {
+    expect(reasoningSetting(toggleable, true)).toBe('provider-default');
+    expect(reasoningSetting(toggleable, {})).toBe('provider-default');
+  });
+
+  it('sends the chosen level, moved to one the model offers', () => {
+    expect(reasoningSetting(offViaEffort, { effort: 'medium' })).toBe('low');
+    expect(reasoningSetting(alwaysThinks, { effort: 'xhigh' })).toBe('high');
   });
 });
 
@@ -127,6 +161,15 @@ describe('fetchGatewayCatalog', () => {
     const entries = await fetchGatewayCatalog({ baseURL });
     expect(requests).toEqual([{ url: '/v1/models', authorization: undefined }]);
     expect(entries.map((e) => e.id)).toEqual(['anthropic/claude-haiku-4.5', 'openai/text-embedding-3']);
+  });
+
+  it('uses the configured Gateway endpoint for model metadata', async () => {
+    const provider = new AiGatewayProvider({ apiKey: 'fixture-key', baseURL });
+
+    await provider.loadModels();
+
+    expect(requests).toEqual([{ url: '/v1/models', authorization: undefined }]);
+    expect(provider.models).toEqual([expect.objectContaining({ id: haiku.id, contextWindow: 200_000 })]);
   });
 
   it('fails clearly when the Gateway answers with an error', async () => {

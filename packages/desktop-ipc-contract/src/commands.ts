@@ -851,12 +851,12 @@ export interface IpcCommands {
    *  via `settings.vaultSet` flips readiness without a restart. */
   'settings.providerRefreshReady': (args?: { workspaceId?: string }) => Promise<void>;
   /** Set the session's reasoning/thinking effort live on the runner — maps onto
-   *  `config.context.reasoning` (the proven CLI path). `off` clears it.
+   *  `config.context.reasoning`. `off` clears it; `default` uses the model's own effort (v39).
    *  Session-scoped (not per-provider); honored only by models that advertise
    *  `supportsReasoning`. Throws a coded error against a pre-v9 runner. */
   'settings.setReasoning': (args: {
     workspaceId?: string;
-    effort: ReasoningEffort;
+    effort: ReasoningEffort | 'default';
   }) => Promise<void>;
   /** Switch the session to the provider's faster, pricier tier (OpenAI fast
    *  mode) on the runner. Read the current value from `session.info().fast`.
