@@ -70,6 +70,7 @@ export {
   findModelOptions,
   formatModelChoice,
   listModelOptions,
+  loadModelOptions,
   parseModelChoice,
   type ApplyModelResult,
   type ModelChoice,

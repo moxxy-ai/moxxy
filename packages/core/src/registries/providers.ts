@@ -1,8 +1,10 @@
-import type { AgentActivity, AgentTurnStart, LLMProvider, ProviderDef } from '@moxxy/sdk';
+import type { AgentActivity, AgentTurnStart, LLMProvider, ModelDescriptor, ProviderDef } from '@moxxy/sdk';
 
 export class ProviderRegistry {
   private readonly defs = new Map<string, ProviderDef>();
   private readonly instances = new Map<string, LLMProvider>();
+  /** Model lists read at runtime from a provider's service (`ProviderDef.discoverModels`). */
+  private readonly discovered = new Map<string, ReadonlyArray<ModelDescriptor>>();
   private active: string | null = null;
   /**
    * Names the user disabled. Kept name-based (not def-based) so it can be
@@ -51,8 +53,49 @@ export class ProviderRegistry {
     if (this.active === name) this.active = null;
   }
 
+  /**
+   * Every registered def. A provider that lists its models at runtime carries
+   * the list it last read (its running client's, else `loadModels`'s) in
+   * place of its declared one, so every picker shows the real models.
+   */
   list(): ReadonlyArray<ProviderDef> {
-    return [...this.defs.values()];
+    return [...this.defs.values()].map((def) => {
+      const models = this.runtimeModels(def);
+      return models ? { ...def, models } : def;
+    });
+  }
+
+  /**
+   * Read the current model list of a provider that lists its models at
+   * runtime: its running client waits for its own list, otherwise the def
+   * reads its service (once, unless `refresh`). A list that cannot be read
+   * keeps the last one.
+   */
+  async loadModels(
+    name: string,
+    options: { readonly signal?: AbortSignal; readonly refresh?: boolean } = {},
+  ): Promise<void> {
+    const def = this.defs.get(name);
+    if (!def?.supportsLiveModelDiscovery) return;
+    const instance = this.instances.get(name);
+    const { signal } = options;
+    try {
+      if (instance?.loadModels) await instance.loadModels(signal ? { signal } : {});
+      // A list already read is kept until a refresh asks again (pickers ask on every keystroke).
+      else if (def.discoverModels && (options.refresh === true || !this.discovered.has(name))) {
+        const models = await def.discoverModels(signal ? { signal } : {});
+        if (models.length > 0 && this.defs.get(name) === def) this.discovered.set(name, models);
+      }
+    } catch {
+      // Unreachable service: keep what is known.
+    }
+  }
+
+  private runtimeModels(def: ProviderDef): ReadonlyArray<ModelDescriptor> | undefined {
+    if (!def.supportsLiveModelDiscovery) return undefined;
+    const running = this.instances.get(def.name)?.models;
+    if (running && running.length > 0) return running;
+    return this.discovered.get(def.name);
   }
 
   /**
@@ -145,6 +188,7 @@ export class ProviderRegistry {
   }
 
   private drop(name: string): void {
+    this.discovered.delete(name);
     this.instances.delete(name);
     const unsubscribe = this.agentTurnWatches.get(name);
     if (unsubscribe) unsubscribe();

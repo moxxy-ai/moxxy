@@ -195,3 +195,49 @@ describe('the saved model belongs to one channel', () => {
     expect(await resolveChannelModel({ session, vault, vaultKey: 'other_bot_model' })).toEqual({});
   });
 });
+
+describe('/model with a provider that lists its models at runtime (Vercel AI Gateway)', () => {
+  let reads = 0;
+  beforeEach(() => {
+    reads = 0;
+    const listed = [{ id: 'vendor/listed', contextWindow: 64_000, supportsTools: true, supportsStreaming: true }];
+    session.providers.register(
+      defineProvider({
+        name: 'gw',
+        models: [],
+        supportsLiveModelDiscovery: true,
+        discoverModels: async () => {
+          reads += 1;
+          return listed;
+        },
+        createClient: () => new FakeProvider({ name: 'gw', models: listed }),
+      }),
+    );
+    session.readyProviders = new Set(['alpha', 'beta', 'gw']);
+  });
+
+  it('lists the models read from the service once the provider is connected', async () => {
+    const reply = await runModelCommand('', deps());
+    expect(reply).toContain('gw::vendor/listed');
+  });
+
+  it('switches to such a model by its id', async () => {
+    const reply = await runModelCommand('vendor/listed', deps());
+    expect(reply).toBe('✓ switched to gw::vendor/listed for this bot.');
+  });
+
+  it('suggests them while typing, reading the service once', async () => {
+    const first = await modelSuggestions('vendor', deps());
+    const second = await modelSuggestions('vendor/l', deps());
+    expect(first.map((s) => s.value)).toContain('gw::vendor/listed');
+    expect(second.map((s) => s.value)).toContain('gw::vendor/listed');
+    expect(reads).toBe(1);
+  });
+
+  it('does not read the list of a provider without credentials', async () => {
+    session.readyProviders = new Set(['alpha']);
+    const reply = await runModelCommand('', deps());
+    expect(reads).toBe(0);
+    expect(reply).not.toContain('vendor/listed');
+  });
+});

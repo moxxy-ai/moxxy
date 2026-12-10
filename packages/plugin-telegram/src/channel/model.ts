@@ -1,5 +1,5 @@
 import {
-  listModelOptions,
+  loadModelOptions,
   resolveChannelModel,
   runModelCommand,
   savedChannelModel,
@@ -27,7 +27,7 @@ export function telegramModel(deps: Omit<ModelCommandDeps, 'vaultKey'>): Telegra
   const scoped: ModelCommandDeps = { ...deps, vaultKey: TELEGRAM_MODEL_KEY };
   return {
     run: (arg) => runModelCommand(arg, scoped),
-    choices: async () => ({ current: await savedChannelModel(scoped), options: listModelOptions(deps.session) }),
+    choices: async () => ({ current: await savedChannelModel(scoped), options: await loadModelOptions(deps.session) }),
     resolve: () => resolveChannelModel(scoped),
   };
 }

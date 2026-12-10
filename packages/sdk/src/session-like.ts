@@ -577,6 +577,11 @@ export interface SessionLike {
   readyProviders?: Set<string>;
   /** Re-resolves a provider's credentials before `providers.setActive`. */
   credentialResolver?: CredentialResolver;
+  /**
+   * Read the models of the connected providers that list them at runtime and
+   * tell the clients. A `RemoteSession` gets them through the session info.
+   */
+  refreshProviderModels?(options?: { readonly signal?: AbortSignal; readonly refresh?: boolean }): Promise<void>;
   /** MCP admin slice backing the MCP picker / status line. */
   mcpAdmin?: McpAdminView;
   /** Provider admin slice — edit stored (runtime-registered) providers. */

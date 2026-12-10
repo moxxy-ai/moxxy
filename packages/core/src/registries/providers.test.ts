@@ -121,3 +121,64 @@ describe("ProviderRegistry an agent's background work between turns", () => {
     expect(seen).toEqual([running]);
   });
 });
+
+describe('ProviderRegistry models read at runtime', () => {
+  const listed = [{ id: 'vendor/listed', contextWindow: 64_000 }];
+
+  function liveDef(name: string, discover: () => Promise<typeof listed>): ProviderDef {
+    return {
+      name,
+      models: [],
+      supportsLiveModelDiscovery: true,
+      discoverModels: discover,
+      createClient: () => ({ name, models: [] }) as unknown as LLMProvider,
+    } as ProviderDef;
+  }
+
+  it('lists the models a connected provider read from its service, without starting it', async () => {
+    const reg = new ProviderRegistry();
+    reg.register(liveDef('gw', async () => listed));
+    expect(reg.list().find((d) => d.name === 'gw')?.models).toEqual([]);
+
+    await reg.loadModels('gw');
+
+    expect(reg.list().find((d) => d.name === 'gw')?.models).toEqual(listed);
+  });
+
+  it('prefers the list the running client holds', async () => {
+    const reg = new ProviderRegistry();
+    const running = [{ id: 'vendor/running', contextWindow: 1_000 }];
+    let loads = 0;
+    const client = {
+      name: 'gw',
+      models: [] as typeof running,
+      loadModels: async () => {
+        loads += 1;
+        client.models.push(...running);
+      },
+    } as unknown as LLMProvider;
+    reg.register(liveDef('gw', async () => listed), client);
+
+    await reg.loadModels('gw');
+
+    expect(loads).toBe(1);
+    expect(reg.list().find((d) => d.name === 'gw')?.models).toEqual(running);
+  });
+
+  it('keeps the declared list when the service cannot be read', async () => {
+    const reg = new ProviderRegistry();
+    reg.register(liveDef('gw', async () => {
+      throw new Error('offline');
+    }));
+    await expect(reg.loadModels('gw')).resolves.toBeUndefined();
+    expect(reg.list().find((d) => d.name === 'gw')?.models).toEqual([]);
+  });
+
+  it('leaves a provider with a fixed list exactly as registered', async () => {
+    const reg = new ProviderRegistry();
+    const fixed = def('fixed');
+    reg.register(fixed);
+    await reg.loadModels('fixed');
+    expect(reg.list().find((d) => d.name === 'fixed')).toBe(fixed);
+  });
+});

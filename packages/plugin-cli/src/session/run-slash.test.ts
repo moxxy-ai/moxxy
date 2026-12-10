@@ -365,6 +365,37 @@ describe('extension product surface', () => {
   });
 });
 
+describe('runSlash /model', () => {
+  it('lists the models a connected provider reads at runtime (Vercel AI Gateway)', async () => {
+    const gatewayModels = [{ id: 'anthropic/claude-haiku-5.5', contextWindow: 200_000 }];
+    let gateway = { name: 'ai-gateway', models: [] as typeof gatewayModels, supportsLiveModelDiscovery: true };
+    const openai = { name: 'openai', models: [{ id: 'gpt-test', contextWindow: 128_000 }] };
+    const pickers: Array<{ tabs: Array<{ id: string; label: string; options: Array<{ label: string }> }> }> = [];
+    let refreshes = 0;
+    runSlash('/model', {
+      ...baseDeps(),
+      session: {
+        id: 'sess-1',
+        commands: { get: () => undefined },
+        readyProviders: new Set(['openai', 'ai-gateway']),
+        providers: { list: () => [openai, gateway] },
+        // The session reads the Gateway's list; the picker must show what it read.
+        refreshProviderModels: async () => {
+          refreshes += 1;
+          gateway = { ...gateway, models: gatewayModels };
+        },
+      },
+      setPicker: (picker: (typeof pickers)[number]) => pickers.push(picker),
+    } as unknown as SlashDeps);
+
+    await vi.waitFor(() => expect(pickers).toHaveLength(1));
+    expect(refreshes).toBe(1);
+    const tab = pickers[0]!.tabs.find((t) => t.id === 'ai-gateway');
+    expect(tab?.label).toBe('ai-gateway (1)');
+    expect(tab?.options.map((o) => o.label)).toEqual(['anthropic/claude-haiku-5.5']);
+  });
+});
+
 function baseDeps(): SlashDeps {
   return {
     session: {

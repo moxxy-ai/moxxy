@@ -193,6 +193,40 @@ describe('Session', () => {
     expect(s.getInfo().providers[0]?.models).toEqual(prepared);
   });
 
+  it('reads the models of every connected provider that lists them at runtime, and tells the clients', async () => {
+    const listed = [{ id: 'vendor/listed', contextWindow: 64_000, supportsTools: true, supportsStreaming: true }];
+    const reads: string[] = [];
+    const live = (name: string) =>
+      defineProvider({
+        name,
+        models: [],
+        supportsLiveModelDiscovery: true,
+        discoverModels: async () => {
+          reads.push(name);
+          return listed;
+        },
+        createClient: () => ({ name, models: [], stream: async function* () {}, countTokens: async () => 0 }),
+      });
+    const s = new Session({ cwd: '/tmp', silent: true });
+    s.providers.register(live('connected'));
+    s.providers.register(live('no-key'));
+    s.readyProviders = new Set(['connected']);
+    const told: number[] = [];
+    s.onInfoChanged((info) => told.push(info.providers.find((p) => p.name === 'connected')?.models.length ?? 0));
+
+    await s.refreshProviderModels();
+
+    expect(reads).toEqual(['connected']);
+    expect(s.getInfo().providers.find((p) => p.name === 'connected')?.models).toEqual(listed);
+    expect(s.getInfo().providers.find((p) => p.name === 'no-key')?.models).toEqual([]);
+    expect(told).toEqual([1]);
+
+    // Asked again with nothing new: no read, no message to the clients.
+    await s.refreshProviderModels();
+    expect(reads).toEqual(['connected']);
+    expect(told).toEqual([1]);
+  });
+
   it("getInfo names an agent connection's agent, so every surface can say what it is doing", () => {
     const s = new Session({ cwd: '/tmp', silent: true });
     const client = (name: string) => () => ({ name, models: [], stream: async function* () {}, countTokens: async () => 0 });

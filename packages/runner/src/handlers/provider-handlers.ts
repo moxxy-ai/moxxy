@@ -85,6 +85,9 @@ export async function handleProviderRefreshReady(
       }
       session.readyProviders = ready;
     });
+    // A provider just connected may list its models at runtime (Vercel AI
+    // Gateway): read them; the session tells every client when they arrive.
+    void session.refreshProviderModels({ refresh: true }).catch(() => undefined);
   }
   broadcastInfo();
   return {};

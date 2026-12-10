@@ -279,13 +279,18 @@ export function openModelPicker(deps: SlashDeps): void {
       ready = fresh;
       sess.readyProviders = fresh;
     }
+    // A connected provider that lists its models at runtime (Vercel AI
+    // Gateway) has no declared list: read it before showing the picker. A
+    // runner client gets the runner's list through the session info instead.
+    await sess.refreshProviderModels?.();
+    const listed = sess.providers.list();
 
     // One tab per provider — each tab carries its own searchable list,
     // so the user lands on (e.g.) anthropic and can type "haiku" without
     // wading past 200 unrelated entries from other providers. Tabs that
     // belong to a not-yet-connected provider keep their label but every
     // option inside gets the `not connected` red badge.
-    const tabs = providers.map((p) => {
+    const tabs = listed.map((p) => {
       const isReady = ready.has(p.name);
       const options: ListPickerOption[] = p.models.map((m) => ({
         id: `${p.name}::${m.id}`,

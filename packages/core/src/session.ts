@@ -787,6 +787,29 @@ export class Session implements ClientSession, SessionRuntime {
    * connection's CLI was found missing, outdated or updated, or what its agent
    * runs in the background changed. Returns the unsubscribe.
    */
+  /**
+   * Read the models of every connected provider that lists them at runtime
+   * (the Vercel AI Gateway, …) and tell the clients, so the TUI, the desktop
+   * and the messaging channels pick from the real list. A provider without
+   * credentials is not asked.
+   */
+  async refreshProviderModels(options: { readonly signal?: AbortSignal; readonly refresh?: boolean } = {}): Promise<void> {
+    const active = this.providers.getActiveName();
+    const ready = this.readyProviders ?? new Set(active ? [active] : []);
+    const live = this.providers.list().filter((p) => p.supportsLiveModelDiscovery && ready.has(p.name));
+    if (live.length === 0) return;
+    const names = new Set(live.map((p) => p.name));
+    const known = (): string =>
+      this.providers
+        .list()
+        .filter((p) => names.has(p.name))
+        .map((p) => `${p.name}:${p.models.map((m) => m.id).join(',')}`)
+        .join('\n');
+    const before = known();
+    await Promise.all(live.map((p) => this.providers.loadModels(p.name, options)));
+    if (known() !== before) for (const listener of [...this.workListeners]) listener();
+  }
+
   onInfoChanged(listener: (info: SessionInfo) => void): () => void {
     const tell = () => listener(this.getInfo());
     const stopCli = this.agentClis.onChange(tell);

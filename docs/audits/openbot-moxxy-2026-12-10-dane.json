@@ -1,0 +1,1284 @@
+{
+  "snapshot_utc": "2026-12-10T22:50:28+00:00",
+  "release_selection": "Public non-prerelease releases published in UTC from 2026-11-09 through 2026-12-08 inclusive, lifetime download_count for matching extensions as observed at snapshot. Includes updates and repeated requests.",
+  "github": [
+    {
+      "source": "https://api.github.com/repos/nightly-labs/openbot",
+      "stars": 16058,
+      "forks": 1565,
+      "releases_api": "https://api.github.com/repos/nightly-labs/openbot/releases?per_page=100",
+      "release_count": 28,
+      "asset_count": 140,
+      "downloads": 877159,
+      "downloads_by_extension": {
+        ".dmg": 79778,
+        ".exe": 394597,
+        ".appimage": 402784,
+        ".deb": 0
+      },
+      "releases": [
+        {
+          "tag": "v0.87.0",
+          "published": "2026-12-08T20:44:14Z",
+          "files": [
+            {
+              "name": "OpenBot-0.87.0-arm64.AppImage",
+              "downloads": 2464
+            },
+            {
+              "name": "OpenBot-0.87.0-arm64.dmg",
+              "downloads": 5747
+            },
+            {
+              "name": "OpenBot-0.87.0-x64.dmg",
+              "downloads": 851
+            },
+            {
+              "name": "OpenBot-0.87.0-x64.exe",
+              "downloads": 34953
+            },
+            {
+              "name": "OpenBot-0.87.0-x86_64.AppImage",
+              "downloads": 32915
+            }
+          ]
+        },
+        {
+          "tag": "v0.86.1",
+          "published": "2026-12-08T02:16:14Z",
+          "files": [
+            {
+              "name": "OpenBot-0.86.1-arm64.AppImage",
+              "downloads": 1562
+            },
+            {
+              "name": "OpenBot-0.86.1-arm64.dmg",
+              "downloads": 2319
+            },
+            {
+              "name": "OpenBot-0.86.1-x64.dmg",
+              "downloads": 169
+            },
+            {
+              "name": "OpenBot-0.86.1-x64.exe",
+              "downloads": 15238
+            },
+            {
+              "name": "OpenBot-0.86.1-x86_64.AppImage",
+              "downloads": 15619
+            }
+          ]
+        },
+        {
+          "tag": "v0.86.0",
+          "published": "2026-12-07T18:35:56Z",
+          "files": [
+            {
+              "name": "OpenBot-0.86.0-arm64.AppImage",
+              "downloads": 1205
+            },
+            {
+              "name": "OpenBot-0.86.0-arm64.dmg",
+              "downloads": 753
+            },
+            {
+              "name": "OpenBot-0.86.0-x64.dmg",
+              "downloads": 62
+            },
+            {
+              "name": "OpenBot-0.86.0-x64.exe",
+              "downloads": 8496
+            },
+            {
+              "name": "OpenBot-0.86.0-x86_64.AppImage",
+              "downloads": 8437
+            }
+          ]
+        },
+        {
+          "tag": "v0.85.0",
+          "published": "2026-12-05T18:43:41Z",
+          "files": [
+            {
+              "name": "OpenBot-0.85.0-arm64.AppImage",
+              "downloads": 2378
+            },
+            {
+              "name": "OpenBot-0.85.0-arm64.dmg",
+              "downloads": 4462
+            },
+            {
+              "name": "OpenBot-0.85.0-x64.dmg",
+              "downloads": 302
+            },
+            {
+              "name": "OpenBot-0.85.0-x64.exe",
+              "downloads": 33177
+            },
+            {
+              "name": "OpenBot-0.85.0-x86_64.AppImage",
+              "downloads": 32771
+            }
+          ]
+        },
+        {
+          "tag": "v0.84.0",
+          "published": "2026-12-04T17:09:10Z",
+          "files": [
+            {
+              "name": "OpenBot-0.84.0-arm64.AppImage",
+              "downloads": 1618
+            },
+            {
+              "name": "OpenBot-0.84.0-arm64.dmg",
+              "downloads": 2341
+            },
+            {
+              "name": "OpenBot-0.84.0-x64.dmg",
+              "downloads": 158
+            },
+            {
+              "name": "OpenBot-0.84.0-x64.exe",
+              "downloads": 13401
+            },
+            {
+              "name": "OpenBot-0.84.0-x86_64.AppImage",
+              "downloads": 19122
+            }
+          ]
+        },
+        {
+          "tag": "v0.83.0",
+          "published": "2026-12-03T20:17:57Z",
+          "files": [
+            {
+              "name": "OpenBot-0.83.0-arm64.AppImage",
+              "downloads": 1609
+            },
+            {
+              "name": "OpenBot-0.83.0-arm64.dmg",
+              "downloads": 2458
+            },
+            {
+              "name": "OpenBot-0.83.0-x64.dmg",
+              "downloads": 185
+            },
+            {
+              "name": "OpenBot-0.83.0-x64.exe",
+              "downloads": 14310
+            },
+            {
+              "name": "OpenBot-0.83.0-x86_64.AppImage",
+              "downloads": 12326
+            }
+          ]
+        },
+        {
+          "tag": "v0.82.0",
+          "published": "2026-12-02T15:33:08Z",
+          "files": [
+            {
+              "name": "OpenBot-0.82.0-arm64.AppImage",
+              "downloads": 2339
+            },
+            {
+              "name": "OpenBot-0.82.0-arm64.dmg",
+              "downloads": 3779
+            },
+            {
+              "name": "OpenBot-0.82.0-x64.dmg",
+              "downloads": 260
+            },
+            {
+              "name": "OpenBot-0.82.0-x64.exe",
+              "downloads": 19742
+            },
+            {
+              "name": "OpenBot-0.82.0-x86_64.AppImage",
+              "downloads": 17304
+            }
+          ]
+        },
+        {
+          "tag": "v0.81.3",
+          "published": "2026-11-30T07:17:50Z",
+          "files": [
+            {
+              "name": "OpenBot-0.81.3-arm64.AppImage",
+              "downloads": 3664
+            },
+            {
+              "name": "OpenBot-0.81.3-arm64.dmg",
+              "downloads": 8223
+            },
+            {
+              "name": "OpenBot-0.81.3-x64.dmg",
+              "downloads": 560
+            },
+            {
+              "name": "OpenBot-0.81.3-x64.exe",
+              "downloads": 40121
+            },
+            {
+              "name": "OpenBot-0.81.3-x86_64.AppImage",
+              "downloads": 30217
+            }
+          ]
+        },
+        {
+          "tag": "v0.81.2",
+          "published": "2026-11-29T14:59:58Z",
+          "files": [
+            {
+              "name": "OpenBot-0.81.2-arm64.AppImage",
+              "downloads": 1601
+            },
+            {
+              "name": "OpenBot-0.81.2-arm64.dmg",
+              "downloads": 2248
+            },
+            {
+              "name": "OpenBot-0.81.2-x64.dmg",
+              "downloads": 159
+            },
+            {
+              "name": "OpenBot-0.81.2-x64.exe",
+              "downloads": 11078
+            },
+            {
+              "name": "OpenBot-0.81.2-x86_64.AppImage",
+              "downloads": 9708
+            }
+          ]
+        },
+        {
+          "tag": "v0.81.1",
+          "published": "2026-11-28T11:06:22Z",
+          "files": [
+            {
+              "name": "OpenBot-0.81.1-arm64.AppImage",
+              "downloads": 1855
+            },
+            {
+              "name": "OpenBot-0.81.1-arm64.dmg",
+              "downloads": 3790
+            },
+            {
+              "name": "OpenBot-0.81.1-x64.dmg",
+              "downloads": 274
+            },
+            {
+              "name": "OpenBot-0.81.1-x64.exe",
+              "downloads": 20721
+            },
+            {
+              "name": "OpenBot-0.81.1-x86_64.AppImage",
+              "downloads": 16315
+            }
+          ]
+        },
+        {
+          "tag": "v0.81.0",
+          "published": "2026-11-27T22:00:18Z",
+          "files": [
+            {
+              "name": "OpenBot-0.81.0-arm64.AppImage",
+              "downloads": 960
+            },
+            {
+              "name": "OpenBot-0.81.0-arm64.dmg",
+              "downloads": 1818
+            },
+            {
+              "name": "OpenBot-0.81.0-x64.dmg",
+              "downloads": 108
+            },
+            {
+              "name": "OpenBot-0.81.0-x64.exe",
+              "downloads": 5108
+            },
+            {
+              "name": "OpenBot-0.81.0-x86_64.AppImage",
+              "downloads": 7297
+            }
+          ]
+        },
+        {
+          "tag": "v0.80.0",
+          "published": "2026-11-26T18:28:50Z",
+          "files": [
+            {
+              "name": "OpenBot-0.80.0-arm64.AppImage",
+              "downloads": 2174
+            },
+            {
+              "name": "OpenBot-0.80.0-arm64.dmg",
+              "downloads": 5445
+            },
+            {
+              "name": "OpenBot-0.80.0-x64.dmg",
+              "downloads": 308
+            },
+            {
+              "name": "OpenBot-0.80.0-x64.exe",
+              "downloads": 18136
+            },
+            {
+              "name": "OpenBot-0.80.0-x86_64.AppImage",
+              "downloads": 15091
+            }
+          ]
+        },
+        {
+          "tag": "v0.79.0",
+          "published": "2026-11-25T22:36:06Z",
+          "files": [
+            {
+              "name": "OpenBot-0.79.0-arm64.AppImage",
+              "downloads": 1762
+            },
+            {
+              "name": "OpenBot-0.79.0-arm64.dmg",
+              "downloads": 2718
+            },
+            {
+              "name": "OpenBot-0.79.0-x64.dmg",
+              "downloads": 199
+            },
+            {
+              "name": "OpenBot-0.79.0-x64.exe",
+              "downloads": 12605
+            },
+            {
+              "name": "OpenBot-0.79.0-x86_64.AppImage",
+              "downloads": 10374
+            }
+          ]
+        },
+        {
+          "tag": "v0.78.0",
+          "published": "2026-11-24T17:33:10Z",
+          "files": [
+            {
+              "name": "OpenBot-0.78.0-arm64.AppImage",
+              "downloads": 1213
+            },
+            {
+              "name": "OpenBot-0.78.0-arm64.dmg",
+              "downloads": 3011
+            },
+            {
+              "name": "OpenBot-0.78.0-x64.dmg",
+              "downloads": 263
+            },
+            {
+              "name": "OpenBot-0.78.0-x64.exe",
+              "downloads": 16990
+            },
+            {
+              "name": "OpenBot-0.78.0-x86_64.AppImage",
+              "downloads": 13275
+            }
+          ]
+        },
+        {
+          "tag": "v0.77.0",
+          "published": "2026-11-23T17:41:24Z",
+          "files": [
+            {
+              "name": "OpenBot-0.77.0-arm64.AppImage",
+              "downloads": 1294
+            },
+            {
+              "name": "OpenBot-0.77.0-arm64.dmg",
+              "downloads": 2309
+            },
+            {
+              "name": "OpenBot-0.77.0-x64.dmg",
+              "downloads": 213
+            },
+            {
+              "name": "OpenBot-0.77.0-x64.exe",
+              "downloads": 12489
+            },
+            {
+              "name": "OpenBot-0.77.0-x86_64.AppImage",
+              "downloads": 12166
+            }
+          ]
+        },
+        {
+          "tag": "v0.76.1",
+          "published": "2026-11-21T20:21:15Z",
+          "files": [
+            {
+              "name": "OpenBot-0.76.1-arm64.AppImage",
+              "downloads": 2367
+            },
+            {
+              "name": "OpenBot-0.76.1-arm64.dmg",
+              "downloads": 2983
+            },
+            {
+              "name": "OpenBot-0.76.1-x64.dmg",
+              "downloads": 281
+            },
+            {
+              "name": "OpenBot-0.76.1-x64.exe",
+              "downloads": 18646
+            },
+            {
+              "name": "OpenBot-0.76.1-x86_64.AppImage",
+              "downloads": 18019
+            }
+          ]
+        },
+        {
+          "tag": "v0.76.0",
+          "published": "2026-11-21T18:21:48Z",
+          "files": [
+            {
+              "name": "OpenBot-0.76.0-arm64.AppImage",
+              "downloads": 328
+            },
+            {
+              "name": "OpenBot-0.76.0-arm64.dmg",
+              "downloads": 119
+            },
+            {
+              "name": "OpenBot-0.76.0-x64.dmg",
+              "downloads": 19
+            },
+            {
+              "name": "OpenBot-0.76.0-x64.exe",
+              "downloads": 698
+            },
+            {
+              "name": "OpenBot-0.76.0-x86_64.AppImage",
+              "downloads": 1323
+            }
+          ]
+        },
+        {
+          "tag": "v0.75.0",
+          "published": "2026-11-20T16:17:39Z",
+          "files": [
+            {
+              "name": "OpenBot-0.75.0-arm64.AppImage",
+              "downloads": 1663
+            },
+            {
+              "name": "OpenBot-0.75.0-arm64.dmg",
+              "downloads": 1586
+            },
+            {
+              "name": "OpenBot-0.75.0-x64.dmg",
+              "downloads": 156
+            },
+            {
+              "name": "OpenBot-0.75.0-x64.exe",
+              "downloads": 11198
+            },
+            {
+              "name": "OpenBot-0.75.0-x86_64.AppImage",
+              "downloads": 10933
+            }
+          ]
+        },
+        {
+          "tag": "v0.74.0",
+          "published": "2026-11-19T17:51:46Z",
+          "files": [
+            {
+              "name": "OpenBot-0.74.0-arm64.AppImage",
+              "downloads": 1794
+            },
+            {
+              "name": "OpenBot-0.74.0-arm64.dmg",
+              "downloads": 1658
+            },
+            {
+              "name": "OpenBot-0.74.0-x64.dmg",
+              "downloads": 156
+            },
+            {
+              "name": "OpenBot-0.74.0-x64.exe",
+              "downloads": 7236
+            },
+            {
+              "name": "OpenBot-0.74.0-x86_64.AppImage",
+              "downloads": 8884
+            }
+          ]
+        },
+        {
+          "tag": "v0.73.0",
+          "published": "2026-11-18T16:32:13Z",
+          "files": [
+            {
+              "name": "OpenBot-0.73.0-arm64.AppImage",
+              "downloads": 1592
+            },
+            {
+              "name": "OpenBot-0.73.0-arm64.dmg",
+              "downloads": 2104
+            },
+            {
+              "name": "OpenBot-0.73.0-x64.dmg",
+              "downloads": 185
+            },
+            {
+              "name": "OpenBot-0.73.0-x64.exe",
+              "downloads": 11293
+            },
+            {
+              "name": "OpenBot-0.73.0-x86_64.AppImage",
+              "downloads": 10387
+            }
+          ]
+        },
+        {
+          "tag": "v0.72.0",
+          "published": "2026-11-16T23:44:14Z",
+          "files": [
+            {
+              "name": "OpenBot-0.72.0-arm64.AppImage",
+              "downloads": 1555
+            },
+            {
+              "name": "OpenBot-0.72.0-arm64.dmg",
+              "downloads": 3412
+            },
+            {
+              "name": "OpenBot-0.72.0-x64.dmg",
+              "downloads": 218
+            },
+            {
+              "name": "OpenBot-0.72.0-x64.exe",
+              "downloads": 15205
+            },
+            {
+              "name": "OpenBot-0.72.0-x86_64.AppImage",
+              "downloads": 16489
+            }
+          ]
+        },
+        {
+          "tag": "v0.71.0",
+          "published": "2026-11-14T14:33:43Z",
+          "files": [
+            {
+              "name": "OpenBot-0.71.0-arm64.AppImage",
+              "downloads": 2800
+            },
+            {
+              "name": "OpenBot-0.71.0-arm64.dmg",
+              "downloads": 3458
+            },
+            {
+              "name": "OpenBot-0.71.0-x64.dmg",
+              "downloads": 227
+            },
+            {
+              "name": "OpenBot-0.71.0-x64.exe",
+              "downloads": 16385
+            },
+            {
+              "name": "OpenBot-0.71.0-x86_64.AppImage",
+              "downloads": 15493
+            }
+          ]
+        },
+        {
+          "tag": "v0.70.0",
+          "published": "2026-11-13T14:45:46Z",
+          "files": [
+            {
+              "name": "OpenBot-0.70.0-arm64.AppImage",
+              "downloads": 788
+            },
+            {
+              "name": "OpenBot-0.70.0-arm64.dmg",
+              "downloads": 1376
+            },
+            {
+              "name": "OpenBot-0.70.0-x64.dmg",
+              "downloads": 81
+            },
+            {
+              "name": "OpenBot-0.70.0-x64.exe",
+              "downloads": 4716
+            },
+            {
+              "name": "OpenBot-0.70.0-x86_64.AppImage",
+              "downloads": 4777
+            }
+          ]
+        },
+        {
+          "tag": "v0.69.0",
+          "published": "2026-11-12T15:02:00Z",
+          "files": [
+            {
+              "name": "OpenBot-0.69.0-arm64.AppImage",
+              "downloads": 941
+            },
+            {
+              "name": "OpenBot-0.69.0-arm64.dmg",
+              "downloads": 1549
+            },
+            {
+              "name": "OpenBot-0.69.0-x64.dmg",
+              "downloads": 98
+            },
+            {
+              "name": "OpenBot-0.69.0-x64.exe",
+              "downloads": 8017
+            },
+            {
+              "name": "OpenBot-0.69.0-x86_64.AppImage",
+              "downloads": 5246
+            }
+          ]
+        },
+        {
+          "tag": "v0.68.0",
+          "published": "2026-11-11T17:09:01Z",
+          "files": [
+            {
+              "name": "OpenBot-0.68.0-arm64.AppImage",
+              "downloads": 749
+            },
+            {
+              "name": "OpenBot-0.68.0-arm64.dmg",
+              "downloads": 1520
+            },
+            {
+              "name": "OpenBot-0.68.0-x64.dmg",
+              "downloads": 86
+            },
+            {
+              "name": "OpenBot-0.68.0-x64.exe",
+              "downloads": 7371
+            },
+            {
+              "name": "OpenBot-0.68.0-x86_64.AppImage",
+              "downloads": 4705
+            }
+          ]
+        },
+        {
+          "tag": "v0.67.1",
+          "published": "2026-11-10T22:50:46Z",
+          "files": [
+            {
+              "name": "OpenBot-0.67.1-arm64.AppImage",
+              "downloads": 404
+            },
+            {
+              "name": "OpenBot-0.67.1-arm64.dmg",
+              "downloads": 1116
+            },
+            {
+              "name": "OpenBot-0.67.1-x64.dmg",
+              "downloads": 59
+            },
+            {
+              "name": "OpenBot-0.67.1-x64.exe",
+              "downloads": 7548
+            },
+            {
+              "name": "OpenBot-0.67.1-x86_64.AppImage",
+              "downloads": 4418
+            }
+          ]
+        },
+        {
+          "tag": "v0.67.0",
+          "published": "2026-11-10T21:01:11Z",
+          "files": [
+            {
+              "name": "OpenBot-0.67.0-arm64.AppImage",
+              "downloads": 202
+            },
+            {
+              "name": "OpenBot-0.67.0-arm64.dmg",
+              "downloads": 108
+            },
+            {
+              "name": "OpenBot-0.67.0-x64.dmg",
+              "downloads": 14
+            },
+            {
+              "name": "OpenBot-0.67.0-x64.exe",
+              "downloads": 1297
+            },
+            {
+              "name": "OpenBot-0.67.0-x86_64.AppImage",
+              "downloads": 991
+            }
+          ]
+        },
+        {
+          "tag": "v0.66.0",
+          "published": "2026-11-09T17:06:21Z",
+          "files": [
+            {
+              "name": "OpenBot-0.66.0-arm64.AppImage",
+              "downloads": 743
+            },
+            {
+              "name": "OpenBot-0.66.0-arm64.dmg",
+              "downloads": 1604
+            },
+            {
+              "name": "OpenBot-0.66.0-x64.dmg",
+              "downloads": 113
+            },
+            {
+              "name": "OpenBot-0.66.0-x64.exe",
+              "downloads": 8422
+            },
+            {
+              "name": "OpenBot-0.66.0-x86_64.AppImage",
+              "downloads": 4558
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "source": "https://api.github.com/repos/moxxy-ai/moxxy",
+      "stars": 6,
+      "forks": 1,
+      "releases_api": "https://api.github.com/repos/moxxy-ai/moxxy/releases?per_page=100",
+      "release_count": 13,
+      "asset_count": 52,
+      "downloads": 253,
+      "downloads_by_extension": {
+        ".dmg": 53,
+        ".exe": 82,
+        ".appimage": 101,
+        ".deb": 17
+      },
+      "releases": [
+        {
+          "tag": "desktop-v0.52.0",
+          "published": "2026-12-04T20:15:30Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.52.0-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.52.0-setup.exe",
+              "downloads": 9
+            },
+            {
+              "name": "moxxy-desktop-0.52.0-universal.dmg",
+              "downloads": 4
+            },
+            {
+              "name": "moxxy-desktop-0.52.0-x86_64.AppImage",
+              "downloads": 2
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.51.8",
+          "published": "2026-12-02T04:06:36Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.51.8-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.8-setup.exe",
+              "downloads": 10
+            },
+            {
+              "name": "moxxy-desktop-0.51.8-universal.dmg",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.51.8-x86_64.AppImage",
+              "downloads": 8
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.51.7",
+          "published": "2026-11-30T22:11:18Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.51.7-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.7-setup.exe",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.51.7-universal.dmg",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.51.7-x86_64.AppImage",
+              "downloads": 9
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.51.5",
+          "published": "2026-11-29T18:38:22Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.51.5-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.5-setup.exe",
+              "downloads": 8
+            },
+            {
+              "name": "moxxy-desktop-0.51.5-universal.dmg",
+              "downloads": 28
+            },
+            {
+              "name": "moxxy-desktop-0.51.5-x86_64.AppImage",
+              "downloads": 29
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.51.4",
+          "published": "2026-11-29T15:15:41Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.51.4-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.4-setup.exe",
+              "downloads": 3
+            },
+            {
+              "name": "moxxy-desktop-0.51.4-universal.dmg",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.4-x86_64.AppImage",
+              "downloads": 5
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.51.3",
+          "published": "2026-11-27T17:28:07Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.51.3-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.3-setup.exe",
+              "downloads": 6
+            },
+            {
+              "name": "moxxy-desktop-0.51.3-universal.dmg",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.3-x86_64.AppImage",
+              "downloads": 34
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.51.2",
+          "published": "2026-11-25T19:14:48Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.51.2-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.2-setup.exe",
+              "downloads": 12
+            },
+            {
+              "name": "moxxy-desktop-0.51.2-universal.dmg",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.2-x86_64.AppImage",
+              "downloads": 1
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.51.1",
+          "published": "2026-11-24T18:04:59Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.51.1-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.1-setup.exe",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.1-universal.dmg",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.51.1-x86_64.AppImage",
+              "downloads": 3
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.51.0",
+          "published": "2026-11-24T01:09:19Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.51.0-amd64.deb",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.51.0-setup.exe",
+              "downloads": 9
+            },
+            {
+              "name": "moxxy-desktop-0.51.0-universal.dmg",
+              "downloads": 3
+            },
+            {
+              "name": "moxxy-desktop-0.51.0-x86_64.AppImage",
+              "downloads": 2
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.49.2",
+          "published": "2026-11-23T15:34:55Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.49.2-amd64.deb",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.49.2-setup.exe",
+              "downloads": 4
+            },
+            {
+              "name": "moxxy-desktop-0.49.2-universal.dmg",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.49.2-x86_64.AppImage",
+              "downloads": 2
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.49.1",
+          "published": "2026-11-18T16:18:27Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.49.1-amd64.deb",
+              "downloads": 1
+            },
+            {
+              "name": "moxxy-desktop-0.49.1-setup.exe",
+              "downloads": 5
+            },
+            {
+              "name": "moxxy-desktop-0.49.1-universal.dmg",
+              "downloads": 3
+            },
+            {
+              "name": "moxxy-desktop-0.49.1-x86_64.AppImage",
+              "downloads": 2
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.49.0",
+          "published": "2026-11-16T14:19:14Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.49.0-amd64.deb",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.49.0-setup.exe",
+              "downloads": 10
+            },
+            {
+              "name": "moxxy-desktop-0.49.0-universal.dmg",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.49.0-x86_64.AppImage",
+              "downloads": 2
+            }
+          ]
+        },
+        {
+          "tag": "desktop-v0.48.4",
+          "published": "2026-11-13T01:37:24Z",
+          "files": [
+            {
+              "name": "moxxy-desktop-0.48.4-amd64.deb",
+              "downloads": 2
+            },
+            {
+              "name": "moxxy-desktop-0.48.4-setup.exe",
+              "downloads": 3
+            },
+            {
+              "name": "moxxy-desktop-0.48.4-universal.dmg",
+              "downloads": 3
+            },
+            {
+              "name": "moxxy-desktop-0.48.4-x86_64.AppImage",
+              "downloads": 2
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "catalogs": [
+    {
+      "source": "https://api.openbot.run/v1/marketplace/agents/?sort=installs&limit=20",
+      "top20": [
+        {
+          "name": "Dr. Eggbot",
+          "installs": 17149
+        },
+        {
+          "name": "Research Desk",
+          "installs": 10490
+        },
+        {
+          "name": "Chief of Staff",
+          "installs": 7506
+        },
+        {
+          "name": "Change Reviewer",
+          "installs": 7163
+        },
+        {
+          "name": "Bug Fixer",
+          "installs": 5586
+        },
+        {
+          "name": "Scope Writer",
+          "installs": 5231
+        },
+        {
+          "name": "Security Reviewer",
+          "installs": 5219
+        },
+        {
+          "name": "Design Critic",
+          "installs": 4860
+        },
+        {
+          "name": "dr eggbot v2",
+          "installs": 4251
+        },
+        {
+          "name": "QA Tester",
+          "installs": 3931
+        },
+        {
+          "name": "Prototype Builder",
+          "installs": 2990
+        },
+        {
+          "name": "Launch Coordinator",
+          "installs": 2705
+        },
+        {
+          "name": "Skill Smith",
+          "installs": 2561
+        },
+        {
+          "name": "Campaign Analyst",
+          "installs": 2225
+        },
+        {
+          "name": "Copy Editor",
+          "installs": 2016
+        },
+        {
+          "name": "PR Shepherd",
+          "installs": 1914
+        },
+        {
+          "name": "X",
+          "installs": 1871
+        },
+        {
+          "name": "Prospect Researcher",
+          "installs": 1854
+        },
+        {
+          "name": "Handoff Spec Writer",
+          "installs": 1655
+        },
+        {
+          "name": "Search Content Planner",
+          "installs": 1553
+        }
+      ]
+    },
+    {
+      "source": "https://api.openbot.run/v1/skills/?sort=installs&limit=20",
+      "top20": [
+        {
+          "name": "Working With Teammate Agents",
+          "installs": 39467
+        },
+        {
+          "name": "pstack",
+          "installs": 34603
+        },
+        {
+          "name": "Agent Designer",
+          "installs": 30325
+        },
+        {
+          "name": "Agent Chat Healthcheck",
+          "installs": 26821
+        },
+        {
+          "name": "Routine Healthcheck",
+          "installs": 26008
+        },
+        {
+          "name": "Project Plan",
+          "installs": 25621
+        },
+        {
+          "name": "Eggbot Getting Started",
+          "installs": 24121
+        },
+        {
+          "name": "Evidence Brief",
+          "installs": 22474
+        },
+        {
+          "name": "Change Review",
+          "installs": 21905
+        },
+        {
+          "name": "secure-code-guidance",
+          "installs": 18910
+        },
+        {
+          "name": "decision-quality-check",
+          "installs": 17532
+        },
+        {
+          "name": "Competitor Comparison",
+          "installs": 17241
+        },
+        {
+          "name": "Bug Triage",
+          "installs": 16662
+        },
+        {
+          "name": "Meeting Actions",
+          "installs": 15218
+        },
+        {
+          "name": "distinctive-frontend-design",
+          "installs": 13923
+        },
+        {
+          "name": "internal-communications",
+          "installs": 13450
+        },
+        {
+          "name": "Interface Critique",
+          "installs": 13369
+        },
+        {
+          "name": "Daily Brief",
+          "installs": 12418
+        },
+        {
+          "name": "Data Quality Review",
+          "installs": 9618
+        },
+        {
+          "name": "repository-threat-model",
+          "installs": 8681
+        }
+      ]
+    }
+  ],
+  "sample_of_apple_reviews": [
+    {
+      "source": "https://itunes.apple.com/us/rss/customerreviews/page=1/id=6807024266/sortby=mostrecent/json",
+      "range": [
+        "2026-10-27T06:34:54-07:00",
+        "2026-12-08T19:28:30-07:00"
+      ],
+      "rows": 50,
+      "remote_examples": [
+        "14881990497",
+        "14859750449",
+        "14851119100",
+        "14774691756"
+      ]
+    },
+    {
+      "source": "https://itunes.apple.com/pl/rss/customerreviews/page=1/id=6807024266/sortby=mostrecent/json",
+      "range": [
+        "2026-11-11T01:08:06-07:00",
+        "2026-12-07T15:45:34-07:00"
+      ],
+      "rows": 17,
+      "remote_examples": [
+        "14776675652"
+      ]
+    }
+  ],
+  "app_store_us": {
+    "source": "https://itunes.apple.com/lookup?id=6807024266&country=us",
+    "app": "OpenBot.run",
+    "ratings": 183,
+    "stars": 4.93989
+  },
+  "google_play_us": {
+    "source": "https://play.google.com/store/apps/details?id=run.openbot.mobile&hl=en&gl=US",
+    "downloads_badge": "50K+",
+    "reviews_label": "660 reviews"
+  },
+  "chrome_store": {
+    "source": "https://chromewebstore.google.com/detail/openbot/eggdpikcggoicfcfdpdihfkinajchpfj?hl=en",
+    "store_labels": [
+      "40K users",
+      "33 ratings"
+    ]
+  },
+  "moxxy_cli_npm": {
+    "source": "https://api.npmjs.org/downloads/point/2026-11-09:2026-12-08/@moxxy/cli",
+    "downloads": 3414,
+    "start": "2026-11-09",
+    "end": "2026-12-08",
+    "package": "@moxxy/cli"
+  },
+  "app_store_us_page": {
+    "source": "https://apps.apple.com/us/app/openbot-run/id6807024266",
+    "store_labels": [
+      "186 Ratings"
+    ]
+  }
+}

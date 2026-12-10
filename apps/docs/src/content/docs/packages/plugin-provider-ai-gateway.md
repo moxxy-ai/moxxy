@@ -53,6 +53,9 @@ context window, output limit, inputs and reasoning options. The provider reads
 the list as soon as it is connected and again when a conversation asks for a
 model released since. The desktop model picker reads the same list
 (`@moxxy/plugin-provider-ai-gateway/catalog`, which does not load the AI SDK).
+The TUI `/model` picker and the Telegram and Discord `/model` commands show it
+as well: Moxxy reads the list for a connected Gateway at start and when its key
+is saved (`discoverModels`), also while another provider is the active one.
 The picker lists conversational language models. Models without tool support
 receive text turns through the same harness. Fast mode selects the fast twin
 of its model. Embedding and batch models serve separate workloads.

@@ -26,7 +26,7 @@ export type ApplyModelResult =
 
 /** The session surface model switching needs (a core Session satisfies it). */
 export type ModelSwitchSession = Pick<ClientSession, 'providers'> &
-  Pick<SessionLike, 'readyProviders' | 'credentialResolver'>;
+  Pick<SessionLike, 'readyProviders' | 'credentialResolver' | 'refreshProviderModels'>;
 
 const SEPARATOR = '::';
 
@@ -62,6 +62,16 @@ export function listModelOptions(session: ModelSwitchSession): ModelOption[] {
       connected: isConnected(session, def.name),
     })),
   );
+}
+
+/**
+ * `listModelOptions` after reading the models of connected providers that
+ * list them at runtime (the Vercel AI Gateway). A runner client already has
+ * them in the session info.
+ */
+export async function loadModelOptions(session: ModelSwitchSession): Promise<ModelOption[]> {
+  await session.refreshProviderModels?.();
+  return listModelOptions(session);
 }
 
 /**

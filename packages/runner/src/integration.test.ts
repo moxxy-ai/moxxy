@@ -1369,6 +1369,31 @@ describe('provider management (protocol v7)', () => {
     await waitFor(() => remote.getInfo().readyProviders.includes('fake2'));
   });
 
+  it('provider.refreshReady reads the models of a provider just connected and every client sees them', async () => {
+    const socketPath = tmpSocket();
+    const provider = new FakeProvider({ script: [textReply('hi')] });
+    const session = buildSession(provider);
+    const listed = [{ id: 'vendor/listed', contextWindow: 64_000, supportsTools: true, supportsStreaming: true }];
+    session.providers.register({
+      name: 'gateway',
+      models: [],
+      supportsLiveModelDiscovery: true,
+      discoverModels: async () => listed,
+      createClient: () => new FakeProvider({ name: 'gateway', models: listed }),
+    });
+    // The key was just saved: the probe now resolves the gateway too.
+    session.credentialResolver = async () => ({});
+    session.readyProviders = new Set();
+    servers.push(await startRunnerServer(session, { socketPath }));
+    const remote = await attach(socketPath);
+    expect(remote.getInfo().providers.find((p) => p.name === 'gateway')?.models).toEqual([]);
+
+    await remote.providerAdmin.refreshReady();
+
+    await waitFor(() => remote.getInfo().providers.find((p) => p.name === 'gateway')?.models.length === 1);
+    expect(remote.providers.list().find((p) => p.name === 'gateway')?.models.map((m) => m.id)).toEqual(['vendor/listed']);
+  });
+
   it("provider.checkAgents asks every agent connection's CLI again and pushes what it found", async () => {
     const socketPath = tmpSocket();
     const provider = new FakeProvider({ script: [textReply('hi')] });

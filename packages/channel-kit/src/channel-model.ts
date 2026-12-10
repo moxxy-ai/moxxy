@@ -2,7 +2,7 @@ import {
   applyModelChoice,
   findModelOptions,
   formatModelChoice,
-  listModelOptions,
+  loadModelOptions,
   parseModelChoice,
   type ModelChoice,
   type ModelOption,
@@ -54,7 +54,7 @@ function renderList(options: ReadonlyArray<ModelOption>, current: ModelChoice | 
 export async function runModelCommand(arg: string, deps: ModelCommandDeps): Promise<string> {
   const query = arg.trim();
   const current = await savedChannelModel(deps);
-  const options = listModelOptions(deps.session);
+  const options = await loadModelOptions(deps.session);
 
   if (!query) {
     const heading = current
@@ -97,7 +97,7 @@ const CHOICE_TEXT_CAP = 100;
 export async function modelSuggestions(query: string, deps: ModelCommandDeps): Promise<ModelSuggestion[]> {
   const q = query.trim().toLowerCase();
   const current = await savedChannelModel(deps);
-  const models = listModelOptions(deps.session)
+  const models = (await loadModelOptions(deps.session))
     .filter((o) => formatModelChoice(o).toLowerCase().includes(q))
     .map((o) => {
       const value = formatModelChoice(o);

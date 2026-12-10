@@ -526,6 +526,13 @@ export interface ProviderDef {
    * presenting the provider's build-time fallback catalog as authoritative.
    */
   readonly supportsLiveModelDiscovery?: boolean;
+  /**
+   * Optional: read the current model list from the provider's service without
+   * a client (a public catalog). Hosts call it only for a connected provider
+   * that `supportsLiveModelDiscovery`, so every surface's model picker shows
+   * the real list instead of the declared `models`.
+   */
+  discoverModels?(options?: { readonly signal?: AbortSignal }): Promise<ReadonlyArray<ModelDescriptor>>;
   createClient(config: Record<string, unknown>): LLMProvider;
   /**
    * Optional provider-owned credential/config resolver. Hosts call this before

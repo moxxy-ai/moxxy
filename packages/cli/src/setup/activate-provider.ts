@@ -167,6 +167,10 @@ export async function activateProvider(args: ActivateProviderArgs): Promise<Acti
     }
   }
   session.readyProviders = readyProviders;
+  // Connected providers that list their models at runtime (Vercel AI Gateway)
+  // read them in the background, so every picker shows them without delaying
+  // the start.
+  void session.refreshProviderModels().catch(() => undefined);
 
   // Expose a credential resolver so runtime provider switches (TUI
   // /model picker, preference re-apply below) can re-resolve credentials

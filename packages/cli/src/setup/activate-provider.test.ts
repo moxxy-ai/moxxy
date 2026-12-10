@@ -59,6 +59,39 @@ describe('activateProvider', () => {
     expect(result.retiredReplaced).toBe(false);
   });
 
+  it('reads the models of a connected provider that lists them at runtime, without holding the start', async () => {
+    const listed = [{ id: 'vendor/listed', contextWindow: 64_000 }];
+    let read: () => void = () => undefined;
+    const reading = new Promise<void>((resolve) => {
+      read = resolve;
+    });
+    const gateway = defineProvider({
+      name: 'gateway',
+      models: [],
+      // Connected without a key prompt, as a Gateway with its key in the vault is.
+      auth: { kind: 'none' },
+      supportsLiveModelDiscovery: true,
+      discoverModels: async () => {
+        read();
+        return listed;
+      },
+      createClient: () => ({ name: 'gateway', models: [], stream: async function* () {}, countTokens: async () => 0 }),
+    });
+    const session = makeSession([testProvider(), gateway]);
+
+    await activateProvider({
+      ...baseArgs,
+      session,
+      config: { plugins: { provider: { default: 'test-provider' } } },
+      providerConfig: { apiKey: 'sk-test' },
+    });
+    await reading;
+
+    await vi.waitFor(() =>
+      expect(session.getInfo().providers.find((p) => p.name === 'gateway')?.models).toEqual(listed),
+    );
+  });
+
   it('carries the session workspace through production activation', async () => {
     const createClient = vi.fn(() => ({
       name: 'custom', models: [], stream: async function* () {}, countTokens: async () => 0,

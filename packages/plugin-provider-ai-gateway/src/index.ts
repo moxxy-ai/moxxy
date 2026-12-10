@@ -1,6 +1,7 @@
 import { definePlugin, defineProvider } from '@moxxy/sdk';
 import { createGateway } from 'ai';
 import { AiGatewayProvider, type AiGatewayProviderConfig } from './provider.js';
+import { fetchGatewayCatalog, toModelCatalog } from './models.js';
 import { AI_GATEWAY_KEY_NAME, AI_GATEWAY_PROVIDER } from './constants.js';
 import { toErrorEvent } from './errors.js';
 
@@ -36,6 +37,9 @@ export const aiGatewayProviderDef = defineProvider({
   // key is connected (see AiGatewayProvider).
   models: [],
   supportsLiveModelDiscovery: true,
+  // The list is public: Moxxy reads it only for a connected Gateway, so a
+  // picker that has no running client (the TUI, a channel) shows it too.
+  discoverModels: async ({ signal } = {}) => toModelCatalog(await fetchGatewayCatalog(signal ? { signal } : {})),
   auth: {
     kind: 'apiKey',
     envVar: AI_GATEWAY_KEY_NAME,
