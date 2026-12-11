@@ -37,9 +37,14 @@ async function firstInstructionFile(dir: string): Promise<string | undefined> {
 
 async function hasText(file: string): Promise<boolean> {
   try {
-    const stat = await fs.stat(file);
-    if (!stat.isFile()) return false;
-    return (await fs.readFile(file, 'utf8')).trim().length > 0;
+    // One open handle for the check and the read, so the file checked is the file read.
+    const handle = await fs.open(file, 'r');
+    try {
+      if (!(await handle.stat()).isFile()) return false;
+      return (await handle.readFile('utf8')).trim().length > 0;
+    } finally {
+      await handle.close();
+    }
   } catch {
     return false;
   }

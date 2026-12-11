@@ -37,13 +37,19 @@ export function createProjectInstructions(opts: ProjectInstructionsOptions = {})
 
   const readFile = async (file: string): Promise<string | undefined> => {
     try {
-      const stat = await fs.stat(file);
-      const stamp = `${stat.size}:${stat.mtimeMs}`;
-      const hit = cache.get(file);
-      if (hit && hit.stamp === stamp) return hit.text;
-      const text = (await fs.readFile(file, 'utf8')).trim();
-      cache.set(file, { stamp, text });
-      return text;
+      // One open handle for the stamp and the read, so the cached text belongs to that stamp.
+      const handle = await fs.open(file, 'r');
+      try {
+        const stat = await handle.stat();
+        const stamp = `${stat.size}:${stat.mtimeMs}`;
+        const hit = cache.get(file);
+        if (hit && hit.stamp === stamp) return hit.text;
+        const text = (await handle.readFile('utf8')).trim();
+        cache.set(file, { stamp, text });
+        return text;
+      } finally {
+        await handle.close();
+      }
     } catch {
       cache.delete(file);
       return undefined;

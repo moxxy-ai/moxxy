@@ -154,19 +154,23 @@ describe('settings.providers', () => {
 });
 
 describe('settings.skillHomeFolders', () => {
-  const previous = { home: process.env.HOME, moxxyHome: process.env.MOXXY_HOME };
+  const previous = { home: process.env.HOME, userProfile: process.env.USERPROFILE, moxxyHome: process.env.MOXXY_HOME };
   let home: string;
 
   beforeEach(async () => {
     home = await mkdtemp(path.join(tmpdir(), 'moxxy-settings-'));
-    process.env.HOME = home;
+    // os.homedir() reads HOME on macOS and Linux, USERPROFILE on Windows.
+    process.env.HOME = process.env.USERPROFILE = home;
     process.env.MOXXY_HOME = path.join(home, '.moxxy');
     await mkdir(path.join(home, '.claude', 'skills', 'from-claude'), { recursive: true });
     await writeFile(path.join(home, '.claude', 'skills', 'from-claude', 'SKILL.md'), '---\nname: from-claude\ndescription: d\n---\n');
   });
 
   afterEach(async () => {
-    process.env.HOME = previous.home;
+    for (const [key, value] of [['HOME', previous.home], ['USERPROFILE', previous.userProfile]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     if (previous.moxxyHome === undefined) delete process.env.MOXXY_HOME;
     else process.env.MOXXY_HOME = previous.moxxyHome;
     await removeDir(home);
@@ -196,12 +200,13 @@ describe('settings.skillHomeFolders', () => {
 });
 
 describe('settings.skills for a chosen workspace', () => {
-  const previous = { home: process.env.HOME, moxxyHome: process.env.MOXXY_HOME };
+  const previous = { home: process.env.HOME, userProfile: process.env.USERPROFILE, moxxyHome: process.env.MOXXY_HOME };
   let home: string;
 
   beforeEach(async () => {
     home = await mkdtemp(path.join(tmpdir(), 'moxxy-settings-'));
-    process.env.HOME = home;
+    // os.homedir() reads HOME on macOS and Linux, USERPROFILE on Windows.
+    process.env.HOME = process.env.USERPROFILE = home;
     process.env.MOXXY_HOME = path.join(home, '.moxxy');
     for (const ws of ['one', 'two']) {
       await mkdir(path.join(home, ws, '.agents', 'skills', `skill-${ws}`), { recursive: true });
@@ -210,7 +215,10 @@ describe('settings.skills for a chosen workspace', () => {
   });
 
   afterEach(async () => {
-    process.env.HOME = previous.home;
+    for (const [key, value] of [['HOME', previous.home], ['USERPROFILE', previous.userProfile]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     if (previous.moxxyHome === undefined) delete process.env.MOXXY_HOME;
     else process.env.MOXXY_HOME = previous.moxxyHome;
     await removeDir(home);

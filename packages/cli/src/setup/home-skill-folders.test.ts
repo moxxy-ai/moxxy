@@ -11,13 +11,14 @@ function writeSkill(dir: string, name: string): void {
 }
 
 describe('setupSession and the home Claude Code / Codex skill folders', () => {
-  const saved = { home: process.env.HOME, moxxyHome: process.env.MOXXY_HOME };
+  const saved = { home: process.env.HOME, userProfile: process.env.USERPROFILE, moxxyHome: process.env.MOXXY_HOME };
   let root: string;
   let cwd: string;
 
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'moxxy-home-skills-'));
-    process.env.HOME = root;
+    // os.homedir() reads HOME on macOS and Linux, USERPROFILE on Windows.
+    process.env.HOME = process.env.USERPROFILE = root;
     process.env.MOXXY_HOME = path.join(root, '.moxxy');
     writeSkill(path.join(root, '.claude', 'skills'), 'home-claude');
     writeSkill(path.join(root, '.agents', 'skills'), 'home-agents');
@@ -26,7 +27,7 @@ describe('setupSession and the home Claude Code / Codex skill folders', () => {
   });
 
   afterEach(() => {
-    for (const [key, value] of [['HOME', saved.home], ['MOXXY_HOME', saved.moxxyHome]] as const) {
+    for (const [key, value] of [['HOME', saved.home], ['USERPROFILE', saved.userProfile], ['MOXXY_HOME', saved.moxxyHome]] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
