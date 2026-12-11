@@ -305,6 +305,26 @@ describe('AiGatewayProvider.stream: errors', () => {
     });
   });
 
+  it('keeps Vercel’s reason for a 403: the key was accepted, the account was not', async () => {
+    const { provider } = failing(
+      new APICallError({
+        message: 'AI Gateway requires a valid credit card on file to service requests.',
+        url: 'https://gw',
+        requestBodyValues: {},
+        statusCode: 403,
+        isRetryable: false,
+      }),
+    );
+    const events = await collect(provider.stream(userAsk));
+    expect(events.at(-1)).toEqual({
+      type: 'error',
+      message:
+        'AI Gateway refused the request (403): AI Gateway requires a valid credit card on file to service requests. ' +
+        'Check the account in the Vercel dashboard under AI Gateway.',
+      retryable: false,
+    });
+  });
+
   describe('console', () => {
     afterEach(() => vi.restoreAllMocks());
 

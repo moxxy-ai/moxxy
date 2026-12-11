@@ -21,6 +21,9 @@ import { useLiveProviderModels } from './useLiveProviderModels';
 import { CustomModelForm } from './CustomModelForm';
 import { useConnectedProviders } from './useConnectedProviders';
 import { PROVIDER_KINDS } from '../../settings/provider-kinds';
+import { SearchBox } from '../../settings/settings-primitives';
+import { providerLabel } from '@/lib/provider-label';
+import { useModelSearch } from './model-search';
 
 export function ProviderModelGrid({
   workspaceId,
@@ -51,7 +54,9 @@ export function ProviderModelGrid({
     firstShown === undefined || shown.some((p) => p.name === browsed) ? browsed : firstShown.name;
   const [customModelOpen, setCustomModelOpen] = useState(false);
   const liveModels = useLiveProviderModels(providers, hoveredProvider);
-  const currentModels = liveModels.models.map((id) => ({ id }));
+  const search = useModelSearch(hoveredProvider);
+  const currentModels = liveModels.models.filter(search.matches).map((id) => ({ id }));
+  const searching = search.query.trim() !== '';
 
   return (
     <div
@@ -155,7 +160,7 @@ export function ProviderModelGrid({
               color: 'var(--color-text-dim)',
             }}
           >
-            Models · {hoveredProvider || '—'}
+            Models · {hoveredProvider ? providerLabel(hoveredProvider) : '—'}
           </span>
           {liveModels.canFetchLive ? (
             <button
@@ -180,7 +185,7 @@ export function ProviderModelGrid({
           ) : (
             <span
               className="mono"
-              title="Built-in provider — models ship with the moxxy CLI"
+              title="Built-in provider — comes with moxxy"
               style={{
                 fontSize: 'var(--type-label)',
                 color: 'var(--color-text-dim)',
@@ -199,6 +204,10 @@ export function ProviderModelGrid({
             />
           </div>
         ) : (
+          <>
+          <div style={{ padding: '6px 6px 0' }}>
+            <SearchBox value={search.query} onChange={search.setQuery} placeholder="Search models" />
+          </div>
           <ul
             role="listbox"
             aria-label="Models"
@@ -211,7 +220,7 @@ export function ProviderModelGrid({
               overflowY: 'auto',
             }}
           >
-          {!liveModels.canFetchLive && (
+          {!liveModels.canFetchLive && !searching && (
             <li>
               <button
                 type="button"
@@ -239,7 +248,9 @@ export function ProviderModelGrid({
                 color: 'var(--color-text-dim)',
               }}
             >
-              {liveModels.status === 'loading'
+              {searching && liveModels.models.length > 0
+                ? `No models match “${search.query.trim()}”.`
+                : liveModels.status === 'loading'
                 ? 'Loading models from the provider…'
                 : liveModels.canFetchLive
                   ? 'No models are currently available from this provider.'
@@ -304,6 +315,7 @@ export function ProviderModelGrid({
               </button>
             </li>
           </ul>
+          </>
         )}
       </div>
     </div>
@@ -342,7 +354,7 @@ function ProviderOption({
           gap: 6,
         }}
       >
-        <span style={{ flex: 1 }}>{name}</span>
+        <span style={{ flex: 1 }}>{providerLabel(name)}</span>
         {active && (
           <span
             title="Active provider"

@@ -136,6 +136,25 @@ describe('ProvidersTab', () => {
     await waitFor(() => expect(onSetKey).toHaveBeenCalledWith('ANTHROPIC_API_KEY', 'sk-abc'));
   });
 
+  it('makes no vendor-specific or model-list claims in a built-in key sheet', () => {
+    // One sheet serves every built-in key provider: an `sk-` hint is wrong for
+    // Vercel AI Gateway keys, and the Gateway reads its models live.
+    const gateway: ProviderEntry = { ...anthropic, name: 'ai-gateway', active: false, keyName: 'AI_GATEWAY_API_KEY' };
+    renderTab({ providers: [gateway] });
+    fireEvent.click(screen.getByRole('button', { name: /configure ai-gateway/i }));
+    expect(screen.getByTestId('provider-key-input').getAttribute('placeholder')).toBe('Paste your API key');
+    expect(screen.queryByText(/model list ships? with moxxy/i)).toBeNull();
+    expect(screen.getByText(/only the key is configurable/i)).toBeTruthy();
+  });
+
+  it('names the Gateway by its vendor name in the row and the sheet', () => {
+    const gateway: ProviderEntry = { ...anthropic, name: 'ai-gateway', active: false, keyName: 'AI_GATEWAY_API_KEY' };
+    renderTab({ providers: [gateway] });
+    expect(screen.getByText('Vercel AI Gateway')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /configure ai-gateway/i }));
+    expect(screen.getByText('Configure Vercel AI Gateway')).toBeTruthy();
+  });
+
   it('sends only the changed endpoint fields for an admin provider', async () => {
     const { onConfigure } = renderTab();
     fireEvent.click(screen.getByRole('button', { name: /configure zai/i }));

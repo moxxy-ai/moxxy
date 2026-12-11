@@ -20,6 +20,7 @@ import { OAuthSignIn } from './shared/OAuthSignIn';
 import { PROVIDER_PROMPT_TEMPLATE } from './provider-prompt';
 import { AgentConnectionRow } from './agents/AgentConnectionRow';
 import { PROVIDER_KINDS } from './provider-kinds';
+import { providerLabel } from '@/lib/provider-label';
 import { isAgentConnection, useAgentConnections } from './agents/useAgentConnections';
 
 type ProviderRow = ReturnType<typeof useSettings>['providers'][number];
@@ -163,7 +164,7 @@ export function ProvidersTab({
                         {p.name.slice(0, 1).toUpperCase()}
                       </Tile>
                     }
-                    title={p.name}
+                    title={providerLabel(p.name)}
                     subtitle={subtitleFor(p)}
                     trailing={
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
@@ -306,7 +307,7 @@ function ConfigureProviderModal({
       (defaultModel.trim() !== (provider.defaultModel ?? '') && defaultModel.trim().length > 0));
 
   return (
-    <Modal title={`Configure ${provider.name}`} onClose={onClose} width={420}>
+    <Modal title={`Configure ${providerLabel(provider.name)}`} onClose={onClose} width={420}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {provider.authKind === 'oauth' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -338,7 +339,7 @@ function ConfigureProviderModal({
                 type="password"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
-                placeholder="sk-…"
+                placeholder="Paste your API key"
                 style={{ flex: 1 }}
                 data-testid="provider-key-input"
               />
@@ -414,7 +415,7 @@ function ConfigureProviderModal({
 
         {!isAdmin && provider.authKind !== 'oauth' && !providerNeedsNoKey(provider) && (
           <p style={{ margin: 0, fontSize: 'var(--type-row)', color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
-            Built-in provider — endpoint and model list ship with moxxy; only the key is configurable.
+            Built-in provider — moxxy knows its endpoint; only the key is configurable.
           </p>
         )}
 

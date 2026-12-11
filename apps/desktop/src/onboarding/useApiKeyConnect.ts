@@ -8,15 +8,10 @@
 import { useEffect, useState } from 'react';
 import { api, decodeError, retryWhileReconnecting, toErrorMessage } from '@moxxy/client-core';
 import type { ProviderCatalogEntry } from '@moxxy/desktop-ipc-contract';
+import { providerLabel } from '@/lib/provider-label';
 
 /** Shown until `settings.providerCatalog` answers. */
 const FALLBACK: ReadonlyArray<string> = ['anthropic', 'openai'];
-
-const LABEL: Readonly<Record<string, string>> = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-  'ai-gateway': 'Vercel AI Gateway',
-};
 
 /** Where each known service hands out keys, opened from "Where do I get a key?". */
 const KEY_PAGE: Readonly<Record<string, string>> = {
@@ -26,7 +21,8 @@ const KEY_PAGE: Readonly<Record<string, string>> = {
 };
 
 export function serviceLabel(name: string): string {
-  return LABEL[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
+  const label = providerLabel(name);
+  return label !== name ? label : name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 export interface ApiKeyConnect {

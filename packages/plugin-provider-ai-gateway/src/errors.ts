@@ -23,7 +23,19 @@ function statusOf(err: unknown): { statusCode?: number; isRetryable?: boolean } 
 export function toErrorEvent(err: unknown, signal?: AbortSignal): ErrorEvent {
   if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) return ABORTED_EVENT;
   const { statusCode, isRetryable } = statusOf(err);
-  if (statusCode === 401 || statusCode === 403) {
+  if (statusCode === 403) {
+    // A 403 is about the Vercel account (card check, plan), not the key, which
+    // a 401 reports: keep Vercel's own reason so the person knows what to fix.
+    const reason = err instanceof Error ? err.message.split('\n')[0]?.trim() : '';
+    return {
+      type: 'error',
+      message:
+        `AI Gateway refused the request (403)${reason ? `: ${reason}` : '.'} ` +
+        'Check the account in the Vercel dashboard under AI Gateway.',
+      retryable: false,
+    };
+  }
+  if (statusCode === 401) {
     // The AI SDK's own text guesses at OIDC tokens and `vercel link`, which do
     // not apply: Moxxy always sends the key from the vault.
     return {

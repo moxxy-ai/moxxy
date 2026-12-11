@@ -15,10 +15,12 @@ export function SearchBox({
   value,
   onChange,
   placeholder,
+  ariaLabel,
 }: {
   readonly value: string;
   readonly onChange: (v: string) => void;
   readonly placeholder: string;
+  readonly ariaLabel?: string;
 }): JSX.Element {
   return (
     <div
@@ -35,6 +37,7 @@ export function SearchBox({
       <Icon name="search" size={15} style={{ color: 'var(--color-text-dim)', flexShrink: 0 }} />
       <input
         type="search"
+        aria-label={ariaLabel ?? placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}

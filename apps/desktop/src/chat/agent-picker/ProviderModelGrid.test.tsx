@@ -203,6 +203,51 @@ describe('ProviderModelGrid layout', () => {
   });
 });
 
+describe('ProviderModelGrid model search', () => {
+  function renderMany() {
+    __setApiOverride({ invoke: async () => [], subscribe: () => () => {} } as unknown as MoxxyApi);
+    const onPick = vi.fn();
+    render(
+      <ProviderModelGrid
+        providers={[
+          {
+            name: 'ai-gateway',
+            models: [{ id: 'openai/gpt-6-luna' }, { id: 'anthropic/claude-haiku-5.5' }, { id: 'google/gemini-2.5-flash' }],
+          },
+          { name: 'openai', models: [{ id: 'gpt-6-sol' }] },
+        ]}
+        activeProvider="ai-gateway"
+        activeModel={null}
+        onPick={onPick}
+      />,
+    );
+    return { onPick, models: () => screen.getByRole('listbox', { name: 'Models' }) };
+  }
+
+  it('narrows the models to those holding every typed part of the name', () => {
+    const { onPick, models } = renderMany();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'haiku anthropic' } });
+    expect(within(models()).getAllByRole('option').map((o) => o.textContent)).toEqual(['anthropic/claude-haiku-5.5']);
+    fireEvent.click(screen.getByText('anthropic/claude-haiku-5.5'));
+    expect(onPick).toHaveBeenCalledWith('ai-gateway', 'anthropic/claude-haiku-5.5');
+  });
+
+  it('says when nothing matches, apart from a provider with no models', () => {
+    renderMany();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'nope' } });
+    expect(screen.getByText('No models match “nope”.')).toBeTruthy();
+  });
+
+  it('clears the search when another provider is browsed', () => {
+    renderMany();
+    const search = screen.getByRole('searchbox', { name: 'Search models' });
+    fireEvent.change(search, { target: { value: 'luna' } });
+    fireEvent.click(screen.getByRole('option', { name: /OpenAI/ }));
+    expect((screen.getByRole('searchbox', { name: 'Search models' }) as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('gpt-6-sol')).toBeTruthy();
+  });
+});
+
 describe('ProviderModelGrid providers', () => {
   const entry = (over: Partial<ProviderEntry> & { name: string }): ProviderEntry => ({
     ready: true,
@@ -267,7 +312,7 @@ describe('ProviderModelGrid providers', () => {
     expect(within(agents).getByRole('presentation').textContent).toBe('SDK · OAuth login');
     expect(within(models).getByRole('presentation').textContent).toBe('API · API key login');
     expect(within(agents).getAllByRole('option').map((o) => o.textContent)).toEqual(['opencode', 'claude-code']);
-    expect(within(models).getAllByRole('option').map((o) => o.textContent)).toEqual(['openai']);
+    expect(within(models).getAllByRole('option').map((o) => o.textContent)).toEqual(['OpenAI']);
     expect(screen.queryByRole('option', { name: 'anthropic' })).toBeNull();
     expect(screen.queryByRole('option', { name: 'local' })).toBeNull();
     expect(invoke).toHaveBeenCalledWith('settings.providers', { workspaceId: 'ws-1' });
