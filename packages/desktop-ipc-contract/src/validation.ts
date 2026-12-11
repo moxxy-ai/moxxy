@@ -517,12 +517,15 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
     })
     .strict()
     .refine((change) => Object.keys(change).length > 0, 'nothing to change'),
+  'settings.setSkillHomeFolders': z.object({ enabled: z.boolean() }).strict(),
   'settings.writeSkill': z.object({ name: skillName, body: z.string().max(1_000_000) }),
   'settings.readSkill': z.object({
     name: skillName,
     source: z.enum(['claude', 'agents']).optional(),
     scope: z.literal('workspace').optional(),
+    workspaceId: optionalWorkspace,
   }),
+  'settings.skills': z.object({ workspaceId: optionalWorkspace }).strict().optional(),
   'settings.deleteSkill': z.object({ name: skillName }),
   // Desktop apps: appId keys the per-app install dir + a network download, so
   // pin it to a non-traversing slug. (pickDocument is no-arg → see below.)

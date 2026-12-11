@@ -86,6 +86,36 @@ describe('parseFrontmatter', () => {
     expect(fm['allowed-tools']).toEqual(['Read', 'Edit', 'Bash']);
   });
 
+  it('parses folded and literal block scalars, the way Claude Code and Codex skills write a long description', () => {
+    const fm = parseFrontmatter(
+      [
+        'name: add-a-changeset',
+        'description: >-',
+        '  Add the changeset every PR requires (CI-enforced) and pick the right',
+        '  packages/bump — use on: every PR.',
+        'notes: |',
+        '  first line',
+        '',
+        '    indented line',
+        'folded: >',
+        '  one',
+        '  two',
+        'keep: |-',
+        '  a',
+        '  b',
+        'after: yes',
+      ].join('\n'),
+    );
+    expect(fm.description).toBe(
+      'Add the changeset every PR requires (CI-enforced) and pick the right packages/bump — use on: every PR.',
+    );
+    expect(fm.notes).toBe('first line\n\n  indented line\n');
+    expect(fm.folded).toBe('one two\n');
+    expect(fm.keep).toBe('a\nb');
+    expect(fm.after).toBe('yes');
+    expect(Object.keys(fm)).toEqual(['name', 'description', 'notes', 'folded', 'keep', 'after']);
+  });
+
   it('parses numbers, floats, booleans, and null', () => {
     const fm = parseFrontmatter('count: 3\nratio: 1.5\nbig: true\nzero: false\nempty: null\ntwiddle: ~');
     expect(fm.count).toBe(3);

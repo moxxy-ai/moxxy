@@ -26,6 +26,9 @@ import { SkillGallery } from './skills/SkillGallery';
 import { SkillEditor } from './skills/SkillEditor';
 import { CreateSkillModal } from './skills/CreateSkillModal';
 import { GenerateSkillModal } from './skills/GenerateSkillModal';
+import { SkillHomeFoldersSwitch } from './skills/SkillHomeFoldersSwitch';
+import { useSkillHomeFolders } from './skills/useSkillHomeFolders';
+import { useSkillWorkspace } from './skills/useSkillWorkspace';
 import type { useSettings } from '@moxxy/client-core';
 import type { SkillSource } from '@moxxy/desktop-ipc-contract';
 
@@ -34,15 +37,23 @@ interface OpenSkill {
   readonly name: string;
   readonly source?: SkillSource;
   readonly scope?: 'workspace';
+  /** The workspace a workspace skill was opened from. */
+  readonly workspaceId?: string;
 }
 
 /** Only `~/.moxxy/skills` is edited here; a workspace or another agent's folder is shown read-only. */
 const readOnly = (skill: OpenSkill): boolean => skill.source !== undefined || skill.scope !== undefined;
 
 /** Where to read the open skill from, as `settings.readSkill` takes it; undefined for `~/.moxxy/skills`. */
-const whereOf = (skill: OpenSkill): { source?: SkillSource; scope?: 'workspace' } | undefined =>
+const whereOf = (
+  skill: OpenSkill,
+): { source?: SkillSource; scope?: 'workspace'; workspaceId?: string } | undefined =>
   readOnly(skill)
-    ? { ...(skill.source ? { source: skill.source } : {}), ...(skill.scope ? { scope: skill.scope } : {}) }
+    ? {
+        ...(skill.source ? { source: skill.source } : {}),
+        ...(skill.scope ? { scope: skill.scope } : {}),
+        ...(skill.workspaceId ? { workspaceId: skill.workspaceId } : {}),
+      }
     : undefined;
 
 export function SkillsView({
@@ -60,6 +71,8 @@ export function SkillsView({
   const [createOpen, setCreateOpen] = useState<{ initial?: string } | null>(null);
   const [generateOpen, setGenerateOpen] = useState(false);
 
+  const homeFolders = useSkillHomeFolders(s.refresh);
+  const workspace = useSkillWorkspace(s.skills);
   const readSkill = s.readSkill;
   useEffect(() => {
     if (!active) {
@@ -98,16 +111,27 @@ export function SkillsView({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {!active && (
         <SkillGallery
-          skills={s.skills}
+          skills={workspace.skills}
+          workspace={{ options: workspace.options, selectedId: workspace.selectedId, onSelect: workspace.select }}
           onPick={(skill) =>
             setActive({
               name: skill.name,
               ...(skill.source ? { source: skill.source } : {}),
               ...(skill.scope ? { scope: skill.scope } : {}),
+              ...(skill.scope && workspace.selectedId ? { workspaceId: workspace.selectedId } : {}),
             })
           }
           onCreate={() => setCreateOpen({})}
           onGenerate={() => setGenerateOpen(true)}
+          controls={
+            <SkillHomeFoldersSwitch
+              enabled={homeFolders.enabled}
+              busy={homeFolders.busy}
+              disabled={homeFolders.loading}
+              error={homeFolders.error}
+              onChange={(enabled) => void homeFolders.setEnabled(enabled)}
+            />
+          }
         />
       )}
       {active && (

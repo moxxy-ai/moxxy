@@ -52,7 +52,7 @@ import { registerOnboardingHandlers } from './ipc/onboarding';
 import { registerProviderLoginHandlers } from './ipc/provider-login';
 import { registerSessionHandlers } from './ipc/session';
 import { registerSessionsHandlers } from './ipc/sessions';
-import { activeWorkspaceCwd, registerWorkspaceFsHandlers } from './ipc/workspace-fs';
+import { registerWorkspaceFsHandlers, workspaceCwdFor } from './ipc/workspace-fs';
 import { registerAppsHandlers } from './ipc/apps';
 import { registerAnonymizerHandlers } from './ipc/anonymizer';
 import { registerGitHandlers } from './ipc/git';
@@ -155,7 +155,7 @@ export function registerIpcHandlers(
     registerSchedulerHandlers(undefined, desks);
     registerWebhookHandlers(undefined, desks);
     registerPrefsHandlers();
-    registerSettingsHandlers(pool, { workspaceCwd: () => activeWorkspaceCwd(desks) });
+    registerSettingsHandlers(pool, { workspaceCwd: (workspaceId) => workspaceCwdFor(desks, workspaceId) });
     registerAgentsHandlers(pool);
     registerVaultHandlers(opts.accountSyncUrl);
     registerChatHandlers(pool, desks);

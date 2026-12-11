@@ -147,7 +147,7 @@ describe('skills', () => {
     });
   });
 
-  it('lists the skills of ~/.claude/skills and ~/.agents/skills read-only, with their source', async () => {
+  it('lists the skills of ~/.claude/skills and ~/.agents/skills read-only, with their source, only when they are turned on', async () => {
     for (const [folder, name] of [['.claude', 'from-claude'], ['.agents', 'from-agents']] as const) {
       mkdirSync(path.join(tmpHome, folder, 'skills', name, 'references'), { recursive: true });
       writeFileSync(path.join(tmpHome, folder, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: d ${name}\n---\nbody ${name}`);
@@ -155,7 +155,8 @@ describe('skills', () => {
     }
     await writeSkill('own.md', '---\nname: own\ndescription: mine\n---\n');
 
-    const list = await listSkills();
+    expect(await listSkills()).toEqual([{ name: 'own.md', editable: true, description: 'mine' }]);
+    const list = await listSkills({ includeHomeFolders: true });
 
     expect(list).toEqual([
       { name: 'own.md', editable: true, description: 'mine' },
@@ -178,7 +179,7 @@ describe('skills', () => {
     put('.agents/skills/ws-agents/SKILL.md', 'ws-agents');
     await writeSkill('own.md', '---\nname: own\ndescription: mine\n---\n');
 
-    const list = await listSkills(ws);
+    const list = await listSkills({ workspaceCwd: ws });
 
     expect(list).toEqual([
       { name: 'flat.md', editable: false, scope: 'workspace', description: 'd flat' },
@@ -191,5 +192,47 @@ describe('skills', () => {
     expect(await readSkill('folder/SKILL.md', { workspaceCwd: ws })).toContain('body folder');
     expect(await readSkill('ws-agents/SKILL.md', { source: 'agents', workspaceCwd: ws })).toContain('body ws-agents');
     await expect(readSkill('../own.md', { workspaceCwd: ws })).rejects.toThrow(/invalid/);
+  });
+  describe('a skill saved in more than one folder', () => {
+    const put = (dir: string, folder: string, name: string, description = `in ${dir}`) => {
+      mkdirSync(path.join(dir, folder), { recursive: true });
+      writeFileSync(path.join(dir, folder, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\nbody`);
+    };
+    const home = (...parts: string[]): string => path.join(tmpHome, ...parts);
+
+    it('is listed once, as the copy the agent loads (~/.moxxy over ~/.agents over ~/.claude)', async () => {
+      put(home('.claude', 'skills'), 'shared', 'shared');
+      put(home('.agents', 'skills'), 'shared', 'shared');
+      put(home('.claude', 'skills'), 'pair', 'pair');
+      put(home('.agents', 'skills'), 'pair', 'pair', 'the agents copy');
+      put(home('.moxxy', 'skills'), 'shared', 'shared', 'my own copy');
+
+      const list = await listSkills({ includeHomeFolders: true });
+
+      expect(list).toEqual([
+        { name: 'shared/SKILL.md', editable: true, description: 'my own copy' },
+        { name: 'pair/SKILL.md', editable: false, source: 'agents', description: 'the agents copy' },
+      ]);
+    });
+
+    it("shows the workspace's copy in place of a global one, and matches by the skill's own name", async () => {
+      const ws = home('project');
+      put(path.join(ws, '.agents', 'skills'), 'review-folder', 'review', 'workspace review');
+      put(home('.moxxy', 'skills'), 'review', 'review');
+
+      expect(await listSkills({ workspaceCwd: ws, includeHomeFolders: true })).toEqual([
+        { name: 'review-folder/SKILL.md', editable: false, scope: 'workspace', source: 'agents', description: 'workspace review' },
+      ]);
+    });
+
+    it('keeps a copy that loads when a later copy cannot', async () => {
+      put(home('.claude', 'skills'), 'tool', 'tool', 'works');
+      mkdirSync(home('.agents', 'skills', 'tool'), { recursive: true });
+      writeFileSync(home('.agents', 'skills', 'tool', 'SKILL.md'), '---\ndescription: no name\n---\n');
+
+      const list = await listSkills({ includeHomeFolders: true });
+
+      expect(list).toEqual([{ name: 'tool/SKILL.md', editable: false, source: 'claude', description: 'works' }]);
+    });
   });
 });

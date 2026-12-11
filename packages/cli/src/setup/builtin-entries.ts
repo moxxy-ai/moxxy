@@ -2,7 +2,6 @@ import {
   buildProjectInstructionsPlugin,
   buildSynthesizeSkillPlugin,
   defaultSharedProjectSkillsDirs,
-  defaultSharedUserSkillsDirs,
   type Session,
 } from '@moxxy/core';
 import { definePlugin, withAgentConduct, type CategoryView, type Plugin } from '@moxxy/sdk';
@@ -19,6 +18,7 @@ import { buildPluginsAdminPlugin } from '@moxxy/plugin-plugins-admin';
 import { commandsPlugin } from '@moxxy/plugin-commands';
 import type { VaultStore } from '@moxxy/plugin-vault';
 import { BUILTIN_SKILLS_DIR_RESOLVED } from './builtin-skills-dir.js';
+import { homeSharedSkillDirs } from './home-skill-dirs.js';
 import { buildPluginSnapshot } from './plugin-snapshot.js';
 import { cliVersion } from '../version.js';
 
@@ -170,7 +170,7 @@ export function buildBuiltinEntries(args: BuiltinEntriesArgs): BuiltinEntry[] {
       plugin: buildSynthesizeSkillPlugin(session, {
         builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
         rescanBeforeAgentTurns: true,
-        sharedUserDirs: defaultSharedUserSkillsDirs(),
+        sharedUserDirs: homeSharedSkillDirs(rawConfig.skills),
         sharedProjectDirs: defaultSharedProjectSkillsDirs(session.cwd),
         ...(rawConfig.skills?.extraDirs ? { pluginDirs: rawConfig.skills.extraDirs } : {}),
         ...(rawConfig.skills?.projectDir ? { projectDir: rawConfig.skills.projectDir } : {}),

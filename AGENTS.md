@@ -95,7 +95,7 @@ apps/desktop                 Electron desktop app — attaches to @moxxy/runner,
 
 2. `./.agents/skills/<name>/SKILL.md`, then `./.claude/skills/<name>/SKILL.md` (project, shared with other agents)
 3. `~/.moxxy/skills/**/*.md` (user; **default target for auto-synthesized skills**)
-4. `~/.agents/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md` (user, shared with other agents)
+4. `~/.agents/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md` (user, shared with other agents; only with config `skills.includeHomeFolders: true`, see `homeSharedSkillDirs`)
 5. `<plugin>/skills/**/*.md` (bundled with a plugin via `skillsDir`)
 6. `@moxxy/skills-builtin`
 
