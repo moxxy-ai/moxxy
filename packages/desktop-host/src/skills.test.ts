@@ -87,6 +87,22 @@ describe('skills', () => {
     expect(list.map((s) => s.name)).toEqual(['apple.md', 'zebra.md']);
   });
 
+  it('excludes AppleDouble files from global and workspace cards while showing real errors', async () => {
+    await writeSkill('design.md', '---\nname: design\ndescription: Design a page.\n---\n');
+    const metadata = Buffer.from('0005160700020000', 'hex');
+    writeFileSync(path.join(tmpHome, '.moxxy', 'skills', '._design.md'), metadata);
+    const workspaceCwd = path.join(tmpHome, 'project');
+    const dir = path.join(workspaceCwd, '.moxxy', 'skills');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'broken.md'), 'Missing frontmatter');
+    writeFileSync(path.join(dir, '._broken.md'), metadata);
+
+    expect(await listSkills({ workspaceCwd })).toMatchObject([
+      { name: 'broken.md', scope: 'workspace', problem: expect.stringMatching(/name/) },
+      { name: 'design.md', description: 'Design a page.' },
+    ]);
+  });
+
   it('deletes a skill, and deleting a missing one is a no-op', async () => {
     await writeSkill('gone.md', 'bye');
     await deleteSkill('gone.md');

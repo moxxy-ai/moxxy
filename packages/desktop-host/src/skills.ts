@@ -117,8 +117,10 @@ async function listDir(dir: string, meta: Omit<SkillFile, 'name'>, flatFiles = f
   }
   const names: string[] = [];
   for (const entry of entries) {
-    if (flatFiles && entry.isFile() && entry.name.endsWith('.md')) names.push(entry.name);
-    else if ((entry.isDirectory() || entry.isSymbolicLink()) && existsSync(path.join(dir, entry.name, FOLDER_SKILL_FILE))) {
+    // Skip AppleDouble metadata just as the runner does.
+    if (flatFiles && entry.isFile() && !entry.name.startsWith('._') && entry.name.endsWith('.md')) {
+      names.push(entry.name);
+    } else if ((entry.isDirectory() || entry.isSymbolicLink()) && existsSync(path.join(dir, entry.name, FOLDER_SKILL_FILE))) {
       names.push(`${entry.name}/${FOLDER_SKILL_FILE}`);
     }
   }

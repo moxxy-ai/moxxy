@@ -49,6 +49,9 @@ turned on). Each card from another folder than `~/.moxxy/skills` names its folde
 folders is shown once: the copy the agent loads, by the order above. The home `~/.claude/skills` and
 `~/.agents/skills` are listed only while they are turned on.
 
+Moxxy ignores files named `._*.md` in both the Skills view and the agent. macOS can create these
+files to store metadata when copying a skill. Keep the skill itself in a file such as `design.md`.
+
 A file whose frontmatter fails the limits below is skipped by the agent; the desktop Skills view
 lists it with the reason. `allowed-tools` may be a list or one string (`Read Grep`, `Read, Bash(git:*)`),
 as the Agent Skills format writes it.

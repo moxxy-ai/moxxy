@@ -82,7 +82,8 @@ async function loadDir(
       out.push(...(await loadDir(path.join(dir, entry.name), scope, logger, depth + 1)));
       continue;
     }
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    // macOS may copy AppleDouble metadata alongside the Markdown file.
+    if (!entry.isFile() || entry.name.startsWith('._') || !entry.name.endsWith('.md')) continue;
     const skill = await loadFile(path.join(dir, entry.name), scope, logger);
     if (skill) out.push(skill);
   }

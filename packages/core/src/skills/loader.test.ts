@@ -9,7 +9,7 @@ import {
   defaultUserSkillsDir,
   discoverSkills,
 } from './loader.js';
-import { silentLogger } from '../logger.js';
+import { createLogger, silentLogger } from '../logger.js';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
 let tmp: string;
@@ -61,6 +61,20 @@ describe('discoverSkills', () => {
     expect(skills).toHaveLength(1);
     expect(skills[0]!.scope).toBe('project');
     expect(skills[0]!.body).toContain('project body');
+  });
+
+  it('ignores AppleDouble files during recursive discovery without masking real warnings', async () => {
+    const dir = path.join(tmp, 'nested');
+    await writeSkill(dir, 'design');
+    await fs.writeFile(path.join(dir, '._design.md'), Buffer.from('0005160700020000', 'hex'));
+    await fs.writeFile(path.join(tmp, 'broken.md'), 'Missing frontmatter');
+    const warnings: string[] = [];
+    const logger = createLogger({ minLevel: 'warn', sink: (line) => warnings.push(line) });
+
+    const skills = await discoverSkills({ userDir: tmp, logger });
+
+    expect(skills.map((skill) => skill.frontmatter.name)).toEqual(['design']);
+    expect(warnings).toEqual([expect.stringContaining('broken.md')]);
   });
 
   it('silently skips files with invalid frontmatter', async () => {
