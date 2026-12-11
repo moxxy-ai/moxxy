@@ -124,7 +124,12 @@ export class AiGatewayProvider implements LLMProvider {
     const entry = this.entries.find((e) => e.id === model);
     const runModel = (req.fast && fastTwin(this.entries, model)) || model;
     const reasoning = reasoningSetting(entry, req.reasoning);
-    const prompt = toGatewayPrompt({ ...req, model });
+    // A model the catalog does not know gets everything: Gateway says if it refuses.
+    const input = entry?.modalities?.input;
+    const accepts = input
+      ? { images: input.includes('image'), documents: input.includes('pdf'), audio: input.includes('audio') }
+      : undefined;
+    const prompt = toGatewayPrompt({ ...req, model, ...(accepts ? { accepts } : {}) });
     const tools = toGatewayTools(req.tools, { cache: prompt.cacheTools });
 
     yield { type: 'message_start', model };

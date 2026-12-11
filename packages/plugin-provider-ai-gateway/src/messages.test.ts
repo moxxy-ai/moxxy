@@ -233,3 +233,62 @@ describe('toGatewayPrompt: cache hints', () => {
     expect(prompt.cacheTools).toBe(false);
   });
 });
+
+describe('toGatewayPrompt: a model that reads text only', () => {
+  const textOnly = { images: false, documents: false, audio: false };
+
+  it('sends a note in place of an image the person attached', () => {
+    const prompt = toGatewayPrompt({
+      model: 'nvidia/nemotron-3.5-lightning-free',
+      accepts: textOnly,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'what is this?' },
+            { type: 'image', mediaType: 'image/png', data: 'aW1n' },
+            { type: 'document', mediaType: 'application/pdf', data: 'cGRm', name: 'a.pdf' },
+          ],
+        },
+      ],
+    });
+    expect(prompt.messages).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'what is this?' },
+          { type: 'text', text: '[An image was left out: this model reads text only.]' },
+          { type: 'text', text: '[A document (a.pdf) was left out: this model cannot read it.]' },
+        ],
+      },
+    ]);
+  });
+
+  it('keeps a screenshot out of a tool result and says so in it', () => {
+    const prompt = toGatewayPrompt({
+      model: 'nvidia/nemotron-3.5-lightning-free',
+      accepts: textOnly,
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'computer_screenshot', input: {} }] },
+        {
+          role: 'tool_result',
+          content: [
+            { type: 'tool_result', toolUseId: 'c1', content: 'screenshot taken' },
+            { type: 'image', mediaType: 'image/png', data: 'c2hvdA==' },
+          ],
+        },
+      ],
+    });
+    expect(prompt.messages[1]).toEqual({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'computer_screenshot',
+          output: { type: 'text', value: 'screenshot taken\n\n[An image was left out: this model reads text only.]' },
+        },
+      ],
+    });
+  });
+});

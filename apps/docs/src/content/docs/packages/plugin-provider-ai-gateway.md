@@ -80,14 +80,14 @@ models keeps the conversation's chosen preference.
 | Feature | How |
 | --- | --- |
 | Text, tool calls with streamed input | AI SDK stream parts → Moxxy events |
-| Images, PDFs, audio | sent when the model's Gateway entry lists that input |
-| Images returned by a tool (screenshots) | inside the tool result |
+| Images, PDFs, audio | sent when the model's Gateway entry lists that input; otherwise a one-line note takes its place, so a text-only model still answers |
+| Images returned by a tool (screenshots) | inside the tool result; for a text-only model the result's text says the image was left out |
 | Reasoning on/off and effort | AI SDK `reasoning` (see Reasoning above) |
 | Reasoning replay | each reasoning part's provider metadata (signatures, encrypted content) is kept and sent back |
 | Fast mode | runs the model's `-fast` twin when the Gateway has one |
 | Prompt cache | Moxxy's cache hints become Anthropic `cacheControl` markers on `anthropic/*` models; other vendors cache by themselves |
 | Token usage | uncached input, cache reads and cache writes counted apart |
-| Errors | 401/403 named as a key problem; rate limits and server errors marked retryable; context overflow keeps the vendor's text for compaction |
+| Errors | 401 named as a key problem; 403 keeps Vercel's reason (free tier, card check); rate limits and server errors marked retryable; context overflow keeps the vendor's text for compaction |
 
 ## Limits
 

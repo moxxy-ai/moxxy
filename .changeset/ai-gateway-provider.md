@@ -25,3 +25,5 @@ The desktop key form for built-in providers no longer suggests an `sk-…` key o
 A 403 from Gateway now shows Vercel's own reason (for example a missing card on the account) instead of blaming the key; a bad key still reports a 401 with the key hint.
 
 The desktop model picker has a search box: it finds a model by any parts of its name, in any order, which makes the Gateway's hundreds of models usable.
+
+A Gateway model that reads text only no longer fails when a screenshot or attachment is in the conversation: the image becomes a one-line note in its place.

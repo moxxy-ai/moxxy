@@ -202,6 +202,37 @@ describe('AiGatewayProvider.stream: request settings', () => {
   });
 });
 
+describe('AiGatewayProvider.stream: media the model cannot read', () => {
+  const imageAsk: ProviderRequest = {
+    model: MODEL,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'see' }, { type: 'image', mediaType: 'image/png', data: 'aW1n' }] }],
+  };
+  const sentParts = (model: MockLanguageModelV4) =>
+    JSON.stringify(model.doStreamCalls[0]!.prompt);
+
+  it('sends a note instead of an image to a model whose Gateway entry reads text only', async () => {
+    const model = modelStreaming([finish('stop')]);
+    const { provider } = providerFor(model, [
+      { id: MODEL, type: 'language', context_window: 128_000, tags: ['tool-use'], modalities: { input: ['text'], output: ['text'] } },
+    ]);
+    await collect(provider.stream(imageAsk));
+    expect(sentParts(model)).toContain('An image was left out');
+    expect(sentParts(model)).not.toContain('aW1n');
+  });
+
+  it('sends the image to a vision model, and to one the catalog does not know', async () => {
+    for (const catalog of [
+      [{ id: MODEL, type: 'language', context_window: 128_000, tags: ['tool-use', 'vision'], modalities: { input: ['text', 'image'], output: ['text'] } }],
+      [],
+    ] as GatewayModelEntry[][]) {
+      const model = modelStreaming([finish('stop')]);
+      const { provider } = providerFor(model, catalog);
+      await collect(provider.stream(imageAsk));
+      expect(sentParts(model)).not.toContain('left out');
+    }
+  });
+});
+
 describe('AiGatewayProvider.stream: the reasoning switch', () => {
   const thinker: GatewayModelEntry = {
     id: MODEL,

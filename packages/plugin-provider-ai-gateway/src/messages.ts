@@ -37,7 +37,19 @@ export interface GatewayPrompt {
   readonly cacheTools: boolean;
 }
 
-type PromptRequest = Pick<ProviderRequest, 'model' | 'messages' | 'system' | 'cacheHints'>;
+/** Which kinds of media the chosen model reads, from its Gateway modalities. */
+export interface MediaSupport {
+  readonly images: boolean;
+  readonly documents: boolean;
+  readonly audio: boolean;
+}
+
+const ALL_MEDIA: MediaSupport = { images: true, documents: true, audio: true };
+
+type PromptRequest = Pick<ProviderRequest, 'model' | 'messages' | 'system' | 'cacheHints'> & {
+  /** Media the model cannot read become a short note, so the vendor does not refuse the turn. */
+  readonly accepts?: MediaSupport;
+};
 
 /** What a reasoning replay item of this provider holds. */
 export interface ReasoningReplay {
@@ -65,13 +77,25 @@ function mediaPart(block: ContentBlock): ImagePart | FilePart | undefined {
   }
 }
 
-function userContent(blocks: ReadonlyArray<ContentBlock>): Array<TextPart | ImagePart | FilePart> {
+/** The note sent in place of media the model cannot read; undefined when it can. */
+function leftOutNote(block: ContentBlock, accepts: MediaSupport): string | undefined {
+  if (block.type === 'image' && !accepts.images) return '[An image was left out: this model reads text only.]';
+  if (block.type === 'document' && !accepts.documents) {
+    return `[A document${block.name ? ` (${block.name})` : ''} was left out: this model cannot read it.]`;
+  }
+  if (block.type === 'audio' && !accepts.audio) return '[An audio clip was left out: this model cannot hear it.]';
+  return undefined;
+}
+
+function userContent(blocks: ReadonlyArray<ContentBlock>, accepts: MediaSupport): Array<TextPart | ImagePart | FilePart> {
   const out: Array<TextPart | ImagePart | FilePart> = [];
   for (const block of blocks) {
     if (block.type === 'text') out.push({ type: 'text', text: block.text });
     else {
-      const media = mediaPart(block);
-      if (media) out.push(media);
+      const note = leftOutNote(block, accepts);
+      const media = note === undefined ? mediaPart(block) : undefined;
+      if (note !== undefined) out.push({ type: 'text', text: note });
+      else if (media) out.push(media);
     }
   }
   return out;
@@ -103,21 +127,30 @@ function assistantContent(blocks: ReadonlyArray<ContentBlock>, toolNames: Map<st
   return out;
 }
 
-function toolResults(blocks: ReadonlyArray<ContentBlock>, toolNames: Map<string, string>): ToolResultPart[] {
+function toolResults(
+  blocks: ReadonlyArray<ContentBlock>,
+  toolNames: Map<string, string>,
+  accepts: MediaSupport,
+): ToolResultPart[] {
   // Images/documents beside a result (a screenshot, a restored attachment)
-  // travel inside it, the way the tool returned them.
-  const media = blocks.filter((b) => b.type === 'image' || b.type === 'document');
+  // travel inside it, the way the tool returned them; ones the model cannot
+  // read are named in its text instead.
+  const beside = blocks.filter((b) => b.type === 'image' || b.type === 'document');
+  const notes = beside.map((b) => leftOutNote(b, accepts)).filter((n): n is string => n !== undefined);
+  const media = beside.filter((b) => leftOutNote(b, accepts) === undefined);
   const out: ToolResultPart[] = [];
   for (const block of blocks) {
     if (block.type !== 'tool_result') continue;
     const toolName = toolNames.get(block.toolUseId) ?? 'unknown_tool';
     const attached = media.splice(0);
+    const said = notes.splice(0);
+    const text = said.length > 0 ? [block.content, ...said].join('\n\n') : block.content;
     const output: ToolResultPart['output'] =
       attached.length > 0 && !block.isError
         ? {
             type: 'content',
             value: [
-              { type: 'text', text: block.content },
+              { type: 'text', text },
               ...attached.map((m) => ({
                 type: 'file' as const,
                 data: { type: 'data' as const, data: (m as { data: string }).data },
@@ -127,7 +160,7 @@ function toolResults(blocks: ReadonlyArray<ContentBlock>, toolNames: Map<string,
           }
         : block.isError
           ? { type: 'error-text', value: block.content }
-          : { type: 'text', value: block.content };
+          : { type: 'text', value: text };
     out.push({ type: 'tool-result', toolCallId: block.toolUseId, toolName, output });
   }
   return out;
@@ -140,6 +173,7 @@ function hintedIndices(hints: ReadonlyArray<CacheHint>): Set<number> {
 }
 
 export function toGatewayPrompt(req: PromptRequest): GatewayPrompt {
+  const accepts = req.accepts ?? ALL_MEDIA;
   const markers = wantsCacheMarkers(req.model);
   const hints = markers ? (req.cacheHints ?? []) : [];
   const cacheIndices = hintedIndices(hints);
@@ -156,7 +190,7 @@ export function toGatewayPrompt(req: PromptRequest): GatewayPrompt {
       return;
     }
     if (msg.role === 'user') {
-      const content = userContent(msg.content);
+      const content = userContent(msg.content, accepts);
       if (content.length > 0) messages.push({ role: 'user', content, ...cache });
       return;
     }
@@ -166,7 +200,7 @@ export function toGatewayPrompt(req: PromptRequest): GatewayPrompt {
       return;
     }
     // tool_result: consecutive results join one tool message.
-    const results = toolResults(msg.content, toolNames);
+    const results = toolResults(msg.content, toolNames, accepts);
     if (results.length === 0) return;
     const last = messages.at(-1);
     if (last?.role === 'tool') {
