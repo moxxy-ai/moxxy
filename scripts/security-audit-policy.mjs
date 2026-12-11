@@ -8,7 +8,40 @@ const NO_FIX_PUBLISHED = '<0.0.0';
  * that range: a major the listed paths cannot take. A backport changes the
  * range and ends the acceptance.
  */
-export const ACCEPTED_ADVISORIES = [];
+const CSS_WHAT_REASON =
+  'Fixed only in css-what 8.1.0; the newest svgo (4.1.0) still asks for css-what 7. It runs only while the documentation site is built, on SVG files from this repository, and ships in no installer or package.';
+
+export const ACCEPTED_ADVISORIES = [
+  {
+    id: 'GHSA-c6wh-w8c3-cv3g',
+    module: 'glob',
+    paths: ['apps__desktop>electron-builder>app-builder-lib>@electron/asar>glob'],
+    fixedOnlyIn: '>=14.0.6',
+    reason:
+      'Fixed only in glob 14.0.6. Every stable electron-builder 26 pins @electron/asar 3.4.1, which loads glob 7; only the 27 alpha moves to glob 14. It runs only while the desktop installers are built, on paths Moxxy chooses itself, and ships in no installer.',
+  },
+  {
+    id: 'GHSA-4x64-245j-54h4',
+    module: 'css-what',
+    paths: ['apps__docs>astro>svgo>css-what'],
+    fixedOnlyIn: '>=8.1.0',
+    reason: CSS_WHAT_REASON,
+  },
+  {
+    id: 'GHSA-2xp8-p559-r942',
+    module: 'css-what',
+    paths: ['apps__docs>astro>svgo>css-what'],
+    fixedOnlyIn: '>=8.1.0',
+    reason: CSS_WHAT_REASON,
+  },
+  {
+    id: 'GHSA-9j36-46c5-8qff',
+    module: 'css-what',
+    paths: ['apps__docs>astro>svgo>css-what'],
+    fixedOnlyIn: '>=8.1.0',
+    reason: CSS_WHAT_REASON,
+  },
+];
 
 function isAccepted(advisory, accepted) {
   const entry = accepted.find((candidate) => candidate.id === advisory.github_advisory_id);

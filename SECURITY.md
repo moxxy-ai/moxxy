@@ -43,7 +43,12 @@ We deliberately do not claim "sandboxed by default." If your threat model includ
 
 CI rejects any dependency with a published advisory (`pnpm audit:security`). An advisory that has **no fixed release yet** cannot be cleared by upgrading, so it is accepted here, in the open, until upstream ships a fix. So is one fixed **only in a major version** the reviewed path cannot load. The list is enforced from `scripts/security-audit-policy.mjs`, and a test fails when this table and that list differ.
 
-None at the moment.
+| Advisory | Package | Reached through | Why it is accepted |
+|---|---|---|---|
+| [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) | `glob` 7 (absolute `ignore` skipped when the root path has braces) | `electron-builder` → `app-builder-lib` → `@electron/asar` | Fixed only in glob 14.0.6. Every stable `electron-builder` 26 pins `@electron/asar` 3.4.1, which loads glob 7; only the 27 alpha moves to glob 14. It runs only while the desktop installers are built, on paths Moxxy chooses itself, and ships in no installer. |
+| [GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4) | `css-what` 7 (raw delimiters re-emitted in selectors) | docs `astro` → `svgo` | Fixed only in css-what 8.1.0; the newest `svgo` (4.1.0) still asks for css-what 7. It runs only while the documentation site is built, on SVG files from this repository, and ships in no installer or package. |
+| [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942) | `css-what` 7 (deeply nested selector overflows the parser) | docs `astro` → `svgo` | Same path and reason as GHSA-4x64-245j-54h4. |
+| [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff) | `css-what` 7 (deeply nested selector overflows the serializer) | docs `astro` → `svgo` | Same path and reason as GHSA-4x64-245j-54h4. |
 
 (`picomatch`, GHSA-fc5q-39xc-vjpf, was accepted here for the picomatch 2.3.2 and 4.0.7 that `dependency-cruiser` and the docs `astro` reach, until GitHub withdrew the advisory on 2026-11-18.)
 
