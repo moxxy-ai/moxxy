@@ -93,10 +93,15 @@ apps/desktop                 Electron desktop app — attaches to @moxxy/runner,
 
 **Skill model.** Skills are Markdown files with YAML frontmatter (Claude Code-compatible). They are *prompt-only* — never executable code. Resolution order:
 
-1. `./.moxxy/skills/**/*.md` (project, checked into git)
-2. `~/.moxxy/skills/**/*.md` (user; **default target for auto-synthesized skills**)
-3. `<plugin>/skills/**/*.md` (bundled with a plugin via `skillsDir`)
-4. `@moxxy/skills-builtin`
+2. `./.agents/skills/<name>/SKILL.md`, then `./.claude/skills/<name>/SKILL.md` (project, shared with other agents)
+3. `~/.moxxy/skills/**/*.md` (user; **default target for auto-synthesized skills**)
+4. `~/.agents/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md` (user, shared with other agents)
+5. `<plugin>/skills/**/*.md` (bundled with a plugin via `skillsDir`)
+6. `@moxxy/skills-builtin`
+
+Agent connections are offered only the shared skills they do not read themselves (Claude Code reads `.claude/skills`, Codex `.agents/skills`, OpenCode both; see `skillFolders` / `*_SKILL_FOLDERS`).
+
+**Project instructions.** Native-harness turns get the chat folder's `AGENTS.md` / `CLAUDE.md` (repo root down to cwd, plus `~/.moxxy/AGENTS.md`) in the system prompt via the `@moxxy/project-instructions` builtin (`packages/core/src/project-instructions/`). Vendor agents read these files themselves.
 
 When a user prompt matches no existing skill, the loop invokes `synthesize_skill` (built-in tool), persists to user scope, hot-swaps the registry via `SkillRegistryImpl.replaceAll`, and routes the next request through the new skill.
 

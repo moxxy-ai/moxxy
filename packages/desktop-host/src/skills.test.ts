@@ -146,4 +146,50 @@ describe('skills', () => {
       await expect(deleteSkill('animate\\SKILL.md')).rejects.toThrow(/invalid/);
     });
   });
+
+  it('lists the skills of ~/.claude/skills and ~/.agents/skills read-only, with their source', async () => {
+    for (const [folder, name] of [['.claude', 'from-claude'], ['.agents', 'from-agents']] as const) {
+      mkdirSync(path.join(tmpHome, folder, 'skills', name, 'references'), { recursive: true });
+      writeFileSync(path.join(tmpHome, folder, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: d ${name}\n---\nbody ${name}`);
+      writeFileSync(path.join(tmpHome, folder, 'skills', name, 'references', 'notes.md'), 'not a skill');
+    }
+    await writeSkill('own.md', '---\nname: own\ndescription: mine\n---\n');
+
+    const list = await listSkills();
+
+    expect(list).toEqual([
+      { name: 'own.md', editable: true, description: 'mine' },
+      { name: 'from-claude/SKILL.md', editable: false, source: 'claude', description: 'd from-claude' },
+      { name: 'from-agents/SKILL.md', editable: false, source: 'agents', description: 'd from-agents' },
+    ]);
+    expect(await readSkill('from-claude/SKILL.md', { source: 'claude' })).toContain('body from-claude');
+    expect(await readSkill('from-agents/SKILL.md', { source: 'agents' })).toContain('body from-agents');
+  });
+
+  it("lists the workspace's own skill folders first, read-only and marked as the workspace's", async () => {
+    const ws = path.join(tmpHome, 'project');
+    const put = (rel: string, name: string) => {
+      mkdirSync(path.dirname(path.join(ws, rel)), { recursive: true });
+      writeFileSync(path.join(ws, rel), `---\nname: ${name}\ndescription: d ${name}\n---\nbody ${name}`);
+    };
+    put('.moxxy/skills/flat.md', 'flat');
+    put('.moxxy/skills/folder/SKILL.md', 'folder');
+    put('.claude/skills/ws-claude/SKILL.md', 'ws-claude');
+    put('.agents/skills/ws-agents/SKILL.md', 'ws-agents');
+    await writeSkill('own.md', '---\nname: own\ndescription: mine\n---\n');
+
+    const list = await listSkills(ws);
+
+    expect(list).toEqual([
+      { name: 'flat.md', editable: false, scope: 'workspace', description: 'd flat' },
+      { name: 'folder/SKILL.md', editable: false, scope: 'workspace', description: 'd folder' },
+      { name: 'ws-claude/SKILL.md', editable: false, scope: 'workspace', source: 'claude', description: 'd ws-claude' },
+      { name: 'ws-agents/SKILL.md', editable: false, scope: 'workspace', source: 'agents', description: 'd ws-agents' },
+      { name: 'own.md', editable: true, description: 'mine' },
+    ]);
+    expect(await readSkill('flat.md', { workspaceCwd: ws })).toContain('body flat');
+    expect(await readSkill('folder/SKILL.md', { workspaceCwd: ws })).toContain('body folder');
+    expect(await readSkill('ws-agents/SKILL.md', { source: 'agents', workspaceCwd: ws })).toContain('body ws-agents');
+    await expect(readSkill('../own.md', { workspaceCwd: ws })).rejects.toThrow(/invalid/);
+  });
 });

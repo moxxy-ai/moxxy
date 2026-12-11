@@ -1,5 +1,7 @@
 import {
   defaultProjectSkillsDir,
+  defaultSharedProjectSkillsDirs,
+  defaultSharedUserSkillsDirs,
   defaultUserSkillsDir,
   discoverSkills,
   loadSkillUsage,
@@ -61,6 +63,8 @@ export async function runSkillsCommand(argv: ParsedArgv): Promise<number> {
       projectDir: defaultProjectSkillsDir(process.cwd()),
       userDir: defaultUserSkillsDir(),
       builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
+      sharedUserDirs: defaultSharedUserSkillsDirs(),
+      sharedProjectDirs: defaultSharedProjectSkillsDirs(process.cwd()),
       logger: silentLogger,
     });
     if (skills.length === 0) {

@@ -27,13 +27,30 @@ import { SkillEditor } from './skills/SkillEditor';
 import { CreateSkillModal } from './skills/CreateSkillModal';
 import { GenerateSkillModal } from './skills/GenerateSkillModal';
 import type { useSettings } from '@moxxy/client-core';
+import type { SkillSource } from '@moxxy/desktop-ipc-contract';
+
+/** The open skill; one with a `source` sits in another agent's folder and is read-only here. */
+interface OpenSkill {
+  readonly name: string;
+  readonly source?: SkillSource;
+  readonly scope?: 'workspace';
+}
+
+/** Only `~/.moxxy/skills` is edited here; a workspace or another agent's folder is shown read-only. */
+const readOnly = (skill: OpenSkill): boolean => skill.source !== undefined || skill.scope !== undefined;
+
+/** Where to read the open skill from, as `settings.readSkill` takes it; undefined for `~/.moxxy/skills`. */
+const whereOf = (skill: OpenSkill): { source?: SkillSource; scope?: 'workspace' } | undefined =>
+  readOnly(skill)
+    ? { ...(skill.source ? { source: skill.source } : {}), ...(skill.scope ? { scope: skill.scope } : {}) }
+    : undefined;
 
 export function SkillsView({
   s,
 }: {
   readonly s: ReturnType<typeof useSettings>;
 }): JSX.Element {
-  const [active, setActive] = useState<string | null>(null);
+  const [active, setActive] = useState<OpenSkill | null>(null);
   const [body, setBody] = useState('');
   const [serverBody, setServerBody] = useState('');
   const [mode, setMode] = useState<'edit' | 'preview'>('preview');
@@ -52,7 +69,8 @@ export function SkillsView({
     }
     let cancelled = false;
     setLoading(true);
-    void readSkill(active).then((b) => {
+    const where = whereOf(active);
+    void (where ? readSkill(active.name, where) : readSkill(active.name)).then((b) => {
       if (cancelled) return;
       setBody(b);
       setServerBody(b);
@@ -71,7 +89,7 @@ export function SkillsView({
   const onSave = async (): Promise<void> => {
     if (!active || !dirty) return;
     setSaving(true);
-    await s.writeSkill(active, body);
+    await s.writeSkill(active.name, body);
     setServerBody(body);
     setSaving(false);
   };
@@ -81,7 +99,13 @@ export function SkillsView({
       {!active && (
         <SkillGallery
           skills={s.skills}
-          onPick={setActive}
+          onPick={(skill) =>
+            setActive({
+              name: skill.name,
+              ...(skill.source ? { source: skill.source } : {}),
+              ...(skill.scope ? { scope: skill.scope } : {}),
+            })
+          }
           onCreate={() => setCreateOpen({})}
           onGenerate={() => setGenerateOpen(true)}
         />
@@ -98,7 +122,8 @@ export function SkillsView({
       )}
       {active && (
         <SkillEditor
-          name={active}
+          name={active.name}
+          readOnly={readOnly(active)}
           body={body}
           onBodyChange={setBody}
           mode={mode}
@@ -107,7 +132,7 @@ export function SkillsView({
           loading={loading}
           saving={saving}
           onSave={() => void onSave()}
-          onDelete={() => setDeletePending(active)}
+          onDelete={() => setDeletePending(active.name)}
         />
       )}
 
@@ -118,7 +143,7 @@ export function SkillsView({
           onCancel={() => setCreateOpen(null)}
           onSubmit={async (name, content) => {
             await s.writeSkill(name, content);
-            setActive(name);
+            setActive({ name });
             setCreateOpen(null);
           }}
         />
@@ -141,7 +166,7 @@ export function SkillsView({
           onCancel={() => setDeletePending(null)}
           onConfirm={async () => {
             await s.deleteSkill(deletePending);
-            if (active === deletePending) setActive(null);
+            if (active && !readOnly(active) && active.name === deletePending) setActive(null);
             setDeletePending(null);
           }}
         />

@@ -3,3 +3,4 @@
 export function skillDisplayName(fileName: string): string {
   return fileName.replace(/\/SKILL\.md$/, '').replace(/\.md$/, '');
 }
+

@@ -10,6 +10,8 @@ import {
   createCallbackResolver,
   createLogger,
   defaultProjectSkillsDir,
+  defaultSharedProjectSkillsDirs,
+  defaultSharedUserSkillsDirs,
   defaultUserSkillsDir,
   denyByDefaultResolver,
   discoverSkills,
@@ -361,6 +363,9 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
     // Plugins ship skills too (Computer Use, the browser, OAuth, sub-agents).
     pluginDirs: [...session.pluginHost.skillDirs(), ...(config.skills?.extraDirs ?? [])],
     builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
+    // The Agent Skills folders Claude Code, Codex and OpenCode read too.
+    sharedUserDirs: defaultSharedUserSkillsDirs(),
+    sharedProjectDirs: defaultSharedProjectSkillsDirs(opts.cwd),
     logger,
   });
   for (const skill of discovered) session.skills.register(skill);

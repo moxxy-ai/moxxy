@@ -37,6 +37,7 @@ import type {
   LocalTranscriptionModelId,
   TranscriptionSettings,
   SkillFile,
+  SkillSource,
   ReasoningEffort,
   ModelDefaultsChange,
   StoredModelDefaults,
@@ -915,7 +916,7 @@ export interface IpcCommands {
   'settings.vaultDelete': (args: { name: string }) => Promise<void>;
   /** Skills under ~/.moxxy/skills are global per-user — no workspaceId. */
   'settings.skills': () => Promise<ReadonlyArray<SkillFile>>;
-  'settings.readSkill': (args: { name: string }) => Promise<string>;
+  'settings.readSkill': (args: { name: string; source?: SkillSource; scope?: 'workspace' }) => Promise<string>;
   'settings.writeSkill': (args: { name: string; body: string }) => Promise<void>;
   'settings.deleteSkill': (args: { name: string }) => Promise<void>;
 }

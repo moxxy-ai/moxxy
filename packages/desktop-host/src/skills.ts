@@ -6,10 +6,11 @@
 
 import { existsSync, mkdirSync } from 'node:fs';
 import { readFile, readdir, rm, unlink } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { moxxyHome, writeFileAtomic } from '@moxxy/sdk/server';
 import { parseFrontmatterFile, skillFrontmatterSchema } from '@moxxy/sdk';
-import type { SkillFile } from '@moxxy/desktop-ipc-contract';
+import type { SkillFile, SkillSource } from '@moxxy/desktop-ipc-contract';
 
 const FOLDER_SKILL_FILE = 'SKILL.md';
 
@@ -41,32 +42,62 @@ function skillsDir(): string {
   return path.join(moxxyHome(), 'skills');
 }
 
+/** Where a skill file is read from: the active workspace's folders and/or another agent's folder. */
+export interface SkillLocation {
+  readonly source?: SkillSource;
+  readonly workspaceCwd?: string;
+}
+
 /** Flat `<name>.md` files plus folder skills (`<name>/SKILL.md`, the layout
  *  `npx skills` and Claude Code use) — the same files the runner's loader reads.
- *  Other `.md` files inside a skill folder are its references, not skills. */
-export async function listSkills(): Promise<SkillFile[]> {
+ *  Other `.md` files inside a skill folder are its references, not skills.
+ *  With a workspace folder, its own skills come first, read-only. */
+export async function listSkills(workspaceCwd?: string): Promise<SkillFile[]> {
   ensureDir();
+  const workspace = workspaceCwd
+    ? [
+        ...(await listDir(skillsDirAt({ workspaceCwd }), { editable: false, scope: 'workspace' }, true)),
+        ...(await listDir(skillsDirAt({ source: 'claude', workspaceCwd }), { editable: false, scope: 'workspace', source: 'claude' })),
+        ...(await listDir(skillsDirAt({ source: 'agents', workspaceCwd }), { editable: false, scope: 'workspace', source: 'agents' })),
+      ]
+    : [];
+  return [
+    ...workspace,
+    ...(await listDir(skillsDir(), { editable: true }, true)),
+    ...(await listDir(skillsDirAt({ source: 'claude' }), { editable: false, source: 'claude' })),
+    ...(await listDir(skillsDirAt({ source: 'agents' }), { editable: false, source: 'agents' })),
+  ];
+}
+
+/** The folder a location names: `.moxxy/skills`, `.claude/skills` or `.agents/skills`, in the workspace or the home. */
+function skillsDirAt({ source, workspaceCwd }: SkillLocation): string {
+  if (!source) return workspaceCwd ? path.join(workspaceCwd, '.moxxy', 'skills') : skillsDir();
+  return path.join(workspaceCwd ?? os.homedir(), source === 'claude' ? '.claude' : '.agents', 'skills');
+}
+
+/** One folder's skills; flat `.md` files only where Moxxy's own loader reads them (`.moxxy/skills`). */
+async function listDir(dir: string, meta: Omit<SkillFile, 'name'>, flatFiles = false): Promise<SkillFile[]> {
+  let entries: import('node:fs').Dirent[];
   try {
-    const entries = await readdir(skillsDir(), { withFileTypes: true });
-    const names: string[] = [];
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.endsWith('.md')) names.push(entry.name);
-      else if (entry.isDirectory() && existsSync(path.join(skillsDir(), entry.name, FOLDER_SKILL_FILE))) {
-        names.push(`${entry.name}/${FOLDER_SKILL_FILE}`);
-      }
-    }
-    names.sort();
-    return await Promise.all(
-      names.map(async (name) => ({ name, editable: true, ...(await inspectSkill(skillPath(name))) })),
-    );
+    entries = await readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }
+  const names: string[] = [];
+  for (const entry of entries) {
+    if (flatFiles && entry.isFile() && entry.name.endsWith('.md')) names.push(entry.name);
+    else if ((entry.isDirectory() || entry.isSymbolicLink()) && existsSync(path.join(dir, entry.name, FOLDER_SKILL_FILE))) {
+      names.push(`${entry.name}/${FOLDER_SKILL_FILE}`);
+    }
+  }
+  names.sort();
+  return Promise.all(names.map(async (name) => ({ name, ...meta, ...(await inspectSkill(path.join(dir, name))) })));
 }
 
-export async function readSkill(name: string): Promise<string> {
+export async function readSkill(name: string, where: SkillLocation = {}): Promise<string> {
   assertSafeName(name);
-  return readFile(skillPath(name), 'utf8');
+  if (where.source && !skillFolder(name)) throw new Error(`invalid skill name: ${name}`);
+  return readFile(path.join(skillsDirAt(where), name), 'utf8');
 }
 
 export async function writeSkill(name: string, body: string): Promise<void> {

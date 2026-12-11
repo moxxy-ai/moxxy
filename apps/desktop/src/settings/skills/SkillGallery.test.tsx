@@ -68,4 +68,27 @@ describe('SkillGallery', () => {
     expect(screen.getByText(/Agent can't load this skill/)).toBeTruthy();
     expect(screen.getByText(/name: Required/)).toBeTruthy();
   });
+
+  it('names the folder of a skill another agent shares, so it is not mistaken for a Moxxy one', () => {
+    renderGallery([{ name: 'deploy/SKILL.md', editable: false, source: 'claude', description: 'Ship it.' }]);
+    expect(screen.getByText('~/.claude/skills')).toBeTruthy();
+  });
+
+  it("groups the workspace's skills apart from the global ones", () => {
+    renderGallery([
+      { name: 'global-one.md', editable: true },
+      { name: 'ws-one/SKILL.md', editable: false, scope: 'workspace', source: 'agents' },
+    ]);
+    const workspace = screen.getByRole('region', { name: 'This workspace' });
+    const global = screen.getByRole('region', { name: 'Global' });
+    expect(workspace.textContent).toContain('ws-one');
+    expect(workspace.textContent).toContain('.agents/skills');
+    expect(workspace.textContent).not.toContain('~/.agents/skills');
+    expect(global.textContent).toContain('global-one');
+  });
+
+  it('shows no group headings while every skill is global', () => {
+    renderGallery();
+    expect(screen.queryByRole('region', { name: 'This workspace' })).toBeNull();
+  });
 });

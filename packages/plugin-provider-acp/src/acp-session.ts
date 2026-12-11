@@ -292,7 +292,7 @@ export class AcpAgentSession implements LiveSession {
 
   /** A Moxxy skill named like one of the agent's own commands or skills is left to the agent's. */
   private skillsFor(skills: ReadonlyArray<Skill> | undefined): Skill[] {
-    return skillsForAgent(skills ?? [], this.listed.map((tool) => tool.name), this.ownCommands);
+    return skillsForAgent(skills ?? [], this.listed.map((tool) => tool.name), this.ownCommands, this.settings.agent.skillFolders);
   }
 
   /** Whether this agent was started where the turn runs (a running session cannot move). */

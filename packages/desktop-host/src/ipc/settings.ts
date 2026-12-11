@@ -19,6 +19,8 @@ import { getInProcessPlugins, handle, mustRemote, mustSession, resolveSupervisor
 export interface SettingsHandlerDeps {
   /** The agent connections read on this computer, listed while no runner is up. */
   readonly agentConnectionsWithoutRunner?: () => Promise<ProviderEntry[]>;
+  /** Where the active workspace works, so the Skills view lists that workspace's skills too. */
+  readonly workspaceCwd?: () => Promise<string | undefined>;
 }
 
 export function registerSettingsHandlers(pool: RunnerPool, deps: SettingsHandlerDeps = {}): void {
@@ -156,11 +158,13 @@ export function registerSettingsHandlers(pool: RunnerPool, deps: SettingsHandler
   });
   handle('settings.skills', async () => {
     const { listSkills } = await import('../skills');
-    return listSkills();
+    return listSkills(await deps.workspaceCwd?.());
   });
-  handle('settings.readSkill', async ({ name }) => {
+  handle('settings.readSkill', async ({ name, source, scope }) => {
     const { readSkill } = await import('../skills');
-    return readSkill(name);
+    const workspaceCwd = scope === 'workspace' ? await deps.workspaceCwd?.() : undefined;
+    if (scope === 'workspace' && !workspaceCwd) throw new Error('no workspace is open');
+    return readSkill(name, { ...(source ? { source } : {}), ...(workspaceCwd ? { workspaceCwd } : {}) });
   });
   handle('settings.writeSkill', async ({ name, body }) => {
     const { writeSkill } = await import('../skills');

@@ -89,6 +89,13 @@ the pane and the palette all read that list. Settings holds Providers, Voice,
 Jev, Vault and Preferences, and opens on Providers. Extensions holds MCP and
 Skills.
 
+The Skills gallery splits its cards into "This workspace" and "Global" once the
+open workspace has skills of its own, with plain sentence-case headings; while
+every skill is global it stays one unnamed grid. A card from another folder than
+`~/.moxxy/skills` names that folder in a small mono line under the description
+(`.agents/skills`, `~/.claude/skills`), and opens read-only: no edit toggle,
+delete or save (`settings/skills/skill-groups.ts`).
+
 Holding ⌘ (Ctrl on Windows and Linux) for a moment writes each control's
 shortcut on it, so the keymap can be learnt from the window itself
 (`hotkeys/HotkeyHints.tsx`). A control opts in with `data-hotkey="<binding

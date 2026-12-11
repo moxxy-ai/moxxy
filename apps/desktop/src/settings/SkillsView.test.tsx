@@ -65,4 +65,32 @@ describe('SkillsView', () => {
       expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('my unsaved edits'),
     );
   });
+
+  it('opens a skill from ~/.agents/skills read-only, reading it from its own folder', async () => {
+    const s = {
+      ...makeSettings(),
+      skills: [{ name: 'deploy/SKILL.md', editable: false, source: 'agents' }],
+    } as unknown as Settings;
+    render(<SkillsView s={s} />);
+
+    fireEvent.click(screen.getByText('deploy'));
+
+    await waitFor(() => expect(readSkill).toHaveBeenCalledWith('deploy/SKILL.md', { source: 'agents' }));
+    expect(screen.queryByRole('tab', { name: 'edit' })).toBeNull();
+    expect(screen.queryByLabelText('Delete skill')).toBeNull();
+    expect(screen.queryByText('Save')).toBeNull();
+  });
+
+  it("reads a workspace skill from the workspace's folder", async () => {
+    const s = {
+      ...makeSettings(),
+      skills: [{ name: 'local/SKILL.md', editable: false, scope: 'workspace' }],
+    } as unknown as Settings;
+    render(<SkillsView s={s} />);
+
+    fireEvent.click(screen.getByText('local'));
+
+    await waitFor(() => expect(readSkill).toHaveBeenCalledWith('local/SKILL.md', { scope: 'workspace' }));
+    expect(screen.queryByLabelText('Delete skill')).toBeNull();
+  });
 });

@@ -34,6 +34,14 @@ export {
   type SkillUsage,
   type SkillUsageDelta,
 } from './skill-usage.js';
+export {
+  buildProjectInstructionsPlugin,
+  createProjectInstructions,
+  findInstructionFiles,
+  PROJECT_INSTRUCTIONS_MARKER,
+  type ProjectInstructions,
+  type ProjectInstructionsOptions,
+} from './project-instructions/index.js';
 export { SkillRegistryImpl } from './registries/skills.js';
 export {
   parseSkillFile,
@@ -41,8 +49,11 @@ export {
   discoverSkills,
   defaultUserSkillsDir,
   defaultProjectSkillsDir,
+  defaultSharedUserSkillsDirs,
+  defaultSharedProjectSkillsDirs,
   synthesizeSkill,
   buildSynthesizeSkillPlugin,
+  type SharedSkillDir,
   type SkillLoadOptions,
   type DiscoveredSkill,
   type SynthesizeOptions,

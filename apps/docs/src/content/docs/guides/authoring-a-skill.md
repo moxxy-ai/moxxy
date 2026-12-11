@@ -8,14 +8,33 @@ Skills are **prompt-only** — they never contain executable code. They are just
 | Path | Scope |
 |---|---|
 | `./.moxxy/skills/<slug>.md` | Project (checked into git) |
+| `./.agents/skills/<slug>/SKILL.md`, `./.claude/skills/<slug>/SKILL.md` | Project, shared with other agents |
 | `~/.moxxy/skills/<slug>.md` | User (this machine) |
+| `~/.agents/skills/<slug>/SKILL.md`, `~/.claude/skills/<slug>/SKILL.md` | User, shared with other agents |
 | `<plugin>/skills/<slug>.md` | Bundled with a plugin |
 | `@moxxy/skills-builtin` | Framework default |
 
 A skill can also be a folder, `<slug>/SKILL.md`, with reference files next to it — the layout
-`npx skills` and Claude Code use. Moxxy does not read `.agents/skills/` or `~/.claude/skills/`:
-copy such a folder into `~/.moxxy/skills/` to use it. A file whose frontmatter fails the
-limits below is skipped by the agent; the desktop Skills view lists it with the reason.
+`npx skills` and Claude Code use. In the shared `.agents/skills` and `.claude/skills` folders Moxxy
+reads only this folder layout, so a skill's reference files are never taken for skills.
+
+When two skills have the same name, the later one in this order wins: built-in, plugin,
+`~/.claude/skills`, `~/.agents/skills`, `~/.moxxy/skills`, `./.claude/skills`, `./.agents/skills`,
+`./.moxxy/skills`. Moxxy's own folder wins over the shared ones at the same level.
+
+Moxxy also offers your skills to Claude Code, Codex and OpenCode, but leaves out the ones from a
+folder the agent reads itself: Claude Code reads `.claude/skills`, Codex `.agents/skills`, OpenCode
+both. So Claude Code still gets the skills of `.agents/skills` from Moxxy, and Codex those of
+`.claude/skills`, each once.
+
+The desktop Skills view groups the skills: **This workspace** (the open workspace's `.moxxy/skills`,
+`.claude/skills` and `.agents/skills`) and **Global** (`~/.moxxy/skills`, `~/.claude/skills`,
+`~/.agents/skills`). Each card from another folder than `~/.moxxy/skills` names its folder. Only
+`~/.moxxy/skills` is edited there; the other folders are shown read-only.
+
+A file whose frontmatter fails the limits below is skipped by the agent; the desktop Skills view
+lists it with the reason. `allowed-tools` may be a list or one string (`Read Grep`, `Read, Bash(git:*)`),
+as the Agent Skills format writes it.
 
 ## Frontmatter
 

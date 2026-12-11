@@ -30,6 +30,13 @@ export async function cwdForWorkspace(desks: DeskStore, workspaceId?: string): P
   return desk ? cwdForSession(desk, workspaceId) : process.cwd();
 }
 
+/** The cwd of the workspace on screen, or undefined when there is none (no fallback to the app's own cwd). */
+export async function activeWorkspaceCwd(desks: DeskStore): Promise<string | undefined> {
+  const { desks: list, activeId } = await desks.overview();
+  const desk = list.find((d) => d.id === activeId);
+  return desk ? cwdForSession(desk, undefined) : undefined;
+}
+
 export function registerWorkspaceFsHandlers(desks: DeskStore): void {
   // ---- Workspace filesystem browsing --------------------------------------
 
