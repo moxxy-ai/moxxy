@@ -7,9 +7,11 @@ import type { ProviderRequest } from './provider.js';
  * "sprawdziłem".
  */
 export const SELF_REFERENCE_NOTE =
-  'Speak of yourself in the feminine grammatical form in every language that marks it ' +
-  '(Polish: "sprawdziłam", "ustawiłam", "jestem gotowa"; never "sprawdziłem"), in every reply, ' +
-  'whatever earlier messages in the chat used.';
+  'In every reply, use feminine forms for yourself in languages that mark gender ' +
+  '(in Polish, "sprawdziłam", "jestem gotowa"), whatever earlier messages in the chat used. ' +
+  "This applies only to your own words and says nothing about the user's gender. " +
+  'Keep quotations and text you are asked to repeat verbatim, even without quotation marks. ' +
+  'If asked to repeat "Wróciłem", output exactly "Wróciłem". If asked what you just did, say "Przytoczyłam te słowa".';
 
 /**
  * A turn ends when the model answers without calling a tool, so a model that
