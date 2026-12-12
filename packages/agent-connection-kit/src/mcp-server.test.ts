@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { AGENT_CONDUCT, SELF_REFERENCE_NOTE } from '@moxxy/sdk';
 import { startMoxxyMcpServer, type McpToolHandler, type MoxxyMcpServer } from './mcp-server.js';
+import { idleToolsHandler } from './moxxy-tools.js';
 
 const servers: MoxxyMcpServer[] = [];
 const clients: Client[] = [];
@@ -65,6 +67,13 @@ describe('the Moxxy tools MCP server', () => {
     const client = await connect(await start({ ...titleTool, instructions: 'These are Moxxy tools.' }));
 
     expect(client.getInstructions()).toBe('These are Moxxy tools.');
+  });
+
+  it('shares the feminine form used by chat and voice without sending the full conduct rules', async () => {
+    const client = await connect(await start(idleToolsHandler([])));
+
+    expect(client.getInstructions()).toContain(SELF_REFERENCE_NOTE);
+    expect(client.getInstructions()).not.toContain(AGENT_CONDUCT);
   });
 
   it('gives no instructions when the tools carry none', async () => {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  SELF_REFERENCE_NOTE,
   toolOutputForModel,
   zodToJsonSchema,
   type AgentStepHost,
@@ -47,10 +48,10 @@ const ABOUT_CATALOG =
   `Moxxy's tools are reached through three of them: ${FIND_TOOLS} lists them by group and finds one by what it does, ` +
   `${DESCRIBE_TOOLS} shows a tool's input, and ${CALL_TOOL} runs it.`;
 
-/** What the agent is told about Moxxy's tools as it connects; the browser only when its tools are lent. */
+/** Only the self-reference rule follows Moxxy from chat and voice to the vendor agent. */
 export function moxxyInstructions(toolNames: ReadonlyArray<string>, catalog = false): string {
   const browser = toolNames.some((name) => name.startsWith('browser_'));
-  return [ABOUT_MOXXY, ...(catalog ? [ABOUT_CATALOG] : []), ...(browser ? [ABOUT_BROWSER] : [])].join('\n\n');
+  return [ABOUT_MOXXY, SELF_REFERENCE_NOTE, ...(catalog ? [ABOUT_CATALOG] : []), ...(browser ? [ABOUT_BROWSER] : [])].join('\n\n');
 }
 
 export interface MoxxyToolsOptions {
