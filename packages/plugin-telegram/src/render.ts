@@ -18,7 +18,7 @@ import {
   usedUpLimitText,
 } from '@moxxy/channel-kit';
 
-const TELEGRAM_MESSAGE_LIMIT = 4000; // 4096 minus a safety margin
+export const TELEGRAM_MESSAGE_LIMIT = 4000; // 4096 minus a safety margin
 
 /**
  * Minimum activity-block line count before the final frame folds it into an

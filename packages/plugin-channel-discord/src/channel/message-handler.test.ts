@@ -21,6 +21,24 @@ import {
 } from './message-handler.js';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
+/** Discord rejects a message longer than this. */
+const DISCORD_LIMIT = 2000;
+
+function sessionWithTools(count: number): CoreSession {
+  const session = new CoreSession({ cwd: '/tmp', silent: true });
+  for (let i = 0; i < count; i += 1) {
+    session.tools.register(
+      defineTool({
+        name: `tool_${String(i).padStart(3, '0')}`,
+        description: `Does thing ${i}. ${'A long explanation of what this does. '.repeat(4)}`,
+        inputSchema: z.object({}),
+        handler: () => 'ok',
+      }),
+    );
+  }
+  return session;
+}
+
 const PAIRED = '111111111111';
 const STRANGER = '222222222222';
 const GUILD = '333333333333';
@@ -299,6 +317,19 @@ describe('handleInboundMessage — dispatch', () => {
     await handleInboundMessage(ctx, makeState({ session }), deps(), makeCallbacks());
     expect(handler).toHaveBeenCalled();
     expect(replies[0]).toBe('info output');
+  });
+
+  it('sends /tools with hundreds of tools whole, in messages within Discord\'s limit', async () => {
+    await pairAs(PAIRED);
+    const session = sessionWithTools(486);
+    const { ctx, replies } = makeCtx(msg({ content: '/tools' }));
+
+    await handleInboundMessage(ctx, makeState({ session }), deps(), makeCallbacks());
+
+    expect(replies.length).toBeGreaterThan(1);
+    for (const reply of replies) expect(reply.length).toBeLessThanOrEqual(DISCORD_LIMIT);
+    const all = replies.join('\n');
+    for (const tool of session.tools.list()) expect(all).toContain(tool.name);
   });
 
   it('dispatches audio attachments to the voice path instead of a text turn', async () => {

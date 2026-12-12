@@ -93,6 +93,8 @@ export async function handleTextMessage(
   if (text === '/cancel') {
     if (state.turnController && !state.turnController.signal.aborted) {
       state.turnController.abort('user cancel');
+      // A tool prompt the turn was waiting on ends with it: denied, its buttons closed.
+      deps.permissionResolver.abortAll('user cancel');
       await ctx.reply('cancelling current turn…');
     } else {
       await ctx.reply('nothing to cancel.');

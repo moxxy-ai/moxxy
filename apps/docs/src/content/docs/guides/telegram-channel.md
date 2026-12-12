@@ -58,16 +58,17 @@ See [Running as a service](./running-as-a-service.md) for the service flow.
 
 The Telegram channel surfaces both shared registry commands (`/info`,
 `/clear`, `/new`, `/exit`, `/help`) and a small set of Telegram-local
-ones. Both groups are published to Telegram's `/`-picker on startup.
+ones. Both groups are published to Telegram's `/`-picker on startup. A command
+reply longer than one Telegram message arrives in several.
 
 | Command | Effect |
 |---|---|
 | `/model` | Inline keyboard to switch provider + model for this chat. |
 | `/mode` | Switch mode (`default` / `plan`, plus installed extensions such as `goal` / `research`). |
 | `/yolo` | Toggle auto-approve mode for this session. |
-| `/tools` | List the tools the active session can call. |
-| `/skills` | List discovered skills. |
-| `/cancel` | Abort the in-flight turn (aborts only the current turn). |
+| `/tools [word]` | List the names of the tools the active session can call. With a word, list only the tools whose name or description has it, with what they do (`/tools gmail`). |
+| `/skills [word]` | List the names of the discovered skills; with a word, the matching ones with their descriptions. |
+| `/cancel` | Abort the in-flight turn (aborts only the current turn). A permission prompt the turn was waiting on is denied and loses its buttons. |
 | `/info`, `/clear`, `/new`, `/exit`, `/help` | Shared registry commands. |
 
 Permission and approval prompts arrive as inline-keyboard messages; the

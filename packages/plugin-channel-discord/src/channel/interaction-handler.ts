@@ -6,8 +6,9 @@ import type { AllowListStore } from './allow-list-store.js';
 import type { ChannelLogger } from './discord-like.js';
 import type { AwaitingApprovalText } from './message-handler.js';
 import type { PairingHandler } from './pairing-handler.js';
-import { QUESTION_BUTTON_PREFIX, type ChatQuestions, type ModelSuggestion } from '@moxxy/channel-kit';
+import { QUESTION_BUTTON_PREFIX, splitPlainText, type ChatQuestions, type ModelSuggestion } from '@moxxy/channel-kit';
 import { APP_COMMAND_ARG_OPTION, runSlash } from './slash-handler.js';
+import { DISCORD_MESSAGE_LIMIT } from '../render.js';
 
 /**
  * Structural slice of a discord.js Interaction the handler needs — buttons
@@ -241,7 +242,7 @@ async function handleSlashCommand(
     hangup: cb.hangup,
     performSessionAction: cb.performSessionAction,
   });
-  await safeReply(interaction, reply.length > 1_900 ? reply.slice(0, 1_899) + '…' : reply, deps.logger);
+  await replyInParts(interaction, reply, deps.logger);
 }
 
 function mapChoice(choice: string): PermissionDecision {
@@ -279,6 +280,20 @@ async function respond(
     }
   } catch (err) {
     logger?.warn('discord interaction respond failed', { err: String(err) });
+  }
+}
+
+/** A slash reply in as many private messages as Discord's size cap needs: the first answers, the rest follow up. */
+async function replyInParts(interaction: InteractionLike, text: string, logger?: ChannelLogger): Promise<void> {
+  const [first = '', ...more] = splitPlainText(text, DISCORD_MESSAGE_LIMIT);
+  await safeReply(interaction, first, logger);
+  for (const part of more) {
+    try {
+      await interaction.followUp?.({ content: part, ephemeral: true });
+    } catch (err) {
+      logger?.warn('discord interaction follow-up failed', { err: String(err) });
+      return;
+    }
   }
 }
 

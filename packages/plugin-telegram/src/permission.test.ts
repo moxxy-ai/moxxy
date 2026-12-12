@@ -73,3 +73,45 @@ describe('TelegramPermissionResolver', () => {
     expect(decision.reason).toContain('boom');
   });
 });
+
+describe('TelegramPermissionResolver — the prompt a waiting call shows', () => {
+  it('is closed when the call stops waiting without an answer', async () => {
+    const r = new TelegramPermissionResolver();
+    r.setDecider(async () => {});
+    const promise = r.check(call(), ctx);
+    const close = vi.fn(async () => {});
+    r.showsPrompt('c1', close);
+
+    r.abortAll('user cancel');
+
+    expect((await promise).mode).toBe('deny');
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('is left alone once the person answered it', async () => {
+    const r = new TelegramPermissionResolver();
+    r.setDecider(async () => {});
+    const promise = r.check(call(), ctx);
+    const close = vi.fn(async () => {});
+    r.showsPrompt('c1', close);
+
+    r.resolvePending('c1', { mode: 'allow' });
+    await promise;
+    r.abortAll('user cancel');
+
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('is closed at once when the call stopped waiting before the prompt went out', async () => {
+    const r = new TelegramPermissionResolver();
+    r.setDecider(async () => {});
+    const promise = r.check(call(), ctx);
+    r.abortAll('user cancel');
+    await promise;
+    const close = vi.fn(async () => {});
+
+    r.showsPrompt('c1', close);
+
+    expect(close).toHaveBeenCalledOnce();
+  });
+});

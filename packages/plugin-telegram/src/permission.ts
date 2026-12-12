@@ -17,6 +17,8 @@ export interface PendingPermission {
 export class TelegramPermissionResolver implements PermissionResolver {
   readonly name = 'telegram';
   private readonly pending = new Map<string, PendingPermission>();
+  /** How to close the prompt message each waiting call shows, should it stop waiting unanswered. */
+  private readonly prompts = new Map<string, () => Promise<void>>();
   // Same rules as the desktop: a tool that narrows its grant is remembered per request.
   private readonly grants = createSessionGrants();
   private deciderFn:
@@ -51,14 +53,27 @@ export class TelegramPermissionResolver implements PermissionResolver {
     const pending = this.pending.get(callId);
     if (!pending) return false;
     this.pending.delete(callId);
+    this.prompts.delete(callId);
     pending.resolve(decision);
     return true;
+  }
+
+  /**
+   * The bot showed a prompt for this call; `close` takes its buttons away. It
+   * runs if the call stops waiting without an answer (a cancelled turn), or at
+   * once if it already has.
+   */
+  showsPrompt(callId: string, close: () => Promise<void>): void {
+    if (this.pending.has(callId)) this.prompts.set(callId, close);
+    else void close().catch(() => undefined);
   }
 
   abortAll(reason = 'channel closed'): void {
     for (const pending of this.pending.values()) {
       pending.resolve({ mode: 'deny', reason });
+      void this.prompts.get(pending.callId)?.().catch(() => undefined);
     }
     this.pending.clear();
+    this.prompts.clear();
   }
 }

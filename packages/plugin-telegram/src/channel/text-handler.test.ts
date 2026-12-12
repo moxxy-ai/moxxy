@@ -3,7 +3,8 @@ import type { Context } from 'grammy';
 import type { ChannelHandle } from '@moxxy/sdk';
 import { Session } from '@moxxy/core';
 import { ChatQuestions } from '@moxxy/channel-kit';
-import { defineTool, z, type QuestionOutcome } from '@moxxy/sdk';
+import { asToolCallId, defineTool, z, type QuestionOutcome } from '@moxxy/sdk';
+import { TelegramPermissionResolver } from '../permission.js';
 import {
   handleTextMessage,
   type TextHandlerCallbacks,
@@ -119,6 +120,23 @@ describe('handleTextMessage — /cancel (interrupt while busy)', () => {
     expect(replies.some((r) => /cancel/i.test(r))).toBe(true);
     // /cancel must not start a new turn.
     expect(h.runUserTurn).not.toHaveBeenCalled();
+  });
+
+  it('ends a permission prompt the cancelled turn was waiting on (denied, its buttons closed)', async () => {
+    const controller = new AbortController();
+    const resolver = new TelegramPermissionResolver();
+    resolver.setDecider(async () => {});
+    const waiting = resolver.check({ callId: asToolCallId('c1'), name: 'Write', input: {} }, { sessionId: 's', toolDescription: '' });
+    const close = vi.fn(async () => {});
+    resolver.showsPrompt('c1', close);
+    const { ctx } = fakeCtx({ text: '/cancel' });
+    const h = makeHarness({ busy: true, turnController: controller });
+    h.deps = { ...h.deps, permissionResolver: resolver };
+
+    await handleTextMessage(ctx, h.state, h.deps, h.cb);
+
+    expect((await waiting).mode).toBe('deny');
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it('replies "nothing to cancel" when no turn is running', async () => {
