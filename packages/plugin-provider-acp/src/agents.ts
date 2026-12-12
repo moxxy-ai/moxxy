@@ -1,3 +1,4 @@
+import type { SharedSkillFolder } from '@moxxy/sdk';
 import { MOXXY_MCP_SERVER, OPENCODE_DEFAULT_MODEL, OPENCODE_PROVIDER_ID } from './constants.js';
 
 /** What differs between agents that speak ACP. OpenCode is the only one so far. */
@@ -14,6 +15,8 @@ export interface AcpAgentSpec {
   readonly ownTools: ReadonlySet<string>;
   /** What the person runs to sign the agent in to a model provider. */
   readonly loginCommand: string;
+  /** The shared skill folders the agent reads itself, so Moxxy does not offer their skills again. */
+  readonly skillFolders: ReadonlyArray<SharedSkillFolder>;
 }
 
 /**
@@ -34,4 +37,6 @@ export const OPENCODE_AGENT: AcpAgentSpec = {
     'load_skill', 'reload_skills', 'synthesize_skill', 'load_tool',
   ]),
   loginCommand: 'opencode auth login',
+  // opencode.ai/docs/skills: `.claude/skills` and `.agents/skills`, global and project.
+  skillFolders: ['claude', 'agents'],
 };

@@ -254,6 +254,8 @@ interface AskedQuestion {
 }
 
 const MAX_STDERR = 2048;
+/** Codex reads `.agents/skills` itself (repo and home), never `.claude/skills`. */
+const CODEX_SKILL_FOLDERS = ['agents'] as const;
 const DISMISSED = { kind: 'dismissed', reason: 'cancelled' } as const;
 const STOPPED: AgentApprovalDecision = { allow: false, reason: 'The person stopped the turn.' };
 const NOBODY_TO_ASK = 'Nobody is there to answer questions right now. Pick the sensible choice yourself and say which one you picked.';
@@ -433,7 +435,7 @@ export class CodexAgentSession implements LiveSession {
   }
 
   private skillsFor(skills: ReadonlyArray<Skill> | undefined): Skill[] {
-    return skillsForAgent(skills ?? [], this.listed.map((tool) => tool.name), this.ownSkills);
+    return skillsForAgent(skills ?? [], this.listed.map((tool) => tool.name), this.ownSkills, CODEX_SKILL_FOLDERS);
   }
 
   async *turn(req: AgentStepRequest): AsyncGenerator<AgentStepEvent> {

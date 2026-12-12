@@ -27,18 +27,28 @@ const names = (skills: ReadonlyArray<Skill>) => skills.map((entry) => entry.fron
 
 describe('the Moxxy skills offered to an agent', () => {
   it("are the person's own, from the project and from their user folder", () => {
-    expect(names(skillsForAgent([deploy, invoices, scheduling, oauth], ['schedule_create', 'oauth_authorize'], []))).toEqual([
+    expect(names(skillsForAgent([deploy, invoices, scheduling, oauth], ['schedule_create', 'oauth_authorize'], [], []))).toEqual([
       'deploy-staging',
       'monthly-invoices',
     ]);
   });
 
+  it('leave out skills from a shared folder the agent reads itself, and offer the ones it does not', () => {
+    const fromClaude = { ...skill('from-claude-folder', 'project'), sharedFolder: 'claude' as const };
+    const fromAgents = { ...skill('from-agents-folder', 'user'), sharedFolder: 'agents' as const };
+    const all = [deploy, fromClaude, fromAgents];
+    // Claude Code reads .claude/skills, Codex .agents/skills, OpenCode both.
+    expect(names(skillsForAgent(all, [], [], ['claude']))).toEqual(['deploy-staging', 'from-agents-folder']);
+    expect(names(skillsForAgent(all, [], [], ['agents']))).toEqual(['deploy-staging', 'from-claude-folder']);
+    expect(names(skillsForAgent(all, [], [], ['claude', 'agents']))).toEqual(['deploy-staging']);
+  });
+
   it('add the skill of a Moxxy feature whose tools the agent is lent', () => {
-    expect(names(skillsForAgent([deploy, browser, computer], ['browser_click', 'browser_type'], []))).toEqual(['deploy-staging', 'browser']);
+    expect(names(skillsForAgent([deploy, browser, computer], ['browser_click', 'browser_type'], [], []))).toEqual(['deploy-staging', 'browser']);
   });
 
   it("leave a skill to the agent when it has one of that name itself", () => {
-    expect(names(skillsForAgent([deploy, invoices, browser], ['browser_click'], ['Deploy-Staging', 'browser']))).toEqual(['monthly-invoices']);
+    expect(names(skillsForAgent([deploy, invoices, browser], ['browser_click'], ['Deploy-Staging', 'browser'], []))).toEqual(['monthly-invoices']);
   });
 });
 

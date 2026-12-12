@@ -37,6 +37,7 @@ import type {
   LocalTranscriptionModelId,
   TranscriptionSettings,
   SkillFile,
+  SkillSource,
   ReasoningEffort,
   ModelDefaultsChange,
   StoredModelDefaults,
@@ -914,8 +915,18 @@ export interface IpcCommands {
   /** Delete a vault secret by name. */
   'settings.vaultDelete': (args: { name: string }) => Promise<void>;
   /** Skills under ~/.moxxy/skills are global per-user — no workspaceId. */
-  'settings.skills': () => Promise<ReadonlyArray<SkillFile>>;
-  'settings.readSkill': (args: { name: string }) => Promise<string>;
+  /** The global skills plus those of one workspace's folder (the active workspace without an id). */
+  'settings.skills': (args?: { workspaceId?: string }) => Promise<ReadonlyArray<SkillFile>>;
+  /** Whether Moxxy also loads the skills in `~/.claude/skills` and `~/.agents/skills` (config `skills.includeHomeFolders`). */
+  'settings.skillHomeFolders': () => Promise<boolean>;
+  /** Save that choice; the running conversations restart and resume so they load the new set. */
+  'settings.setSkillHomeFolders': (args: { enabled: boolean }) => Promise<void>;
+  'settings.readSkill': (args: {
+    name: string;
+    source?: SkillSource;
+    scope?: 'workspace';
+    workspaceId?: string;
+  }) => Promise<string>;
   'settings.writeSkill': (args: { name: string; body: string }) => Promise<void>;
   'settings.deleteSkill': (args: { name: string }) => Promise<void>;
 }

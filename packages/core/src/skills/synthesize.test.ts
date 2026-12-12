@@ -318,4 +318,26 @@ describe('reload_skills and the skills plugins ship', () => {
       await removeDir(root);
     }
   });
+
+  it('keeps the skills of the shared .agents/.claude folders when the skills are read again', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'moxxy-shared-skills-'));
+    try {
+      await fs.mkdir(path.join(root, 'agents', 'deploy'), { recursive: true });
+      await fs.writeFile(path.join(root, 'agents', 'deploy', 'SKILL.md'), '---\nname: deploy\ndescription: Ship it\n---\nbody\n');
+      const session = newSessionWithProvider(new InlineProvider([]));
+      session.pluginHost.registerStatic(
+        buildSynthesizeSkillPlugin(session, {
+          userDir: path.join(root, 'user'),
+          projectDir: path.join(root, 'project'),
+          sharedProjectDirs: [{ dir: path.join(root, 'agents'), folder: 'agents' }],
+        }),
+      );
+
+      await session.tools.execute('reload_skills', {}, session.signal, { turnId: 't', sessionId: String(session.id), callId: 'c1' });
+
+      expect(session.skills.byName('deploy')).toMatchObject({ scope: 'project', sharedFolder: 'agents' });
+    } finally {
+      await removeDir(root);
+    }
+  });
 });

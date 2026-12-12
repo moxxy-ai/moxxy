@@ -103,6 +103,15 @@ export const SETTINGS_KNOBS: ReadonlyArray<SettingsKnob> = [
     next: (c) => !(c.context?.loopGuard?.enabled ?? true),
   },
   {
+    id: 'skill-home-folders',
+    label: 'Skills from Claude Code and Codex',
+    description: 'also load ~/.claude/skills and ~/.agents/skills (default off) — applies next boot',
+    kind: 'boolean',
+    dotPath: 'skills.includeHomeFolders',
+    current: (c) => onOff(c.skills?.includeHomeFolders, false),
+    next: (c) => !(c.skills?.includeHomeFolders ?? false),
+  },
+  {
     id: 'security',
     label: 'Plugin security',
     description: 'opt-in capability isolation for plugin tools (default off)',

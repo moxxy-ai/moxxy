@@ -19,6 +19,7 @@ import { LoadingHero } from './heroes';
 
 export function SkillEditor({
   name,
+  readOnly = false,
   body,
   onBodyChange,
   mode,
@@ -30,6 +31,8 @@ export function SkillEditor({
   onDelete,
 }: {
   readonly name: string;
+  /** A skill from another agent's folder: shown, never edited or deleted here. */
+  readonly readOnly?: boolean;
   readonly body: string;
   readonly onBodyChange: (next: string) => void;
   readonly mode: 'edit' | 'preview';
@@ -88,10 +91,13 @@ export function SkillEditor({
           </span>
         )}
         <span style={{ flex: 1 }} />
-        <SegmentedToggle value={mode} onChange={onModeChange} />
-        <IconButton size={30} aria-label="Delete skill" onClick={onDelete}>
-          <Icon name="x" size={14} />
-        </IconButton>
+        {!readOnly && <SegmentedToggle value={mode} onChange={onModeChange} />}
+        {!readOnly && (
+          <IconButton size={30} aria-label="Delete skill" onClick={onDelete}>
+            <Icon name="x" size={14} />
+          </IconButton>
+        )}
+        {!readOnly && (
         <Button
           variant="cta"
           onClick={onSave}
@@ -104,15 +110,16 @@ export function SkillEditor({
           <Icon name="check" size={14} />
           {saving ? 'Saving…' : 'Save'}
         </Button>
+        )}
       </header>
       <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         {loading && <LoadingHero />}
-        {!loading && mode === 'preview' && (
+        {!loading && (readOnly || mode === 'preview') && (
           <div style={{ padding: 20, overflowY: 'auto', height: '100%' }}>
             <MarkdownBody text={body} />
           </div>
         )}
-        {!loading && mode === 'edit' && (
+        {!loading && !readOnly && mode === 'edit' && (
           <textarea
             value={body}
             onChange={(e) => onBodyChange(e.target.value)}

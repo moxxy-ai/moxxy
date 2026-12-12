@@ -1,5 +1,6 @@
 import {
   defaultProjectSkillsDir,
+  defaultSharedProjectSkillsDirs,
   defaultUserSkillsDir,
   discoverSkills,
   loadSkillUsage,
@@ -7,7 +8,9 @@ import {
 } from '@moxxy/core';
 import { createMutex } from '@moxxy/sdk';
 import { moxxyPath, writeFileAtomic } from '@moxxy/sdk/server';
+import { loadSkillHomeFolders } from '@moxxy/config';
 import { BUILTIN_SKILLS_DIR_RESOLVED } from '../setup/builtin-skills-dir.js';
+import { homeSharedSkillDirs } from '../setup/home-skill-dirs.js';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { ParsedArgv } from '../argv.js';
@@ -61,6 +64,8 @@ export async function runSkillsCommand(argv: ParsedArgv): Promise<number> {
       projectDir: defaultProjectSkillsDir(process.cwd()),
       userDir: defaultUserSkillsDir(),
       builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
+      sharedUserDirs: homeSharedSkillDirs({ includeHomeFolders: await loadSkillHomeFolders() }),
+      sharedProjectDirs: defaultSharedProjectSkillsDirs(process.cwd()),
       logger: silentLogger,
     });
     if (skills.length === 0) {
