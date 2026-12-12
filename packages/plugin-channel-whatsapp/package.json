@@ -82,7 +82,7 @@
     "@moxxy/core": "workspace:*",
     "@moxxy/plugin-vault": "workspace:*",
     "@moxxy/sdk": "workspace:*",
-    "@whiskeysockets/baileys": "^6.7.21",
+    "@whiskeysockets/baileys": "^7.2.0",
     "qrcode": "^1.5.4",
     "zod": "catalog:"
   },
