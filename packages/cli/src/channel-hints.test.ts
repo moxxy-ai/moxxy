@@ -8,7 +8,6 @@ describe('findCatalogEntryForChannel', () => {
   it.each([
     ['telegram', '@moxxy/plugin-telegram'],
     ['slack', '@moxxy/plugin-channel-slack'],
-    ['whatsapp', '@moxxy/plugin-channel-whatsapp'],
     ['discord', '@moxxy/plugin-channel-discord'],
     ['web', '@moxxy/plugin-channel-web'],
     ['http', '@moxxy/plugin-channel-http'],
@@ -20,9 +19,10 @@ describe('findCatalogEntryForChannel', () => {
     expect(findCatalogEntryForChannel('Telegram')?.packageName).toBe('@moxxy/plugin-telegram');
   });
 
-  it('removed channels (Signal, iMessage) resolve to nothing', () => {
+  it('removed (Signal, iMessage) and hidden (WhatsApp) channels resolve to nothing', () => {
     expect(findCatalogEntryForChannel('signal')).toBeUndefined();
     expect(findCatalogEntryForChannel('imessage')).toBeUndefined();
+    expect(findCatalogEntryForChannel('whatsapp')).toBeUndefined();
   });
 
   it('unknown names stay unknown', () => {

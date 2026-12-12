@@ -69,7 +69,6 @@ const SEED_PLUGINS = [
   'plugin-stt-whisper',
   'plugin-telegram',
   'plugin-channel-slack',
-  'plugin-channel-whatsapp',
   'plugin-provider-admin',
   'plugin-mcp',
   'plugin-memory',

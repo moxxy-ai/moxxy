@@ -50,7 +50,6 @@ import {
 const ONBOARD_CHANNELS: ReadonlyArray<{ readonly name: string; readonly hint: string }> = [
   { name: 'discord', hint: 'official API · DM code pairing' },
   { name: 'telegram', hint: 'official API · QR pairing' },
-  { name: 'whatsapp', hint: 'UNOFFICIAL (Baileys) — ToS/ban risk, use a spare number' },
   { name: 'slack', hint: 'workspace bot · needs a public Request URL' },
 ];
 
@@ -99,7 +98,7 @@ const HELP = formatHelp({
       title: 'FLAGS',
       rows: [
         ['--advanced', 'also configure channels, runtime defaults, and a background service'],
-        ['--channel <name>', 'skip the pick: onboard this channel (discord|telegram|whatsapp|slack)'],
+        ['--channel <name>', 'skip the pick: onboard this channel (discord|telegram|slack)'],
         ['--no-service', 'advanced setup: skip the background-service step'],
         ['--reinit', 'run the provider wizard even when a provider is already configured'],
       ],

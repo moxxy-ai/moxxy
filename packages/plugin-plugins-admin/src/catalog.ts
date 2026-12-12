@@ -161,15 +161,6 @@ export const INSTALLABLE_PLUGIN_CATALOG: ReadonlyArray<PluginCatalogEntry> = [
     provides: [{ category: 'channel', name: 'slack' }],
   },
   {
-    id: 'whatsapp',
-    label: 'WhatsApp channel',
-    description:
-      'WhatsApp via Baileys — UNOFFICIAL API: violates WhatsApp ToS, the number can be banned; use a secondary number (moxxy whatsapp).',
-    packageName: '@moxxy/plugin-channel-whatsapp',
-    installSpec: '@moxxy/plugin-channel-whatsapp',
-    provides: [{ category: 'channel', name: 'whatsapp' }],
-  },
-  {
     id: 'discord',
     label: 'Discord channel',
     description: 'Discord bot on a dedicated isolated runner (moxxy discord; DM code pairing).',

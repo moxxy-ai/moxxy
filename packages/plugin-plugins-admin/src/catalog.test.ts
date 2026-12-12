@@ -19,7 +19,7 @@ describe('catalog: channels', () => {
       .filter((p) => p.category === 'channel')
       .map((p) => p.name)
       .sort();
-    expect(channels).toEqual(['discord', 'http', 'slack', 'telegram', 'web', 'whatsapp']);
+    expect(channels).toEqual(['discord', 'http', 'slack', 'telegram', 'web']);
   });
 });
 
