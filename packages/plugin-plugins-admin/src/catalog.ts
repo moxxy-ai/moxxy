@@ -161,15 +161,6 @@ export const INSTALLABLE_PLUGIN_CATALOG: ReadonlyArray<PluginCatalogEntry> = [
     provides: [{ category: 'channel', name: 'slack' }],
   },
   {
-    id: 'signal',
-    label: 'Signal channel',
-    description:
-      'Signal messenger on a dedicated isolated runner via a signal-cli sidecar (moxxy signal; requires the signal-cli binary on PATH).',
-    packageName: '@moxxy/plugin-channel-signal',
-    installSpec: '@moxxy/plugin-channel-signal',
-    provides: [{ category: 'channel', name: 'signal' }],
-  },
-  {
     id: 'whatsapp',
     label: 'WhatsApp channel',
     description:
@@ -185,15 +176,6 @@ export const INSTALLABLE_PLUGIN_CATALOG: ReadonlyArray<PluginCatalogEntry> = [
     packageName: '@moxxy/plugin-channel-discord',
     installSpec: '@moxxy/plugin-channel-discord',
     provides: [{ category: 'channel', name: 'discord' }],
-  },
-  {
-    id: 'imessage',
-    label: 'iMessage channel',
-    description:
-      'iMessage via a BlueBubbles server on a dedicated runner (macOS only; moxxy imessage).',
-    packageName: '@moxxy/plugin-channel-imessage',
-    installSpec: '@moxxy/plugin-channel-imessage',
-    provides: [{ category: 'channel', name: 'imessage' }],
   },
   {
     id: 'stt-whisper',

@@ -3,7 +3,7 @@ import { buildChannelChoices, catalogChannelEntry } from './onboard.js';
 
 describe('catalogChannelEntry', () => {
   it('resolves every onboardable messenger through catalog `provides`', () => {
-    for (const name of ['discord', 'telegram', 'whatsapp', 'signal', 'slack']) {
+    for (const name of ['discord', 'telegram', 'whatsapp', 'slack']) {
       const entry = catalogChannelEntry(name);
       expect(entry, name).toBeDefined();
       expect(entry!.provides).toEqual(
@@ -24,7 +24,6 @@ describe('buildChannelChoices', () => {
       'discord',
       'telegram',
       'whatsapp',
-      'signal',
       'slack',
     ]);
   });

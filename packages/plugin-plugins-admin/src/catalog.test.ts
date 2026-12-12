@@ -13,6 +13,16 @@ import {
 // UI-only). Pinning by kind keeps the test stable as catalog ordering changes.
 const entry = INSTALLABLE_PLUGIN_CATALOG.find((e) => e.kind === 'ui')!;
 
+describe('catalog: channels', () => {
+  it('offers exactly the supported channels', () => {
+    const channels = INSTALLABLE_PLUGIN_CATALOG.flatMap((e) => e.provides ?? [])
+      .filter((p) => p.category === 'channel')
+      .map((p) => p.name)
+      .sort();
+    expect(channels).toEqual(['discord', 'http', 'slack', 'telegram', 'web', 'whatsapp']);
+  });
+});
+
 describe('catalog: unbundled providers are installable', () => {
   it('lists the 6 API-key providers with bare-npm install specs', () => {
     for (const slug of ['anthropic', 'openai', 'google', 'xai', 'zai', 'local']) {
