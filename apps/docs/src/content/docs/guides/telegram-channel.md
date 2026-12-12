@@ -54,6 +54,8 @@ moxxy service install telegram    # background as a launchd / systemd --user uni
 
 See [Running as a service](./running-as-a-service.md) for the service flow.
 
+In the desktop app, Telegram shows **Connecting** during startup, **Pairing** if it needs a chat, and **Live** once paired. The chat header and **Setup → Model → Change** offer the same connected agents and API models. A choice in either place applies to the bot’s next message and leaves the workspace model unchanged.
+
 ## Slash commands
 
 The Telegram channel surfaces both shared registry commands (`/info`,
@@ -68,7 +70,7 @@ reply longer than one Telegram message arrives in several.
 | `/yolo` | Toggle auto-approve mode for this session. |
 | `/tools [word]` | List the names of the tools the active session can call. With a word, list only the tools whose name or description has it, with what they do (`/tools gmail`). |
 | `/skills [word]` | List the names of the discovered skills; with a word, the matching ones with their descriptions. |
-| `/cancel` | Abort the in-flight turn (aborts only the current turn). A permission prompt the turn was waiting on is denied and loses its buttons. |
+| `/cancel` | Abort the in-flight turn (aborts only the current turn). A permission prompt the turn was waiting on is denied and loses its buttons. The tool card stays marked Cancelled. |
 | `/info`, `/clear`, `/new`, `/exit`, `/help` | Shared registry commands. |
 
 Permission and approval prompts arrive as inline-keyboard messages; the

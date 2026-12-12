@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useChannels } from '@moxxy/client-core';
-import { ledState } from '../apps/ChannelsPanel';
+import { ledState } from '../channels/channelStatus';
 
 export interface SidebarChannel {
   readonly id: string;

@@ -15,23 +15,7 @@ import { api, useChannels } from '@moxxy/client-core';
 import { Button, Icon, Skeleton, TextInput } from '@moxxy/desktop-ui';
 import type { ChannelDescriptor, ChannelEntry } from '@moxxy/desktop-ipc-contract';
 import { QrCode } from '../components/QrCode';
-
-/** The one state a channel reports, in the order that matters to a reader:
- *  broken first, then live, then ready, then untouched. Shared with the index
- *  column so a channel's LED means the same thing in the list and on its page. */
-export function ledState(entry: ChannelEntry): 'failed' | 'running' | 'done' | undefined {
-  if (entry.status.error) return 'failed';
-  if (entry.status.running) return entry.status.connected === false ? undefined : 'running';
-  if (entry.status.configured) return 'done';
-  return undefined;
-}
-
-export function statusLabel(entry: ChannelEntry): string {
-  if (entry.status.error) return 'Stopped · error';
-  if (entry.status.running) return entry.status.connected === false ? 'Pairing' : 'Running';
-  if (entry.status.configured) return 'Configured';
-  return 'Not configured';
-}
+import { ledState, statusLabel } from '../channels/channelStatus';
 
 /** The subset of `useChannels()` a page acts through. Named as the hook names
  *  them so the surface can pass the hook itself. */
