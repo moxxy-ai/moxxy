@@ -28,6 +28,7 @@ export default defineConfig({
           label: 'Extend',
           items: [
             { label: 'Author a skill', slug: 'guides/authoring-a-skill' },
+            { label: 'Project instructions (AGENTS.md)', slug: 'guides/project-instructions' },
             { label: 'Author an extension', slug: 'guides/authoring-a-plugin' },
             { label: 'Architecture', slug: 'architecture' },
           ],

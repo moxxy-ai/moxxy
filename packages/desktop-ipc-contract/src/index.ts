@@ -111,6 +111,7 @@ export type {
   TranscriptionSettings,
   TranscriptionSetup,
   SkillFile,
+  SkillSource,
   ReasoningEffort,
   ModelDefaultsChange,
   StoredModelDefaults,

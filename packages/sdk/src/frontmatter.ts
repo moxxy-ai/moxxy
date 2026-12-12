@@ -13,6 +13,8 @@
  *   - `key: value` scalars (string/number/float/bool/null, with quote stripping)
  *   - inline arrays `key: [a, b, "c d"]` (depth- and quote-aware)
  *   - block-list arrays (`key:` followed by `  - item` lines)
+ *   - block scalars (`key: >-` / `key: |` followed by indented lines), the
+ *     form Claude Code and Codex skills often give a long `description`
  * Comments (`#`) and blank lines are skipped. Anything not recognized is left
  * out of the frontmatter object.
  */
@@ -59,6 +61,18 @@ export function parseFrontmatter(text: string): Record<string, unknown> {
     const key = trimmed.slice(0, colon).trim();
     const raw = trimmed.slice(colon + 1).trim();
 
+    const block = BLOCK_SCALAR.exec(raw);
+    if (block) {
+      const keyIndent = indentOf(lines[i] ?? '');
+      const blockLines: string[] = [];
+      while (i + 1 < lines.length && ((lines[i + 1] ?? '').trim() === '' || indentOf(lines[i + 1] ?? '') > keyIndent)) {
+        i += 1;
+        blockLines.push(lines[i] ?? '');
+      }
+      result[key] = blockScalar(blockLines, block[1] === '>', block[2] ?? '');
+      continue;
+    }
+
     if (raw === '' && i + 1 < lines.length && /^\s*-\s/.test(lines[i + 1] ?? '')) {
       const items: unknown[] = [];
       while (i + 1 < lines.length && /^\s*-\s/.test(lines[i + 1] ?? '')) {
@@ -72,6 +86,53 @@ export function parseFrontmatter(text: string): Record<string, unknown> {
     result[key] = parseScalar(raw);
   }
   return result;
+}
+
+/** `|` / `>` with an optional chomping (`-`, `+`) and indentation digit, in either order. */
+const BLOCK_SCALAR = /^([|>])(?:([+-])[1-9]?|[1-9]([+-])?)?$/;
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/**
+ * A YAML block scalar: `|` keeps line breaks, `>` folds lines into one
+ * paragraph (blank and more-indented lines keep their breaks). Chomping:
+ * `-` drops the final line break, `+` keeps trailing blank lines, none keeps one.
+ */
+function blockScalar(raw: ReadonlyArray<string>, folded: boolean, chomp: string): string {
+  const first = raw.find((line) => line.trim() !== '');
+  const indent = first === undefined ? 0 : indentOf(first);
+  const lines = raw.map((line) => (line.trim() === '' ? '' : line.slice(indent)));
+  let trailing = 0;
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+    trailing += 1;
+  }
+  const text = folded ? foldLines(lines) : lines.join('\n');
+  if (text === '' || chomp === '-') return text;
+  return text + '\n' + (chomp === '+' ? '\n'.repeat(trailing) : '');
+}
+
+function foldLines(lines: ReadonlyArray<string>): string {
+  let out = '';
+  let previous: 'none' | 'text' | 'indented' = 'none';
+  let blanks = 0;
+  for (const line of lines) {
+    if (line === '') {
+      blanks += 1;
+      continue;
+    }
+    const indented = /^\s/.test(line);
+    const keepsBreak = previous === 'indented' || indented;
+    if (previous === 'none') out += '\n'.repeat(blanks);
+    else if (blanks > 0) out += '\n'.repeat(keepsBreak ? blanks + 1 : blanks);
+    else out += keepsBreak ? '\n' : ' ';
+    out += line;
+    previous = indented ? 'indented' : 'text';
+    blanks = 0;
+  }
+  return out;
 }
 
 function parseScalar(v: string): unknown {

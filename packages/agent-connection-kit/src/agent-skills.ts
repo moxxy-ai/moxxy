@@ -1,4 +1,4 @@
-import { skillsWithinReach, type AgentToolOutcome, type Skill } from '@moxxy/sdk';
+import { skillsWithinReach, type AgentToolOutcome, type SharedSkillFolder, type Skill } from '@moxxy/sdk';
 import type { McpCallResult, McpTool } from './mcp-server.js';
 
 /** Moxxy's own tool that reads a skill; the agent calls it under the same name. */
@@ -26,16 +26,21 @@ const INTRO =
  * their user folder's, synthesized ones too) and the skill of a Moxxy feature
  * whose tools the agent is lent this turn (Moxxy Browser, Computer Use: the
  * skills that carry a label). Moxxy's other built-in skills stay out: the
- * agent has its own. A skill named like one of the agent's own is left to the agent's.
+ * agent has its own. A skill named like one of the agent's own is left to the agent's, and so is
+ * one from a shared `.agents/skills` / `.claude/skills` folder the agent reads itself.
  */
 export function skillsForAgent(
   skills: ReadonlyArray<Skill>,
   lentToolNames: ReadonlyArray<string>,
   ownSkillNames: ReadonlyArray<string>,
+  /** The shared skill folders the agent reads itself (Claude Code `claude`, Codex `agents`, OpenCode both). */
+  readsFolders: ReadonlyArray<SharedSkillFolder>,
 ): Skill[] {
   const own = new Set(ownSkillNames.map((name) => name.toLowerCase()));
   return skills.filter((skill) => {
     if (own.has(skill.frontmatter.name.toLowerCase())) return false;
+    // A skill from a folder the agent reads itself would be listed twice.
+    if (skill.sharedFolder && readsFolders.includes(skill.sharedFolder)) return false;
     if (skill.scope === 'project' || skill.scope === 'user') return true;
     return skill.frontmatter.label !== undefined && (skill.frontmatter['allowed-tools'] ?? []).length > 0 && skillsWithinReach([skill], lentToolNames).length === 1;
   });

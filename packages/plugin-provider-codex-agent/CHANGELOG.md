@@ -1,5 +1,16 @@
 # @moxxy/plugin-provider-codex-agent
 
+## 0.52.0
+
+### Patch Changes
+
+- ad49cf5: Codex 0.177.1 is covered: its one new notification, `thread/sample/textDelta`, streams the answer to a `thread/sample` request, which Moxxy never sends, so it is left alone on purpose. Records the 0.177.1 protocol kinds.
+- Updated dependencies [7311945]
+- Updated dependencies [0c5189b]
+- Updated dependencies [9769ca1]
+  - @moxxy/agent-connection-kit@0.2.10
+  - @moxxy/sdk@0.52.0
+
 ## 0.51.0
 
 ### Patch Changes

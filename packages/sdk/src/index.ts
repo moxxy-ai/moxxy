@@ -604,7 +604,7 @@ export {
   type ModelUsageTotals,
 } from './token-accounting.js';
 
-export type { Skill, SkillDef, SkillFrontmatter, SkillScope, SkillSchedule } from './skill.js';
+export type { SharedSkillFolder, Skill, SkillDef, SkillFrontmatter, SkillScope, SkillSchedule } from './skill.js';
 export {
   insertMention,
   mentionedSkills,

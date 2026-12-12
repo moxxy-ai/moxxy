@@ -11,9 +11,11 @@ import {
   setCategoryDefault,
   loadDisabledProviders,
   loadModelDefaults,
+  loadSkillHomeFolders,
   replaceProviderName,
   setCategoryItemConfig,
   setModelDefaults,
+  setSkillHomeFolders,
   setPluginEnabled,
   setProviderEnabled,
 } from './user-config.js';
@@ -364,5 +366,23 @@ describe('replaceProviderName', () => {
   it('treats a missing file as nothing to change', async () => {
     expect(await replaceProviderName('openai-codex', 'codex-agent', { configPath })).toBe(false);
     await expect(fs.access(configPath)).rejects.toThrow();
+  });
+});
+
+describe('skills from the home Claude Code and Codex folders', () => {
+  it('is off when the config does not say', async () => {
+    await expect(loadSkillHomeFolders({ configPath })).resolves.toBe(false);
+  });
+
+  it('is saved as skills.includeHomeFolders, keeps the other skill keys and passes the schema', async () => {
+    await fs.writeFile(configPath, 'skills:\n  extraDirs: [/opt/skills] # mine\n');
+    await setSkillHomeFolders(true, { configPath });
+    await expect(loadSkillHomeFolders({ configPath })).resolves.toBe(true);
+    const raw = await fs.readFile(configPath, 'utf8');
+    expect(raw).toContain('# mine');
+    const parsed = moxxyConfigSchema.parse(await readParsed());
+    expect(parsed.skills).toEqual({ extraDirs: ['/opt/skills'], includeHomeFolders: true });
+    await setSkillHomeFolders(false, { configPath });
+    await expect(loadSkillHomeFolders({ configPath })).resolves.toBe(false);
   });
 });

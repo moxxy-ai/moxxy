@@ -312,6 +312,8 @@ export const moxxyConfigSchema = z.object({
       projectDir: z.string().optional(),
       userDir: z.string().optional(),
       extraDirs: z.array(z.string()).optional(),
+      /** Also load `~/.claude/skills` and `~/.agents/skills` (the Claude Code and Codex home folders). Off by default. */
+      includeHomeFolders: z.boolean().optional(),
     })
     .optional(),
   security: securityConfigSchema.optional(),

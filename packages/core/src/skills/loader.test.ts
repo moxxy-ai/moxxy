@@ -3,8 +3,13 @@ import { posixFileModes } from '@moxxy/vitest-preset/platform';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { defaultUserSkillsDir, discoverSkills } from './loader.js';
-import { silentLogger } from '../logger.js';
+import {
+  defaultSharedProjectSkillsDirs,
+  defaultSharedUserSkillsDirs,
+  defaultUserSkillsDir,
+  discoverSkills,
+} from './loader.js';
+import { createLogger, silentLogger } from '../logger.js';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
 let tmp: string;
@@ -56,6 +61,20 @@ describe('discoverSkills', () => {
     expect(skills).toHaveLength(1);
     expect(skills[0]!.scope).toBe('project');
     expect(skills[0]!.body).toContain('project body');
+  });
+
+  it('ignores AppleDouble files during recursive discovery without masking real warnings', async () => {
+    const dir = path.join(tmp, 'nested');
+    await writeSkill(dir, 'design');
+    await fs.writeFile(path.join(dir, '._design.md'), Buffer.from('0005160700020000', 'hex'));
+    await fs.writeFile(path.join(tmp, 'broken.md'), 'Missing frontmatter');
+    const warnings: string[] = [];
+    const logger = createLogger({ minLevel: 'warn', sink: (line) => warnings.push(line) });
+
+    const skills = await discoverSkills({ userDir: tmp, logger });
+
+    expect(skills.map((skill) => skill.frontmatter.name)).toEqual(['design']);
+    expect(warnings).toEqual([expect.stringContaining('broken.md')]);
   });
 
   it('silently skips files with invalid frontmatter', async () => {
@@ -144,5 +163,90 @@ describe('defaultUserSkillsDir', () => {
 
   it('falls back to ~/.moxxy', () => {
     expect(defaultUserSkillsDir()).toBe(path.join(os.homedir(), '.moxxy', 'skills'));
+  });
+});
+
+const writeFolderSkill = async (dir: string, name: string, extra = '', body = '...') => {
+  await fs.mkdir(path.join(dir, name), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, name, 'SKILL.md'),
+    `---\nname: ${name}\ndescription: skill ${name}\n${extra}---\n${body}`,
+  );
+};
+
+describe('discoverSkills: folders other agents share (.agents/skills, .claude/skills)', () => {
+  it('names the standard folders under the home and the working folder', () => {
+    expect(defaultSharedUserSkillsDirs('/h')).toEqual([
+      { dir: path.join('/h', '.claude', 'skills'), folder: 'claude' },
+      { dir: path.join('/h', '.agents', 'skills'), folder: 'agents' },
+    ]);
+    expect(defaultSharedProjectSkillsDirs('/p')).toEqual([
+      { dir: path.join('/p', '.claude', 'skills'), folder: 'claude' },
+      { dir: path.join('/p', '.agents', 'skills'), folder: 'agents' },
+    ]);
+  });
+
+  it('loads folder skills from them, marked with their folder and the scope of where they sit', async () => {
+    await writeFolderSkill(path.join(tmp, 'home-agents'), 'from-home');
+    await writeFolderSkill(path.join(tmp, 'repo-agents'), 'from-repo');
+
+    const skills = await discoverSkills({
+      userDir: path.join(tmp, 'none'),
+      sharedUserDirs: [{ dir: path.join(tmp, 'home-agents'), folder: 'agents' }],
+      sharedProjectDirs: [{ dir: path.join(tmp, 'repo-agents'), folder: 'claude' }],
+      logger: silentLogger,
+    });
+
+    const byName = new Map(skills.map((s) => [s.frontmatter.name, s]));
+    expect(byName.get('from-home')).toMatchObject({ scope: 'user', sharedFolder: 'agents' });
+    expect(byName.get('from-repo')).toMatchObject({ scope: 'project', sharedFolder: 'claude' });
+  });
+
+  it('reads only <name>/SKILL.md there, never a skill folder\'s reference files', async () => {
+    const dir = path.join(tmp, 'agents');
+    await writeFolderSkill(dir, 'with-refs');
+    await writeSkill(path.join(dir, 'with-refs', 'references'), 'looks-like-a-skill');
+    await writeSkill(dir, 'loose-file');
+
+    const skills = await discoverSkills({ userDir: path.join(tmp, 'none'), sharedProjectDirs: [{ dir, folder: 'agents' }], logger: silentLogger });
+
+    expect(skills.map((s) => s.frontmatter.name)).toEqual(['with-refs']);
+  });
+
+  it('accepts allowed-tools written as one string, the Agent Skills form', async () => {
+    const dir = path.join(tmp, 'agents');
+    await writeFolderSkill(dir, 'spaced', 'allowed-tools: Read Grep\n');
+    await writeFolderSkill(dir, 'commas', 'allowed-tools: Read, Bash(git:*)\n');
+
+    const skills = await discoverSkills({ userDir: path.join(tmp, 'none'), sharedProjectDirs: [{ dir, folder: 'agents' }], logger: silentLogger });
+    const tools = Object.fromEntries(skills.map((s) => [s.frontmatter.name, s.frontmatter['allowed-tools']]));
+
+    expect(tools).toEqual({ spaced: ['Read', 'Grep'], commas: ['Read', 'Bash(git:*)'] });
+  });
+
+  it('resolves a name clash: builtin < plugin < home shared < ~/.moxxy < project shared < .moxxy/skills', async () => {
+    await writeSkill(path.join(tmp, 'builtin'), 'clash', 'builtin');
+    await writeSkill(path.join(tmp, 'plugin'), 'clash', 'plugin');
+    await writeFolderSkill(path.join(tmp, 'home-shared'), 'clash', '', 'home shared');
+    await writeSkill(path.join(tmp, 'user'), 'clash', 'user');
+    await writeFolderSkill(path.join(tmp, 'project-shared'), 'clash', '', 'project shared');
+    await writeSkill(path.join(tmp, 'project'), 'clash', 'project');
+    const base = { builtinDir: path.join(tmp, 'builtin'), pluginDirs: [path.join(tmp, 'plugin')], logger: silentLogger };
+    const bodyWith = async (opts: Parameters<typeof discoverSkills>[0]) =>
+      (await discoverSkills({ ...base, ...opts }))[0]?.body;
+
+    expect(await bodyWith({ userDir: path.join(tmp, 'none') })).toBe('plugin');
+    expect(await bodyWith({ userDir: path.join(tmp, 'none'), sharedUserDirs: [{ dir: path.join(tmp, 'home-shared'), folder: 'claude' }] })).toBe('home shared');
+    expect(await bodyWith({ userDir: path.join(tmp, 'user'), sharedUserDirs: [{ dir: path.join(tmp, 'home-shared'), folder: 'claude' }] })).toBe('user');
+    expect(
+      await bodyWith({ userDir: path.join(tmp, 'user'), sharedProjectDirs: [{ dir: path.join(tmp, 'project-shared'), folder: 'agents' }] }),
+    ).toBe('project shared');
+    expect(
+      await bodyWith({
+        userDir: path.join(tmp, 'user'),
+        sharedProjectDirs: [{ dir: path.join(tmp, 'project-shared'), folder: 'agents' }],
+        projectDir: path.join(tmp, 'project'),
+      }),
+    ).toBe('project');
   });
 });

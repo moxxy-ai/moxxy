@@ -61,12 +61,36 @@ export const skillScheduleSchema = z
     message: 'schedule needs either `cron` or `runAt`',
   });
 
+/**
+ * The Agent Skills spec writes `allowed-tools` as one space-separated string
+ * (Claude Code also takes commas); Moxxy's own skills use a list. A space or
+ * comma inside parentheses belongs to the tool (`Bash(git add:*)`).
+ */
+function toolList(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const tools: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of value) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && (ch === ',' || /\s/.test(ch))) {
+      if (current) tools.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current) tools.push(current);
+  return tools;
+}
+
 export const skillFrontmatterSchema = z.object({
   name: z.string().min(1).max(120).regex(/^[a-z0-9][a-z0-9-]*$/, 'name must be slug-like'),
   // 1024 is the Agent Skills limit; installers like `npx skills` ship skills written to it.
   description: z.string().min(1).max(1024),
   triggers: z.array(z.string().min(1)).optional(),
-  'allowed-tools': z.array(z.string().min(1)).optional(),
+  'allowed-tools': z.preprocess(toolList, z.array(z.string().min(1)).optional()),
   aliases: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, 'alias must be slug-like')).optional(),
   'disallowed-tools': z.array(z.string().min(1)).optional(),
   label: z.string().min(1).max(40).optional(),

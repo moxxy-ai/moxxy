@@ -151,10 +151,17 @@ export interface TranscriptionSettings {
   readonly error: string | null;
 }
 
+/** A folder of skills other agents read too: `~/.claude/skills` or `~/.agents/skills`. */
+export type SkillSource = 'claude' | 'agents';
+
 export interface SkillFile {
   name: string;
   /** True if the file is editable (lives under ~/.moxxy/skills/). */
   editable: boolean;
+  /** Set for a read-only skill from another agent's folder; absent for a `.moxxy/skills` one. */
+  source?: SkillSource;
+  /** `workspace` for a skill of the active workspace's folder (read-only here); absent for a global one. */
+  scope?: 'workspace';
   /** The skill's frontmatter `description`, when present. */
   description?: string;
   /** Why the agent cannot load this skill (invalid frontmatter), when it can't. */

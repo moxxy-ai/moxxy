@@ -72,3 +72,33 @@ describe('agent conduct', () => {
     expect(req.system).toBe(AGENT_CONDUCT);
   });
 });
+
+describe('project instructions', () => {
+  it("put the working folder's AGENTS.md into every native provider request, ahead of the conduct", async () => {
+    const previousHome = process.env.MOXXY_HOME;
+    process.env.MOXXY_HOME = path.join(tmp, 'moxxy-home');
+    try {
+      await fs.writeFile(path.join(tmp, 'AGENTS.md'), 'Reply with the word PINEAPPLE.');
+      const session = new Session({ cwd: tmp, logger: silentLogger });
+      const entries = buildEntries(session).entries;
+      for (const name of ['@moxxy/project-instructions', '@moxxy/agent-conduct']) {
+        const entry = entries.find((e) => e.name === name);
+        assertDefined(entry, name);
+        session.pluginHost.registerStatic(entry.plugin);
+      }
+      const ctx = { ...session.appContext(), turnId: asTurnId('t1'), iteration: 0 };
+
+      const req = await session.dispatcher.dispatchBeforeProviderCall({ model: 'm', messages: [], system: 'base' }, ctx);
+      const again = await session.dispatcher.dispatchBeforeProviderCall(req, ctx);
+
+      assertDefined(req.system, 'system text');
+      expect(req.system.startsWith('base\n\n## Project instructions')).toBe(true);
+      expect(req.system).toContain('Reply with the word PINEAPPLE.');
+      expect(req.system.indexOf('PINEAPPLE')).toBeLessThan(req.system.indexOf(AGENT_CONDUCT));
+      expect(again.system).toBe(req.system);
+    } finally {
+      if (previousHome === undefined) delete process.env.MOXXY_HOME;
+      else process.env.MOXXY_HOME = previousHome;
+    }
+  });
+});

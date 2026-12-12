@@ -1,5 +1,23 @@
 # @moxxy/cli
 
+## 0.52.0
+
+### Minor Changes
+
+- 0c5189b: Moxxy's own harness now follows the project's `AGENTS.md` (or `CLAUDE.md`) and loads skills from `.agents/skills` and `.claude/skills` in the project (and, when turned on, in the home folder), like Claude Code, Codex and OpenCode. Instruction files are read from the repository root down to the chat's folder, plus `~/.moxxy/AGENTS.md`, up to 32 KiB, and picked up again when they change. The desktop Skills view shows any workspace's own skills in a box with a workspace picker, apart from the global ones, and shows the skills of the `.claude/skills` and `.agents/skills` folders read-only, with their folder. Agent connections are not sent these files twice; each agent is offered only the shared skills it does not read itself (Claude Code gets `.agents/skills`, Codex gets `.claude/skills`).
+- 9769ca1: The home skill folders of Claude Code and Codex (`~/.claude/skills`, `~/.agents/skills`) are now loaded only when `skills.includeHomeFolders: true` is set, because each skill there is listed in every message. The project's `.claude/skills` and `.agents/skills` are still always read. The desktop Skills view has a switch for it, findable from the command palette, and the terminal has it in `/settings`; changing it restarts the open chats, which keep their conversation. The Skills view also lists a skill saved in several folders once, as the copy the agent loads, instead of showing it two or three times.
+
+  Skill and memory frontmatter now reads YAML block values (`description: >-` or `|` followed by indented lines), the way Claude Code and Codex skills often write a long description; before, such a skill reached the agent with the description `>-`.
+
+### Patch Changes
+
+- 988c876: Ignore macOS metadata files (`._*.md`) when scanning skills so they no longer inflate the desktop skill count or trigger false validation warnings.
+- 7311945: Moxxy now asks Codex, Claude Code and OpenCode to use feminine forms such as “sprawdziłam” and “jestem gotowa” when speaking about themselves. The same rule in chat and voice now explicitly preserves quotes and text repeated verbatim.
+- Updated dependencies [7311945]
+- Updated dependencies [0c5189b]
+- Updated dependencies [9769ca1]
+  - @moxxy/sdk@0.52.0
+
 ## 0.51.0
 
 ### Minor Changes

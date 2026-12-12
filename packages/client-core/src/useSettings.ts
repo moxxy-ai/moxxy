@@ -7,6 +7,7 @@ import {
   type McpServerEntry,
   type ProviderEntry,
   type SkillFile,
+  type SkillSource,
   type VaultEntryName,
 } from '@moxxy/desktop-ipc-contract';
 
@@ -36,7 +37,11 @@ export interface UseSettings {
   /** Activate a provider through the runner and refresh only after the
    *  activation has been confirmed. Throws for inline OAuth error rendering. */
   readonly activateProvider: (name: string) => Promise<void>;
-  readonly readSkill: (name: string) => Promise<string>;
+  /** `where` names a read-only skill: another agent's folder and/or the active workspace. */
+  readonly readSkill: (
+    name: string,
+    where?: { source?: SkillSource; scope?: 'workspace'; workspaceId?: string },
+  ) => Promise<string>;
   readonly writeSkill: (name: string, body: string) => Promise<void>;
   readonly deleteSkill: (name: string) => Promise<void>;
   readonly setVaultKey: (name: string, value: string) => Promise<void>;
@@ -150,8 +155,8 @@ export function useSettings(): UseSettings {
   );
 
   const readSkill = useCallback(
-    async (name: string): Promise<string> =>
-      api().invoke('settings.readSkill', { name }),
+    async (name: string, where?: { source?: SkillSource; scope?: 'workspace'; workspaceId?: string }): Promise<string> =>
+      api().invoke('settings.readSkill', { name, ...where }),
     [],
   );
   const writeSkill = useCallback(

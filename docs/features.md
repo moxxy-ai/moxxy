@@ -58,11 +58,11 @@ Moxxy includes these agent modes:
 
 Switch modes from the TUI with `/mode` or set the default in configuration. On an agent connection every mode works too, using the agent's own plan mode and goal where it has them.
 
-In every mode and on every surface, the built-in `@moxxy/agent-conduct` plugin adds the same short note to each model request (`AGENT_CONDUCT` in `@moxxy/sdk`):
+On API connections, the built-in `@moxxy/agent-conduct` plugin adds the same short note to each model request (`AGENT_CONDUCT` in `@moxxy/sdk`):
 
 - Live facts — prices, timetables, availability, news, weather — are checked with a tool before the agent states them; an unchecked one is said to be unchecked.
 - Redoing earlier work (a new search, a new tab, another attempt) carries over every choice the user already settled, such as dates or one-way vs. return.
-- Moxxy speaks of herself in the feminine form in languages that mark it ("sprawdziłam", never "sprawdziłem"). Voice Mode follows the same rule (`SELF_REFERENCE_NOTE`), so the agent and the voice no longer switch forms within one chat.
+- Moxxy uses feminine forms for herself in languages that mark gender (“sprawdziłam”, “jestem gotowa”). Voice Mode uses the same rule (`SELF_REFERENCE_NOTE`). [Agent connections](agent-connections.md#who-does-what) receive just this rule through Moxxy's MCP server. It applies only to Moxxy's own words, leaving quotations and the user's gender alone.
 - A failed step is not the end of the turn: the agent tries another route itself and takes the next step instead of offering it. It still asks for what only the user has (a password, a choice between results that differ) and before anything that cannot be undone or goes beyond the request, and it does not work around a refused permission, a "look only" request, or Stop.
 - When a turn would end right on a run of browser or Computer Use steps that stopped short, the agent is reminded once to take another way or name what stops it (`context.unfinishedStepCheck`, on unless set to `false`). In a form trial the page answered "503, try again" and the agent reported that it could not send; with the reminder it sends again.
 - Computer Use preserves the helper's structured stop code: Stop, user takeover and access blocks do not trigger that reminder or a report telling the agent to try another route. Unconfirmed delivery, timeouts and incomplete helper replies require an observation before repeating an action; they never prove that it failed to apply.

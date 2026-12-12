@@ -26,12 +26,17 @@ export interface SkillFrontmatter {
 
 export type SkillScope = 'project' | 'user' | 'plugin' | 'builtin';
 
+/** The Agent Skills folders other agents read: `.claude/skills` (Claude Code, OpenCode), `.agents/skills` (Codex, OpenCode). */
+export type SharedSkillFolder = 'claude' | 'agents';
+
 export interface Skill {
   readonly id: SkillId;
   readonly path: string;
   readonly scope: SkillScope;
   readonly frontmatter: SkillFrontmatter;
   readonly body: string;
+  /** Set when loaded from a folder other agents read too, so an agent that reads that folder is not offered it again. */
+  readonly sharedFolder?: SharedSkillFolder;
 }
 
 export interface SkillDef {

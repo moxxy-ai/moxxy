@@ -3,6 +3,9 @@ export {
   discoverSkills,
   defaultUserSkillsDir,
   defaultProjectSkillsDir,
+  defaultSharedUserSkillsDirs,
+  defaultSharedProjectSkillsDirs,
+  type SharedSkillDir,
   type SkillLoadOptions,
   type DiscoveredSkill,
 } from './loader.js';

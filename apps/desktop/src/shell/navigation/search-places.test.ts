@@ -30,6 +30,8 @@ describe('searchPlaces', () => {
     ['coding agents', { destination: 'settings', section: 'providers' }],
     ['model providers', { destination: 'settings', section: 'providers' }],
     ['api providers', { destination: 'settings', section: 'providers' }],
+    ['.agents/skills', { destination: 'extensions', section: 'skills' }],
+    ['codex skills', { destination: 'extensions', section: 'skills' }],
     ['chat', { destination: 'chat' }],
     ['conversation', { destination: 'chat' }],
     ['voice', VOICE],

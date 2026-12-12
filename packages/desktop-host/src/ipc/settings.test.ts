@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -150,5 +150,95 @@ describe('settings.providers', () => {
       expect.objectContaining({ name: 'codex-agent', agentCli: expect.objectContaining({ state: 'missing' }) }),
       expect.objectContaining({ name: 'opencode', agentCli: expect.objectContaining({ state: 'missing' }) }),
     ]);
+  });
+});
+
+describe('settings.skillHomeFolders', () => {
+  const previous = { home: process.env.HOME, userProfile: process.env.USERPROFILE, moxxyHome: process.env.MOXXY_HOME };
+  let home: string;
+
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), 'moxxy-settings-'));
+    // os.homedir() reads HOME on macOS and Linux, USERPROFILE on Windows.
+    process.env.HOME = process.env.USERPROFILE = home;
+    process.env.MOXXY_HOME = path.join(home, '.moxxy');
+    await mkdir(path.join(home, '.claude', 'skills', 'from-claude'), { recursive: true });
+    await writeFile(path.join(home, '.claude', 'skills', 'from-claude', 'SKILL.md'), '---\nname: from-claude\ndescription: d\n---\n');
+  });
+
+  afterEach(async () => {
+    for (const [key, value] of [['HOME', previous.home], ['USERPROFILE', previous.userProfile]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    if (previous.moxxyHome === undefined) delete process.env.MOXXY_HOME;
+    else process.env.MOXXY_HOME = previous.moxxyHome;
+    await removeDir(home);
+  });
+
+  it('is off on a new install, so the Skills view leaves ~/.claude/skills out', async () => {
+    const handlers = captureHandlers();
+    expect(await handlers.get('settings.skillHomeFolders')?.()).toBe(false);
+    expect(await handlers.get('settings.skills')?.()).toEqual([]);
+  });
+
+  it('turning it on saves the config, restarts the runners so they load the skills, and lists them', async () => {
+    let restarts = 0;
+    const handlers = new Map<string, Handler>();
+    setActiveBus({ handle: (channel: string, fn: Handler) => void handlers.set(channel, fn) } as never);
+    registerSettingsHandlers({} as never, { restartRunners: async () => void restarts++ });
+
+    await handlers.get('settings.setSkillHomeFolders')?.({ enabled: true });
+
+    expect(restarts).toBe(1);
+    expect(await handlers.get('settings.skillHomeFolders')?.()).toBe(true);
+    expect(await readFile(path.join(home, '.moxxy', 'config.yaml'), 'utf8')).toContain('includeHomeFolders: true');
+    expect(await handlers.get('settings.skills')?.()).toEqual([
+      expect.objectContaining({ name: 'from-claude/SKILL.md', source: 'claude' }),
+    ]);
+  });
+});
+
+describe('settings.skills for a chosen workspace', () => {
+  const previous = { home: process.env.HOME, userProfile: process.env.USERPROFILE, moxxyHome: process.env.MOXXY_HOME };
+  let home: string;
+
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), 'moxxy-settings-'));
+    // os.homedir() reads HOME on macOS and Linux, USERPROFILE on Windows.
+    process.env.HOME = process.env.USERPROFILE = home;
+    process.env.MOXXY_HOME = path.join(home, '.moxxy');
+    for (const ws of ['one', 'two']) {
+      await mkdir(path.join(home, ws, '.agents', 'skills', `skill-${ws}`), { recursive: true });
+      await writeFile(path.join(home, ws, '.agents', 'skills', `skill-${ws}`, 'SKILL.md'), `---\nname: skill-${ws}\ndescription: in ${ws}\n---\nbody ${ws}`);
+    }
+  });
+
+  afterEach(async () => {
+    for (const [key, value] of [['HOME', previous.home], ['USERPROFILE', previous.userProfile]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    if (previous.moxxyHome === undefined) delete process.env.MOXXY_HOME;
+    else process.env.MOXXY_HOME = previous.moxxyHome;
+    await removeDir(home);
+  });
+
+  it("lists and reads the skills of the workspace picked in the Skills view, the active one when none is picked", async () => {
+    const handlers = new Map<string, Handler>();
+    setActiveBus({ handle: (channel: string, fn: Handler) => void handlers.set(channel, fn) } as never);
+    const cwds: Record<string, string> = { w1: path.join(home, 'one'), w2: path.join(home, 'two') };
+    registerSettingsHandlers({} as never, { workspaceCwd: async (id) => cwds[id ?? 'w1'] });
+
+    expect(await handlers.get('settings.skills')?.({ workspaceId: 'w2' })).toEqual([
+      expect.objectContaining({ name: 'skill-two/SKILL.md', scope: 'workspace' }),
+    ]);
+    expect(await handlers.get('settings.skills')?.()).toEqual([
+      expect.objectContaining({ name: 'skill-one/SKILL.md', scope: 'workspace' }),
+    ]);
+    expect(
+      await handlers.get('settings.readSkill')?.({ name: 'skill-two/SKILL.md', source: 'agents', scope: 'workspace', workspaceId: 'w2' }),
+    ).toContain('body two');
+    await expect(handlers.get('settings.skills')?.({ workspaceId: 'gone' })).resolves.toEqual([]);
   });
 });

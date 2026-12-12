@@ -139,7 +139,12 @@ export const SETTINGS_SECTIONS = [
     group: 'Extend',
     view: 'extensions',
     keywords: ['prompts', 'instructions', 'markdown'],
-    finds: [],
+    finds: [
+      {
+        label: 'Skills from Claude Code and Codex',
+        keywords: ['.claude/skills', '.agents/skills', 'home skills', 'claude skills', 'codex skills', 'shared skills'],
+      },
+    ],
   },
 ] as const satisfies ReadonlyArray<SettingsSection>;
 

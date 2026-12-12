@@ -1,4 +1,9 @@
-import { buildSynthesizeSkillPlugin, type Session } from '@moxxy/core';
+import {
+  buildProjectInstructionsPlugin,
+  buildSynthesizeSkillPlugin,
+  defaultSharedProjectSkillsDirs,
+  type Session,
+} from '@moxxy/core';
 import { definePlugin, withAgentConduct, type CategoryView, type Plugin } from '@moxxy/sdk';
 import type { MoxxyConfig } from '@moxxy/config';
 // Provider plugins are installed/discovered like every other optional capability.
@@ -13,6 +18,7 @@ import { buildPluginsAdminPlugin } from '@moxxy/plugin-plugins-admin';
 import { commandsPlugin } from '@moxxy/plugin-commands';
 import type { VaultStore } from '@moxxy/plugin-vault';
 import { BUILTIN_SKILLS_DIR_RESOLVED } from './builtin-skills-dir.js';
+import { homeSharedSkillDirs } from './home-skill-dirs.js';
 import { buildPluginSnapshot } from './plugin-snapshot.js';
 import { cliVersion } from '../version.js';
 
@@ -90,6 +96,9 @@ export function buildBuiltinEntries(args: BuiltinEntriesArgs): BuiltinEntry[] {
     // How Moxxy behaves in every mode and on every surface (checking live
     // facts, keeping settled choices, one grammatical gender shared with the
     // voice), appended to each provider request.
+    // The chat folder's AGENTS.md / CLAUDE.md, the same files vendor agents read
+    // themselves; before the conduct so the system text keeps one order.
+    { name: '@moxxy/project-instructions', plugin: buildProjectInstructionsPlugin() },
     { name: '@moxxy/agent-conduct', plugin: agentConductPlugin },
     // Planning is a lightweight core path: inspect + recall, produce a
     // structured plan, then let the user revise it or deliberately switch to
@@ -161,6 +170,8 @@ export function buildBuiltinEntries(args: BuiltinEntriesArgs): BuiltinEntry[] {
       plugin: buildSynthesizeSkillPlugin(session, {
         builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
         rescanBeforeAgentTurns: true,
+        sharedUserDirs: homeSharedSkillDirs(rawConfig.skills),
+        sharedProjectDirs: defaultSharedProjectSkillsDirs(session.cwd),
         ...(rawConfig.skills?.extraDirs ? { pluginDirs: rawConfig.skills.extraDirs } : {}),
         ...(rawConfig.skills?.projectDir ? { projectDir: rawConfig.skills.projectDir } : {}),
         ...(rawConfig.skills?.userDir ? { userDir: rawConfig.skills.userDir } : {}),

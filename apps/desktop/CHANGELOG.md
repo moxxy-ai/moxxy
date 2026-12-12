@@ -1,5 +1,33 @@
 # @moxxy/desktop
 
+## 0.53.0
+
+### Minor Changes
+
+- 0c5189b: Moxxy's own harness now follows the project's `AGENTS.md` (or `CLAUDE.md`) and loads skills from `.agents/skills` and `.claude/skills` in the project (and, when turned on, in the home folder), like Claude Code, Codex and OpenCode. Instruction files are read from the repository root down to the chat's folder, plus `~/.moxxy/AGENTS.md`, up to 32 KiB, and picked up again when they change. The desktop Skills view shows any workspace's own skills in a box with a workspace picker, apart from the global ones, and shows the skills of the `.claude/skills` and `.agents/skills` folders read-only, with their folder. Agent connections are not sent these files twice; each agent is offered only the shared skills it does not read itself (Claude Code gets `.agents/skills`, Codex gets `.claude/skills`).
+- 9769ca1: The home skill folders of Claude Code and Codex (`~/.claude/skills`, `~/.agents/skills`) are now loaded only when `skills.includeHomeFolders: true` is set, because each skill there is listed in every message. The project's `.claude/skills` and `.agents/skills` are still always read. The desktop Skills view has a switch for it, findable from the command palette, and the terminal has it in `/settings`; changing it restarts the open chats, which keep their conversation. The Skills view also lists a skill saved in several folders once, as the copy the agent loads, instead of showing it two or three times.
+
+  Skill and memory frontmatter now reads YAML block values (`description: >-` or `|` followed by indented lines), the way Claude Code and Codex skills often write a long description; before, such a skill reached the agent with the description `>-`.
+
+### Patch Changes
+
+- a7bff0c: The local model's protobufjs moves to 7.6.6 (GHSA-vr58-973w-rrxh, GHSA-85hq-9rm8-3w8q). eslint's cross-spawn and minimatch move to 7.1.1 and 11.0.10. The glob in electron-builder and the css-what in the docs build are fixed only in majors their tools cannot load yet; they run only at build time, so SECURITY.md lists them as accepted.
+- 988c876: Ignore macOS metadata files (`._*.md`) when scanning skills so they no longer inflate the desktop skill count or trigger false validation warnings.
+- Updated dependencies [988c876]
+- Updated dependencies [7311945]
+- Updated dependencies [0c5189b]
+- Updated dependencies [9769ca1]
+  - @moxxy/cli@0.52.0
+  - @moxxy/sdk@0.52.0
+  - @moxxy/desktop-host@0.18.11
+  - @moxxy/chat-model@0.5.19
+  - @moxxy/client-core@0.17.12
+  - @moxxy/client-platform-web@0.1.96
+  - @moxxy/desktop-ipc-contract@0.18.11
+  - @moxxy/plugin-vault@0.52.0
+  - @moxxy/runner@0.2.81
+  - @moxxy/workflows-builder@0.1.77
+
 ## 0.52.0
 
 ### Minor Changes

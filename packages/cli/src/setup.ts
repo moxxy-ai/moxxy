@@ -10,6 +10,7 @@ import {
   createCallbackResolver,
   createLogger,
   defaultProjectSkillsDir,
+  defaultSharedProjectSkillsDirs,
   defaultUserSkillsDir,
   denyByDefaultResolver,
   discoverSkills,
@@ -36,6 +37,7 @@ import { loadRawConfig, resolveConfigPlaceholders } from './setup/load-config.js
 import { applyEgressSettings } from './setup/egress.js';
 import { applyContextConfig } from './setup/context-config.js';
 import { configuredDefaultModels } from './setup/default-models.js';
+import { homeSharedSkillDirs } from './setup/home-skill-dirs.js';
 import { buildSecretResolver, vaultSecretProvider } from './setup/secrets.js';
 import { applyTranscriberDefault } from './setup/apply-transcriber.js';
 import { interactiveConfigTrustPrompt } from './setup/config-trust-prompt.js';
@@ -361,6 +363,9 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
     // Plugins ship skills too (Computer Use, the browser, OAuth, sub-agents).
     pluginDirs: [...session.pluginHost.skillDirs(), ...(config.skills?.extraDirs ?? [])],
     builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
+    // The Agent Skills folders Claude Code, Codex and OpenCode read too.
+    sharedUserDirs: homeSharedSkillDirs(config.skills),
+    sharedProjectDirs: defaultSharedProjectSkillsDirs(opts.cwd),
     logger,
   });
   for (const skill of discovered) session.skills.register(skill);

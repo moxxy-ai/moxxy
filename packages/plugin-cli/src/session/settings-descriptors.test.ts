@@ -41,6 +41,10 @@ describe('SETTINGS_KNOBS', () => {
     expect(findKnob('caching')!.next!({} as MoxxyConfig)).toBe(false); // default on
     expect(findKnob('security')!.next!({} as MoxxyConfig)).toBe(true); // default off
     expect(findKnob('tui-hints')!.next!({} as MoxxyConfig)).toBe(false); // default on
+    const home = findKnob('skill-home-folders')!;
+    expect(home).toMatchObject({ kind: 'boolean', dotPath: 'skills.includeHomeFolders' });
+    expect(home.current({} as MoxxyConfig)).toBe('off');
+    expect(home.next!({} as MoxxyConfig)).toBe(true); // default off
   });
 
   it('theme cycles default ↔ mono', () => {
