@@ -405,6 +405,27 @@ export async function setModelDefaults(change: ModelDefaultsChange, opts: UserCo
   });
 }
 
+// --- skills ---------------------------------------------------------------
+
+/**
+ * Whether Moxxy also loads the skills in the home `~/.claude/skills` and
+ * `~/.agents/skills` folders (`skills.includeHomeFolders`). Off unless set:
+ * those folders belong to Claude Code and Codex and can hold many skills.
+ */
+export async function loadSkillHomeFolders(opts: UserConfigOptions = {}): Promise<boolean> {
+  const doc = await readUserConfigDoc(opts.configPath ?? defaultUserConfigPath());
+  return doc.getIn(['skills', 'includeHomeFolders']) === true;
+}
+
+export async function setSkillHomeFolders(enabled: boolean, opts: UserConfigOptions = {}): Promise<void> {
+  const configPath = opts.configPath ?? defaultUserConfigPath();
+  await configMutex.run(async () => {
+    const doc = await readUserConfigDoc(configPath);
+    doc.setIn(['skills', 'includeHomeFolders'], enabled);
+    await writeUserConfigDoc(configPath, doc);
+  });
+}
+
 /**
  * Rename a provider wherever it is chosen (`plugins.provider.default` and
  * `.fallbacks`, without duplicates), e.g. when a provider is retired and its

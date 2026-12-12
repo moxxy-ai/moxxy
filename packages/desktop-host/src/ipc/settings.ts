@@ -19,6 +19,10 @@ import { getInProcessPlugins, handle, mustRemote, mustSession, resolveSupervisor
 export interface SettingsHandlerDeps {
   /** The agent connections read on this computer, listed while no runner is up. */
   readonly agentConnectionsWithoutRunner?: () => Promise<ProviderEntry[]>;
+  /** The folder of a workspace (the active one without an id), so the Skills view lists its skills too. */
+  readonly workspaceCwd?: (workspaceId?: string) => Promise<string | undefined>;
+  /** Restart every workspace's runner (it resumes its conversation), so a changed config is read again. */
+  readonly restartRunners?: () => Promise<void>;
 }
 
 export function registerSettingsHandlers(pool: RunnerPool, deps: SettingsHandlerDeps = {}): void {
@@ -154,13 +158,27 @@ export function registerSettingsHandlers(pool: RunnerPool, deps: SettingsHandler
     if (enabled) await session.mcpAdmin.enableAndAttach(name);
     else await session.mcpAdmin.detach(name);
   });
-  handle('settings.skills', async () => {
-    const { listSkills } = await import('../skills');
-    return listSkills();
+  handle('settings.skills', async (args) => {
+    const [{ listSkills }, { loadSkillHomeFolders }] = await Promise.all([import('../skills'), import('@moxxy/config')]);
+    const [workspaceCwd, includeHomeFolders] = await Promise.all([deps.workspaceCwd?.(args?.workspaceId), loadSkillHomeFolders()]);
+    return listSkills({ ...(workspaceCwd ? { workspaceCwd } : {}), includeHomeFolders });
   });
-  handle('settings.readSkill', async ({ name }) => {
+  handle('settings.skillHomeFolders', async () => {
+    const { loadSkillHomeFolders } = await import('@moxxy/config');
+    return loadSkillHomeFolders();
+  });
+  handle('settings.setSkillHomeFolders', async ({ enabled }) => {
+    const { setSkillHomeFolders } = await import('@moxxy/config');
+    await setSkillHomeFolders(enabled);
+    // The runner reads its skill folders when it starts.
+    const restart = deps.restartRunners ?? (async () => void (await Promise.all(pool.list().map(({ supervisor }) => supervisor.restart()))));
+    await restart();
+  });
+  handle('settings.readSkill', async ({ name, source, scope, workspaceId }) => {
     const { readSkill } = await import('../skills');
-    return readSkill(name);
+    const workspaceCwd = scope === 'workspace' ? await deps.workspaceCwd?.(workspaceId) : undefined;
+    if (scope === 'workspace' && !workspaceCwd) throw new Error('no workspace is open');
+    return readSkill(name, { ...(source ? { source } : {}), ...(workspaceCwd ? { workspaceCwd } : {}) });
   });
   handle('settings.writeSkill', async ({ name, body }) => {
     const { writeSkill } = await import('../skills');

@@ -146,6 +146,8 @@ type Item =
 const NOT_IN_A_TURN = 'Nobody is in the Moxxy conversation right now to answer this.';
 const NO_RULES_YET = 'Moxxy could not check this call against its rules: no turn has run in this conversation yet.';
 /** Moxxy's record of the conversation goes first, on its own (and `/goal` must start the person's message). */
+/** Claude Code reads `.claude/skills` itself (project and home), never `.agents/skills`. */
+const CLAUDE_SKILL_FOLDERS = ['claude'] as const;
 const READ_ONLY_REPLY = 'Reply with OK only: the person\'s message follows next.';
 class SessionGone extends Error {}
 const MAX_STDERR = 2048;
@@ -244,7 +246,7 @@ export class ClaudeAgentSession implements LiveSession {
     this.between = new TurnTranslator(settings.cwd, this.tasks, this.subagents);
     // Claude reads Moxxy's tools as it starts: they are listed before it does.
     this.listed = toolsLentToClaude(settings.tools ?? []);
-    this.offered = skillsForAgent(settings.skills ?? [], toolNames(this.listed), []);
+    this.offered = skillsForAgent(settings.skills ?? [], toolNames(this.listed), [], CLAUDE_SKILL_FOLDERS);
     mcp.setHandler(idleToolsHandler(this.listed, this.offered, LENT_AS));
     this.hiddenMcpRules = claudeHiddenRules(preferMoxxy, this.listed, spellings);
     this.query = settings.sdk.query({
@@ -303,7 +305,7 @@ export class ClaudeAgentSession implements LiveSession {
     const all = await this.lentTools(toolsLentToClaude(req.allTools ?? req.tools));
     if (!sameToolNames(all, this.listed)) this.listed = all;
     try {
-      this.offered = skillsForAgent(req.skills ?? [], toolNames(this.listed), await this.ownSkillNames());
+      this.offered = skillsForAgent(req.skills ?? [], toolNames(this.listed), await this.ownSkillNames(), CLAUDE_SKILL_FOLDERS);
       this.mcp.setHandler(
         moxxyToolsHandler(
           this.listed,

@@ -12,7 +12,7 @@ import {
   matchLoadableTools,
 } from '@moxxy/sdk';
 import { z } from 'zod/v3';
-import { defaultProjectSkillsDir, defaultUserSkillsDir } from './loader.js';
+import { defaultProjectSkillsDir, defaultUserSkillsDir, type SharedSkillDir } from './loader.js';
 import { draftSkill } from './synthesize-draft.js';
 import type { Session } from '../session.js';
 import { resolveTurnModel } from '../turn-model.js';
@@ -31,6 +31,9 @@ export interface SynthesizeOptions {
   readonly builtinDir?: string;
   /** Extra plugin-supplied skill directories. Same boot-vs-reload story. */
   readonly pluginDirs?: ReadonlyArray<string>;
+  /** The shared `.agents/skills` / `.claude/skills` folders the boot loader read. Same boot-vs-reload story. */
+  readonly sharedUserDirs?: ReadonlyArray<SharedSkillDir>;
+  readonly sharedProjectDirs?: ReadonlyArray<SharedSkillDir>;
   /**
    * Read the skill folders again before each turn on an agent connection. The
    * vendor agent has a `reload_skills` of its own, so a skill file saved while
@@ -243,6 +246,8 @@ export function buildSynthesizeSkillPlugin(
       ...(opts.builtinDir ? { builtinDir: opts.builtinDir } : {}),
       // Read at call time: plugins load after this plugin is built.
       pluginDirs: [...session.pluginHost.skillDirs(), ...(opts.pluginDirs ?? [])],
+      ...(opts.sharedUserDirs ? { sharedUserDirs: opts.sharedUserDirs } : {}),
+      ...(opts.sharedProjectDirs ? { sharedProjectDirs: opts.sharedProjectDirs } : {}),
     });
     session.skills.replaceAll(discovered);
     return discovered.length;
