@@ -1,5 +1,15 @@
 # @moxxy/agent-connection-kit
 
+## 0.2.10
+
+### Patch Changes
+
+- 7311945: Moxxy now asks Codex, Claude Code and OpenCode to use feminine forms such as “sprawdziłam” and “jestem gotowa” when speaking about themselves. The same rule in chat and voice now explicitly preserves quotes and text repeated verbatim.
+- Updated dependencies [7311945]
+- Updated dependencies [0c5189b]
+- Updated dependencies [9769ca1]
+  - @moxxy/sdk@0.52.0
+
 ## 0.2.9
 
 ### Patch Changes
