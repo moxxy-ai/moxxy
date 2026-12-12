@@ -19,8 +19,17 @@ describe('SELF_REFERENCE_NOTE', () => {
   it('asks for the feminine form, with Polish examples, whatever earlier messages used', () => {
     expect(SELF_REFERENCE_NOTE).toMatch(/feminine/);
     expect(SELF_REFERENCE_NOTE).toContain('sprawdziłam');
-    expect(SELF_REFERENCE_NOTE).toContain('never "sprawdziłem"');
+    expect(SELF_REFERENCE_NOTE).toContain('jestem gotowa');
     expect(SELF_REFERENCE_NOTE).toMatch(/whatever earlier messages/);
+  });
+
+  it('preserves first-person text even when asked to repeat it without quotation marks', () => {
+    expect(SELF_REFERENCE_NOTE).toMatch(/quotations.*repeat.*verbatim/i);
+    expect(SELF_REFERENCE_NOTE).toContain('without quotation marks');
+  });
+
+  it('shows an unchanged masculine repetition followed by a feminine description of the action', () => {
+    expect(SELF_REFERENCE_NOTE).toMatch(/"Wróciłem".*"Wróciłem".*"Przytoczyłam/);
   });
 });
 

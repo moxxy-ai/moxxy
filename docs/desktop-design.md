@@ -58,12 +58,46 @@ the stylesheet.
 
 The window is a sidebar, the conversation, and a work panel. There is no rail.
 
+In the desktop concept, when the work panel overlays the conversation in a
+narrow window, focus enters the panel and Tab stays inside it. Escape closes
+the panel and returns focus to the control that opened it. In the side-by-side
+layout, both the panel and the conversation are available.
+
 The sidebar lists the runs in one section per workspace. A run row shows what
 the session list knows (name, time of last activity) and what this window knows
 (the newest message and whether a turn is running, for conversations it has
 open). The session list does not carry a last message, so a run that has not
 been opened in this window shows its first prompt if it was renamed, or its
 model otherwise.
+
+In the desktop concept, moving a conversation between Open, Done, and Pinned
+with the pointer animates the row into its new position. Unpinning returns
+the chat to its saved position in Open or Done. When marking a chat done
+with Done collapsed, the card moves toward the section heading. The surrounding
+rows slide into place. Expanding or collapsing a workspace or its Open,
+Pinned, or Done section moves the following sidebar items with the section.
+A second click reverses the motion from its current point. During a drag,
+neighboring chats open a gap within the current group. Release settles the
+chat in the new slot and saves the order.
+Escape restores the order at the start of the drag. New chats and workspaces
+appear with a short entrance animation. On narrow screens the new chat's
+empty state animates as the sidebar closes. Keyboard activation updates the
+list immediately. Reduced motion keeps a static drop marker during dragging
+and expands or collapses sections immediately. Removing a chat requires
+confirmation. Its card fades as the surrounding rows slide into position.
+The following workspaces move as whole sections, and the sidebar stays open
+on narrow screens. The confirmation toast has
+no Undo action. Edit workspace offers a separate confirmation that names the
+workspace and counts its chats. The whole section fades together and the
+following workspaces slide up. If the active chat was removed, the next
+available chat opens.
+
+The desktop concept uses round swatches for the folder color in the New
+workspace and Edit workspace dialogs. The enlarged folder preview shows the
+selected color with the sidebar's glyph and theme tint. Custom expands a
+color plane and hue slider and shows the preview alongside the editable hex
+value. Saturation, brightness, and hue can be adjusted with the keyboard.
+Workspace forms use the main orange action with white text.
 
 Every other place is reached two ways, and both read one list,
 `apps/desktop/src/shell/navigation/destinations.ts`:
@@ -173,6 +207,10 @@ with Tab, shows it at once with no fade.
 A run reads as a messenger conversation, on a 760 px measure centred in the
 pane.
 
+In the interactive desktop mockup, a narrow agent group shows its status
+summary below the group label. The label fits on one line and the summary stays
+visible when the group is collapsed.
+
 | Entry | How it is drawn |
 |---|---|
 | What the person said | A bubble on the right, filled with the action colour. A prompt over 12 lines opens clamped, with a control that says how many lines it holds. Attachments sit above the bubble. |
@@ -185,6 +223,90 @@ pane.
 | An agent's CLI | When the CLI behind the active agent connection is missing, older than Moxxy works with, or behind the vendor's latest, a card in the toast corner says so (agent mark, title, versions, one quiet action; the terminal's full sentence and the file stay in its tooltip), and every other agent with an update gets its own card below it ("Codex 0.162.1 is out — you have 0.155.1"), with the fix after it (Install, Update). Amber for an update it can live without, red for one it cannot. The amber one can be closed, and stays closed until the vendor publishes another version (`dismissedAgentUpdates` in the desktop prefs); the red one cannot. While the fix runs the line shows what the installer prints (`chat/composer/AgentCliBar.tsx`, `chat/useAgentCliNotice.ts`, the words from `agentCliNotice` in `@moxxy/chat-model`). |
 | An agent's list of steps | One card per turn, drawn where the agent first wrote the list and updated in place each time it changes it: a "Steps" head with how many are done, then one row per step with a round mark (green tick done, accent dot in progress, empty ring waiting, struck through when dropped). The calls that changed the list never show as lines of their own; they sit under the card in the turn's activity (`chat/blocks/StepList.tsx`). Once the turn's goal is met ("Goal complete"), every step shows as done, also one the agent left in progress or waiting, since the agent said all of it is done; a step it dropped stays struck through. A goal that is paused or ended without being met leaves the list as the agent left it (`stepsAllDone` in the SDK, read by every surface). |
 | Triggers, stops, errors | A note with a short label. A turn the agent opened by itself (Claude going on after its background helper finished) is the same note, "Agent continued" with what finished, on every surface: desktop and terminal (`chat/blocks/trigger-meta.ts`). |
+
+In the workflow mockup, History sits by the trigger and delivery controls. A
+selected execution restores its graph and shows inputs, output and status on
+each step. Comparison marks steps whose outcome changed. The graph stays in
+view when the inspector opens. The inspector docks beside it on a wide board
+and below a fitted overview on a narrow board. Its form scrolls between a
+fixed title and the step actions. Checkbox rows use a visible checkmark and
+keyboard focus, with a 44 px target in the narrow layout. A single-step test
+records a separate preview without a delivery. An AI edit shows the proposed
+change before it can modify the graph.
+
+Clicking a prompt or approval card opens its instruction or question on the
+graph, with the text field focused. Adding either kind of step starts in the
+same editor. The approval editor explains that the run waits for a decision.
+The prompt editor can insert a result by choosing an earlier step by name.
+During a preview the approval card shows the saved question with **Approve**
+and **Reject**.
+
+A condition card opens the check and its **If yes** and **Otherwise** menus.
+Each menu accepts several destinations and keeps their selection visible in
+its summary. The menus list steps that can follow the condition without
+creating a cycle. The sub-workflow card opens **Workflow to run**, with saved
+workflows and a way to enter a name. The same editors open when these cards
+are added. Conditions keep their test path in Step settings, and sub-workflows
+keep their custom inputs there.
+
+Each card shows its type, name, two lines of instructions and the last
+recorded status. The footer keeps the history count, **Run** and the
+three-dot menu on one line. The history icon and count open **Step history**.
+Each entry shows the time, status and output or the reason a step did not
+produce a result. **Inputs** expands the values and instruction saved for
+that run. Branches show the name of the destination. **View on board**
+restores the graph for that run. Testing another card does not add a record
+here. Renaming a step or changing its key preserves its history.
+
+**Test run** shows each step’s output below its card as soon as the step
+finishes. Earlier results stay readable while a question awaits approval.
+A branch names its destination. Skipped, rejected and stopped steps explain
+why they have no output. An untouched step is marked **Not run**. Each
+result can be collapsed independently. **Collapse results** and
+**Expand results** apply to the whole run, including steps still in progress.
+
+The graph reserves space for the actual height of the outputs. Connections
+on a vertical board start below the results. Folding an output never changes
+the saved positions of the steps. A new run starts with a clean board and
+opens the results as they arrive. Reloading restores the last full run and
+its fold choices. Editing the graph clears the board results while preserving
+the recorded runs in History.
+
+**Run** previews one saved step using the latest available upstream outputs
+or sample data. Its result opens directly below the card. The board makes
+room by moving the rows below the result and redrawing the connections.
+This temporary layout follows window resizing and leaves saved positions
+intact. Closing the result restores the layout and returns focus to **Run**.
+Another card can be used without dismissing the result first. When a full
+run is already visible, a step preview temporarily replaces only that card’s
+output. Closing it restores the full run’s result and its fold state.
+
+The card’s three-dot menu opens **Step settings** and offers shortcuts to
+**Rename**, **Run after**, and **Test this step** where they apply.
+**Run after** summarizes the current dependencies and lets the user select
+other steps by name. **How this step runs** and **Data and references** open
+with the settings. Rule and retry controls appear when their options are
+selected. The sub-workflow target, retry count, and step key use the same
+selection row as chat assignment. A step key can be kept, generated from the
+step name, or entered by hand. Changing it updates the graph and existing
+references to that step. Closing settings restores focus to the card action
+that opened them. On wide boards the settings and graph align at both edges.
+
+Workflows, schedules and webhooks share the same fields, choice menus and
+chat search. A check mark identifies the current choice. **Enter** confirms a
+choice, **Tab** moves to the next field and **Escape** closes the menu first.
+**Ask for approval** uses the same switch as model settings. Loop limits can
+be typed or changed with the minus and plus buttons. Schedule dates and
+times can be picked or typed. The clock aligns the selected hour and minute.
+Validation messages appear next to the relevant field and clear on correction.
+
+The trigger and delivery cards open their editors next to the route.
+**Delivery** uses the shared choice menu for the assigned chat, a notification,
+or run history. The assigned chat can be picked from the searchable chat list
+in the same editor. The last delivery outcome stays visible there. Field menus
+open next to their controls without resizing the canvas. **Add step** opens a
+searchable palette anchored to the board. On a narrow window its list scrolls
+within the palette. Saving or cancelling an editor returns focus to its opener.
 
 Under a message sit its time and, for an answer, copy, read aloud and feedback.
 That line always takes its height and is shown for the message under the
@@ -478,6 +600,12 @@ an ordinary tool row.
 
 ### A voice conversation
 
+The desktop concept has a handset before Focus mode. It starts and ends the
+voice preview, and a card above the composer shows the status, microphone
+control, and End. The composer microphone still opens the dictation preview.
+When space is tight, the status and the actions use separate rows. Muting keeps
+both rows in place.
+
 Voice mode does not change the screen. While it is on, one card sits between
 the conversation and the composer, on the composer's measure and of its make
 (`voice-call/VoicePresenceRail.tsx`). At rest it is a capsule in the middle of
@@ -675,13 +803,6 @@ renderer already reads keeps resolving. `apps/desktop/src/styles.css` declares
 those variables, and a parity test in the design-tokens package fails when the
 stylesheet and the palette disagree. The same package tests colour contrast for
 every palette against WCAG 2.1.
-
-## Reference and licence
-
-The target look was measured from OpenBot, which is published under the
-PolyForm Noncommercial licence. Moxxy is MIT. No OpenBot code, stylesheet,
-avatar or logo is copied into this repository. The layout and the measurements
-above are reimplemented here in Moxxy's own components.
 
 ## Steps
 

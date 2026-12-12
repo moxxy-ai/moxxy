@@ -171,7 +171,7 @@ export class TelegramChannel implements Channel<TelegramStartOpts> {
   }
 
   /** This channel's connect value (see {@link Channel.requestUrl}): the resolved
-   *  bot's `t.me` link, surfaced by control surfaces as a QR / open-bot step.
+   *  bot's `t.me` URL, shown as a QR code or a link to the chat in Telegram.
    *  While a host pairing window is open it includes the `?start=<code>` payload. */
   get requestUrl(): string | null {
     return this.botLink;

@@ -45,11 +45,8 @@ recovery:    whichever prerequisite is missing, as today
 - If a coding agent is already installed and signed in on this computer, the
   matching row says so ("Signed in as ana@… · Claude") and one press finishes
   setup. Idea from t3code's provider readiness, reimplemented here.
-- "Start free" uses OpenCode's free model. It is installed only when the
-  person presses it: Moxxy does not install a program nobody chose, so the
-  background download OpenBot does was left out. The "start free or use your
-  plan" question is an idea from OpenBot's first run, written from scratch
-  (OpenBot is PolyForm Noncommercial: no code, CSS or copy is taken).
+- "Start free" uses OpenCode's free model. Moxxy installs OpenCode only when
+  the person chooses "Start free".
 
 ### Screen 2a: Your plan (only after row 1)
 
