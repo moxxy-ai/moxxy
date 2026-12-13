@@ -130,6 +130,23 @@ describe('chat tools on the runner', () => {
     expect(JSON.stringify(provider.received.at(-1)?.messages)).not.toContain('chat-message');
   });
 
+  it('uses only the current question and offers no tools during a decision', async () => {
+    const provider = new FakeProvider({ script: [textReply('Private answer'), textReply('ACCEPT: Reviewed')] });
+    const { session, socketPath } = await serve(provider);
+    const remote = await connect(socketPath);
+    await runToEnd(remote, 'Private history');
+    remote.setChatsResolver({ list: async () => ({ text: '' }), message: async () => ({ text: '' }) });
+    await until(() => session.tools.has('share_work'));
+    await runToEnd(remote, 'Review Friday', { origin: { kind: 'work', workId: 'w1', name: 'Release', analysis: true } });
+    const request = provider.received.at(-1);
+    expect(JSON.stringify(request?.messages)).not.toContain('Private');
+    expect(JSON.stringify(request?.messages)).toContain('Review Friday');
+    expect(request?.tools ?? []).toHaveLength(0);
+    expect(request?.analysisOnly).toBe(true);
+    expect(session.log.ofType('assistant_message').at(-1)?.content).toBe('ACCEPT: Reviewed');
+    expect(session.log.ofType('user_prompt').at(-1)?.origin).toMatchObject({ analysis: true });
+  });
+
   it('hands share_work to the client and keeps the started work for every surface to draw', async () => {
     const steps = [
       { title: 'Run the tests', chat: 'Test review', chosenByPerson: true },

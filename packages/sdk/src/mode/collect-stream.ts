@@ -74,6 +74,7 @@ export async function collectProviderStream(
     projectionMs?: number;
     iteration?: number;
     includeTools?: boolean;
+    analysisOnly?: boolean;
     maxTokens?: number;
     /**
      * Index (into `messages`) of the last stable-prefix message, from
@@ -190,7 +191,9 @@ export async function collectProviderStream(
 
   let stream: AsyncIterable<ProviderEvent>;
   try {
-    stream = ctx.provider.stream(transformed);
+    stream = ctx.provider.stream(opts.analysisOnly
+      ? { ...transformed, analysisOnly: true, tools: [] }
+      : transformed);
   } catch (err) {
     return {
       timing:timing(),

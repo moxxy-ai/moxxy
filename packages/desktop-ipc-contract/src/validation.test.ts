@@ -841,3 +841,10 @@ describe('IPC payload validation', () => {
     ).toThrow();
   });
 });
+
+it('requires a new proposal or a target chat for decision actions', () => {
+  expect(() => validateIpcInput('sharedWork.revise', { workId: 'a', proposal: ' ' })).toThrow();
+  expect(() => validateIpcInput('sharedWork.revise', { workId: 'a', proposal: 'x'.repeat(8001) })).toThrow();
+  expect(() => validateIpcInput('sharedWork.execute', { workId: 'a', chatId: '' })).toThrow();
+  expect(() => validateIpcInput('sharedWork.execute', { workId: 'a', chatId: 'docs' })).not.toThrow();
+});

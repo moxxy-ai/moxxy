@@ -66,7 +66,31 @@ export interface WorkContext extends WorkChat {
   readonly text: string;
 }
 
+export interface DecisionVote extends WorkChat {
+  readonly choice: 'accept' | 'object' | 'no-data';
+  readonly reason: string;
+}
+
+export interface DecisionRound {
+  readonly version: number;
+  readonly proposal: string;
+  readonly votes: readonly DecisionVote[];
+  readonly reviews: readonly WorkStep[];
+  readonly agreed: boolean;
+}
+
+export interface WorkDecision {
+  readonly phase: 'positions' | 'proposal' | 'voting' | 'complete';
+  readonly positions?: readonly WorkStep[];
+  readonly draft?: WorkStep;
+  readonly rounds: readonly DecisionRound[];
+  readonly executionId?: string;
+}
+
+export const MAX_DECISION_ROUNDS = 3;
+
 export interface SharedWork {
+  readonly decision?: WorkDecision;
   readonly id: string;
   /** The workspace the work belongs to. */
   readonly deskId: string;

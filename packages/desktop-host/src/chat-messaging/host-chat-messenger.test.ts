@@ -104,6 +104,8 @@ describe('createHostSharedWork', () => {
       onChange: (w) => changed.push(w.status),
     });
     setSharedWork(work);
+    const a = await chat(() => messenger, aId, [textReply('Summary')]);
+    publish(aId);
     const b = await chat(() => messenger, bId, [textReply('Tests pass.')]);
     publish(bId);
 
@@ -111,7 +113,9 @@ describe('createHostSharedWork', () => {
 
     if (!answer) throw new Error('Missing response');
     expect(answer.work?.steps).toEqual([{ title: 'Run the tests', chatId: bId, chatName: 'Test review' }]);
-    await until(() => b.prompts().length === 1);
+    await until(() => changed.at(-1) === 'done');
+    expect(b.prompts()).toHaveLength(1);
+    expect(a.prompts()[0]?.text).toContain('Tests pass.');
     expect(changed[0]).toBe('running');
     work.dispose();
   });

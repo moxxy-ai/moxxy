@@ -316,3 +316,100 @@ describe('SharedWorkCoordinator, across a restart', () => {
     expect(coordinator.get(workId)?.steps[1]?.attempts.map((a) => a.outcome)).toEqual(['interrupted', 'answered']);
   });
 });
+
+describe('a decision led by a chat', () => {
+  it('collects independent positions and fresh votes, then hands off once under normal permissions', async () => {
+    const ws = await workspace(['Lead', 'Docs', 'Tests']);
+    const [lead, docs, tests] = ws.ids as [string, string, string];
+    const { make, messenger } = setup(ws.registry);
+    const coordinator = make();
+    const steps = [{ chat: docs, title: 'Review docs' }, { chat: tests, title: 'Review tests' }];
+    const source = await chat(() => messenger, lead, [
+      toolUseReply('share_work', { title: 'Release', steps, outcome: 'decision' }, 'call-w'),
+      textReply('Started'), textReply('Ship Friday'), textReply('Not agreed'), textReply('Unanimous'), textReply('Executed'),
+    ], { work: () => coordinator });
+    const doc = await chat(() => messenger, docs, [
+      textReply('Docs ready'), textReply('ACCEPT: Ready'), textReply('ACCEPT: Still ready'), textReply('Shipped'),
+    ]);
+    const test = await chat(() => messenger, tests, [
+      textReply('Tests pending'), textReply('OBJECT: Tests missing'), textReply('ACCEPT: Tests now done'),
+    ]);
+    await drivers.get(lead)?.enqueueTurn({ prompt: 'Decide when to ship' });
+    await until(() => coordinator.list()[0]?.status === 'done');
+    const [first] = coordinator.list();
+    if (!first) throw new Error('Missing work');
+    expect(first.decision?.rounds[0]?.agreed).toBe(false);
+    expect(doc.prompts()[0]?.origin).toMatchObject({ analysis: true });
+    expect(test.prompts()[0]?.text).not.toContain('Docs ready');
+    expect(source.prompts().at(-1)?.text).toContain('Tests missing');
+    expect(source.prompts()[1]?.origin).toMatchObject({ kind: 'work', analysis: true });
+    expect(doc.prompts()[1]?.text).toContain('Proposal v1:\nShip Friday');
+    await expect(coordinator.execute(first.id, docs)).rejects.toThrow(/agreement/i);
+    await coordinator.revise(first.id, 'Ship Monday');
+    await until(() => coordinator.get(first.id)?.status === 'done');
+    const revised = coordinator.get(first.id);
+    if (!revised) throw new Error('Missing decision');
+    expect(revised.decision?.rounds.map((r) => r.agreed)).toEqual([false, true]);
+    expect(doc.prompts()[2]?.text).toContain('Ship Monday');
+    const result = await coordinator.execute(first.id, docs);
+    await until(() => coordinator.get(result.id)?.status === 'done');
+    await expect(coordinator.execute(first.id, docs)).rejects.toThrow(/already/i);
+    expect(doc.prompts()).toHaveLength(4);
+    const execution = doc.prompts()[3];
+    if (!execution) throw new Error('Missing execution');
+    expect(execution.origin?.analysis).not.toBe(true);
+    expect(doc.prompts()[3]?.text).toContain('Ship Monday');
+    expect(test.prompts()).toHaveLength(3);
+  });
+});
+
+it('counts a missing vote as no data, keeps the objection and reports to the lead', async () => {
+  const ws = await workspace(['Lead', 'Docs', 'Tests']);
+  const [lead, docs, tests] = ws.ids as [string, string, string];
+  const { make, messenger } = setup(ws.registry);
+  const coordinator = make();
+  const author = await chat(() => messenger, lead, [textReply('Ship Friday'), textReply('No agreement')]);
+  await chat(() => messenger, docs, [textReply('Ready'), textReply('')]);
+  await chat(() => messenger, tests, [textReply('Tests pending'), textReply('OBJECT: Tests missing')]);
+  await coordinator.start(lead, {
+    turnId: 't', title: 'Release', outcome: 'decision',
+    steps: [{ chat: docs, title: 'Docs' }, { chat: tests, title: 'Tests' }],
+  });
+  await until(() => coordinator.list()[0]?.status !== 'running');
+  const [work] = coordinator.list();
+  expect(work?.status).toBe('done');
+  const decision = work?.decision;
+  expect(decision?.rounds[0]?.votes.map((v) => v.choice)).toEqual(['no-data', 'object']);
+  expect(author.prompts().at(-1)?.text).toContain('Tests missing');
+});
+
+it('expires queued analysis without cancelling an unrelated turn in the same chat', async () => {
+  const ws = await workspace(['Lead', 'Docs']);
+  const [lead, docs] = ws.ids as [string, string];
+  const { messenger, store } = setup(ws.registry);
+  const coordinator = new SharedWorkCoordinator({
+    registry: ws.registry, deliver, driverOf: (id) => drivers.get(id), store, decisionStepTimeoutMs: 120,
+  });
+  const doc = await chat(() => messenger, docs, [], { held: true });
+  const driver = drivers.get(docs);
+  if (!driver) throw new Error('No driver');
+  const running = await driver.enqueueTurn({ prompt: 'Other work' });
+  if (!('turnId' in running)) throw new Error('Missing turn');
+  await until(() => doc.prompts().length === 1);
+  await coordinator.start(lead, { title: 'Release', turnId: 't', outcome: 'decision', steps: [{ title: 'Review', chat: docs }] });
+  await until(() => coordinator.list()[0]?.status === 'needs-you', 1500);
+  expect(driver.queuedTurns()).toHaveLength(0);
+  expect(driver.activeForegroundTurnId()).toBe(running.turnId);
+  expect(coordinator.list()[0]?.steps[0]?.note).toContain('Time limit');
+});
+
+it('surfaces the provider limit when a reviewer could not answer', async () => {
+  const ws = await workspace(['Lead', 'Docs']);
+  const [lead, docs] = ws.ids as [string, string];
+  const { make, messenger } = setup(ws.registry);
+  const coordinator = make();
+  await chat(() => messenger, docs, [[{ type: 'error', retryable: false, message: 'Free usage limit reached' }]]);
+  await coordinator.start(lead, { title: 'Release', turnId: 't', outcome: 'decision', steps: [{ title: 'Review', chat: docs }] });
+  await until(() => coordinator.list()[0]?.status === 'needs-you');
+  expect(coordinator.list()[0]?.steps[0]?.note).toContain('Free usage limit reached');
+});

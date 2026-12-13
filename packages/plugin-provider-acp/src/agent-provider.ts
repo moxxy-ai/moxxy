@@ -160,7 +160,12 @@ export class AcpAgentProvider implements LLMProvider {
     let usage: TokenUsage | undefined;
     let connection: AcpConnection | undefined;
     try {
-      connection = await this.start({ cwd });
+      const denied = { '*': 'deny', edit: 'deny', bash: 'deny', task: 'deny' };
+      const restrictions = { permission: denied, agent: { plan: { permission: denied }, build: { permission: denied } } };
+      connection = await this.start({
+        cwd,
+        ...(req.analysisOnly ? { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify(restrictions) } } : {}),
+      });
       const client = new JsonRpcLineClient({ readable: connection.readable, writable: connection.writable, jsonrpc: true });
       const deltas = new Inbox<string | null>();
       client.onNotification((method, params) => {

@@ -80,6 +80,8 @@ export function useSharedWorks(deskId: string): ReadonlyArray<SharedWork> {
 export interface SharedWorkActions {
   readonly assign: (workId: string, stepId: string, chatId: string) => Promise<void>;
   readonly editStep: (workId: string, stepId: string, title: string) => Promise<void>;
+  readonly revise: (workId: string, proposal: string) => Promise<void>;
+  readonly execute: (workId: string, chatId: string) => Promise<void>;
   readonly retry: (workId: string) => Promise<void>;
   readonly stop: (workId: string) => Promise<void>;
 }
@@ -98,7 +100,13 @@ export function useSharedWorkActions(): SharedWorkActions {
   const stop = useCallback(async (workId: string) => {
     keep(await api().invoke('sharedWork.stop', { workId }));
   }, []);
-  return useMemo(() => ({ assign, editStep, retry, stop }), [assign, editStep, retry, stop]);
+  const revise = useCallback(async (workId: string, proposal: string) => {
+    keep(await api().invoke('sharedWork.revise', { workId, proposal }));
+  }, []);
+  const execute = useCallback(async (workId: string, chatId: string) => {
+    keep(await api().invoke('sharedWork.execute', { workId, chatId }));
+  }, []);
+  return useMemo(() => ({ assign, editStep, retry, stop, revise, execute }), [assign, editStep, retry, stop, revise, execute]);
 }
 
 function keep(work: SharedWork | undefined): void {

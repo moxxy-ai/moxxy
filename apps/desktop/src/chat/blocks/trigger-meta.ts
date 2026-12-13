@@ -31,6 +31,7 @@ function titleCase(s: string): string {
  * know — that must degrade to a neutral chip, never crash the chat render.
  */
 export function describeTrigger(origin: TriggerOrigin): { readonly icon: IconName; readonly label: string } {
+  if (origin.kind === 'work' && origin.analysis) return { icon: 'grid', label: 'Decision' };
   const kind: unknown = origin.kind;
   if (typeof kind !== 'string' || kind.length === 0) return { icon: 'bell', label: 'Trigger' };
   const meta = Object.hasOwn(KIND_META, kind) ? KIND_META[kind as TriggerOrigin['kind']] : undefined;

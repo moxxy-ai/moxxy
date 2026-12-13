@@ -341,7 +341,13 @@ export class SessionDriver {
           turnId: id,
           error,
         });
-        extras.onSettled?.({ turnId: id, error, answer: this.answerOf(id) });
+        if (extras.onSettled) {
+          const answer = this.answerOf(id);
+          const failure = !answer && extras.origin?.analysis
+            ? this.session.log.byTurn(asTurnId(id)).findLast((e) => e.type === 'error')
+            : undefined;
+          extras.onSettled({ turnId: id, error: error ?? failure?.message ?? null, answer });
+        }
         // Stopped or failed turns keep the queue moving too.
         if (visibility === 'foreground') this.drainIfIdle();
       }

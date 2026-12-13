@@ -649,6 +649,7 @@ export class RemoteSession implements ClientSession {
   }
 
   async *runTurn(prompt: string, opts: RunTurnOptions = {}): AsyncIterable<MoxxyEvent> {
+    if (opts.origin?.analysis) this.requireServerProtocol(41, 'Decision analysis');
     if (opts.contexts?.length || opts.origin?.workId) this.requireServerProtocol(40, 'Shared work and chat quotes');
     if (opts.contextWindow !== undefined) {
       this.requireServerProtocol(19, 'Custom model context windows');

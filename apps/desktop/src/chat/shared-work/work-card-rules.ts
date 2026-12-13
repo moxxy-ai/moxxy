@@ -83,7 +83,8 @@ function stepView(work: SharedWork, step: WorkStep, index: number): WorkCardStep
   return {
     id: step.id,
     number: index + 1,
-    title: step.title,
+    title: work.decision?.phase === 'voting' ? 'Review proposal' :
+      work.decision?.phase === 'proposal' ? 'Draft proposal' : step.title,
     why: step.why,
     chatId: step.assignee.chatId,
     chatName: step.assignee.chatName,
@@ -92,7 +93,7 @@ function stepView(work: SharedWork, step: WorkStep, index: number): WorkCardStep
     ...(step.result
       ? { result: { text: step.result.text, chatId: step.result.chatId, chatName: step.result.chatName } }
       : {}),
-    open: work.status !== 'done' && (step.status === 'waiting' || step.status === 'failed' || step.status === 'stopped'),
+    open: (!work.decision || work.decision.phase === 'positions') && work.status !== 'done' && (step.status === 'waiting' || step.status === 'failed' || step.status === 'stopped'),
   };
 }
 

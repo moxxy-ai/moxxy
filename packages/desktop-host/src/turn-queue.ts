@@ -105,7 +105,7 @@ export class TurnQueue {
       ...(request.inlineAttachments && request.inlineAttachments.length > 0
         ? { inlineAttachments: request.inlineAttachments }
         : {}),
-      ...(request.origin?.kind === 'chat' && request.origin.chat
+      ...(request.origin?.chat
         ? {
             from: {
               chatId: request.origin.chat.sessionId,

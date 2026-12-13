@@ -19,10 +19,12 @@ import { collectProviderStream } from './collect-stream.js';
 export async function runSingleShotTurn(
   ctx: ModeContext,
   messages: ReadonlyArray<ProviderMessage>,
-  opts: { maxTokens?: number } = {},
+  opts: { maxTokens?: number; analysisOnly?: boolean } = {},
 ): Promise<string | null> {
-  await runCompactionIfNeeded(ctx);
-  await runElisionIfNeeded(ctx);
+  if (!opts.analysisOnly) {
+    await runCompactionIfNeeded(ctx);
+    await runElisionIfNeeded(ctx);
+  }
 
   await ctx.emit({
     type: 'provider_request',
@@ -35,6 +37,7 @@ export async function runSingleShotTurn(
 
   const { text, usage, error } = await collectProviderStream(ctx, messages, {
     includeTools: false,
+    ...(opts.analysisOnly ? { analysisOnly: true } : {}),
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
   });
   if (error) {

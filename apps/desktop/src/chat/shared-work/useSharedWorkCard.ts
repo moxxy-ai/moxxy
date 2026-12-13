@@ -6,6 +6,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { toErrorMessage, useDesks, useSharedWork, useSharedWorkActions } from '@moxxy/client-core';
 import type { SharedWorkDisplay } from '@moxxy/sdk/tool-display';
+import { useDecision } from './useDecision';
 import { useOpenChat } from '../chat-talk/useOpenChat';
 import { workCardView, type WorkCardView } from './work-card-rules';
 
@@ -16,6 +17,7 @@ export interface WorkChatOption {
 
 export interface SharedWorkCard {
   readonly view: WorkCardView;
+  readonly decision: ReturnType<typeof useDecision>;
   readonly chats: ReadonlyArray<WorkChatOption>;
   /** The step being reworded, if any. */
   readonly editing: string | null;
@@ -52,9 +54,11 @@ export function useSharedWorkCard(display: SharedWorkDisplay): SharedWorkCard {
     }
   }, []);
 
+  const decision = useDecision(work, actions, run);
   const workId = view.workId;
   return {
     view,
+    decision,
     chats,
     editing,
     error,

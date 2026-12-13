@@ -87,6 +87,8 @@ export interface CacheHint {
 export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 
 export interface ProviderRequest {
+  /** A decision may only produce a text answer, even on an agent connection. */
+  readonly analysisOnly?: boolean;
   readonly model: string;
   /**
    * Extra system text delivered IN ADDITION to any `role: 'system'`

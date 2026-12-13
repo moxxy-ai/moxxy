@@ -3448,6 +3448,47 @@ button.trigger__chip { text-align: left; cursor: pointer; }
 .work-card__status { font-weight: 600; color: var(--color-text-muted); }
 .work-card__status[data-tone='warn'] { color: var(--color-amber-text); }
 .work-card__status[data-tone='done'] { color: var(--color-green); }
+.work-decision {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-8);
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  font-size: var(--type-row);
+}
+.work-decision summary { cursor: pointer; color: var(--color-text-muted); }
+.work-decision__round {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  background: var(--color-input-soft);
+  border-radius: var(--radius-block);
+  white-space: pre-wrap;
+}
+.work-decision__head {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  font-size: var(--type-label);
+}
+.work-decision__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-6);
+}
+.work-decision textarea {
+  min-width: 0;
+  resize: vertical;
+  padding: var(--space-8);
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-chip);
+  background: var(--color-input-soft);
+}
+.work-decision textarea:focus-visible { outline: 2px solid var(--color-primary); }
 .work-card__steps {
   display: flex;
   flex-direction: column;

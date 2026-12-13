@@ -87,6 +87,8 @@ export interface UserPromptAttachment {
  * agent, never from the person.
  */
 export interface TriggerOrigin {
+  /** A decision review uses an isolated, tool-free provider request. */
+  readonly analysis?: boolean;
   readonly kind: 'webhook' | 'schedule' | 'workflow' | 'checkpoint' | 'voice' | 'agent' | 'chat' | 'work';
   /** The trigger's name (webhook/schedule/workflow/checkpoint, the title of a shared `work`), for the marker label. */
   readonly name: string;

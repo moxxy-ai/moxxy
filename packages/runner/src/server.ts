@@ -603,7 +603,7 @@ export class RunnerServer {
     const tools = chatTools({
       list: () => this.askChats(RunnerMethod.ChatsList, {}),
       message: (chat, message) => this.askChats(RunnerMethod.ChatsMessage, { chat, message }),
-      shareWork: (title, steps) => this.askChats(RunnerMethod.ChatsShareWork, { title, steps }),
+      shareWork: (title, steps, outcome) => this.askChats(RunnerMethod.ChatsShareWork, { title, steps, outcome }),
     });
     for (const tool of tools) this.session.tools.register(tool);
   }

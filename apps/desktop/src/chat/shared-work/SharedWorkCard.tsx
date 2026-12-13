@@ -1,6 +1,7 @@
 import { Button, Icon } from '@moxxy/desktop-ui';
 import { SessionAvatar } from '../../shell/workspace-sidebar/SessionAvatar';
 import type { SharedWorkCard as Card } from './useSharedWorkCard';
+import { DecisionPanel } from './DecisionPanel';
 import { WorkStepRow } from './WorkStepRow';
 
 /**
@@ -26,7 +27,8 @@ export function SharedWorkCard({ card }: { readonly card: Card }): JSX.Element {
           <span className="work-card__mode">{view.modeText}</span>
         </div>
       )}
-      <ol className="work-card__steps">
+      {card.decision && <DecisionPanel model={card.decision} chats={card.chats} busy={card.busy} />}
+      {!card.decision?.complete && <ol className="work-card__steps">
         {view.steps.map((step) => (
           <WorkStepRow
             key={step.id}
@@ -42,7 +44,7 @@ export function SharedWorkCard({ card }: { readonly card: Card }): JSX.Element {
             onCancelEdit={card.cancelEdit}
           />
         ))}
-      </ol>
+      </ol>}
       {view.contexts.length > 0 && (
         <div className="work-card__material">
           <span className="work-card__label">Material</span>

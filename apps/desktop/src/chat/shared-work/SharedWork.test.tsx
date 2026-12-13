@@ -185,3 +185,43 @@ describe('the shared work card', () => {
     expect(within(card).queryByRole('combobox')).toBeNull();
   });
 });
+
+describe('decisions in shared work', () => {
+  function decision(agreed: boolean): SharedWork {
+    const votes = [
+      { chatId: 'tests', chatName: 'Test review', choice: 'accept' as const, reason: 'Green' },
+      { chatId: 'docs', chatName: 'Docs', choice: agreed ? 'accept' as const : 'object' as const, reason: agreed ? 'Ready' : 'Missing notes' },
+    ];
+    return {
+      ...WORK, status: 'done', reported: true,
+      decision: {
+        phase: 'complete', positions: WORK.steps,
+        rounds: [{ version: 1, proposal: 'Ship **Friday**', agreed, votes, reviews: [] }],
+      },
+    };
+  }
+
+  it('shows the objection and sends the revised proposal without executing anything', async () => {
+    known = [decision(false)];
+    render(<BlockView block={shareWorkBlock()} />);
+    await screen.findByText('1/2 accepted');
+    expect(screen.getByText('Missing notes')).toBeTruthy();
+    expect(screen.getByText('Friday').tagName).toBe('STRONG');
+    expect(screen.queryByRole('button', { name: 'Hand off for execution' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Revise proposal' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Proposal' }), { target: { value: 'Ship Monday' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Ask again' })));
+    expect(calls).toContainEqual(['sharedWork.revise', { workId: 'w1', proposal: 'Ship Monday' }]);
+  });
+
+  it('requires an explicit choice of executor after unanimous agreement', async () => {
+    known = [decision(true)];
+    render(<BlockView block={shareWorkBlock()} />);
+    await screen.findByText('Agreed 2/2');
+    const handoff = screen.getByRole('button', { name: 'Hand off for execution' });
+    expect(handoff).toBeDisabled();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Execute in chat' }), { target: { value: 'docs' } });
+    await act(async () => fireEvent.click(handoff));
+    expect(calls).toContainEqual(['sharedWork.execute', { workId: 'w1', chatId: 'docs' }]);
+  });
+});

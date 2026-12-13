@@ -5,7 +5,7 @@ import type { ChatsAnswer, ShareWorkStep } from './protocol.js';
 export interface ChatToolsBridge {
   list(): Promise<ChatsAnswer>;
   message(chat: string, message: string): Promise<ChatsAnswer>;
-  shareWork(title: string, steps: ReadonlyArray<ShareWorkStep>): Promise<ChatsAnswer>;
+  shareWork(title: string, steps: ReadonlyArray<ShareWorkStep>, outcome?: 'decision'): Promise<ChatsAnswer>;
 }
 
 /**
@@ -59,8 +59,11 @@ export function chatTools(bridge: ChatToolsBridge): ReadonlyArray<ToolDef> {
         'when every step is done you get all results in one message and give the person the outcome. ' +
         'Give a step a chat when the person named one for it (then set chosenByPerson) or when you know ' +
         'which chat fits; leave chat out to let Moxxy spread the steps over the chats the person pointed to. ' +
+        'For a joint decision set outcome to decision, one independent step per distinct reviewer, no dependencies. ' +
+        'The reviewers first give positions, then evaluate the proposal you draft in a separate text-only turn. ' +
         'The person sees the work as a card and can change, retry or stop steps.',
       inputSchema: z.object({
+        outcome: z.literal('decision').optional().describe('Only for reaching agreement. Omit to collect results.'),
         title: z.string().min(1).max(200).describe('A few words naming the whole work.'),
         steps: z
           .array(
@@ -80,8 +83,8 @@ export function chatTools(bridge: ChatToolsBridge): ReadonlyArray<ToolDef> {
           .max(12),
       }),
       permission: { action: 'allow' },
-      handler: async ({ title, steps }) => {
-        const answer = await bridge.shareWork(title, steps);
+      handler: async ({ title, steps, outcome }) => {
+        const answer = await bridge.shareWork(title, steps, outcome);
         if (!answer.work) return answer.text;
         const display: SharedWorkDisplay = { kind: 'shared-work', ...answer.work };
         return { forModel: answer.text, display };

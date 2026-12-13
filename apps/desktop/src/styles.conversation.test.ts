@@ -294,3 +294,8 @@ it('keeps long context messages inside the picker and visibly marks a chosen mes
   expect(ruleFor('.context-picker__message')).toMatch(/overflow-wrap:\s*anywhere/);
   expect(ruleFor(".context-picker__message[aria-pressed='true']")).toMatch(/var\(--color-accent/);
 });
+
+it('wraps long decisions and their actions on a narrow conversation', () => {
+  expect(ruleFor('.work-decision')).toMatch(/overflow-wrap:\s*anywhere/);
+  expect(ruleFor('.work-decision__actions')).toMatch(/flex-wrap:\s*wrap/);
+});

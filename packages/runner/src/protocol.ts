@@ -222,6 +222,8 @@ import type {
  * the installer, so the app it falls back to reads those files too.
  */
 /**
+ * v41: share_work can request a versioned decision. An analysis turn
+ * uses a single tool-free request. Older runners must not run those turns.
  * v40: chats.shareWork starts shared work. runTurn carries quoted contexts
  * with their source turn and the workId of a step or report.
  * v39: chats of one workspace talk to each other. `runTurn` carries the turn's
@@ -231,7 +233,7 @@ import type {
  * `list_chats` / `message_chat` tools it offers once such a client attached.
  * Additive: an older runner ignores `origin` and `chats`.
  */
-export const RUNNER_PROTOCOL_VERSION = 40;
+export const RUNNER_PROTOCOL_VERSION = 41;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -532,6 +534,7 @@ export interface ShareWorkStep {
 
 /** Params for `chats.shareWork` (server->client, v40). */
 export interface ChatsShareWorkParams {
+  readonly outcome?: 'decision';
   readonly turnId: string;
   readonly title: string;
   readonly steps: ReadonlyArray<ShareWorkStep>;
@@ -851,6 +854,7 @@ export const runTurnParamsSchema = z.object({
       kind: z.enum(['webhook', 'schedule', 'workflow', 'checkpoint', 'voice', 'agent', 'chat', 'work']),
       name: z.string().max(500),
       workId: z.string().max(200).optional(),
+      analysis: z.boolean().optional(),
       chat: z
         .object({
           sessionId: z.string().min(1).max(256),

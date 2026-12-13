@@ -28,3 +28,7 @@ describe('describeTrigger', () => {
     expect(describeTrigger(foreign(42))).toEqual({ icon: 'bell', label: 'Trigger' });
   });
 });
+
+it('distinguishes a decision turn from completed work', () => {
+  expect(describeTrigger({ kind: 'work', name: 'Release', analysis: true })).toEqual({ icon: 'grid', label: 'Decision' });
+});

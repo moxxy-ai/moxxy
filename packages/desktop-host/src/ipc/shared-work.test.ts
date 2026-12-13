@@ -100,3 +100,11 @@ describe('sharedWork handlers', () => {
     );
   });
 });
+
+it('prevents ordinary shared work from being handed off or voted on', async () => {
+  const { coordinator, testsId } = await started();
+  const handlers = registered(() => coordinator);
+  const workId = coordinator.list()[0]?.id;
+  await expect(handlers.get('sharedWork.revise')?.({ workId, proposal: 'Monday' })).rejects.toThrow(/decision/i);
+  await expect(handlers.get('sharedWork.execute')?.({ workId, chatId: testsId })).rejects.toThrow(/agreement/i);
+});

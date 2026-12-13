@@ -137,6 +137,9 @@ export type {
 } from './chat.js';
 // ---------- Shared work (chats of a workspace doing one task) --------------
 export type {
+  DecisionVote,
+  DecisionRound,
+  WorkDecision,
   AssignedBy,
   AssignmentMode,
   SharedWork,
@@ -149,7 +152,7 @@ export type {
   WorkStep,
   WorkStepStatus,
 } from './shared-work.js';
-export { assignmentModeOf, workProgress } from './shared-work.js';
+export { assignmentModeOf, workProgress, MAX_DECISION_ROUNDS } from './shared-work.js';
 export type {
   ChatMediaFile,
   ChatMediaImage,

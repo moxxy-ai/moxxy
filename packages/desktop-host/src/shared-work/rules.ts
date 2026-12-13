@@ -231,6 +231,9 @@ export function editStep(work: SharedWork, stepId: string, title: string): Chang
 }
 
 function changeOpenStep(work: SharedWork, stepId: string, change: (s: WorkStep) => WorkStep): Changed {
+  if (work.decision && work.decision.phase !== 'positions') {
+    return { refusal: 'A review must refer to the same proposal for everyone.' };
+  }
   const step = work.steps.find((s) => s.id === stepId);
   if (!step) return { refusal: 'That step is not part of this work.' };
   if (step.status === 'working' || step.status === 'done') {
@@ -276,7 +279,13 @@ export function stepPrompt(work: SharedWork, step: WorkStep): string {
     lines.push('', 'Material from the person:');
     for (const c of work.contexts) lines.push(`From #${c.chatName}:\n${c.text}`);
   }
-  lines.push('', 'Answer with the result of your step. Your final answer goes back to the work by itself.');
+  if (work.decision?.phase === 'voting') {
+    lines.push('', 'Give exactly one line starting with ACCEPT:, OBJECT: or NO_DATA: followed by a short reason. Judge only this version.');
+  } else if (work.decision?.phase === 'positions') {
+    lines.push('', 'Give your independent position and any concerns. Do not execute anything.');
+  } else {
+    lines.push('', 'Answer with the result of your step. Your final answer goes back to the work by itself.');
+  }
   return lines.join('\n');
 }
 

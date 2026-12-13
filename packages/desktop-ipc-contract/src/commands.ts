@@ -312,6 +312,8 @@ export interface IpcCommands {
   'sharedWork.editStep': (args: { workId: string; stepId: string; title: string }) => Promise<SharedWork>;
   /** Send again the steps that failed or stopped; done steps keep their results. */
   'sharedWork.retry': (args: { workId: string }) => Promise<SharedWork>;
+  'sharedWork.revise': (args: { workId: string; proposal: string }) => Promise<SharedWork>;
+  'sharedWork.execute': (args: { workId: string; chatId: string }) => Promise<SharedWork>;
   /** Stop the work's waiting and running steps, and nothing else. */
   'sharedWork.stop': (args: { workId: string }) => Promise<SharedWork>;
   /** Live foreground work owned by the current driver. Persisted history is

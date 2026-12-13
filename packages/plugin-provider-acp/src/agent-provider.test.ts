@@ -896,6 +896,18 @@ describe('an MCP server set up both in Moxxy and in OpenCode', () => {
 });
 
 describe('one-off text calls', () => {
+  it('denies edits and shell calls in decision analysis even with auto-approval', async () => {
+    const opencode = new FakeOpenCode(async (turn) => turn.say('Reviewed'));
+    const provider = new AcpAgentProvider({ startAgent: opencode.start, cwd: '/work/app' });
+    for await (const event of provider.stream({
+      model: 'opencode/big-pickle', analysisOnly: true,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Assess' }] }],
+    })) void event;
+    const config = JSON.parse(opencode.last.env.OPENCODE_CONFIG_CONTENT ?? '{}');
+    expect(config.agent?.plan).toMatchObject({ permission: { '*': 'deny', edit: 'deny', bash: 'deny' } });
+    expect(config.permission).toMatchObject({ '*': 'deny' });
+  });
+
   it('asks OpenCode for plain text in a session of its own, without Moxxy tools', async () => {
     const opencode = new FakeOpenCode(async (turn) => turn.say(`summary of: ${turn.text}`));
     const provider = new AcpAgentProvider({ startAgent: opencode.start, cwd: '/work/app' });

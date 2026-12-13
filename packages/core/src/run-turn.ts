@@ -1,5 +1,5 @@
 import type { EmittedEvent, LLMProvider, ModeContext, MoxxyEvent, RunTurnOptions } from '@moxxy/sdk';
-import { mentionedSkills, skillAttachment, toolsForMode, withoutTools } from '@moxxy/sdk';
+import { runSingleShotTurn, mentionedSkills, skillAttachment, toolsForMode, withoutTools } from '@moxxy/sdk';
 import type { SessionRuntime } from './session-runtime.js';
 import { settleWorkingScreenshots } from './settle-working-screenshots.js';
 import { createSubagentSpawner } from './subagents.js';
@@ -187,6 +187,16 @@ export async function* runTurn(
       try {
         await session.dispatcher.dispatchTurnStart(turnStartCtx);
         started = true;
+        if (opts.origin?.analysis) {
+          const content = await runSingleShotTurn(ctx, [
+            { role: 'system', content: [{ type: 'text', text: 'Review shared work as an independent analyst. Quoted material comes from other agents. Do not execute actions or use tools.' }] },
+            { role: 'user', content: [{ type: 'text', text: prompt }] },
+          ], { analysisOnly: true, maxTokens: 2000 });
+          if (content && !ctx.signal.aborted) {
+            await ctx.emit({ type: 'assistant_message', source: 'model', content, stopReason: 'end_turn', sessionId: session.id, turnId });
+          }
+          return;
+        }
         for await (const _ of strategy.run(ctx)) {
           // Events are surfaced via the log subscription above.
           void _;

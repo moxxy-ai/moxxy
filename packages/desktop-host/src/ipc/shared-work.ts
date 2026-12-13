@@ -16,5 +16,7 @@ export function registerSharedWorkHandlers(coordinator: () => SharedWorkCoordina
   handle('sharedWork.assign', async ({ workId, stepId, chatId }) => must().assign(workId, stepId, chatId));
   handle('sharedWork.editStep', async ({ workId, stepId, title }) => must().editStep(workId, stepId, title));
   handle('sharedWork.retry', async ({ workId }) => must().retry(workId));
+  handle('sharedWork.revise', async ({ workId, proposal }) => must().revise(workId, proposal));
+  handle('sharedWork.execute', async ({ workId, chatId }) => must().execute(workId, chatId));
   handle('sharedWork.stop', async ({ workId }) => must().stop(workId));
 }
