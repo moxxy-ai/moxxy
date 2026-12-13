@@ -152,7 +152,7 @@ export type {
   WorkStep,
   WorkStepStatus,
 } from './shared-work.js';
-export { assignmentModeOf, workProgress, MAX_DECISION_ROUNDS } from './shared-work.js';
+export { assignmentModeOf, workProgress, interruptedAttempts, MAX_DECISION_ROUNDS } from './shared-work.js';
 export type {
   ChatMediaFile,
   ChatMediaImage,

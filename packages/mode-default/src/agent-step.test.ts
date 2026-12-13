@@ -889,3 +889,26 @@ describe('a checkpoint that opts into agent connections', () => {
 
 // Keep the host type in the public surface: adapters implement against it.
 export type { AgentStepHost };
+
+it('separates a shared step from the personal agent thread without losing either in the transcript', async () => {
+  const provider = new FakeAgentProvider(async function* (request) {
+    yield { type: 'session', sessionId: 'vendor-' + request.sessionId };
+    yield { type: 'message', text: 'Done' };
+  });
+  const session = sessionWith(provider);
+  await collectTurn(session, 'Ordinary private conversation');
+  await collectTurn(session, 'Independent task', { origin: {
+    kind: 'chat', name: 'Lead', workId: 'work',
+    chat: { sessionId: 'lead', messageId: 'msg', hop: 1, role: 'request', conversationId: 'work' },
+  } });
+  await collectTurn(session, 'Continue my conversation');
+  const [first, step, last] = provider.steps;
+  if (!first || !step || !last) throw new Error('Missing turn');
+  expect(step.sessionId).not.toBe(first.sessionId);
+  expect(step.resumeSessionId).toBeUndefined();
+  expect(JSON.stringify(step.earlierConversation?.()) ?? '').not.toContain('Ordinary private conversation');
+  expect(last.sessionId).toBe(first.sessionId);
+  expect(last.resumeSessionId).toBe('vendor-' + first.sessionId);
+  expect(JSON.stringify(last.earlierConversation?.()) ?? '').not.toContain('Independent task');
+  expect(session.log.ofType('user_prompt')).toHaveLength(3);
+});

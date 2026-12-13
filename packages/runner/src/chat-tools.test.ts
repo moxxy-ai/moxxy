@@ -265,3 +265,22 @@ describe('chat tools on the runner', () => {
     expect(session.log.ofType('user_prompt').at(-1)?.origin).toEqual(origin);
   });
 });
+
+it('projects only the assigned task into its own model context and keeps personal history separate', async () => {
+  const provider = new FakeProvider({ script: [textReply('Private reply'), textReply('Work reply'), textReply('Back')] });
+  const { session, socketPath } = await serve(provider);
+  const remote = await connect(socketPath);
+  await runToEnd(remote, 'Private history');
+  await runToEnd(remote, 'Shared step', { origin: {
+    kind: 'chat', name: 'Lead', workId: 'work',
+    chat: { sessionId: 'lead', messageId: 'msg', hop: 1, role: 'request', conversationId: 'work' },
+  } });
+  await runToEnd(remote, 'Continue my conversation');
+  const task = JSON.stringify(provider.received[1]?.messages);
+  expect(task).toContain('Shared step');
+  expect(task).not.toContain('Private');
+  const personal = JSON.stringify(provider.received[2]?.messages);
+  expect(personal).toContain('Private reply');
+  expect(personal).not.toContain('Work reply');
+  expect(session.log.ofType('assistant_message')).toHaveLength(3);
+});

@@ -82,7 +82,7 @@ export interface SharedWorkActions {
   readonly editStep: (workId: string, stepId: string, title: string) => Promise<void>;
   readonly revise: (workId: string, proposal: string) => Promise<void>;
   readonly execute: (workId: string, chatId: string) => Promise<void>;
-  readonly retry: (workId: string) => Promise<void>;
+  readonly retry: (workId: string, reviewed?: boolean) => Promise<void>;
   readonly stop: (workId: string) => Promise<void>;
 }
 
@@ -94,8 +94,8 @@ export function useSharedWorkActions(): SharedWorkActions {
   const editStep = useCallback(async (workId: string, stepId: string, title: string) => {
     keep(await api().invoke('sharedWork.editStep', { workId, stepId, title }));
   }, []);
-  const retry = useCallback(async (workId: string) => {
-    keep(await api().invoke('sharedWork.retry', { workId }));
+  const retry = useCallback(async (workId: string, reviewed?: boolean) => {
+    keep(await api().invoke('sharedWork.retry', { workId, ...(reviewed ? { reviewed } : {}) }));
   }, []);
   const stop = useCallback(async (workId: string) => {
     keep(await api().invoke('sharedWork.stop', { workId }));

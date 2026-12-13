@@ -299,3 +299,7 @@ it('wraps long decisions and their actions on a narrow conversation', () => {
   expect(ruleFor('.work-decision')).toMatch(/overflow-wrap:\s*anywhere/);
   expect(ruleFor('.work-decision__actions')).toMatch(/flex-wrap:\s*wrap/);
 });
+
+it('uses the active text colour for modal titles, including portalled chat pickers', () => {
+  expect(ruleFor('.moxxy-modal')).toContain('color: var(--color-text)');
+});

@@ -24,7 +24,7 @@ export interface WorkCardStep {
   readonly chatName: string;
   readonly statusText: string;
   readonly tone: WorkTone;
-  readonly result?: { readonly text: string; readonly chatId: string; readonly chatName: string };
+  readonly result?: WorkStep['result'];
   /** Not started yet (or failed, or stopped): the person may reword it or give it to another chat. */
   readonly open: boolean;
 }
@@ -91,7 +91,7 @@ function stepView(work: SharedWork, step: WorkStep, index: number): WorkCardStep
     statusText: text,
     tone,
     ...(step.result
-      ? { result: { text: step.result.text, chatId: step.result.chatId, chatName: step.result.chatName } }
+      ? { result: step.result }
       : {}),
     open: (!work.decision || work.decision.phase === 'positions') && work.status !== 'done' && (step.status === 'waiting' || step.status === 'failed' || step.status === 'stopped'),
   };

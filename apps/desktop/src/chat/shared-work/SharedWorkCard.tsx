@@ -52,7 +52,10 @@ export function SharedWorkCard({ card }: { readonly card: Card }): JSX.Element {
             <blockquote key={index} className="work-card__quote">
               <span className="work-card__from">
                 <SessionAvatar id={context.chatId} name={context.chatName} size="bar" />
-                From #{context.chatName}
+                <button type="button" className="work-step__chat" aria-label={`Show source in #${context.chatName}`}
+                  onClick={() => card.openChat(context.chatId, context.turnId)}>
+                  From #{context.chatName}
+                </button>
               </span>
               <span>{context.text}</span>
             </blockquote>
@@ -64,10 +67,16 @@ export function SharedWorkCard({ card }: { readonly card: Card }): JSX.Element {
           {card.error}
         </p>
       )}
+      {view.canRetry && card.needsReview && (
+        <label className="work-card__sub">
+          <input type="checkbox" checked={card.reviewed} onChange={(e) => card.review(e.target.checked)} />
+          I checked the interrupted steps for changes. It is safe to retry.
+        </label>
+      )}
       {(view.canRetry || view.canStop) && (
         <footer className="work-card__actions">
           {view.canRetry && (
-            <Button variant="secondary" disabled={card.busy} onClick={() => void card.retry()}>
+            <Button variant="secondary" disabled={card.busy || (card.needsReview && !card.reviewed)} onClick={() => void card.retry()}>
               Retry
             </Button>
           )}

@@ -40,6 +40,7 @@ import { withComputerApprovalFocus } from './computer-approval-focus.js';
 import { TurnQueue, type TurnOutcome, type TurnRequest } from './turn-queue.js';
 
 interface ActiveTurn {
+  readonly origin?: TriggerOrigin;
   controller: AbortController;
   pump: Promise<void>;
   visibility: RunTurnVisibility;
@@ -286,7 +287,7 @@ export class SessionDriver {
       readonly origin?: TriggerOrigin;
       readonly chats?: ReadonlyArray<MentionedChat>;
       readonly contexts?: ReadonlyArray<ChatContext>;
-      readonly beforeStart?: () => Promise<void>;
+      readonly beforeStart?: (signal: AbortSignal) => Promise<void>;
       readonly onSettled?: (outcome: TurnOutcome) => void;
     } = {},
   ): Promise<{ turnId: string }> {
@@ -296,7 +297,7 @@ export class SessionDriver {
     const pump = Promise.resolve().then(async () => {
       let error: string | null = null;
       try {
-        if (extras.beforeStart) await extras.beforeStart();
+        if (extras.beforeStart) await extras.beforeStart(controller.signal);
         controller.signal.throwIfAborted();
         const promptAttachments: UserPromptAttachment[] = [];
         if (attachments && attachments.length > 0) {
@@ -353,7 +354,7 @@ export class SessionDriver {
       }
     });
 
-    this.turns.set(id, { controller, pump, visibility });
+    this.turns.set(id, { controller, pump, visibility, ...(extras.origin ? { origin: extras.origin } : {}) });
     this.send('runner.turn.started', {
       workspaceId: this.workspaceId,
       turnId: id,
@@ -420,7 +421,7 @@ export class SessionDriver {
 
   /** Where one of this chat's turns came from (another chat, a trigger), if not the person. */
   turnOrigin(turnId: string): TriggerOrigin | undefined {
-    return this.turnPrompt(turnId)?.origin;
+    return this.turns.get(turnId)?.origin ?? this.turnPrompt(turnId)?.origin;
   }
 
   /** The message that started one of this chat's turns. */

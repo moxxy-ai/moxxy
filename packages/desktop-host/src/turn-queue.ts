@@ -15,7 +15,7 @@ export interface TurnOutcome {
 export interface TurnRequest {
   readonly prompt: string;
   /** Check again just before the runner sees the message, even after a long queue. */
-  readonly beforeStart?: () => Promise<void>;
+  readonly beforeStart?: (signal: AbortSignal) => Promise<void>;
   /** Where the message came from; absent when the person wrote it. */
   readonly origin?: TriggerOrigin;
   /** Chats of the workspace the person pointed to in it. */

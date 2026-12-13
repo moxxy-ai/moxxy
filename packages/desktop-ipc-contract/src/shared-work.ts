@@ -107,6 +107,14 @@ export interface SharedWork {
   readonly updatedAt: number;
 }
 
+export function interruptedAttempts(work: SharedWork): string[] {
+  if (work.decision) return [];
+  return work.steps.flatMap((step) => {
+    const last = step.attempts.at(-1);
+    return step.status === 'stopped' && last?.outcome === 'interrupted' ? [last.id] : [];
+  });
+}
+
 export function assignmentModeOf(work: Pick<SharedWork, 'steps'>): AssignmentMode {
   const byPerson = work.steps.filter((s) => s.assignee.by === 'person').length;
   if (byPerson === 0) return 'auto';

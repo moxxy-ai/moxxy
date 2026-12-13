@@ -5,6 +5,7 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import { toErrorMessage, useDesks, useSharedWork, useSharedWorkActions } from '@moxxy/client-core';
+import { interruptedAttempts } from '@moxxy/desktop-ipc-contract';
 import type { SharedWorkDisplay } from '@moxxy/sdk/tool-display';
 import { useDecision } from './useDecision';
 import { useOpenChat } from '../chat-talk/useOpenChat';
@@ -23,11 +24,14 @@ export interface SharedWorkCard {
   readonly editing: string | null;
   readonly error: string | null;
   readonly busy: boolean;
-  readonly openChat: (chatId: string) => void;
+  readonly openChat: (chatId: string, turnId?: string) => void;
   readonly startEdit: (stepId: string) => void;
   readonly cancelEdit: () => void;
   readonly saveEdit: (stepId: string, title: string) => Promise<void>;
   readonly assign: (stepId: string, chatId: string) => Promise<void>;
+  readonly needsReview: boolean;
+  readonly reviewed: boolean;
+  readonly review: (checked: boolean) => void;
   readonly retry: () => Promise<void>;
   readonly stop: () => Promise<void>;
 }
@@ -40,6 +44,9 @@ export function useSharedWorkCard(display: SharedWorkDisplay): SharedWorkCard {
   const openChat = useOpenChat();
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const interrupted = work ? interruptedAttempts(work).join(',') : '';
+  const [checked, setChecked] = useState('');
+  const reviewed = !!interrupted && checked === interrupted;
   const [busy, setBusy] = useState(false);
 
   const run = useCallback(async (action: () => Promise<void>) => {
@@ -72,7 +79,10 @@ export function useSharedWorkCard(display: SharedWorkDisplay): SharedWorkCard {
         setEditing(null);
       }),
     assign: (stepId, chatId) => run(() => actions.assign(workId, stepId, chatId)),
-    retry: () => run(() => actions.retry(workId)),
+    needsReview: !!interrupted,
+    reviewed,
+    review: (value) => setChecked(value ? interrupted : ''),
+    retry: () => run(() => actions.retry(workId, reviewed)),
     stop: () => run(() => actions.stop(workId)),
   };
 }

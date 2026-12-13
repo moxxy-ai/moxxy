@@ -311,7 +311,7 @@ export interface IpcCommands {
   /** Reword a step not started yet. */
   'sharedWork.editStep': (args: { workId: string; stepId: string; title: string }) => Promise<SharedWork>;
   /** Send again the steps that failed or stopped; done steps keep their results. */
-  'sharedWork.retry': (args: { workId: string }) => Promise<SharedWork>;
+  'sharedWork.retry': (args: { workId: string; reviewed?: boolean }) => Promise<SharedWork>;
   'sharedWork.revise': (args: { workId: string; proposal: string }) => Promise<SharedWork>;
   'sharedWork.execute': (args: { workId: string; chatId: string }) => Promise<SharedWork>;
   /** Stop the work's waiting and running steps, and nothing else. */

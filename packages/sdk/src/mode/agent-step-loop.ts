@@ -301,8 +301,11 @@ async function runRound(
   let ranTools = false;
 
   try {
+    // The vendor keeps a live conversation by id even when there is no resume token.
+    const origin = ctx.log.byTurn(ctx.turnId).find((event) => event.type === 'user_prompt')?.origin;
+    const isolated = origin?.kind === 'chat' && origin.workId;
     const stream = agentStep({
-      sessionId: String(ctx.sessionId),
+      sessionId: isolated ? `${ctx.sessionId}-step-${ctx.turnId}` : String(ctx.sessionId),
       model: ctx.model,
       prompt,
       cwd: ctx.cwd,

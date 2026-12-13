@@ -225,3 +225,17 @@ describe('decisions in shared work', () => {
     expect(calls).toContainEqual(['sharedWork.execute', { workId: 'w1', chatId: 'docs' }]);
   });
 });
+
+it('requires a check of interrupted changes before retrying', async () => {
+  known = [{
+    ...WORK, status: 'needs-you', steps: WORK.steps.map((s) => s.status === 'done' ? s : {
+      ...s, status: 'stopped', attempts: [{ id: 'a', chatId: 'docs', startedAt: 1, endedAt: 2, outcome: 'interrupted' }],
+    }),
+  }];
+  await renderCard();
+  const retry = screen.getByRole('button', { name: 'Retry' });
+  expect(retry).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /checked the interrupted steps/i }));
+  await act(async () => fireEvent.click(retry));
+  expect(calls).toContainEqual(['sharedWork.retry', { workId: 'w1', reviewed: true }]);
+});

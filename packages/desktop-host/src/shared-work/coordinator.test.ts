@@ -308,7 +308,8 @@ describe('SharedWorkCoordinator, across a restart', () => {
     expect(after?.steps[1]?.note).toBe('Moxxy closed while this step ran');
 
     docs.session.modes.setActive('default');
-    await coordinator.retry(workId);
+    await expect(coordinator.retry(workId)).rejects.toThrow(/check/i);
+    await coordinator.retry(workId, true);
 
     await until(() => lead.prompts().length === 2 && coordinator.list()[0]?.status === 'done');
     expect(tests.prompts()).toHaveLength(1);
@@ -412,4 +413,28 @@ it('surfaces the provider limit when a reviewer could not answer', async () => {
   await coordinator.start(lead, { title: 'Release', turnId: 't', outcome: 'decision', steps: [{ title: 'Review', chat: docs }] });
   await until(() => coordinator.list()[0]?.status === 'needs-you');
   expect(coordinator.list()[0]?.steps[0]?.note).toContain('Free usage limit reached');
+});
+
+it('serializes steps sharing a working directory and releases the next one after Stop', async () => {
+  const ws = await workspace(['Lead', 'Docs', 'Tests']);
+  const [lead, docs, tests] = ws.ids as [string, string, string];
+  const { make, messenger } = setup(ws.registry);
+  const coordinator = make();
+  const first = await chat(() => messenger, docs, [], { held: true });
+  const second = await chat(() => messenger, tests, [textReply('Finished')]);
+  await chat(() => messenger, lead, [textReply('Report')]);
+  const start = (chatId: string) => coordinator.start(lead, {
+    turnId: 't', title: 'Release', steps: [{ title: 'Update the release', chat: chatId }],
+  });
+  const a = await start(docs);
+  await until(() => first.prompts().length === 1);
+  const b = await start(tests);
+  if (!a.work || !b.work) throw new Error('Missing work');
+  const id = b.work.workId;
+  await until(() => !!coordinator.get(id)?.steps[0]?.note || second.prompts().length > 0);
+  expect(second.prompts()).toHaveLength(0);
+  expect(coordinator.get(id)?.steps[0]?.note).toMatch(/folder/i);
+  await coordinator.stop(a.work.workId);
+  await until(() => coordinator.get(id)?.status === 'done');
+  expect(second.prompts()).toHaveLength(1);
 });

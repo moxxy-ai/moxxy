@@ -30,6 +30,8 @@ import { WorkGroupView } from './WorkGroupView';
 import { ModeTranscriptContext } from './modes/ModeTranscriptContext';
 import { PlanNextContext, type AnswerPlan } from './modes/plan-next';
 import { readModeEvents } from './modes/mode-events';
+import { useChatThreads } from './chat-talk/useChatThreads';
+import { useSourceTurn } from './chat-talk/useSourceTurn';
 import { ChatTalkProvider } from './chat-talk/ChatTalkContext';
 
 interface TranscriptProps {
@@ -168,7 +170,7 @@ export function Transcript({
   const modes = useMemo(() => readModeEvents(events), [events]);
   // The active work row receives steps in place; the final answer stays separate.
   const running = sending === true;
-  const nodes = useMemo(
+  const unfolded = useMemo(
     () => transcriptNodes(
       buildRenderNodes(events, extensions, foldRef.current ?? undefined, compactTools),
       modes,
@@ -177,6 +179,7 @@ export function Transcript({
     ),
     [events, extensions, compactTools, modes, running, hasOlder],
   );
+  const { headers, nodes } = useChatThreads(unfolded);
   const foldVersion = foldRef.current?.version ?? events.length;
 
   const navigationRef = useRef<TranscriptNavigation>(null);
@@ -255,6 +258,9 @@ export function Transcript({
   // on the first word, so finishing the answer cannot remove a row above it.
   const hideEmptyWait = Boolean(replyText && liveWork && !liveWork.comment && liveWork.steps === 0);
   const visibleNodes = useMemo(() => hideEmptyWait ? nodes.slice(0, -1) : nodes, [hideEmptyWait, nodes]);
+  useSourceTurn(workspaceId, visibleNodes, navigationRef, {
+    hasOlder, loading: loadingOlder, load: onReachedTop, cursor: oldestCursor,
+  });
   const rowKeys = useTranscriptKeys(visibleNodes, workspaceId, Boolean(replyText));
 
 
@@ -284,6 +290,18 @@ export function Transcript({
         onNearStart={setAtTop}
         onAtEnd={setAtBottom}
         row={(node) => {
+          const thread = headers.get(node);
+          if (thread) return (
+            <>
+              <div className="transcript__row">
+                <button type="button" className="chat-thread" aria-expanded={thread.expanded} onClick={thread.toggle}>
+                  <span aria-hidden>{thread.expanded ? '▾' : '▸'}</span>
+                  {thread.label}
+                </button>
+              </div>
+              {thread.expanded && <Row node={node} workspaceId={workspaceId} foldVersion={foldVersion} />}
+            </>
+          );
           const e = node.kind === 'block' && node.block.kind === 'event' ? node.block.event : undefined;
           if (e?.type === 'assistant_message' && e.stopReason !== 'tool_use' && !modes.outcomes.has(e.id)) {
             return <div className="transcript__row"><AssistantMessageEntry event={e} text={e.content} /></div>;

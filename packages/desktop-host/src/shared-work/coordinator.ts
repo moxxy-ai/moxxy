@@ -7,6 +7,7 @@
  * themselves live in `rules.ts`; this class applies them one change at a time.
  */
 import { randomUUID } from 'node:crypto';
+import { interruptedAttempts } from '@moxxy/desktop-ipc-contract';
 import type { EnqueueTurnResult, QueuedTurn, SharedWork, WorkChat } from '@moxxy/desktop-ipc-contract';
 import type { ChatsAnswer, ChatsShareWorkParams } from '@moxxy/runner';
 import { createMutex, type UserPromptEvent } from '@moxxy/sdk';
@@ -29,6 +30,8 @@ import {
   type Changed,
 } from './rules.js';
 import { advanceDecision, decisionReport, reviseDecision } from './decision.js';
+import { cwdForSession } from '../desks.js';
+import { WorkFolders } from './work-folders.js';
 import type { SharedWorkStore } from './store.js';
 
 /** What the coordinator needs of a chat's live driver. */
@@ -58,6 +61,7 @@ interface Send {
 }
 
 export class SharedWorkCoordinator {
+  private readonly folders = new WorkFolders();
   private readonly works = new Map<string, SharedWork>();
   private readonly lock = createMutex();
   private readonly now: () => number;
@@ -194,8 +198,13 @@ export class SharedWorkCoordinator {
   }
 
   /** Send again what failed or stopped; done steps keep their results. */
-  async retry(workId: string): Promise<SharedWork> {
-    const work = await this.change(workId, (w) => ({ work: retryWork(w) }));
+  async retry(workId: string, reviewed = false): Promise<SharedWork> {
+    const work = await this.change(workId, (w) => {
+      if (!reviewed && interruptedAttempts(w).length) {
+        return { refusal: 'Check the interrupted steps for changes before retrying.' };
+      }
+      return { work: retryWork(w) };
+    });
     await this.advance(workId);
     return this.works.get(workId) ?? work;
   }
@@ -250,7 +259,7 @@ export class SharedWorkCoordinator {
     }
   }
 
-  private async checkWorkspace(workId: string, to: string): Promise<void> {
+  private async checkWorkspace(workId: string, to: string) {
     const work = this.mustGet(workId);
     const desk = await this.deps.registry.deskForSession(work.lead.chatId);
     const positions = work.decision?.positions ?? [];
@@ -264,6 +273,7 @@ export class SharedWorkCoordinator {
       throw new Error('A chat is no longer in this workspace.');
     }
     if (this.disposed || this.mustGet(workId).status === 'stopped') throw new Error('Shared work stopped.');
+    return desk;
   }
 
   private clearDeadline(attemptId: string): void {
@@ -279,8 +289,12 @@ export class SharedWorkCoordinator {
       next = startAttempt(next, step.id, attemptId, step.assignee.chatId, this.now());
       const busy = this.deps.driverOf(step.assignee.chatId)?.activeForegroundTurnId() != null;
       if (busy) next = { ...next, steps: next.steps.map((s) => s.id === step.id ? { ...s, note: 'Queued · chat busy' } : s) };
-      const settle = (outcome: Pick<TurnOutcome, 'answer' | 'error' | 'unread'>) =>
+      let release: (() => void) | undefined;
+      const settle = (outcome: Pick<TurnOutcome, 'answer' | 'error' | 'unread'>) => {
+        release?.();
+        release = undefined;
         void this.settled(work.id, step.id, attemptId, outcome);
+      };
       if (work.decision) {
         this.deadlines.set(attemptId, setTimeout(() => {
           settle({ answer: null, error: 'Time limit reached' });
@@ -298,17 +312,15 @@ export class SharedWorkCoordinator {
             workId: work.id,
             chat: { sessionId: work.lead.chatId, role: 'request', conversationId: work.id, hop: 1, messageId: attemptId },
           },
-          beforeStart: async () => {
-            await this.checkWorkspace(work.id, step.assignee.chatId);
-            await this.lock.run(async () => {
-              const current = this.mustGet(work.id);
-              const active = current.steps.find((s) => s.id === step.id);
-              if (active?.status !== 'working' || active.attempts.at(-1)?.id !== attemptId) throw new Error('Step cancelled.');
-              if (active.note) await this.commit({
-                ...current, updatedAt: this.now(),
-                steps: current.steps.map((s) => s === active ? { ...s, note: undefined } : s),
-              });
-            });
+          beforeStart: async (signal) => {
+            const desk = await this.checkWorkspace(work.id, step.assignee.chatId);
+            const note = (text?: string) => this.stepNote(work.id, step.id, attemptId, text);
+            if (!work.decision) {
+              const cwd = cwdForSession(desk, step.assignee.chatId);
+              release = await this.folders.acquire(cwd, signal, () => note('Queued · folder in use'));
+              await this.checkWorkspace(work.id, step.assignee.chatId);
+            }
+            await note();
           },
           onSettled: settle,
         },
@@ -317,6 +329,18 @@ export class SharedWorkCoordinator {
     }
     if (next !== work) await this.commit(next);
     return sends;
+  }
+
+  private stepNote(workId: string, stepId: string, attemptId: string, note?: string): Promise<void> {
+    return this.lock.run(async () => {
+      const current = this.mustGet(workId);
+      const active = current.steps.find((s) => s.id === stepId);
+      if (active?.status !== 'working' || active.attempts.at(-1)?.id !== attemptId) throw new Error('Step cancelled.');
+      if (active.note !== note) await this.commit({
+        ...current, updatedAt: this.now(),
+        steps: current.steps.map((s) => s === active ? { ...s, note } : s),
+      });
+    });
   }
 
   private async report(work: SharedWork): Promise<Send[]> {

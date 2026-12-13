@@ -3,6 +3,7 @@ import { runSingleShotTurn, mentionedSkills, skillAttachment, toolsForMode, with
 import type { SessionRuntime } from './session-runtime.js';
 import { settleWorkingScreenshots } from './settle-working-screenshots.js';
 import { createSubagentSpawner } from './subagents.js';
+import { workContext } from './work-context.js';
 import { resolveTurnModel } from './turn-model.js';
 
 // `RunTurnOptions` now lives in `@moxxy/sdk` so the runner client (which has
@@ -140,7 +141,7 @@ export async function* runTurn(
       tools: toolsForMode(tools, strategy.name),
       allTools: session.tools,
       skills: session.skills,
-      log: session.log,
+      log: workContext(session.log, turnId),
       compactor: session.compactors.getActive(),
       cacheStrategy: session.cacheStrategies.getActive(),
       ...(session.elisionSettings ? { elision: session.elisionSettings } : {}),

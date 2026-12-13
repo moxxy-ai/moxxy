@@ -848,3 +848,7 @@ it('requires a new proposal or a target chat for decision actions', () => {
   expect(() => validateIpcInput('sharedWork.execute', { workId: 'a', chatId: '' })).toThrow();
   expect(() => validateIpcInput('sharedWork.execute', { workId: 'a', chatId: 'docs' })).not.toThrow();
 });
+
+it('never treats a string as confirmation that a step can be repeated', () => {
+  expect(() => validateIpcInput('sharedWork.retry', { workId: 'w', reviewed: 'false' })).toThrow();
+});

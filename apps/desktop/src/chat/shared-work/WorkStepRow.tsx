@@ -24,7 +24,7 @@ export function WorkStepRow({
   readonly chats: ReadonlyArray<WorkChatOption>;
   readonly editing: boolean;
   readonly busy: boolean;
-  readonly onOpenChat: (chatId: string) => void;
+  readonly onOpenChat: (chatId: string, turnId?: string) => void;
   readonly onAssign: (stepId: string, chatId: string) => void;
   readonly onStartEdit: (stepId: string) => void;
   readonly onSaveEdit: (stepId: string, title: string) => void;
@@ -75,7 +75,7 @@ export function WorkStepRow({
               type="button"
               className="work-step__chat"
               aria-label={`Open #${step.chatName}`}
-              onClick={() => onOpenChat(step.chatId)}
+              onClick={() => onOpenChat(step.chatId, step.result?.turnId)}
             >
               #{step.chatName}
             </button>

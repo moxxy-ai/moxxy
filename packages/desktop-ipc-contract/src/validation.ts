@@ -386,7 +386,7 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   'sharedWork.list': z.object({ deskId: z.string().min(1).max(256).optional() }).optional(),
   'sharedWork.assign': z.object({ workId: sharedWorkId, stepId: sharedWorkId, chatId: z.string().min(1).max(256) }),
   'sharedWork.editStep': z.object({ workId: sharedWorkId, stepId: sharedWorkId, title: z.string().min(1).max(2000) }),
-  'sharedWork.retry': z.object({ workId: sharedWorkId }),
+  'sharedWork.retry': z.object({ workId: sharedWorkId, reviewed: z.boolean().optional() }),
   'sharedWork.revise': z.object({ workId: sharedWorkId, proposal: z.string().trim().min(1).max(8000) }).strict(),
   'sharedWork.execute': z.object({ workId: sharedWorkId, chatId: z.string().min(1).max(256) }).strict(),
   'sharedWork.stop': z.object({ workId: sharedWorkId }),

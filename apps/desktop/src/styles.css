@@ -3882,6 +3882,37 @@ button.trigger__chip { text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
   .context-picker__message:enabled:hover { background: var(--color-input-soft); }
 }
+.chat-thread {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: var(--space-6);
+  padding: var(--space-4) 0;
+  background: none;
+  border: 0;
+  color: var(--color-text-muted);
+  font-size: var(--type-label);
+  cursor: pointer;
+}
+.chat-thread:focus-visible { outline: 2px solid var(--color-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .chat-thread:hover { color: var(--color-text); }
+}
+.chat-sources {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+.chat-sources > button {
+  background: var(--color-card-bg);
+  padding-inline: var(--space-6) var(--space-8);
+  cursor: pointer;
+}
+.chat-sources > button:focus-visible { outline: 2px solid var(--color-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .chat-sources > button:hover { background: var(--color-input-soft); }
+}
 .chat-chip {
   display: inline-flex;
   align-items: center;
@@ -5963,6 +5994,8 @@ button.toast__open { cursor: pointer; }
   color: var(--color-text);
 }
 .sched-form__summary svg { flex-shrink: 0; margin-top: var(--space-2); color: var(--color-text-muted); }
+
+.moxxy-modal { color: var(--color-text); }
 
 /* A dialog that pops: it grows from just smaller and transparent, staying
  * centred, while its backdrop fades in. It leaves at once, faster than it came. */
