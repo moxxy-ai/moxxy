@@ -123,6 +123,15 @@ the pane and the palette all read that list. Settings holds Providers, Voice,
 Jev, Vault and Preferences, and opens on Providers. Extensions holds MCP and
 Skills.
 
+Google appears alongside the other account choices during setup. In Providers,
+Google Antigravity uses the existing connection row, its letter tile and the
+masked authorization prompt. Searching for Google, Gemini, Antigravity or
+install agy opens Providers. The header and model setting use the account's
+selected model when the person has not chosen one. The connection row and
+the update card both offer Update only when Moxxy can run the updater.
+Otherwise they show the same manual instructions.
+OpenCode remains the account-free option.
+
 The Skills gallery has a "Workspace skills" box: a card holding a workspace
 picker (the active workspace until another is picked), the chosen folder in a
 small mono line, and that workspace's own skills, or a note naming the folders
