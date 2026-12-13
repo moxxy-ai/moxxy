@@ -71,11 +71,12 @@ export interface IpcEvents {
   'computer.changed': { workspaceId: string; turns: ReadonlyArray<ComputerControlSnapshot> };
   /** The shared per-session model override changed. */
   'session.model.changed': { workspaceId: string; model: string | null; contextWindow?: number };
-  /** The shared per-session auto-approve flag changed. */
+  'chat.pending.changed': { workspaceId: string; messageIds: readonly string[] };
   /** The chat's queue in the host changed (a message added, taken, removed or moved). */
   'session.queue.changed': { workspaceId: string; items: ReadonlyArray<QueuedTurn> };
   /** A shared work started or changed (a step sent, answered, stopped, given to another chat). */
   'sharedWork.changed': { work: SharedWork };
+  /** The shared per-session auto-approve flag changed. */
   'session.autoApprove.changed': { workspaceId: string; enabled: boolean };
   /** The workspace transcript was cleared by another attached surface. */
   'chat.cleared': { workspaceId: string };

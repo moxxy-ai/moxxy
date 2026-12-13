@@ -15,7 +15,7 @@ import { getSessionModel, getSessionModelContextWindow } from '../session-models
 import { SharedWorkCoordinator } from '../shared-work/coordinator.js';
 import type { SharedWorkStore } from '../shared-work/store.js';
 import type { TurnRequest } from '../turn-queue.js';
-import { ChatMessenger } from './chat-messenger.js';
+import { ChatMessenger, type ChatMessengerDeps } from './chat-messenger.js';
 
 /** How long a message waits for the other chat's runner to come up. */
 const DRIVER_READY_TIMEOUT_MS = 60_000;
@@ -25,8 +25,15 @@ export interface HostChatMessengerDeps {
   readonly pool: Pick<RunnerPool, 'getOrCreate'>;
 }
 
-export function createHostChatMessenger({ desks, pool }: HostChatMessengerDeps): ChatMessenger {
-  return new ChatMessenger({ registry: desks, driverOf: (sessionId) => drivers.get(sessionId), deliver: hostDeliver(desks, pool) });
+export function createHostChatMessenger(
+  { desks, pool, onPending }: HostChatMessengerDeps & Pick<ChatMessengerDeps, 'onPending'>,
+): ChatMessenger {
+  return new ChatMessenger({
+    registry: desks,
+    driverOf: (sessionId) => drivers.get(sessionId),
+    deliver: hostDeliver(desks, pool),
+    ...(onPending ? { onPending } : {}),
+  });
 }
 
 export interface HostSharedWorkDeps extends HostChatMessengerDeps {

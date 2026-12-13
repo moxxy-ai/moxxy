@@ -5,6 +5,7 @@ import { useChatMessageStatus } from './useChatMessageStatus';
 import { useOpenChat } from './useOpenChat';
 
 const TONE: Record<ChatMessageStatus['kind'], ChatMessageTone> = {
+  unconfirmed: 'dim',
   sent: 'dim',
   queued: 'dim',
   reading: 'live',
@@ -16,7 +17,7 @@ const TONE: Record<ChatMessageStatus['kind'], ChatMessageTone> = {
 
 /** A message this chat's agent sent to another chat, with where it stands. */
 export function OutgoingChatMessage({ message }: { readonly message: ChatMessageDisplay }): JSX.Element {
-  const status = useChatMessageStatus(message);
+  const { status, end, failed } = useChatMessageStatus(message);
   const openChat = useOpenChat();
   return (
     <ChatMessageBubble
@@ -25,6 +26,8 @@ export function OutgoingChatMessage({ message }: { readonly message: ChatMessage
       chatName={message.chatName}
       text={message.message}
       status={{ text: chatMessageStatusText(status), tone: TONE[status.kind] }}
+      onEnd={end}
+      endFailed={failed}
       onOpenChat={openChat}
     />
   );

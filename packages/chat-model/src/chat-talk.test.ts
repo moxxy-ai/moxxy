@@ -106,6 +106,12 @@ describe('chat messages in a transcript', () => {
     expect(chatMessageStatus(message, [unread], null)).toEqual({ kind: 'unread' });
   });
 
+  it('prefers a recorded answer, but never claims a vanished delivery is still live', () => {
+    const reply = prompt('t', 'OK', { sessionId: 's-b', role: 'reply', messageId: 'm-1' });
+    expect(chatMessageStatus(message, [reply], null, false)).toEqual({ kind: 'answered' });
+    expect(chatMessageStatusText(chatMessageStatus(message, [], null, false))).toBe('Delivery unconfirmed');
+  });
+
   it('keeps a queued message queued while the other chat is out of sight', () => {
     expect(chatMessageStatus({ ...message, delivery: 'queued' }, [], null)).toEqual({ kind: 'queued', position: null });
   });

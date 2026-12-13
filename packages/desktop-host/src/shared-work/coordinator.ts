@@ -8,11 +8,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { interruptedAttempts } from '@moxxy/desktop-ipc-contract';
-import type { EnqueueTurnResult, QueuedTurn, SharedWork, WorkChat } from '@moxxy/desktop-ipc-contract';
+import type { EnqueueTurnResult, SharedWork, WorkChat } from '@moxxy/desktop-ipc-contract';
 import type { ChatsAnswer, ChatsShareWorkParams } from '@moxxy/runner';
 import { createMutex, type UserPromptEvent } from '@moxxy/sdk';
 import type { WorkspaceRegistry } from '@moxxy/workspace-registry';
-import type { ChatDriverView } from '../chat-messaging/chat-messenger.js';
+import { cancelChatMessage, type ChatDriverView } from '../chat-messaging/chat-messenger.js';
 import type { TurnOutcome, TurnRequest } from '../turn-queue.js';
 import {
   assignStep,
@@ -37,9 +37,6 @@ import type { SharedWorkStore } from './store.js';
 /** What the coordinator needs of a chat's live driver. */
 export interface WorkDriverView extends ChatDriverView {
   turnPrompt(turnId: string): UserPromptEvent | undefined;
-  queuedTurns(): ReadonlyArray<QueuedTurn>;
-  dropQueuedTurn(id: string): void;
-  abortTurn(turnId: string): void;
 }
 
 export interface SharedWorkDeps {
@@ -231,12 +228,7 @@ export class SharedWorkCoordinator {
 
   private takeBack(chatId: string, attemptId: string): void {
     this.clearDeadline(attemptId);
-    const driver = this.deps.driverOf(chatId);
-    if (!driver) return;
-    for (const item of driver.queuedTurns()) if (item.from?.messageId === attemptId) driver.dropQueuedTurn(item.id);
-    const active = driver.activeForegroundTurnId();
-    const origin = active ? driver.turnOrigin(active) : undefined;
-    if (active && origin?.chat && origin.chat.messageId === attemptId) driver.abortTurn(active);
+    cancelChatMessage(this.deps.driverOf(chatId), attemptId);
   }
 
   /** Send every step that can go now, or the results once all are done. */

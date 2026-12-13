@@ -8,6 +8,7 @@
 import { readSessionEventPage, type EventPage } from '@moxxy/core';
 import { historyPageForClient, readAttachmentChunk } from '@moxxy/sdk';
 import { chatContextMessages } from '../chat-messaging/context.js';
+import type { ChatMessenger } from '../chat-messaging/chat-messenger.js';
 import { channelSessionId } from '@moxxy/runner';
 import { listChannelCatalog } from '../channel-catalog';
 import type { RunnerPool } from '../runner-pool';
@@ -19,6 +20,11 @@ type HistoryReader = (
   sessionId: string,
   opts: { readonly before: number | null; readonly limit: number },
 ) => Promise<EventPage>;
+
+export function registerExchangeHandlers(messenger: ChatMessenger): void {
+  handle('chat.pending', async ({ workspaceId }) => messenger.pending(workspaceId));
+  handle('chat.endExchange', ({ workspaceId, messageId }) => messenger.endExchange(workspaceId, messageId));
+}
 
 export function registerChatHandlers(
   pool: RunnerPool,

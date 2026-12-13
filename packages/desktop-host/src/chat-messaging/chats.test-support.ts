@@ -156,4 +156,3 @@ export async function workspace(names: ReadonlyArray<string>, folder = 'project'
   for (const name of names) ids.push((await registry.createSession(desk.id, name)).session.id);
   return { registry, desk, ids };
 }
-

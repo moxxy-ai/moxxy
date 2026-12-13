@@ -67,6 +67,7 @@ export function incomingChatMessage(event: MoxxyEvent): IncomingChatMessage | nu
 }
 
 export type ChatMessageStatus =
+  | { readonly kind: 'unconfirmed' }
   | { readonly kind: 'sent' }
   /** `position` counts from 1; null when the other chat's queue is out of sight. */
   | { readonly kind: 'queued'; readonly position: number | null }
@@ -89,6 +90,7 @@ export function chatMessageStatus(
   message: ChatMessageDisplay,
   ownEvents: ReadonlyArray<MoxxyEvent>,
   other: OtherChatState | null,
+  pending?: boolean,
 ): ChatMessageStatus {
   const reply = ownEvents
     .map(incomingChatMessage)
@@ -98,6 +100,7 @@ export function chatMessageStatus(
     if (reply.outcome === 'no-answer') return { kind: 'no-answer' };
     return { kind: 'answered' };
   }
+  if (pending === false) return { kind: 'unconfirmed' };
   if (other) {
     const waiting = other.queue.findIndex((item) => item.from?.messageId === message.messageId);
     if (waiting >= 0) return { kind: 'queued', position: waiting + 1 };
@@ -114,6 +117,8 @@ export function chatMessageStatus(
 
 export function chatMessageStatusText(status: ChatMessageStatus): string {
   switch (status.kind) {
+    case 'unconfirmed':
+      return 'Delivery unconfirmed';
     case 'sent':
       return 'Sent';
     case 'queued':

@@ -27,6 +27,46 @@ function messengerFor(registry: WorkspaceRegistry, maxHops = 10): ChatMessenger 
 }
 
 describe('ChatMessenger, two chats talking', () => {
+  it('ends only this exchange, removing its waiting messages without prompting the sender again', async () => {
+    const ws = await workspace(['Release planning', 'Test review', 'Docs']);
+    const [aId, bId, cId] = ws.ids as [string, string, string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, []);
+    const b = await chat(() => messenger, bId, [], { held: true });
+    const busy = drivers.get(bId);
+    await busy?.enqueueTurn({ prompt: 'My own work' });
+    await until(() => b.prompts().length === 1);
+    const turn = busy?.activeForegroundTurnId();
+    const first = await messenger.message(aId, { turnId: 'one', chat: bId, message: 'First' });
+    await messenger.message(aId, { turnId: 'one', chat: bId, message: 'Related' });
+    await messenger.message(aId, { turnId: 'two', chat: bId, message: 'Separate' });
+    const id = first.delivered?.messageId ?? '';
+    expect(messenger.pending(aId)).toContain(id);
+    expect(messenger.pending(cId)).toEqual([]);
+    await messenger.endExchange(cId, id);
+    expect(busy?.queuedTurns()).toHaveLength(3);
+    await messenger.endExchange(aId, id);
+    expect(busy?.queuedTurns().map((q) => q.prompt)).toEqual(['Separate']);
+    expect(busy?.activeForegroundTurnId()).toBe(turn);
+    expect(messenger.pending(aId)).toHaveLength(1);
+    expect(a.prompts()).toHaveLength(0);
+    expect(messengerFor(ws.registry).pending(aId)).toEqual([]);
+  });
+
+  it('aborts an active exchange without sending a fresh turn back to its sender', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, []);
+    const b = await chat(() => messenger, bId, [], { held: true });
+    const sent = await messenger.message(aId, { turnId: 'one', chat: bId, message: 'Ping' });
+    await until(() => b.prompts().length === 1);
+    await messenger.endExchange(aId, sent.delivered?.messageId ?? '');
+    await until(() => drivers.get(bId)?.activeForegroundTurnId() === null);
+    expect(messenger.pending(aId)).toEqual([]);
+    expect(a.prompts()).toHaveLength(0);
+  });
+
   it('delivers A’s message to B and brings B’s final answer back to A as a new message', async () => {
     const ws = await workspace(['Release planning', 'Test review']);
     const [aId, bId] = ws.ids as [string, string];
@@ -64,6 +104,7 @@ describe('ChatMessenger, two chats talking', () => {
     expect(a.toolOutput('call-1')).toContain('Sent to #Test review');
     // Exactly one turn per message, and the reply does not bounce on by itself.
     await until(() => a.session.log.ofType('assistant_message').length === 2);
+    await until(() => messenger.pending(aId).length === 0);
     expect(b.prompts()).toHaveLength(1);
   });
 

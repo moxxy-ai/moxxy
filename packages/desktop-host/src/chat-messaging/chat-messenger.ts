@@ -7,7 +7,7 @@
  * Chats are addressed by id; a name works only when one chat has it.
  */
 import { randomUUID } from 'node:crypto';
-import type { EnqueueTurnResult } from '@moxxy/desktop-ipc-contract';
+import type { EnqueueTurnResult, QueuedTurn } from '@moxxy/desktop-ipc-contract';
 import type { ChatsAnswer, ChatsListParams, ChatsMessageParams } from '@moxxy/runner';
 import type { ChatOrigin, TriggerOrigin } from '@moxxy/sdk';
 import type { WorkspaceRegistry } from '@moxxy/workspace-registry';
@@ -20,6 +20,9 @@ export const DEFAULT_MAX_CHAT_HOPS = 10;
 export interface ChatDriverView {
   activeForegroundTurnId(): string | null;
   turnOrigin(turnId: string): TriggerOrigin | undefined;
+  queuedTurns(): ReadonlyArray<QueuedTurn>;
+  dropQueuedTurn(id: string): void;
+  abortTurn(turnId: string): void;
 }
 
 export interface ChatMessengerDeps {
@@ -28,6 +31,7 @@ export interface ChatMessengerDeps {
   readonly deliver: (sessionId: string, request: TurnRequest) => Promise<EnqueueTurnResult>;
   readonly driverOf: (sessionId: string) => ChatDriverView | undefined;
   readonly maxHops?: number;
+  readonly onPending?: (fromId: string, messageIds: readonly string[]) => void;
 }
 
 export interface ChatEntry {
@@ -39,9 +43,36 @@ type Resolved = { readonly chat: ChatEntry } | { readonly refusal: string };
 
 export class ChatMessenger {
   private readonly maxHops: number;
+  private readonly live = new Map<string, { fromId: string; toId: string; deskId: string; conversationId: string }>();
 
   constructor(private readonly deps: ChatMessengerDeps) {
     this.maxHops = deps.maxHops ?? DEFAULT_MAX_CHAT_HOPS;
+  }
+
+  /** Only messages whose request or reply this host can still deliver. */
+  pending(fromId: string): string[] {
+    return [...this.live].filter(([, item]) => item.fromId === fromId).map(([id]) => id);
+  }
+
+  async endExchange(fromId: string, messageId: string): Promise<void> {
+    const item = this.live.get(messageId);
+    if (!item || item.fromId !== fromId) return;
+    const desk = await this.deps.registry.deskForSession(fromId);
+    if (desk?.id !== item.deskId) return;
+    for (const [id, current] of this.live) {
+      if (current.deskId !== desk.id || current.conversationId !== item.conversationId) continue;
+      this.finish(id);
+      for (const chatId of [current.fromId, current.toId]) {
+        if (desk.sessions.some((s) => s.id === chatId)) cancelChatMessage(this.deps.driverOf(chatId), id);
+      }
+    }
+  }
+
+  private finish(messageId: string): void {
+    const item = this.live.get(messageId);
+    if (!item) return;
+    this.live.delete(messageId);
+    this.deps.onPending?.(item.fromId, this.pending(item.fromId));
   }
 
   async list(fromId: string, _request: ChatsListParams): Promise<ChatsAnswer> {
@@ -62,6 +93,7 @@ export class ChatMessenger {
     const target = resolved.chat;
 
     const exchange = this.exchangeOf(fromId, request.turnId);
+    if (!exchange) return { text: 'The person ended this exchange. Do not send further messages.' };
     if (exchange.hop > this.maxHops) {
       return {
         text:
@@ -72,18 +104,32 @@ export class ChatMessenger {
 
     const busy = this.isBusy(target.id);
     const message = { ...exchange, messageId: randomUUID() };
+    const { messageId, conversationId } = message;
+    this.live.set(messageId, { fromId, toId: target.id, deskId: desk.id, conversationId });
+    this.deps.onPending?.(fromId, this.pending(fromId));
     const beforeStart = async () => {
       const current = await this.deps.registry.deskForSession(fromId);
+      if (!this.live.has(messageId)) throw new Error('This exchange has ended.');
       if (current?.id !== desk.id || !current.sessions.some((s) => s.id === target.id)) {
         throw new Error('The chats are no longer in this workspace.');
       }
     };
-    const result = await this.deps.deliver(target.id, {
-      beforeStart,
-      prompt: request.message,
-      origin: chatOrigin(from.name, { sessionId: fromId, role: 'request', ...message }),
-      onSettled: (outcome) => void this.sendBack(target, fromId, message, outcome, beforeStart).catch(() => undefined),
-    });
+    let result: EnqueueTurnResult;
+    try {
+      result = await this.deps.deliver(target.id, {
+        beforeStart,
+        prompt: request.message,
+        origin: chatOrigin(from.name, { sessionId: fromId, role: 'request', ...message }),
+        onSettled: (outcome) => {
+          if (this.live.has(messageId)) {
+            void this.sendBack(target, fromId, message, outcome, beforeStart).catch(() => this.finish(messageId));
+          }
+        },
+      });
+    } catch (error) {
+      this.finish(messageId);
+      throw error;
+    }
     const queued = 'queuedId' in result || busy;
     const delivered = { messageId: message.messageId, chatId: target.id, chatName: target.name, queued };
     if (queued) {
@@ -115,24 +161,24 @@ export class ChatMessenger {
       (outcome.error
         ? `#${current.name} could not answer: ${outcome.error}`
         : `#${current.name} ended its turn without an answer.`);
-    await this.deps
-      .deliver(toId, {
-        beforeStart,
-        prompt,
-        origin: chatOrigin(current.name, {
-          sessionId: target.id,
-          role: 'reply',
-          ...message,
-          outcome: outcome.unread ? 'unread' : outcome.answer !== null ? 'answered' : 'no-answer',
-        }),
-      })
-      .catch(() => undefined);
+    await this.deps.deliver(toId, {
+      beforeStart,
+      prompt,
+      origin: chatOrigin(current.name, {
+        sessionId: target.id,
+        role: 'reply',
+        ...message,
+        outcome: outcome.unread ? 'unread' : outcome.answer !== null ? 'answered' : 'no-answer',
+      }),
+      onSettled: () => this.finish(message.messageId),
+    });
   }
 
   /** Where the sending turn sits in an exchange: the person's message starts one. */
-  private exchangeOf(fromId: string, turnId: string): Pick<ChatOrigin, 'conversationId' | 'hop'> {
+  private exchangeOf(fromId: string, turnId: string): Pick<ChatOrigin, 'conversationId' | 'hop'> | null {
     const origin = this.deps.driverOf(fromId)?.turnOrigin(turnId);
     const previous = origin?.kind === 'chat' ? origin.chat : undefined;
+    if (previous && !origin?.workId && !this.live.has(previous.messageId)) return null;
     return previous
       ? { conversationId: previous.conversationId, hop: previous.hop + 1 }
       : { conversationId: turnId, hop: 1 };
@@ -147,6 +193,14 @@ export class ChatMessenger {
     const desk = await this.deps.registry.deskForSession(sessionId);
     return desk ? desk.sessions.map((s) => ({ id: s.id, name: s.name })) : [];
   }
+}
+
+export function cancelChatMessage(driver: ChatDriverView | undefined, messageId: string): void {
+  if (!driver) return;
+  for (const item of driver.queuedTurns()) if (item.from?.messageId === messageId) driver.dropQueuedTurn(item.id);
+  const active = driver.activeForegroundTurnId();
+  const origin = active ? driver.turnOrigin(active) : undefined;
+  if (active && origin?.chat && origin.chat.messageId === messageId) driver.abortTurn(active);
 }
 
 function chatOrigin(name: string, chat: ChatOrigin): TriggerOrigin {

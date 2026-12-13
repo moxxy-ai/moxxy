@@ -68,7 +68,7 @@ import { registerPrefsHandlers } from './ipc/prefs';
 import { registerSettingsHandlers } from './ipc/settings';
 import { registerAgentsHandlers } from './ipc/agents';
 import { registerVaultHandlers } from './ipc/vault';
-import { registerChatHandlers } from './ipc/chat';
+import { registerChatHandlers, registerExchangeHandlers } from './ipc/chat';
 import { registerChatMediaHandlers, watchChatMediaCleanup } from './ipc/chat-media';
 import { ChatMediaStore } from './chat-media/store';
 import { electronFingerprint, electronThumbnail } from './chat-media/electron-images';
@@ -135,7 +135,12 @@ export function registerIpcHandlers(
 ): void {
   followBotModels(pool);
   // Chats of a workspace write to each other through one messenger.
-  setChatMessenger(createHostChatMessenger({ desks, pool }));
+  const messenger = createHostChatMessenger({
+    desks,
+    pool,
+    onPending: (workspaceId, messageIds) => broadcastHostEvent('chat.pending.changed', { workspaceId, messageIds }),
+  });
+  setChatMessenger(messenger);
   // A chat that leads a shared work gives its steps to other chats; the work outlives a restart.
   const sharedWork = createHostSharedWork({
     desks,
@@ -181,6 +186,7 @@ export function registerIpcHandlers(
     registerAgentsHandlers(pool);
     registerVaultHandlers(opts.accountSyncUrl);
     registerChatHandlers(pool, desks);
+    registerExchangeHandlers(messenger);
     registerChatMediaHandlers(desks, chatMediaStore(), electronFiles);
     registerChannelsHandlers({
       attachChat: async (sessionId, socketPath) => void (await pool.attach(sessionId, socketPath)),

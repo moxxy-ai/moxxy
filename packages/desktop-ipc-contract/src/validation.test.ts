@@ -300,6 +300,13 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('session.queue.sendNext', { id: 'q'.repeat(65) })).toThrow();
   });
 
+  it('scopes an exchange to its sender and message', () => {
+    expect(() => validateIpcInput('chat.pending', { workspaceId: '' })).toThrow();
+    expect(() => validateIpcInput('chat.endExchange', { workspaceId: 'a', messageId: 'm' })).not.toThrow();
+    expect(() => validateIpcInput('chat.endExchange', { workspaceId: 'a', messageId: '' })).toThrow();
+    expect(() => validateIpcInput('chat.endExchange', { messageId: 'm' })).toThrow();
+  });
+
   it('requires both chat ids to quote a chat and a source turn to send a quote', () => {
     expect(() => validateIpcInput('chat.context', { workspaceId: 'a', sourceId: 'b' })).not.toThrow();
     expect(() => validateIpcInput('chat.context', { sourceId: 'b' })).toThrow();

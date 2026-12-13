@@ -2,6 +2,11 @@ import { describe, it, expect } from 'vitest';
 import { dispatch, IpcError } from './dispatch.js';
 
 describe('dispatch', () => {
+  it('rejects a request to stop an exchange without the sending chat', async () => {
+    const result = await dispatch('chat.endExchange', [{ messageId: 'message' }], async () => undefined);
+    expect(result).toMatchObject({ ok: false, error: { code: 'invalid-payload' } });
+  });
+
   it('returns ok with the handler value', async () => {
     const r = await dispatch('connection.activeWorkspace', [], async () => 'ws-1');
     expect(r).toEqual({ ok: true, value: 'ws-1' });

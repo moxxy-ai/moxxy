@@ -631,6 +631,8 @@ export interface IpcCommands {
   'surface.close': (args: { workspaceId: string; surfaceId: string }) => Promise<void>;
 
   // ---- Chat transcript history (read from the authoritative session log) ----
+  'chat.pending': (args: { workspaceId: string }) => Promise<readonly string[]>;
+  'chat.endExchange': (args: { workspaceId: string; messageId: string }) => Promise<void>;
   'chat.context': (args: { workspaceId: string; sourceId: string }) => Promise<ReadonlyArray<ContextCandidate>>;
   /** Page the workspace's sole authoritative log. A connected runner serves
    *  its live log; during startup the desktop host reads the same validated

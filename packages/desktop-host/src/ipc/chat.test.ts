@@ -10,7 +10,9 @@ import type { DeskStore } from '../desks';
 import type { RunnerPool } from '../runner-pool';
 import { UNBOUND_ID } from '../runner-pool';
 import type { RunnerSupervisor } from '../runner-supervisor';
-import { registerChatHandlers } from './chat';
+import { registerChatHandlers, registerExchangeHandlers } from './chat';
+import { ChatMessenger } from '../chat-messaging/chat-messenger';
+import { chat, drivers, useChatHome, workspace } from '../chat-messaging/chats.test-support';
 import { setActiveBus } from './shared';
 
 type Handler = (...args: unknown[]) => Promise<unknown>;
@@ -178,5 +180,33 @@ describe('large attachments in chat history', () => {
     const { readAttachment, readHistory } = setup({ known: false });
     await expect(readAttachment({ workspaceId: 'guessed', seq: 4, index: 0, offset: 0 })).resolves.toBeNull();
     expect(readHistory).not.toHaveBeenCalled();
+  });
+});
+
+describe('chat exchanges', () => {
+  useChatHome();
+
+  it('lets the sending chat end an outstanding exchange through the host', async () => {
+    const ws = await workspace(['Release planning', 'Review']);
+    const [from, to] = ws.ids as [string, string];
+    const handlers = new Map<string, Handler>();
+    setActiveBus({ handle: (name: string, handler: Handler) => handlers.set(name, handler) } as unknown as CommandBus);
+    const messenger = new ChatMessenger({
+      registry: ws.registry,
+      driverOf: (id) => drivers.get(id),
+      deliver: async (id, request) => {
+        const driver = drivers.get(id);
+        if (!driver) throw new Error('Missing chat');
+        return driver.enqueueTurn(request);
+      },
+    });
+    registerExchangeHandlers(messenger);
+    await chat(() => messenger, to, [], { held: true });
+    const answer = await messenger.message(from, { turnId: 'one', chat: to, message: 'First' });
+    const pending = () => handlers.get('chat.pending')?.({ workspaceId: from });
+    const messageId = answer.delivered?.messageId;
+    expect(await pending()).toEqual([messageId]);
+    await handlers.get('chat.endExchange')?.({ workspaceId: from, messageId });
+    expect(await pending()).toEqual([]);
   });
 });

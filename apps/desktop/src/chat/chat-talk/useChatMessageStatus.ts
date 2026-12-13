@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react';
-import { askStore, chatStore } from '@moxxy/client-core';
+import { useState, useSyncExternalStore } from 'react';
+import { askStore, chatStore, endChatExchange } from '@moxxy/client-core';
 import { chatMessageStatus, type ChatMessageStatus } from '@moxxy/chat-model';
 import type { ChatMessageDisplay } from '@moxxy/sdk';
 import { useChatTalk } from './ChatTalkContext';
@@ -19,8 +19,10 @@ function subscribe(listener: () => void): () => void {
  * stores tick on every streamed chunk, so the status is read as a string and
  * changes identity only when it changes.
  */
-export function useChatMessageStatus(message: ChatMessageDisplay): ChatMessageStatus {
-  const { events } = useChatTalk();
+export function useChatMessageStatus(message: ChatMessageDisplay) {
+  const { events, pending, workspaceId } = useChatTalk();
+  const [failed, setFailed] = useState(false);
+  const live = pending?.includes(message.messageId);
   const read = (): string => {
     const other = chatStore.getChat(message.chatId);
     const status = chatMessageStatus(message, events, {
@@ -28,8 +30,13 @@ export function useChatMessageStatus(message: ChatMessageDisplay): ChatMessageSt
       activeTurnId: other.activeTurnId,
       queue: chatStore.getQueue(message.chatId),
       asking: askStore.getAll().some((ask) => ask.workspaceId === message.chatId),
-    });
+    }, live);
     return JSON.stringify(status);
   };
-  return JSON.parse(useSyncExternalStore(subscribe, read, read)) as ChatMessageStatus;
+  const status = JSON.parse(useSyncExternalStore(subscribe, read, read)) as ChatMessageStatus;
+  const end = live && workspaceId ? () => {
+    setFailed(false);
+    void endChatExchange(workspaceId, message.messageId).catch(() => setFailed(true));
+  } : undefined;
+  return { status, end, failed: live && failed };
 }

@@ -23,6 +23,7 @@ beforeEach(() => {
   __setApiOverride({
     invoke: async (name: string, args: unknown) => {
       calls.push([name, args]);
+      if (name === 'chat.pending') return ['m-1'];
       return name === 'session.queue' ? [] : undefined;
     },
     subscribe: () => () => {},
@@ -81,6 +82,18 @@ function inChatA(node: JSX.Element, events: ReadonlyArray<MoxxyEvent> = []): voi
 }
 
 describe('a message this chat sent to another chat', () => {
+  it('ends the live exchange from the sent message without stopping the whole chat', async () => {
+    inChatA(<BlockView block={sentCall()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'End exchange' }));
+    expect(calls).toContainEqual(['chat.endExchange', { workspaceId: A, messageId: 'm-1' }]);
+  });
+
+  it('does not present a lost queue entry as still waiting after a restart', async () => {
+    inChatA(<BlockView block={sentCall({ ...sent, messageId: 'old', delivery: 'queued' })} />);
+    expect(await screen.findByText('Delivery unconfirmed')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'End exchange' })).toBeNull();
+  });
+
   it('is an outgoing message to that chat, with its avatar, its name and the whole text', () => {
     inChatA(<BlockView block={sentCall()} />);
     const bubble = screen.getByTestId('chat-message');

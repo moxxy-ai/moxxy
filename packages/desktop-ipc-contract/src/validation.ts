@@ -647,6 +647,8 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   // `before` is a session-log `seq` cursor; the page is RAW events. Both the
   // connected runner and host-side startup reader cap at the runner's
   // MAX_HISTORY_PAGE_LIMIT (2000), so bind the renderer to that ceiling.
+  'chat.pending': z.object({ workspaceId: z.string().min(1).max(256) }).strict(),
+  'chat.endExchange': z.object({ workspaceId: z.string().min(1).max(256), messageId: z.string().min(1).max(64) }).strict(),
   'chat.context': z.object({ workspaceId: z.string().min(1).max(256), sourceId: z.string().min(1).max(256) }).strict(),
   'chat.loadHistory': z.object({
     workspaceId: z.string().min(1).max(256),
