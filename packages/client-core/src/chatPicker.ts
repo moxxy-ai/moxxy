@@ -27,8 +27,8 @@ export function hashQueryAt(text: string, caret: number): WordQuery | null {
   return { start: caret - query.length - 1, end: caret + rest.length, query: query + rest };
 }
 
-/** A name as the menu compares it: lower case, accents gone. */
-function fold(text: string): string {
+/** Text as a search compares it (a chat's name, a message): lower case, accents gone. */
+export function foldText(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 }
 
@@ -39,17 +39,17 @@ export function chatOptions(
   query: string,
   limit = 8,
 ): ChatOption[] {
-  const wanted = fold(query);
+  const wanted = foldText(query);
   const others = sessions.filter((s) => s.id !== currentId);
   const names = new Map<string, number>();
-  for (const s of others) names.set(fold(s.name), (names.get(fold(s.name)) ?? 0) + 1);
+  for (const s of others) names.set(foldText(s.name), (names.get(foldText(s.name)) ?? 0) + 1);
   return others
-    .filter((s) => fold(s.name).includes(wanted))
+    .filter((s) => foldText(s.name).includes(wanted))
     .slice(0, limit)
     .map((s) => ({
       id: s.id,
       name: s.name,
-      description: (names.get(fold(s.name)) ?? 0) > 1 ? `id ${s.id.slice(0, 8)}` : '',
+      description: (names.get(foldText(s.name)) ?? 0) > 1 ? `id ${s.id.slice(0, 8)}` : '',
     }));
 }
 

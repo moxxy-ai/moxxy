@@ -1,7 +1,8 @@
-import { chatMessageOfCall, type Block as FoldedBlock } from '@moxxy/chat-model';
+import { chatMessageOfCall, sharedWorkOfCall, type Block as FoldedBlock } from '@moxxy/chat-model';
 import { SkillGroupView } from '../SkillGroupView';
 import { EventBlockView, stamp } from './EventBlockView';
 import { OutgoingChatMessage } from '../chat-talk/ChatMessages';
+import { SharedWorkBlock } from '../shared-work/SharedWorkBlock';
 import { ToolBlock } from './ToolBlock';
 import { SubagentView } from './SubagentView';
 import { SubagentGroupView } from './SubagentGroupView';
@@ -38,6 +39,14 @@ export function BlockView({
     case 'event':
       return <EventBlockView event={block.event} onPreviewImage={onPreviewImage} />;
     case 'tool-call': {
+      const work = sharedWorkOfCall(block);
+      if (work) {
+        return (
+          <TraceEntry kind="chat-out" meta={stamp(block.request.ts)}>
+            <SharedWorkBlock display={work} />
+          </TraceEntry>
+        );
+      }
       const sent = chatMessageOfCall(block);
       if (sent) {
         return (

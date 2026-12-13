@@ -7,11 +7,13 @@ export type ChatMessageTone = 'live' | 'warn' | 'done' | 'dim';
  * One message between two chats of a workspace, drawn as on a messenger: the
  * other chat's avatar and name over the bubble, and under an outgoing one, how
  * far it has got. `out` is what this chat sent; `in` what the other chat wrote
- * (`answer` when it answers this chat's message).
+ * (`answer` when it answers this chat's message, `step` when it is a step of a
+ * shared work the other chat leads).
  */
 export function ChatMessageBubble({
   direction,
   answer = false,
+  step = false,
   chatId,
   chatName,
   text,
@@ -20,13 +22,15 @@ export function ChatMessageBubble({
 }: {
   readonly direction: 'out' | 'in';
   readonly answer?: boolean;
+  /** A step of a shared work the other chat leads. */
+  readonly step?: boolean;
   readonly chatId: string;
   readonly chatName: string;
   readonly text: string;
   readonly status?: { readonly text: string; readonly tone: ChatMessageTone };
   readonly onOpenChat: (chatId: string) => void;
 }): JSX.Element {
-  const lead = direction === 'out' ? 'To' : answer ? 'Answer from' : 'From';
+  const lead = direction === 'out' ? 'To' : answer ? 'Answer from' : step ? 'Step from' : 'From';
   return (
     <div className="chat-talk" data-direction={direction} data-testid="chat-message">
       <div className="chat-talk__head">

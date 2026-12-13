@@ -11,14 +11,29 @@ import { textReply, toolUseReply } from '@moxxy/testing';
 import { cwdForSession } from '../desks';
 import { publishDriver, unpublishDriver } from '../ipc/shared';
 import { setSessionModel } from '../session-models';
-import { chatsResolverFor, createHostChatMessenger, setChatMessenger } from './host-chat-messenger';
-import { chat, drivers, until, useChatHome, workspace } from './chats.test-support';
+import path from 'node:path';
+import { SharedWorkStore } from '../shared-work/store';
+import {
+  chatsResolverFor,
+  createHostChatMessenger,
+  createHostSharedWork,
+  setChatMessenger,
+  setSharedWork,
+} from './host-chat-messenger';
+import { chat, drivers, testHome, until, useChatHome, workspace } from './chats.test-support';
 
 useChatHome();
+
+function publish(id: string) {
+  const driver = drivers.get(id);
+  if (!driver) throw new Error('Missing driver');
+  publishDriver(id, driver);
+}
 
 afterEach(() => {
   for (const id of drivers.keys()) unpublishDriver(id);
   setChatMessenger(null);
+  setSharedWork(null);
 });
 
 describe('createHostChatMessenger', () => {
@@ -34,7 +49,7 @@ describe('createHostChatMessenger', () => {
           started.push({ id, cwd });
           if (id === bId && !b) {
             b = await chat(() => messenger, bId, [textReply('Two tests fail.')]);
-            publishDriver(bId, drivers.get(bId)!);
+            publish(bId);
           }
         },
       },
@@ -45,7 +60,7 @@ describe('createHostChatMessenger', () => {
       textReply('Asked.'),
       textReply('Thanks.'),
     ]);
-    publishDriver(aId, drivers.get(aId)!);
+    publish(aId);
 
     await drivers.get(aId)?.enqueueTurn({ prompt: 'ask the test chat' });
 
@@ -68,5 +83,36 @@ describe('createHostChatMessenger', () => {
 
     setChatMessenger(createHostChatMessenger({ desks: ws.registry, pool: { getOrCreate: async () => undefined } }));
     expect((await resolver.list({ turnId: 't' })).text).toContain('Test review');
+  });
+});
+
+describe('createHostSharedWork', () => {
+  it('starts shared work only once the app has set it, and tells the window of every change', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const resolver = chatsResolverFor(aId);
+    const request = { turnId: 't', title: 'Release', steps: [{ title: 'Run the tests', chat: bId }] };
+    expect((await resolver.shareWork?.(request))?.text).toContain('not available');
+
+    const changed: string[] = [];
+    const pool = { getOrCreate: async () => undefined };
+    const messenger = createHostChatMessenger({ desks: ws.registry, pool });
+    const work = createHostSharedWork({
+      desks: ws.registry,
+      pool,
+      store: new SharedWorkStore(path.join(testHome(), 'desktop', 'shared-work.json')),
+      onChange: (w) => changed.push(w.status),
+    });
+    setSharedWork(work);
+    const b = await chat(() => messenger, bId, [textReply('Tests pass.')]);
+    publish(bId);
+
+    const answer = await resolver.shareWork?.(request);
+
+    if (!answer) throw new Error('Missing response');
+    expect(answer.work?.steps).toEqual([{ title: 'Run the tests', chatId: bId, chatName: 'Test review' }]);
+    await until(() => b.prompts().length === 1);
+    expect(changed[0]).toBe('running');
+    work.dispose();
   });
 });

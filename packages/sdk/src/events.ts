@@ -87,10 +87,13 @@ export interface UserPromptAttachment {
  * agent, never from the person.
  */
 export interface TriggerOrigin {
-  readonly kind: 'webhook' | 'schedule' | 'workflow' | 'checkpoint' | 'voice' | 'agent' | 'chat';
-  /** The trigger's name (webhook/schedule/workflow/checkpoint), for the marker label. */
+  readonly kind: 'webhook' | 'schedule' | 'workflow' | 'checkpoint' | 'voice' | 'agent' | 'chat' | 'work';
+  /** The trigger's name (webhook/schedule/workflow/checkpoint, the title of a shared `work`), for the marker label. */
   readonly name: string;
-  /** `agent`: the background work whose end the agent took up (`AgentBackgroundWork.id`), when it says. */
+  /**
+   * `agent`: the background work whose end the agent took up (`AgentBackgroundWork.id`), when it says.
+   * `work`, and `chat` when the message is a step of a shared work: that work's id.
+   */
   readonly workId?: string;
   /** `chat`: which chat wrote, and where the message sits in the exchange. */
   readonly chat?: ChatOrigin;
@@ -120,6 +123,16 @@ export interface UserPromptEvent extends EventBase {
   readonly origin?: TriggerOrigin;
   /** Chats of the workspace the person pointed to (`#name`, or joined to the message). */
   readonly chats?: ReadonlyArray<MentionedChat>;
+  /** Parts of other chats the person took into this message as context. */
+  readonly contexts?: ReadonlyArray<ChatContext>;
+}
+
+/** A part of another chat the person took into a message: quoted, with the chat it came from. */
+export interface ChatContext {
+  readonly turnId?: string;
+  readonly sessionId: string;
+  readonly name: string;
+  readonly text: string;
 }
 
 /** A chat the person pointed to in a message: its stable id and its name then. */

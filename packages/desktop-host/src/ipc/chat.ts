@@ -7,6 +7,7 @@
 
 import { readSessionEventPage, type EventPage } from '@moxxy/core';
 import { historyPageForClient, readAttachmentChunk } from '@moxxy/sdk';
+import { chatContextMessages } from '../chat-messaging/context.js';
 import { channelSessionId } from '@moxxy/runner';
 import { listChannelCatalog } from '../channel-catalog';
 import type { RunnerPool } from '../runner-pool';
@@ -24,6 +25,8 @@ export function registerChatHandlers(
   desks: DeskStore,
   readHistory: HistoryReader = readSessionEventPage,
 ): void {
+  handle('chat.context', ({ workspaceId, sourceId }) => chatContextMessages(desks, workspaceId, sourceId));
+
   handle('chat.loadHistory', async ({ workspaceId, before, limit }) => {
     const session = resolveSupervisor(pool, workspaceId)?.remote();
     if (session) {

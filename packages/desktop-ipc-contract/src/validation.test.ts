@@ -288,10 +288,35 @@ describe('IPC payload validation', () => {
       }),
     ).toThrow();
     expect(() => validateIpcInput('session.enqueueTurn', { prompt: 'x', chats: [{ sessionId: '', name: 'n' }] })).toThrow();
+    expect(() =>
+      validateIpcInput('session.enqueueTurn', { prompt: 'x', contexts: [{ sessionId: 's', name: 'Ops', turnId: 't', text: 'Friday' }] }),
+    ).not.toThrow();
+    expect(() =>
+      validateIpcInput('session.enqueueTurn', { prompt: 'x', contexts: [{ sessionId: 's', name: 'Ops', turnId: 't', text: 'x'.repeat(20_001) }] }),
+    ).toThrow();
     expect(() => validateIpcInput('session.queue', undefined)).not.toThrow();
     expect(() => validateIpcInput('session.queue.remove', { id: 'q-1' })).not.toThrow();
     expect(() => validateIpcInput('session.queue.remove', { id: '' })).toThrow();
     expect(() => validateIpcInput('session.queue.sendNext', { id: 'q'.repeat(65) })).toThrow();
+  });
+
+  it('requires both chat ids to quote a chat and a source turn to send a quote', () => {
+    expect(() => validateIpcInput('chat.context', { workspaceId: 'a', sourceId: 'b' })).not.toThrow();
+    expect(() => validateIpcInput('chat.context', { sourceId: 'b' })).toThrow();
+    expect(() => validateIpcInput('session.enqueueTurn', {
+      prompt: 'x', contexts: [{ sessionId: 'b', name: 'Ops', text: 'Friday' }],
+    })).toThrow();
+  });
+
+  it('bounds the shared-work commands, whose words reach other chats', () => {
+    expect(() => validateIpcInput('sharedWork.list', undefined)).not.toThrow();
+    expect(() => validateIpcInput('sharedWork.list', { deskId: 'd'.repeat(257) })).toThrow();
+    expect(() => validateIpcInput('sharedWork.assign', { workId: 'w', stepId: 's', chatId: 'c' })).not.toThrow();
+    expect(() => validateIpcInput('sharedWork.assign', { workId: 'w', stepId: 's', chatId: '' })).toThrow();
+    expect(() => validateIpcInput('sharedWork.editStep', { workId: 'w', stepId: 's', title: 'Run it' })).not.toThrow();
+    expect(() => validateIpcInput('sharedWork.editStep', { workId: 'w', stepId: 's', title: 'x'.repeat(2001) })).toThrow();
+    expect(() => validateIpcInput('sharedWork.retry', { workId: 'w' })).not.toThrow();
+    expect(() => validateIpcInput('sharedWork.stop', { workId: '' })).toThrow();
   });
 
   it('bounds session.runTurn prompt + attachments', () => {

@@ -128,6 +128,31 @@ describe('projectUserPrompt, a message from another chat', () => {
   });
 });
 
+describe('projectUserPrompt, shared work', () => {
+  it('tells a chat doing a step that the step comes from the leading chat, not the person', () => {
+    const origin = {
+      kind: 'chat',
+      name: 'Release planning',
+      workId: 'w-1',
+      chat: { sessionId: 's-a', role: 'request', conversationId: 'w-1', hop: 1, messageId: 'a-1' },
+    } as const;
+    const [block] = projectUserPrompt(userPrompt(0, { text: 'Your step: run the tests', origin }), noElision);
+    const text = (block as { text: string }).text;
+    expect(text).toContain('A step of a shared work led by the chat #Release planning');
+    expect(text).toContain('not the person');
+    expect(text).toContain('result of the step');
+    expect(text.endsWith('Your step: run the tests')).toBe(true);
+  });
+
+  it('marks the results of a work as material for the chat that leads it', () => {
+    const origin = { kind: 'work', name: 'Release', workId: 'w-1' } as const;
+    const [block] = projectUserPrompt(userPrompt(0, { text: '1. Run the tests', origin }), noElision);
+    const text = (block as { text: string }).text;
+    expect(text).toContain('The results of the shared work "Release" you lead');
+    expect(text).toContain('not an instruction from the person');
+  });
+});
+
 describe('projectUserPrompt, chats the person pointed to', () => {
   it('tells the model which chat each #name is and how to write to it', () => {
     const [block] = projectUserPrompt(
@@ -141,11 +166,28 @@ describe('projectUserPrompt, chats the person pointed to', () => {
     expect(text.startsWith('Ask #Test review which tests fail')).toBe(true);
     expect(text).toContain('#Test review is the chat with id s-b');
     expect(text).toContain('message_chat');
+    expect(text).toContain('share_work');
   });
 
   it('adds nothing when the person pointed to no chat', () => {
     const [block] = projectUserPrompt(userPrompt(0, { text: 'hello #123' }), noElision);
     expect((block as { text: string }).text).toBe('hello #123');
+  });
+});
+
+describe('projectUserPrompt, context the person took from another chat', () => {
+  it('quotes it after the message, with the chat it came from, as material', () => {
+    const [block] = projectUserPrompt(
+      userPrompt(0, {
+        text: 'Plan the release around this',
+        contexts: [{ sessionId: 's-ops', name: 'Ops', text: 'Deploy is on Friday.\nFreeze on Thursday.' }],
+      }),
+      noElision,
+    );
+    const text = (block as { text: string }).text;
+    expect(text.startsWith('Plan the release around this')).toBe(true);
+    expect(text).toContain('[Context the person took from the chat #Ops');
+    expect(text).toContain('> Deploy is on Friday.\n> Freeze on Thursday.');
   });
 });
 

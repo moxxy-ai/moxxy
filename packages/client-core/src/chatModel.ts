@@ -26,7 +26,7 @@ import {
   newBlockId,
   pairToolEvents,
   questionAnswerOf,
-  isChatMessageCallName,
+  isChatTalkCallName,
   type Block as FoldedBlock,
   type CompactToolMap,
   type IncrementalFold,
@@ -136,7 +136,7 @@ function isWorkStep(node: RenderNode): boolean {
   if (node.kind !== 'block') return false;
   const block = node.block;
   // An answered question and a message to another chat are things said, not steps.
-  if (block.kind === 'tool-call') return !questionAnswerOf(block.outcome) && !isChatMessageCallName(block.request.name);
+  if (block.kind === 'tool-call') return !questionAnswerOf(block.outcome) && !isChatTalkCallName(block.request.name);
   if (block.kind === 'event') return block.event.type === 'assistant_message' || block.event.type === 'reasoning_message';
   return block.kind === 'live-tools' || block.kind === 'skill-scope' || block.kind === 'subagent' || block.kind === 'subagent-group';
 }
@@ -333,7 +333,7 @@ export function groupToolNodes(nodes: ReadonlyArray<RenderNode>): RenderNode[] {
       n.block.kind === 'tool-call' &&
       !FILE_DIFF_TOOL_NAMES.has(n.block.request.name) &&
       // A message to another chat is drawn as a message, so it stands alone too.
-      !isChatMessageCallName(n.block.request.name)
+      !isChatTalkCallName(n.block.request.name)
     ) {
       run.push(n.block);
     } else {

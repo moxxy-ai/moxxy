@@ -30,7 +30,7 @@ export interface ChatMessengerDeps {
   readonly maxHops?: number;
 }
 
-interface ChatEntry {
+export interface ChatEntry {
   readonly id: string;
   readonly name: string;
 }
@@ -52,7 +52,9 @@ export class ChatMessenger {
   }
 
   async message(fromId: string, request: ChatsMessageParams): Promise<ChatsAnswer> {
-    const chats = await this.workspaceOf(fromId);
+    const desk = await this.deps.registry.deskForSession(fromId);
+    if (!desk) return { text: 'This chat is not in a workspace.' };
+    const chats = desk.sessions;
     const from = chats.find((c) => c.id === fromId);
     if (!from) return { text: 'This chat is not in a workspace, so it cannot write to other chats.' };
     const resolved = resolveChat(chats, fromId, request.chat);
@@ -70,10 +72,17 @@ export class ChatMessenger {
 
     const busy = this.isBusy(target.id);
     const message = { ...exchange, messageId: randomUUID() };
+    const beforeStart = async () => {
+      const current = await this.deps.registry.deskForSession(fromId);
+      if (current?.id !== desk.id || !current.sessions.some((s) => s.id === target.id)) {
+        throw new Error('The chats are no longer in this workspace.');
+      }
+    };
     const result = await this.deps.deliver(target.id, {
+      beforeStart,
       prompt: request.message,
       origin: chatOrigin(from.name, { sessionId: fromId, role: 'request', ...message }),
-      onSettled: (outcome) => void this.sendBack(target, fromId, message, outcome),
+      onSettled: (outcome) => void this.sendBack(target, fromId, message, outcome, beforeStart).catch(() => undefined),
     });
     const queued = 'queuedId' in result || busy;
     const delivered = { messageId: message.messageId, chatId: target.id, chatName: target.name, queued };
@@ -97,7 +106,9 @@ export class ChatMessenger {
     toId: string,
     message: Pick<ChatOrigin, 'conversationId' | 'hop' | 'messageId'>,
     outcome: TurnOutcome,
+    beforeStart: () => Promise<void>,
   ): Promise<void> {
+    await beforeStart();
     const current = (await this.workspaceOf(target.id)).find((c) => c.id === target.id) ?? target;
     const prompt =
       outcome.answer ??
@@ -106,6 +117,7 @@ export class ChatMessenger {
         : `#${current.name} ended its turn without an answer.`);
     await this.deps
       .deliver(toId, {
+        beforeStart,
         prompt,
         origin: chatOrigin(current.name, {
           sessionId: target.id,

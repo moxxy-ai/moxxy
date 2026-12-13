@@ -18,6 +18,8 @@
 
 import { dialog, BrowserWindow as BrowserWindowApi } from 'electron';
 
+import type { DeskStore } from '../desks.js';
+import { verifyContexts } from '../chat-messaging/context.js';
 import type { RunnerPool } from '../runner-pool';
 import type { RunTurnArgs } from '@moxxy/desktop-ipc-contract';
 import type { TurnRequest } from '../turn-queue';
@@ -74,6 +76,7 @@ function synthesisRequestKey(workspaceId: string, requestId: string): string {
 }
 
 export interface SessionHandlerDependencies {
+  readonly desks: DeskStore;
   /** Where a bot chat's model comes from (defaults to the in-process vault). */
   readonly channelModels: ChannelChatModelDeps;
   /** Where read-aloud keeps Gemini's speech (defaults to `$MOXXY_HOME/cache/speech`). */
@@ -130,6 +133,7 @@ export function registerSessionHandlers(
     // RemoteSession directly, so we only need the id + supervisor (for cwd).
     const { workspaceId: id, supervisor } = resolveCtx(pool, { workspaceId }, { requireSession: false });
     const { prompt, model, attachments, inlineAttachments, chats } = args;
+    const contexts = args.contexts?.length ? await verifyContexts(dependencies.desks, id, args.contexts) : undefined;
     // Gate attachment paths on provenance before buildAttachments reads them:
     // only user-picked paths or paths under the workspace cwd are allowed, so
     // a hostile renderer can't inline arbitrary files into the prompt.
@@ -166,6 +170,10 @@ export function registerSessionHandlers(
         ...(safe ? { attachments: safe } : {}),
         ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
         ...(chats && chats.length > 0 ? { chats } : {}),
+        ...(contexts ? {
+          contexts,
+          beforeStart: async () => { await verifyContexts(dependencies.desks, id, contexts); },
+        } : {}),
       },
     };
   };
@@ -173,6 +181,10 @@ export function registerSessionHandlers(
   handle('session.runTurn', async ({ workspaceId, visibility, ...args }) => {
     const { id, request } = await prepareTurn(workspaceId, args);
     const driver = mustDriver(id);
+    if (request.contexts || request.chats) {
+      return driver.runTurn(request.prompt, request.model, request.attachments, request.inlineAttachments,
+        visibility, request.contextWindow, request);
+    }
     return request.contextWindow === undefined
       ? driver.runTurn(request.prompt, request.model, request.attachments, request.inlineAttachments, visibility)
       : driver.runTurn(

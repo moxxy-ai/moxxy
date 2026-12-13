@@ -130,10 +130,26 @@ export type {
   RunTurnResult,
   RunTurnVisibility,
   ActiveTurnSnapshot,
+  ContextCandidate,
   EnqueueTurnResult,
   QueuedTurn,
   QueuedTurnSender,
 } from './chat.js';
+// ---------- Shared work (chats of a workspace doing one task) --------------
+export type {
+  AssignedBy,
+  AssignmentMode,
+  SharedWork,
+  SharedWorkStatus,
+  WorkAssignee,
+  WorkAttempt,
+  WorkChat,
+  WorkContext,
+  WorkResult,
+  WorkStep,
+  WorkStepStatus,
+} from './shared-work.js';
+export { assignmentModeOf, workProgress } from './shared-work.js';
 export type {
   ChatMediaFile,
   ChatMediaImage,

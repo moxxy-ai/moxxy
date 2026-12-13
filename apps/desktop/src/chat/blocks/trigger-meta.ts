@@ -1,7 +1,10 @@
 import type { TriggerOrigin } from '@moxxy/sdk';
 import type { IconName } from '@moxxy/desktop-ui';
 
-const KIND_META: Record<TriggerOrigin['kind'], { readonly icon: IconName; readonly verb: string }> = {
+const KIND_META: Record<
+  TriggerOrigin['kind'],
+  { readonly icon: IconName; readonly verb: string; readonly label?: string }
+> = {
   webhook: { icon: 'bell', verb: 'received' },
   schedule: { icon: 'rotate', verb: 'fired' },
   workflow: { icon: 'workflow', verb: 'ran' },
@@ -14,6 +17,8 @@ const KIND_META: Record<TriggerOrigin['kind'], { readonly icon: IconName; readon
   agent: { icon: 'agent', verb: 'continued' },
   // A message from another chat of the workspace, or its answer — "Chat wrote".
   chat: { icon: 'chat', verb: 'wrote' },
+  // Every step of a shared work this chat leads is done; the results came in — "Shared work done".
+  work: { icon: 'grid', verb: 'done', label: 'Shared work done' },
 };
 
 function titleCase(s: string): string {
@@ -30,5 +35,5 @@ export function describeTrigger(origin: TriggerOrigin): { readonly icon: IconNam
   if (typeof kind !== 'string' || kind.length === 0) return { icon: 'bell', label: 'Trigger' };
   const meta = Object.hasOwn(KIND_META, kind) ? KIND_META[kind as TriggerOrigin['kind']] : undefined;
   if (!meta) return { icon: 'bell', label: `${titleCase(kind)} trigger` };
-  return { icon: meta.icon, label: `${titleCase(kind)} ${meta.verb}` };
+  return { icon: meta.icon, label: meta.label ?? `${titleCase(kind)} ${meta.verb}` };
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { chatContextsStore } from './chatContexts.js';
 import { chatMentionsStore } from './chatMentions.js';
 import { api, getTransportRevision, subscribeTransport } from './transport.js';
 import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
@@ -59,12 +60,14 @@ async function sendToHost(
 ): Promise<void> {
   const model = chatStore.getModel(workspaceId);
   const chats = chatMentionsStore.take(workspaceId, prompt);
+  const contexts = chatContextsStore.take(workspaceId);
   try {
     const result = await api().invoke('session.enqueueTurn', {
       workspaceId,
       prompt,
       ...(model ? { model } : {}),
       ...(chats.length > 0 ? { chats } : {}),
+      ...(contexts.length > 0 ? { contexts } : {}),
       ...(attachments && attachments.length > 0 ? { attachments } : {}),
       ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
     });

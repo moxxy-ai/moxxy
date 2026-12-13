@@ -905,6 +905,12 @@ describe('session.* attachment provenance', () => {
     expect(enqueueTurn).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Ask #Test review', chats }));
   });
 
+  it('cannot send a quote without access to the workspace registry', async () => {
+    const contexts = [{ sessionId: 's-ops', name: 'Ops', turnId: 't', text: 'Deploy is on Friday.' }];
+    await expect(invoke('session.enqueueTurn', { workspaceId: WS, prompt: 'Plan around this', contexts }))
+      .rejects.toThrow(/workspace/i);
+  });
+
   it('previews a remembered image attachment without sending it', async () => {
     const saved = (await invoke('session.saveImageAttachment', {
       dataBase64: PNG_1x1,

@@ -30,7 +30,7 @@ import type { RunnerPool } from './runner-pool';
 import { SessionDriver } from './session-driver';
 import type { DeskStore } from './desks';
 import { sendEvent } from './send-event';
-import { desktopEventBus } from './event-bus';
+import { broadcastHostEvent, desktopEventBus } from './event-bus';
 import type { CommandBus } from '@moxxy/desktop-ipc-contract/bus';
 import {
   drivers,
@@ -76,7 +76,15 @@ import { registerChannelsHandlers } from './ipc/channels';
 import { electronFiles, registerFilesHandlers } from './ipc/files';
 import { registerBrowserLinkHandlers } from './ipc/browser-link';
 import { registerVoiceHandlers, type VoiceHandlerDependencies } from './ipc/voice';
-import { chatsResolverFor, createHostChatMessenger, setChatMessenger } from './chat-messaging/host-chat-messenger';
+import {
+  chatsResolverFor,
+  createHostChatMessenger,
+  createHostSharedWork,
+  setChatMessenger,
+  setSharedWork,
+} from './chat-messaging/host-chat-messenger';
+import { registerSharedWorkHandlers } from './ipc/shared-work';
+import { SharedWorkStore } from './shared-work/store';
 
 let stopBotModelWatch: (() => void) | null = null;
 
@@ -128,6 +136,15 @@ export function registerIpcHandlers(
   followBotModels(pool);
   // Chats of a workspace write to each other through one messenger.
   setChatMessenger(createHostChatMessenger({ desks, pool }));
+  // A chat that leads a shared work gives its steps to other chats; the work outlives a restart.
+  const sharedWork = createHostSharedWork({
+    desks,
+    pool,
+    store: new SharedWorkStore(),
+    onChange: (work) => broadcastHostEvent('sharedWork.changed', { work }),
+  });
+  setSharedWork(sharedWork);
+  void sharedWork.load().catch(() => undefined);
   // Register the SAME handler bodies onto every transport. `setActiveBus`
   // points the shared `handle()` at one bus for the duration of a sweep; the
   // registrars are oblivious to which transport they're wiring. Pass the
@@ -146,7 +163,8 @@ export function registerIpcHandlers(
       pool,
       opts.openExternal ? { openExternal: opts.openExternal } : {},
     );
-    registerSessionHandlers(pool);
+    registerSessionHandlers(pool, { desks });
+    registerSharedWorkHandlers(() => sharedWork);
     registerSessionsHandlers(pool, desks);
     registerWorkspaceFsHandlers(desks);
     registerAppsHandlers();

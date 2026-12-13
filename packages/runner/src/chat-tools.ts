@@ -1,10 +1,11 @@
-import { defineTool, z, type ChatMessageDisplay, type ToolDef } from '@moxxy/sdk';
-import type { ChatsAnswer } from './protocol.js';
+import { defineTool, z, type ChatMessageDisplay, type SharedWorkDisplay, type ToolDef } from '@moxxy/sdk';
+import type { ChatsAnswer, ShareWorkStep } from './protocol.js';
 
 /** Hands a chat tool's call to the client that delivers between chats. */
 export interface ChatToolsBridge {
   list(): Promise<ChatsAnswer>;
   message(chat: string, message: string): Promise<ChatsAnswer>;
+  shareWork(title: string, steps: ReadonlyArray<ShareWorkStep>): Promise<ChatsAnswer>;
 }
 
 /**
@@ -47,6 +48,42 @@ export function chatTools(bridge: ChatToolsBridge): ReadonlyArray<ToolDef> {
           message,
           delivery: queued ? 'queued' : 'sent',
         };
+        return { forModel: answer.text, display };
+      },
+    }),
+    defineTool({
+      name: 'share_work',
+      description:
+        'Split a task into steps that other chats of this workspace do, while you lead it. ' +
+        'Each step goes to its chat as a message once the steps it needs are done, with their results; ' +
+        'when every step is done you get all results in one message and give the person the outcome. ' +
+        'Give a step a chat when the person named one for it (then set chosenByPerson) or when you know ' +
+        'which chat fits; leave chat out to let Moxxy spread the steps over the chats the person pointed to. ' +
+        'The person sees the work as a card and can change, retry or stop steps.',
+      inputSchema: z.object({
+        title: z.string().min(1).max(200).describe('A few words naming the whole work.'),
+        steps: z
+          .array(
+            z.object({
+              title: z.string().min(1).max(2000).describe('What the chat should do in this step.'),
+              why: z.string().max(1000).optional().describe('Why this chat does it, in a few words.'),
+              chat: z.string().min(1).max(256).optional().describe('The chat id, or its exact name.'),
+              chosenByPerson: z.boolean().optional().describe('True when the person named this chat for this step.'),
+              after: z
+                .array(z.number().int().min(1).max(12))
+                .max(12)
+                .optional()
+                .describe('Numbers (from 1) of earlier steps whose results this step needs.'),
+            }),
+          )
+          .min(1)
+          .max(12),
+      }),
+      permission: { action: 'allow' },
+      handler: async ({ title, steps }) => {
+        const answer = await bridge.shareWork(title, steps);
+        if (!answer.work) return answer.text;
+        const display: SharedWorkDisplay = { kind: 'shared-work', ...answer.work };
         return { forModel: answer.text, display };
       },
     }),

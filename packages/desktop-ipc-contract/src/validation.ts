@@ -176,6 +176,13 @@ const runTurnSchema = z.object({
     .array(z.object({ sessionId: z.string().min(1).max(256), name: z.string().max(500) }))
     .max(20)
     .optional(),
+  // Parts of other chats taken into the message: quoted into the model's prompt, so bounded.
+  contexts: z
+    .array(
+      z.object({ sessionId: z.string().min(1).max(256), name: z.string().max(500), turnId: z.string().min(1).max(256), text: z.string().min(1).max(20_000) }),
+    )
+    .max(10)
+    .optional(),
   attachments: z
     .array(
       z.object({
@@ -226,6 +233,8 @@ const runTurnSchema = z.object({
     })
     .optional(),
 });
+
+const sharedWorkId = z.string().min(1).max(64);
 
 export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   // No-arg, but spawns a child process (npm install) — pin the payload to
@@ -373,6 +382,12 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   'session.enqueueTurn': runTurnSchema.omit({ visibility: true }),
   'session.queue': z.object({ workspaceId: optionalWorkspace }).optional(),
   'session.queue.remove': z.object({ workspaceId: optionalWorkspace, id: z.string().min(1).max(64) }),
+  // Shared work: ids are bounded and a step's new wording reaches other chats' prompts.
+  'sharedWork.list': z.object({ deskId: z.string().min(1).max(256).optional() }).optional(),
+  'sharedWork.assign': z.object({ workId: sharedWorkId, stepId: sharedWorkId, chatId: z.string().min(1).max(256) }),
+  'sharedWork.editStep': z.object({ workId: sharedWorkId, stepId: sharedWorkId, title: z.string().min(1).max(2000) }),
+  'sharedWork.retry': z.object({ workId: sharedWorkId }),
+  'sharedWork.stop': z.object({ workId: sharedWorkId }),
   'session.queue.sendNext': z.object({ workspaceId: optionalWorkspace, id: z.string().min(1).max(64) }),
   'session.activeTurn': z.object({ workspaceId: optionalWorkspace }).optional(),
   'session.previewAttachment': z
@@ -630,6 +645,7 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   // `before` is a session-log `seq` cursor; the page is RAW events. Both the
   // connected runner and host-side startup reader cap at the runner's
   // MAX_HISTORY_PAGE_LIMIT (2000), so bind the renderer to that ceiling.
+  'chat.context': z.object({ workspaceId: z.string().min(1).max(256), sourceId: z.string().min(1).max(256) }).strict(),
   'chat.loadHistory': z.object({
     workspaceId: z.string().min(1).max(256),
     before: z.number().int().nonnegative().nullable(),

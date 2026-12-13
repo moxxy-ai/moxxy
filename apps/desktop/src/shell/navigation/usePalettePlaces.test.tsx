@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { __resetDesksStoreForTests, __setApiOverride, desksStore } from '@moxxy/client-core';
+import { __resetDesksStoreForTests, __setApiOverride, chatMentionsStore, desksStore } from '@moxxy/client-core';
 import { newSessionPromptDeskId, closeNewSessionPrompt } from '../workspace-sidebar/new-session-prompt';
+import { closeSharedWorkView, sharedWorkViewDeskId } from '../shared-work/shared-work-view';
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import '../../apps/builtins';
 import { ShellNavProvider, type ShellNav } from './ShellNav';
@@ -125,6 +126,12 @@ describe('usePalettePlaces, the chats of the workspace', () => {
     expect(labels).not.toContain('#Release planning');
     expect(labels).not.toContain('#Elsewhere');
 
+    const join = result.current.places.find((place) => place.label === 'Join #Test review');
+    if (join) act(() => result.current.onPlace?.(join));
+    expect(chatMentionsStore.take('w-a', '')).toEqual([{ sessionId: 'w-b', name: 'Test review' }]);
+    expect(labels).toContain('Use context from #Test review');
+    expect(labels).not.toContain('Use context from #Elsewhere');
+
     const chat = result.current.places.find((place) => place.label === '#Test review');
     await act(async () => {
       if (chat) result.current.onPlace?.(chat);
@@ -137,5 +144,12 @@ describe('usePalettePlaces, the chats of the workspace', () => {
       if (fresh) result.current.onPlace?.(fresh);
     });
     expect(newSessionPromptDeskId()).toBe('d-1');
+
+    const shared = result.current.places.find((place) => place.label === 'Shared work');
+    act(() => {
+      if (shared) result.current.onPlace?.(shared);
+    });
+    expect(sharedWorkViewDeskId()).toBe('d-1');
+    closeSharedWorkView();
   });
 });

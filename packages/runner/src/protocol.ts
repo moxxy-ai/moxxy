@@ -18,6 +18,7 @@ import type {
   SurfaceInputMessage,
   SurfaceSize,
   TranscriptionResult,
+  ChatContext,
   MentionedChat,
   TriggerOrigin,
   UserPromptAttachment,
@@ -221,6 +222,8 @@ import type {
  * the installer, so the app it falls back to reads those files too.
  */
 /**
+ * v40: chats.shareWork starts shared work. runTurn carries quoted contexts
+ * with their source turn and the workId of a step or report.
  * v39: chats of one workspace talk to each other. `runTurn` carries the turn's
  * `origin` (a message from another chat is recorded as such), `setResolver`
  * takes `chats`, and the runner asks that client to list chats
@@ -228,7 +231,7 @@ import type {
  * `list_chats` / `message_chat` tools it offers once such a client attached.
  * Additive: an older runner ignores `origin` and `chats`.
  */
-export const RUNNER_PROTOCOL_VERSION = 39;
+export const RUNNER_PROTOCOL_VERSION = 40;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -376,6 +379,8 @@ export const RunnerMethod = {
   ChatsList: 'chats.list',
   /** server->client: deliver a message to another chat (v39). */
   ChatsMessage: 'chats.message',
+  /** server->client: start a shared work whose steps other chats do (v40). */
+  ChatsShareWork: 'chats.shareWork',
 } as const;
 export type RunnerMethod = (typeof RunnerMethod)[keyof typeof RunnerMethod];
 
@@ -477,6 +482,8 @@ export interface RunTurnParams {
   readonly origin?: TriggerOrigin;
   /** Chats of the workspace the person pointed to in this message (v39). */
   readonly chats?: ReadonlyArray<MentionedChat>;
+  /** Parts of other chats the person took into this message (v40). */
+  readonly contexts?: ReadonlyArray<ChatContext>;
 }
 export interface RunTurnResult {
   readonly turnId: string;
@@ -511,11 +518,39 @@ export interface ChatsMessageParams {
   readonly message: string;
 }
 
+/** One step of a shared work, as the leading chat plans it. */
+export interface ShareWorkStep {
+  readonly title: string;
+  readonly why?: string;
+  /** The chat that does it (id or exact name); none lets the client pick. */
+  readonly chat?: string;
+  /** The person named this chat for this step. */
+  readonly chosenByPerson?: boolean;
+  /** Numbers (from 1) of earlier steps whose results it needs. */
+  readonly after?: ReadonlyArray<number>;
+}
+
+/** Params for `chats.shareWork` (server->client, v40). */
+export interface ChatsShareWorkParams {
+  readonly turnId: string;
+  readonly title: string;
+  readonly steps: ReadonlyArray<ShareWorkStep>;
+}
+
+/** A shared work that started: its steps and the chat each went to. */
+export interface SharedWorkStarted {
+  readonly workId: string;
+  readonly title: string;
+  readonly steps: ReadonlyArray<{ readonly title: string; readonly chatId: string; readonly chatName: string }>;
+}
+
 /** What the client says back to a chat tool, for the model to read. */
 export interface ChatsAnswer {
   readonly text: string;
   /** Set when the message went out: what the transcript draws as a sent message. */
   readonly delivered?: ChatDelivery;
+  /** Set when a shared work started: what the transcript draws as its card. */
+  readonly work?: SharedWorkStarted;
 }
 
 /** A message that left for another chat. */
@@ -531,6 +566,8 @@ export interface ChatDelivery {
 export interface ChatsResolver {
   list(request: ChatsListParams): Promise<ChatsAnswer>;
   message(request: ChatsMessageParams): Promise<ChatsAnswer>;
+  /** Start a shared work; a client without it cannot share work. */
+  shareWork?(request: ChatsShareWorkParams): Promise<ChatsAnswer>;
 }
 
 /** Params for `question.answer` (v27). */
@@ -811,7 +848,7 @@ export const runTurnParamsSchema = z.object({
   turnId: z.string().min(1).max(120).optional(),
   origin: z
     .object({
-      kind: z.enum(['webhook', 'schedule', 'workflow', 'checkpoint', 'voice', 'agent', 'chat']),
+      kind: z.enum(['webhook', 'schedule', 'workflow', 'checkpoint', 'voice', 'agent', 'chat', 'work']),
       name: z.string().max(500),
       workId: z.string().max(200).optional(),
       chat: z
@@ -829,6 +866,12 @@ export const runTurnParamsSchema = z.object({
   chats: z
     .array(z.object({ sessionId: z.string().min(1).max(256), name: z.string().max(500) }))
     .max(20)
+    .optional(),
+  contexts: z
+    .array(
+      z.object({ sessionId: z.string().min(1).max(256), name: z.string().max(500), turnId: z.string().min(1).max(256).optional(), text: z.string().min(1).max(20_000) }),
+    )
+    .max(10)
     .optional(),
 });
 

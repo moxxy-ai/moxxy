@@ -151,6 +151,12 @@ describe('a message from another chat', () => {
     expect(screen.getByTestId('chat-message')).toHaveTextContent('Answer from');
   });
 
+  it('marks a step of a shared work as a step from the leading chat', () => {
+    const step = chatPrompt('t', 'Your step', { sessionId: B, role: 'request', messageId: 'a-1' }, 'Release planning');
+    inChatA(<EventBlockView event={{ ...step, origin: { ...(step as { origin: object }).origin, workId: 'w-1' } } as never} />);
+    expect(screen.getByTestId('chat-message')).toHaveTextContent('Step from');
+  });
+
   it('says where this chat’s answer goes back to', () => {
     const asked = chatPrompt('t2', 'Which tests fail?', { sessionId: B, role: 'request', messageId: 'm-9' }, 'Release planning');
     const reply = event('t2', { type: 'assistant_message', content: 'Two fail.', stopReason: 'end_turn' });

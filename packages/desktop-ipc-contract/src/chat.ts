@@ -1,4 +1,4 @@
-import type { MentionedChat, UserPromptAttachment } from '@moxxy/sdk';
+import type { ChatContext, MentionedChat, UserPromptAttachment } from '@moxxy/sdk';
 
 // ---------- Chat -----------------------------------------------------------
 
@@ -17,6 +17,7 @@ export type RunTurnVisibility = 'foreground' | 'background';
 
 /** A message waiting in a chat's queue (in the host) while the chat works. */
 export interface QueuedTurn {
+  readonly workId?: string;
   readonly id: string;
   readonly prompt: string;
   readonly attachments?: ReadonlyArray<PromptAttachment>;
@@ -36,11 +37,20 @@ export interface QueuedTurnSender {
 /** What `session.enqueueTurn` did: started the turn at once, or queued it. */
 export type EnqueueTurnResult = { readonly turnId: string } | { readonly queuedId: string };
 
+export interface ContextCandidate {
+  readonly id: string;
+  readonly turnId: string;
+  readonly who: 'person' | 'agent';
+  readonly text: string;
+}
+
 export interface RunTurnArgs {
   prompt: string;
   model?: string;
   /** Chats of the workspace the person pointed to (`#name`, or joined to the message). */
   chats?: ReadonlyArray<MentionedChat>;
+  /** Parts of other chats the person took into the message, quoted with the chat each came from. */
+  contexts?: ReadonlyArray<ChatContext>;
   /** Defaults to `foreground`. Background turns never drive chat/Focus busy UI. */
   visibility?: RunTurnVisibility;
   attachments?: ReadonlyArray<PromptAttachment>;

@@ -47,12 +47,14 @@ import type {
 import type { Desk, DeskSession, DesksOverview, SessionsOverview } from './desks.js';
 import type {
   ActiveTurnSnapshot,
+  ContextCandidate,
   EnqueueTurnResult,
   PromptAttachment,
   QueuedTurn,
   RunTurnArgs,
   RunTurnResult,
 } from './chat.js';
+import type { SharedWork } from './shared-work.js';
 import type { ChatMediaImageChunk, ChatMediaImageData, ChatMediaLibrary } from './chat-media.js';
 import type {
   AppUpdateInfo,
@@ -301,6 +303,17 @@ export interface IpcCommands {
   'session.queue.remove': (args: { workspaceId?: string; id: string }) => Promise<void>;
   /** Move one waiting message to the front, so it runs next. */
   'session.queue.sendNext': (args: { workspaceId?: string; id: string }) => Promise<void>;
+  // ---- Shared work (chats of a workspace doing one task) ----
+  /** Every shared work, newest first; with `deskId`, that workspace's only. */
+  'sharedWork.list': (args?: { deskId?: string }) => Promise<ReadonlyArray<SharedWork>>;
+  /** Give a step not started yet to another chat of the workspace. */
+  'sharedWork.assign': (args: { workId: string; stepId: string; chatId: string }) => Promise<SharedWork>;
+  /** Reword a step not started yet. */
+  'sharedWork.editStep': (args: { workId: string; stepId: string; title: string }) => Promise<SharedWork>;
+  /** Send again the steps that failed or stopped; done steps keep their results. */
+  'sharedWork.retry': (args: { workId: string }) => Promise<SharedWork>;
+  /** Stop the work's waiting and running steps, and nothing else. */
+  'sharedWork.stop': (args: { workId: string }) => Promise<SharedWork>;
   /** Live foreground work owned by the current driver. Persisted history is
    * intentionally excluded so a crashed turn cannot resurrect as running. */
   'session.activeTurn': (args?: { workspaceId?: string }) => Promise<ActiveTurnSnapshot>;
@@ -616,6 +629,7 @@ export interface IpcCommands {
   'surface.close': (args: { workspaceId: string; surfaceId: string }) => Promise<void>;
 
   // ---- Chat transcript history (read from the authoritative session log) ----
+  'chat.context': (args: { workspaceId: string; sourceId: string }) => Promise<ReadonlyArray<ContextCandidate>>;
   /** Page the workspace's sole authoritative log. A connected runner serves
    *  its live log; during startup the desktop host reads the same validated
    *  JSONL directly. `before` is a `seq` cursor; the page is RAW events

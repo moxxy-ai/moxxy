@@ -105,8 +105,25 @@ export interface ChatMessageDisplay {
   readonly delivery: 'sent' | 'queued';
 }
 
+/**
+ * A shared work the agent started with `share_work`: its steps and the chat
+ * each went to. The live state (progress, results) lives in the desktop host;
+ * this is the plan as it left, so every surface can still show it.
+ */
+export interface SharedWorkDisplay {
+  readonly kind: 'shared-work';
+  readonly workId: string;
+  readonly title: string;
+  readonly steps: ReadonlyArray<{ readonly title: string; readonly chatId: string; readonly chatName: string }>;
+}
+
 /** Extensible union of structured tool-result payloads. */
-export type ToolDisplay = FileDiffDisplay | QuestionAnswerDisplay | StepListDisplay | ChatMessageDisplay;
+export type ToolDisplay =
+  | FileDiffDisplay
+  | QuestionAnswerDisplay
+  | StepListDisplay
+  | ChatMessageDisplay
+  | SharedWorkDisplay;
 
 /**
  * The shape a tool returns when it wants a rich, channel-rendered result.
@@ -127,7 +144,32 @@ export function isToolDisplayResult(x: unknown): x is ToolDisplayResult {
 }
 
 export function isToolDisplay(x: unknown): x is ToolDisplay {
-  return isFileDiffDisplay(x) || isQuestionAnswerDisplay(x) || isStepListDisplay(x) || isChatMessageDisplay(x);
+  return (
+    isFileDiffDisplay(x) ||
+    isQuestionAnswerDisplay(x) ||
+    isStepListDisplay(x) ||
+    isChatMessageDisplay(x) ||
+    isSharedWorkDisplay(x)
+  );
+}
+
+export function isSharedWorkDisplay(x: unknown): x is SharedWorkDisplay {
+  if (typeof x !== 'object' || x === null) return false;
+  const d = x as Record<string, unknown>;
+  if (d.kind !== 'shared-work' || typeof d.workId !== 'string' || typeof d.title !== 'string') return false;
+  return (
+    Array.isArray(d.steps) &&
+    d.steps.every((step: unknown) => {
+      const s = step as Record<string, unknown> | null;
+      return (
+        typeof s === 'object' &&
+        s !== null &&
+        typeof s.title === 'string' &&
+        typeof s.chatId === 'string' &&
+        typeof s.chatName === 'string'
+      );
+    })
+  );
 }
 
 export function isChatMessageDisplay(x: unknown): x is ChatMessageDisplay {

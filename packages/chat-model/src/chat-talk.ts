@@ -8,22 +8,38 @@
  * chat is doing now.
  */
 import type { MoxxyEvent } from '@moxxy/sdk';
-import { isChatMessageDisplay, type ChatMessageDisplay } from '@moxxy/sdk/tool-display';
+import {
+  isChatMessageDisplay,
+  isSharedWorkDisplay,
+  type ChatMessageDisplay,
+  type SharedWorkDisplay,
+} from '@moxxy/sdk/tool-display';
 import type { ToolCallBlockData } from './types.js';
 
-const TOOL = 'message_chat';
+/** Calls drawn as talk between chats (a sent message, a shared work), not as tool steps. */
+const TALK_TOOLS = ['message_chat', 'share_work'];
 
-/** True for `message_chat`, also under the name an agent connection gives Moxxy's tools (`mcp__moxxy__message_chat`). */
-export function isChatMessageCallName(name: string): boolean {
-  return name === TOOL || name.endsWith(`__${TOOL}`);
+/** A call drawn as talk between chats, also under the name an agent connection gives it (`mcp__moxxy__…`). */
+export function isChatTalkCallName(name: string): boolean {
+  return TALK_TOOLS.some((tool) => name === tool || name.endsWith(`__${tool}`));
 }
 
 /** The message a settled `message_chat` call sent; null while it runs or when nothing went out. */
 export function chatMessageOfCall(call: Pick<ToolCallBlockData, 'outcome'>): ChatMessageDisplay | null {
-  const outcome = call.outcome;
-  if (outcome === null || outcome.type !== 'tool_result' || !outcome.ok) return null;
-  const display = (outcome.output as { display?: unknown } | undefined)?.display;
+  const display = displayOf(call);
   return isChatMessageDisplay(display) ? display : null;
+}
+
+/** The work a settled `share_work` call started; null while it runs or when nothing started. */
+export function sharedWorkOfCall(call: Pick<ToolCallBlockData, 'outcome'>): SharedWorkDisplay | null {
+  const display = displayOf(call);
+  return isSharedWorkDisplay(display) ? display : null;
+}
+
+function displayOf(call: Pick<ToolCallBlockData, 'outcome'>): unknown {
+  const outcome = call.outcome;
+  if (outcome === null || outcome.type !== 'tool_result' || !outcome.ok) return undefined;
+  return (outcome.output as { display?: unknown } | undefined)?.display;
 }
 
 /** A message another chat wrote to this one, or its answer to this chat's message. */
@@ -33,6 +49,8 @@ export interface IncomingChatMessage {
   readonly role: 'request' | 'reply';
   readonly messageId: string;
   readonly outcome?: 'answered' | 'no-answer' | 'unread';
+  /** Set when the message is a step of a shared work: that work's id. */
+  readonly workId?: string;
 }
 
 export function incomingChatMessage(event: MoxxyEvent): IncomingChatMessage | null {
@@ -44,6 +62,7 @@ export function incomingChatMessage(event: MoxxyEvent): IncomingChatMessage | nu
     role,
     messageId,
     ...(outcome ? { outcome } : {}),
+    ...(event.origin.workId ? { workId: event.origin.workId } : {}),
   };
 }
 

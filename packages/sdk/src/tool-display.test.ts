@@ -7,6 +7,7 @@ import {
   isChatMessageDisplay,
   isFileDiffDisplay,
   isQuestionAnswerDisplay,
+  isSharedWorkDisplay,
   isStepListDisplay,
   isToolDisplay,
   isToolDisplayResult,
@@ -278,5 +279,25 @@ describe('isChatMessageDisplay', () => {
     expect(isChatMessageDisplay({ ...display, chatId: undefined })).toBe(false);
     expect(isChatMessageDisplay({ ...display, delivery: 'lost' })).toBe(false);
     expect(isChatMessageDisplay(null)).toBe(false);
+  });
+});
+
+describe('isSharedWorkDisplay', () => {
+  const display = {
+    kind: 'shared-work',
+    workId: 'w-1',
+    title: 'Release',
+    steps: [{ title: 'Run the tests', chatId: 's-b', chatName: 'Test review' }],
+  };
+
+  it('knows a shared work the agent started', () => {
+    expect(isSharedWorkDisplay(display)).toBe(true);
+    expect(isToolDisplay(display)).toBe(true);
+  });
+
+  it('refuses one without its steps or with a step missing its chat', () => {
+    expect(isSharedWorkDisplay({ ...display, steps: undefined })).toBe(false);
+    expect(isSharedWorkDisplay({ ...display, steps: [{ title: 'Run the tests' }] })).toBe(false);
+    expect(isSharedWorkDisplay({ ...display, workId: 3 })).toBe(false);
   });
 });

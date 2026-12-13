@@ -268,3 +268,29 @@ describe('styles.css — messages between chats', () => {
     expect(css).toMatch(/@media \(hover: hover\) and \(pointer: fine\)\s*\{\s*\.chat-talk__name:hover/);
   });
 });
+
+describe('styles.css — the shared work card', () => {
+  it('is a card in the look of the agent’s Steps, on the palette’s card colours', () => {
+    const card = ruleFor('.work-card');
+    expect(card).toMatch(/var\(--color-card-bg\)/);
+    expect(card).toMatch(/var\(--color-card-border\)/);
+    expect(card).toMatch(/border-radius:\s*var\(--radius-block\)/);
+  });
+
+  it('marks a step that needs the person in amber and lets a working one breathe only when motion is welcome', () => {
+    expect(ruleFor(".work-step__status[data-tone='warn']")).toMatch(/var\(--color-amber-text\)/);
+    expect(ruleFor(".work-card__status[data-tone='warn']")).toMatch(/var\(--color-amber-text\)/);
+    expect(ruleFor(".work-step__status[data-tone='live']")).toMatch(/animation:[^;]*infinite/);
+    expect(css).toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.work-step__status\[data-tone='live'\]\s*\{\s*animation:\s*none/);
+  });
+
+  it('underlines a step’s chat on hover only for a real pointer', () => {
+    expect(css.match(/\.work-step__chat:hover/g)).toHaveLength(1);
+    expect(css).toMatch(/@media \(hover: hover\) and \(pointer: fine\)\s*\{\s*\.work-step__chat:hover/);
+  });
+});
+
+it('keeps long context messages inside the picker and visibly marks a chosen message', () => {
+  expect(ruleFor('.context-picker__message')).toMatch(/overflow-wrap:\s*anywhere/);
+  expect(ruleFor(".context-picker__message[aria-pressed='true']")).toMatch(/var\(--color-accent/);
+});

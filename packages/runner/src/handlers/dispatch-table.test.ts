@@ -82,6 +82,7 @@ const SERVER_TO_CLIENT: ReadonlyArray<string> = [
   RunnerMethod.ApprovalConfirm,
   RunnerMethod.ChatsList,
   RunnerMethod.ChatsMessage,
+  RunnerMethod.ChatsShareWork,
 ];
 
 /** Methods the SERVER answers (client->server). */

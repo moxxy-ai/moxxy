@@ -56,6 +56,7 @@ import { useSessionInfoReady } from './app-session-readiness';
 import { useAttention } from './attention/useAttention';
 import { Toasts } from './notices/ToastStack';
 import { NewSessionPromptHost } from './shell/workspace-sidebar/NewSessionPromptHost';
+import { SharedWorkViewHost } from './shell/shared-work/SharedWorkViewHost';
 import { useAppNotices } from './notices/useAppNotices';
 
 /**
@@ -461,6 +462,7 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
       <WorkflowApprovals modal />
       <ProviderMigrationToast phase={phase} />
       <NewSessionPromptHost />
+      <SharedWorkViewHost />
       <Toasts />
     </div>
     </ShellNavProvider>

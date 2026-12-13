@@ -13,7 +13,8 @@ import {
   chatMessageStatus,
   chatMessageStatusText,
   incomingChatMessage,
-  isChatMessageCallName,
+  isChatTalkCallName,
+  sharedWorkOfCall,
   replyGoesBackTo,
 } from './chat-talk.js';
 
@@ -51,10 +52,19 @@ function call(name: string, output?: unknown): { request: ToolCallRequestedEvent
 const idle = { events: [], activeTurnId: null, queue: [], asking: false };
 
 describe('chat messages in a transcript', () => {
-  it('knows the message_chat call, also as an agent connection names it', () => {
-    expect(isChatMessageCallName('message_chat')).toBe(true);
-    expect(isChatMessageCallName('mcp__moxxy__message_chat')).toBe(true);
-    expect(isChatMessageCallName('list_chats')).toBe(false);
+  it('knows the calls drawn as talk between chats, also as an agent connection names them', () => {
+    expect(isChatTalkCallName('message_chat')).toBe(true);
+    expect(isChatTalkCallName('mcp__moxxy__message_chat')).toBe(true);
+    expect(isChatTalkCallName('share_work')).toBe(true);
+    expect(isChatTalkCallName('mcp__moxxy__share_work')).toBe(true);
+    expect(isChatTalkCallName('list_chats')).toBe(false);
+  });
+
+  it('reads the started work from a settled share_work call, and nothing from a refused one', () => {
+    const work = { kind: 'shared-work', workId: 'w-1', title: 'Release', steps: [] };
+    expect(sharedWorkOfCall({ id: 'c-1', kind: 'tool-call', ...call('share_work', { forModel: 'Started', display: work }) })).toEqual(work);
+    expect(sharedWorkOfCall({ id: 'c-1', kind: 'tool-call', ...call('share_work', 'No chat takes part') })).toBeNull();
+    expect(sharedWorkOfCall({ id: 'c-1', kind: 'tool-call', ...call('message_chat', { forModel: 'Sent', display: message }) })).toBeNull();
   });
 
   it('reads the sent message from a settled call, and nothing from a refused one', () => {
@@ -71,6 +81,12 @@ describe('chat messages in a transcript', () => {
       messageId: 'm-1',
     });
     expect(incomingChatMessage(prompt('t', 'hi'))).toBeNull();
+  });
+
+  it('knows a step of a shared work from the work it belongs to', () => {
+    const step = prompt('t', 'Your step', { sessionId: 's-a', role: 'request', messageId: 'a-1' }, 'Release planning');
+    const withWork = { ...step, origin: { ...(step as { origin: object }).origin, workId: 'w-1' } } as MoxxyEvent;
+    expect(incomingChatMessage(withWork)).toMatchObject({ workId: 'w-1', role: 'request' });
   });
 
   it('follows a message from sent to answered', () => {

@@ -163,6 +163,25 @@ describe('ChatMessenger, two chats talking', () => {
     expect(a.prompts().at(-1)?.text).toMatch(/#Test review (could not answer|ended its turn without an answer)/);
   });
 
+  it('withholds a queued message if the recipient moved before reading it', async () => {
+    const ws = await workspace(['Lead', 'Review']);
+    const [a, b] = ws.ids as [string, string];
+    const other = await workspace(['Unrelated'], 'project');
+    const messenger = messengerFor(ws.registry);
+    const recipient = await chat(() => messenger, b, [textReply('Never')], { held: true });
+    const driver = drivers.get(b);
+    if (!driver) throw new Error('No driver');
+    const busy = await driver.enqueueTurn({ prompt: 'My task' });
+    if (!('turnId' in busy)) throw new Error('First message did not start');
+    await until(() => recipient.prompts().length === 1);
+    await messenger.message(a, { turnId: 't', chat: b, message: 'Keep private' });
+    await ws.registry.moveSession(b, other.desk.id);
+    recipient.session.modes.setActive('default');
+    driver.abortTurn(busy.turnId);
+    await until(() => driver.queuedTurns().length === 0 && driver.activeForegroundTurnId() === null);
+    expect(recipient.prompts().map((p) => p.text)).toEqual(['My task']);
+  });
+
   it('refuses a chat of another workspace, even one in the same folder, and starts nothing there', async () => {
     const ws = await workspace(['Release planning']);
     const other = await workspace(['Secret plans'], 'project');

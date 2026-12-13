@@ -130,6 +130,70 @@ describe('chat tools on the runner', () => {
     expect(JSON.stringify(provider.received.at(-1)?.messages)).not.toContain('chat-message');
   });
 
+  it('hands share_work to the client and keeps the started work for every surface to draw', async () => {
+    const steps = [
+      { title: 'Run the tests', chat: 'Test review', chosenByPerson: true },
+      { title: 'Write the notes', why: 'It writes our docs', after: [1] },
+    ];
+    const provider = new FakeProvider({
+      script: [toolUseReply('share_work', { title: 'Release', steps }, 'call-w'), textReply('Started.')],
+    });
+    const { session, socketPath } = await serve(provider);
+    const remote = await connect(socketPath);
+    const asked: unknown[] = [];
+    remote.setChatsResolver({
+      list: async () => ({ text: '' }),
+      message: async () => ({ text: '' }),
+      shareWork: async (request) => {
+        asked.push(request);
+        return {
+          text: 'Started the shared work "Release".',
+          work: {
+            workId: 'w-1',
+            title: 'Release',
+            steps: [
+              { title: 'Run the tests', chatId: 's-b', chatName: 'Test review' },
+              { title: 'Write the notes', chatId: 's-c', chatName: 'Docs' },
+            ],
+          },
+        };
+      },
+    });
+    await until(() => session.tools.has('share_work'));
+
+    await runToEnd(remote, 'split the release');
+
+    expect(asked).toEqual([{ turnId: expect.any(String), title: 'Release', steps }]);
+    const result = session.log.ofType('tool_result').find((e) => e.callId === 'call-w');
+    expect(result?.output).toEqual({
+      forModel: 'Started the shared work "Release".',
+      display: {
+        kind: 'shared-work',
+        workId: 'w-1',
+        title: 'Release',
+        steps: [
+          { title: 'Run the tests', chatId: 's-b', chatName: 'Test review' },
+          { title: 'Write the notes', chatId: 's-c', chatName: 'Docs' },
+        ],
+      },
+    });
+  });
+
+  it('tells the model when the client cannot share work', async () => {
+    const provider = new FakeProvider({
+      script: [toolUseReply('share_work', { title: 'R', steps: [{ title: 'A' }] }, 'call-w'), textReply('ok')],
+    });
+    const { session, socketPath } = await serve(provider);
+    const remote = await connect(socketPath);
+    remote.setChatsResolver({ list: async () => ({ text: '' }), message: async () => ({ text: '' }) });
+    await until(() => session.tools.has('share_work'));
+
+    await runToEnd(remote, 'split it');
+
+    const result = session.log.ofType('tool_result').find((e) => e.callId === 'call-w');
+    expect(JSON.stringify(result?.output)).toContain('cannot share work');
+  });
+
   it('hands list_chats to the client and returns its list', async () => {
     const provider = new FakeProvider({ script: [toolUseReply('list_chats', {}, 'call-l'), textReply('ok')] });
     const { session, socketPath } = await serve(provider);
@@ -162,6 +226,14 @@ describe('chat tools on the runner', () => {
     const chats = [{ sessionId: 's-b', name: 'Test review' }];
     await runToEnd(remote, 'Ask #Test review which tests fail', { chats });
     expect(session.log.ofType('user_prompt').at(-1)?.chats).toEqual(chats);
+  });
+
+  it('records the parts of other chats the person took into a message', async () => {
+    const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('ok')] }));
+    const remote = await connect(socketPath);
+    const contexts = [{ sessionId: 's-ops', name: 'Ops', turnId: 't-src', text: 'Deploy is on Friday.' }];
+    await runToEnd(remote, 'Plan around this', { contexts });
+    expect(session.log.ofType('user_prompt').at(-1)?.contexts).toEqual(contexts);
   });
 
   it('records how the other chat answered when the reply says', async () => {

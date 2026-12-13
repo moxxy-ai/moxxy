@@ -14,6 +14,7 @@ describe('describeTrigger', () => {
     ['checkpoint', 'check', 'Checkpoint intervened'],
     ['voice', 'mic', 'Voice conversation'],
     ['chat', 'chat', 'Chat wrote'],
+    ['work', 'grid', 'Shared work done'],
   ] as const)('labels the known %s kind', (kind, icon, label) => {
     expect(describeTrigger({ kind, name: 'n' })).toEqual({ icon, label });
   });

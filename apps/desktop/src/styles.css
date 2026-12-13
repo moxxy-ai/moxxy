@@ -3410,6 +3410,180 @@ button.trigger__chip { text-align: left; cursor: pointer; }
 .step-list__item[data-status='cancelled'] { color: var(--color-text-dim); }
 .step-list__item[data-status='cancelled'] .step-list__text { text-decoration: line-through; }
 
+/* A shared work the chat leads: its steps, who does them, how far each is. Steps-card look. */
+.work-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  max-width: 100%;
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-block);
+  background: var(--color-card-bg);
+}
+.work-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  font-size: var(--type-label);
+  color: var(--color-text-muted);
+}
+.work-card__kind { color: var(--color-text-dim); }
+.work-card__title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-card__count { margin-left: auto; color: var(--color-text-dim); white-space: nowrap; }
+.work-card__sub {
+  display: flex;
+  gap: var(--space-8);
+  font-size: var(--type-micro);
+  color: var(--color-text-dim);
+}
+.work-card__status { font-weight: 600; color: var(--color-text-muted); }
+.work-card__status[data-tone='warn'] { color: var(--color-amber-text); }
+.work-card__status[data-tone='done'] { color: var(--color-green); }
+.work-card__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.work-step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  min-width: 0;
+  font-size: var(--type-row);
+  color: var(--color-text);
+}
+.work-step__number {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--color-text-dim);
+  border-radius: 50%;
+  font-size: var(--type-micro);
+  color: var(--color-text-muted);
+}
+.work-step[data-tone='done'] .work-step__number { border-color: var(--color-green); color: var(--color-green); }
+.work-step[data-tone='live'] .work-step__number { border-color: var(--color-primary); color: var(--color-primary); }
+.work-step[data-tone='warn'] .work-step__number { border-color: var(--color-amber); color: var(--color-amber-text); }
+.work-step__body { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; flex: 1 1 auto; }
+.work-step__line { display: flex; align-items: baseline; gap: var(--space-8); min-width: 0; }
+.work-step__title { min-width: 0; overflow-wrap: anywhere; }
+.work-step__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  font-size: var(--type-label);
+}
+.work-step__chat,
+.work-step__change {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.work-step__chat { font-weight: 600; color: var(--color-text); }
+.work-step__change { font-size: var(--type-micro); color: var(--color-text-dim); }
+.work-step__chat:focus-visible,
+.work-step__change:focus-visible,
+.work-step__who:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-chip);
+}
+.work-step__who {
+  max-width: 220px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-chip);
+  background: var(--color-input-soft);
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.work-step__status { font-size: var(--type-micro); color: var(--color-text-dim); }
+.work-step__status[data-tone='done'] { color: var(--color-text-muted); }
+.work-step__status[data-tone='warn'] { font-weight: 600; color: var(--color-amber-text); }
+.work-step__status[data-tone='live'] {
+  color: var(--color-text-muted);
+  animation: moxxy-badge-breathe 1.6s var(--ease-in-out) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-step__status[data-tone='live'] { animation: none; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .work-step__chat:hover { text-decoration: underline; }
+}
+.work-step__why { margin: 0; font-size: var(--type-label); color: var(--color-text-muted); }
+.work-step__result {
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-chip);
+  background: var(--color-input-soft);
+  font-size: var(--type-label);
+}
+.work-step__edit { display: flex; align-items: center; gap: var(--space-6); }
+.work-step__edit > :first-child { flex: 1 1 auto; min-width: 0; }
+.work-card__material { display: flex; flex-direction: column; gap: var(--space-4); }
+.work-card__label { font-size: var(--type-micro); color: var(--color-text-dim); }
+.work-card__quote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-4) var(--space-8);
+  box-shadow: inset 2px 0 0 var(--color-card-border-strong);
+  font-size: var(--type-label);
+  color: var(--color-text-muted);
+}
+.work-card__from { display: flex; align-items: center; gap: var(--space-6); color: var(--color-text-dim); }
+.work-card__error { margin: 0; font-size: var(--type-label); color: var(--color-red-text); }
+.work-card__actions { display: flex; justify-content: flex-end; gap: var(--space-6); }
+
+/* The workspace's Shared work view: works grouped by where they stand, each as its card. */
+.work-view__group { display: flex; flex-direction: column; gap: var(--space-8); margin-bottom: var(--space-16); }
+.work-view__heading {
+  margin: 0;
+  font-size: var(--type-label);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+.work-view__count { color: var(--color-text-dim); font-weight: 400; }
+.work-view__item { display: flex; flex-direction: column; gap: var(--space-4); }
+.work-view__lead {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--type-micro);
+  color: var(--color-text-dim);
+  cursor: pointer;
+}
+.work-view__lead:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-chip);
+}
+@media (hover: hover) and (pointer: fine) {
+  .work-view__lead:hover { color: var(--color-text); }
+}
+.work-view__empty { margin: 0; font-size: var(--type-row); color: var(--color-text-muted); }
+
 /* Where the agent is in its list while the turn runs, just above the composer card. */
 .turn-steps {
   display: flex;
@@ -3636,6 +3810,37 @@ button.trigger__chip { text-align: left; cursor: pointer; }
 }
 
 /* A chat joined to the message: its avatar and #name, dropped with its ×. */
+.context-picker, .context-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.context-picker__list { max-height: 48vh; overflow-y: auto; }
+.context-picker__message {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-12);
+  background: var(--color-card-bg);
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-block);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.context-picker__message[aria-pressed='true'] { border-color: var(--color-accent); }
+.context-picker__author {
+  display: flex;
+  justify-content: space-between;
+  color: var(--color-text-muted);
+  font-size: var(--type-label);
+}
+.context-picker__message:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) {
+  .context-picker__message:enabled:hover { background: var(--color-input-soft); }
+}
 .chat-chip {
   display: inline-flex;
   align-items: center;

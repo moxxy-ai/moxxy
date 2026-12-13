@@ -301,8 +301,14 @@ const extNode = (): RenderNode => ({
 
 describe('groupToolNodes', () => {
   it('leaves a message sent to another chat out of a tools group, even while it is being sent', () => {
-    const out = groupToolNodes([toolNode('bash'), toolNode('message_chat'), toolNode('mcp__moxxy__message_chat'), toolNode('grep')]);
-    expect(out.map((n) => n.kind)).toEqual(['block', 'block', 'block', 'block']);
+    const out = groupToolNodes([
+      toolNode('bash'),
+      toolNode('message_chat'),
+      toolNode('mcp__moxxy__message_chat'),
+      toolNode('share_work'),
+      toolNode('grep'),
+    ]);
+    expect(out.map((n) => n.kind)).toEqual(['block', 'block', 'block', 'block', 'block']);
   });
 
   it('collapses ≥2 consecutive non-diff tool blocks into one tool-group keyed on the first id', () => {

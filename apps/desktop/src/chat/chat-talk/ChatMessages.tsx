@@ -39,6 +39,7 @@ export function IncomingChatMessage({ event }: { readonly event: MoxxyEvent }): 
     <ChatMessageBubble
       direction="in"
       answer={incoming.role === 'reply'}
+      step={incoming.workId !== undefined}
       chatId={incoming.chatId}
       chatName={incoming.chatName}
       text={event.text}

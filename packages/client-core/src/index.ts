@@ -67,3 +67,17 @@ export * from './useSessionInfoBridge.js';
 export * from './useSessionInfoReady.js';
 export * from './useApps.js';
 export * from './useAnonymizer.js';
+export {
+  sharedWorkStore,
+  useSharedWork,
+  useSharedWorkActions,
+  useSharedWorks,
+  type SharedWorkActions,
+} from './sharedWork.js';
+export {
+  chatContextsStore,
+  contextCandidates,
+  useChatContexts,
+  useChatContextSource,
+  type ContextCandidate,
+} from './chatContexts.js';

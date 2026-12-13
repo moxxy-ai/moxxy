@@ -69,6 +69,7 @@ import {
   type PermissionCheckParams,
   type ChatsListParams,
   type ChatsMessageParams,
+  type ChatsShareWorkParams,
   type ChatsResolver,
   type ReplayStartNotification,
   type RunTurnResult,
@@ -329,6 +330,10 @@ export class RemoteSession implements ClientSession {
     this.peer.handle(RunnerMethod.ChatsMessage, (params) => {
       if (!this.chatsResolver) return { text: 'This client does not deliver between chats.' };
       return this.chatsResolver.message(params as ChatsMessageParams);
+    });
+    this.peer.handle(RunnerMethod.ChatsShareWork, (params) => {
+      if (!this.chatsResolver?.shareWork) return { text: 'This client cannot share work between chats.' };
+      return this.chatsResolver.shareWork(params as ChatsShareWorkParams);
     });
     this.peer.handle(RunnerMethod.ApprovalConfirm, (params) => {
       const { request, turnId } = params as ApprovalConfirmParams;
@@ -644,6 +649,7 @@ export class RemoteSession implements ClientSession {
   }
 
   async *runTurn(prompt: string, opts: RunTurnOptions = {}): AsyncIterable<MoxxyEvent> {
+    if (opts.contexts?.length || opts.origin?.workId) this.requireServerProtocol(40, 'Shared work and chat quotes');
     if (opts.contextWindow !== undefined) {
       this.requireServerProtocol(19, 'Custom model context windows');
     }
@@ -661,6 +667,7 @@ export class RemoteSession implements ClientSession {
       // Where the turn came from (v39); an older runner records it as typed.
       ...(opts.origin ? { origin: opts.origin } : {}),
       ...(opts.chats && opts.chats.length > 0 ? { chats: opts.chats } : {}),
+      ...(opts.contexts && opts.contexts.length > 0 ? { contexts: opts.contexts } : {}),
     });
     const turnId = result.turnId as TurnId;
 

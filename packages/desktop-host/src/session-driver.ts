@@ -24,9 +24,11 @@ import type {
   PermissionDecision,
   QuestionAnswers,
   RunTurnOptions,
+  ChatContext,
   MentionedChat,
   TriggerOrigin,
   UserPromptAttachment,
+  UserPromptEvent,
 } from '@moxxy/sdk';
 
 import type { EventSink } from '@moxxy/desktop-ipc-contract/bus';
@@ -283,6 +285,8 @@ export class SessionDriver {
     extras: {
       readonly origin?: TriggerOrigin;
       readonly chats?: ReadonlyArray<MentionedChat>;
+      readonly contexts?: ReadonlyArray<ChatContext>;
+      readonly beforeStart?: () => Promise<void>;
       readonly onSettled?: (outcome: TurnOutcome) => void;
     } = {},
   ): Promise<{ turnId: string }> {
@@ -292,6 +296,8 @@ export class SessionDriver {
     const pump = Promise.resolve().then(async () => {
       let error: string | null = null;
       try {
+        if (extras.beforeStart) await extras.beforeStart();
+        controller.signal.throwIfAborted();
         const promptAttachments: UserPromptAttachment[] = [];
         if (attachments && attachments.length > 0) {
           // Read each file in the main process and build a real attachment
@@ -315,6 +321,7 @@ export class SessionDriver {
           ...(promptAttachments.length > 0 ? { attachments: promptAttachments } : {}),
           ...(extras.origin ? { origin: extras.origin } : {}),
           ...(extras.chats ? { chats: extras.chats } : {}),
+          ...(extras.contexts ? { contexts: extras.contexts } : {}),
         };
         // RemoteSession's runTurn forwards opts.attachments verbatim
         // to the runner's RunTurnParams, where each becomes a
@@ -398,6 +405,8 @@ export class SessionDriver {
       {
         ...(request.origin ? { origin: request.origin } : {}),
         ...(request.chats ? { chats: request.chats } : {}),
+        ...(request.contexts ? { contexts: request.contexts } : {}),
+        ...(request.beforeStart ? { beforeStart: request.beforeStart } : {}),
         ...(request.onSettled ? { onSettled: request.onSettled } : {}),
       },
     );
@@ -405,8 +414,13 @@ export class SessionDriver {
 
   /** Where one of this chat's turns came from (another chat, a trigger), if not the person. */
   turnOrigin(turnId: string): TriggerOrigin | undefined {
+    return this.turnPrompt(turnId)?.origin;
+  }
+
+  /** The message that started one of this chat's turns. */
+  turnPrompt(turnId: string): UserPromptEvent | undefined {
     const prompt = this.session.log.byTurn(asTurnId(turnId)).find((e) => e.type === 'user_prompt');
-    return prompt?.type === 'user_prompt' ? prompt.origin : undefined;
+    return prompt?.type === 'user_prompt' ? prompt : undefined;
   }
 
   /** The agent's last non-empty answer in one turn. */

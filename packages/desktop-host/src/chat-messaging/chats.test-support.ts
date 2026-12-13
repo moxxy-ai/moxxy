@@ -18,6 +18,7 @@ import {
   connectRemoteSession,
   platformSocket,
   startRunnerServer,
+  type ChatsShareWorkParams,
   type RemoteSession,
   type RunnerServer,
 } from '@moxxy/runner';
@@ -26,6 +27,7 @@ import { removeDirSync } from '@moxxy/vitest-preset/fs';
 import { SessionDriver } from '../session-driver';
 import { TurnQueue } from '../turn-queue';
 import type { ChatMessenger } from './chat-messenger';
+import type { SharedWorkCoordinator } from '../shared-work/coordinator';
 
 const servers: RunnerServer[] = [];
 const remotes: RemoteSession[] = [];
@@ -85,7 +87,7 @@ export async function chat(
   messenger: () => ChatMessenger,
   sessionId: string,
   script: ScriptedReply[],
-  options: { held?: boolean } = {},
+  options: { held?: boolean; work?: () => SharedWorkCoordinator } = {},
 ): Promise<Chat> {
   const provider = new FakeProvider({
     script,
@@ -125,9 +127,11 @@ export async function chat(
   servers.push(await startRunnerServer(session, { socketPath }));
   const remote = await connectRemoteSession({ socketPath, role: 'chat-messenger-test' });
   remotes.push(remote);
+  const work = options.work;
   const driver = new SessionDriver(remote, fakeWindow(), sessionId, new TurnQueue(), {
     list: (request) => messenger().list(sessionId, request),
     message: (request) => messenger().message(sessionId, request),
+    ...(work ? { shareWork: (request: ChatsShareWorkParams) => work().start(sessionId, request) } : {}),
   });
   drivers.set(sessionId, driver);
   await until(() => session.tools.has('message_chat'));
@@ -138,6 +142,11 @@ export async function chat(
     toolOutput: (callId) => JSON.stringify(session.log.ofType('tool_result').find((e) => e.callId === callId)?.output),
     requestedModels: () => provider.received.map((r) => r.model),
   };
+}
+
+/** The temp MOXXY_HOME of the running test. */
+export function testHome(): string {
+  return home;
 }
 
 export async function workspace(names: ReadonlyArray<string>, folder = 'project') {

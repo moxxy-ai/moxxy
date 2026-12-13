@@ -90,6 +90,14 @@ describe('formatTriggerOrigin', () => {
   });
 });
 
+describe('formatTriggerOrigin, shared work', () => {
+  it('says when a step of a shared work came, and when the work is done', () => {
+    const chat = { sessionId: 's1', conversationId: 'w1', hop: 1, messageId: 'a1', role: 'request' as const };
+    expect(formatTriggerOrigin({ kind: 'chat', name: 'Release planning', workId: 'w1', chat })).toBe('Step from chat');
+    expect(formatTriggerOrigin({ kind: 'work', name: 'Release', workId: 'w1' })).toBe('Shared work done');
+  });
+});
+
 describe('formatUserPromptRows', () => {
   it('fills the available row and wraps long prompts inside the band', () => {
     const rows = formatUserPromptRows('Ask about this workspace and verify the result', 24);

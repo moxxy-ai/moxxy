@@ -184,10 +184,12 @@ const TRIGGER_VERBS: Record<TriggerOrigin['kind'], string> = {
   voice: 'Voice conversation',
   agent: 'Agent continued',
   chat: 'Message from chat',
+  work: 'Shared work done',
 };
 
 export function formatTriggerOrigin(origin: TriggerOrigin): string {
   if (origin.kind === 'chat' && origin.chat?.role === 'reply') return 'Answer from chat';
+  if (origin.kind === 'chat' && origin.workId) return 'Step from chat';
   return TRIGGER_VERBS[origin.kind];
 }
 

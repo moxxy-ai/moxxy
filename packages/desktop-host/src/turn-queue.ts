@@ -1,5 +1,5 @@
 import type { PromptAttachment, QueuedTurn } from '@moxxy/desktop-ipc-contract';
-import type { MentionedChat, TriggerOrigin, UserPromptAttachment } from '@moxxy/sdk';
+import type { ChatContext, MentionedChat, TriggerOrigin, UserPromptAttachment } from '@moxxy/sdk';
 
 /** How a turn ended, for whoever sent its message. */
 export interface TurnOutcome {
@@ -14,10 +14,14 @@ export interface TurnOutcome {
 /** Everything needed to start a queued message as a turn later. */
 export interface TurnRequest {
   readonly prompt: string;
+  /** Check again just before the runner sees the message, even after a long queue. */
+  readonly beforeStart?: () => Promise<void>;
   /** Where the message came from; absent when the person wrote it. */
   readonly origin?: TriggerOrigin;
   /** Chats of the workspace the person pointed to in it. */
   readonly chats?: ReadonlyArray<MentionedChat>;
+  /** Parts of other chats the person took into it. */
+  readonly contexts?: ReadonlyArray<ChatContext>;
   /** Told once the message's turn has ended (another chat waits for the answer). */
   readonly onSettled?: (outcome: TurnOutcome) => void;
   readonly model?: string;
@@ -96,6 +100,7 @@ export class TurnQueue {
     return this.items.map(({ id, request }) => ({
       id,
       prompt: request.prompt,
+      ...(request.origin?.workId ? { workId: request.origin.workId } : {}),
       ...(request.attachments && request.attachments.length > 0 ? { attachments: request.attachments } : {}),
       ...(request.inlineAttachments && request.inlineAttachments.length > 0
         ? { inlineAttachments: request.inlineAttachments }
