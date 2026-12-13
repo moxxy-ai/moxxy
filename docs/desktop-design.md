@@ -70,6 +70,19 @@ open). The session list does not carry a last message, so a run that has not
 been opened in this window shows its first prompt if it was renamed, or its
 model otherwise.
 
+A new session is named before it exists. The sidebar's New session button, the
+per-workspace button and ⌘N / Ctrl+N open one dialog, "New session", with an
+empty Name field and the line "Other chats in this workspace can reach it as
+#name." Create stays disabled while the name is empty or only spaces; Cancel
+and Escape close it and create nothing, leaving the open chat where it was.
+Create makes exactly one session with the trimmed name and opens it, and the
+name is kept in the session file, so it survives a restart. `/new`, the first
+chat of a new workspace and the chat added after the last one is removed do
+not ask. The prompt state lives in `shell/workspace-sidebar/new-session-prompt.ts`,
+what Create does in `useNewSessionPrompt.ts`, and the dialog
+(`NameSessionModal.tsx`) is drawn once at the app root by
+`NewSessionPromptHost.tsx`.
+
 In the desktop concept, moving a conversation between Open, Done, and Pinned
 with the pointer animates the row into its new position. Unpinning returns
 the chat to its saved position in Open or Done. When marking a chat done
@@ -460,6 +473,56 @@ objective. It says it the way a run says its state, as a toned dot and a line
 of text (`.status-chip`), never as a filled capsule: amber for what runs
 without asking, the accent for a goal. The model is read in the header.
 
+A message sent while the chat works waits in the chat's queue, which lives in
+the host next to the chat's driver (`desktop-host/src/turn-queue.ts`), not in
+the window. Every message goes there (`session.enqueueTurn`): it runs at once
+when the chat is free, and otherwise waits and runs in order when the chat
+frees up, also after a turn a channel bot or the terminal ran in the same
+conversation. The window only shows the queue the host reports
+(`session.queue.changed`) as chips above the field; "send next" and remove act
+on the host's queue and show at once. The queue survives a reconnect of the
+chat's runner, but not quitting the app.
+
+Chats of one workspace can write to each other, the way a person writes to a
+colleague. The agent of a chat has two tools, `list_chats` and `message_chat`,
+which its runner hands to the host (`desktop-host/src/chat-messaging/`). The
+host reads the workspace again at every message, so a chat that moved to
+another workspace is out of reach, and a chat in the same folder but another
+workspace never is. The message goes into the other chat's queue like a
+message from the person, starting that chat's runner when it has none, and
+runs on that chat's own model. When that turn ends, its final answer comes
+back to the chat that wrote as a new message; the reply itself is not sent on.
+The model reads both as coming from another agent, never from the person
+(`user_prompt.origin.kind === 'chat'`). One message of the person leads to at
+most ten messages between chats. A message taken out of the queue, or left
+unread because the chat was deleted or closed, comes back as "could not
+answer", so the chat that wrote is never left waiting.
+
+These messages look like a messenger's, not like tool rows
+(`chat/chat-talk/`). What this chat's agent sent (`message_chat`, whose result
+carries a `chat-message` display) is an outgoing message on the agent's side:
+"To", the other chat's avatar and `#name` (pressing it opens that chat), the
+whole text in an agent bubble, and under it a status read live from the other
+chat (`chatMessageStatus` in `@moxxy/chat-model`): Sent, Queued with its place,
+Reading… breathing in the muted text, Needs you in amber, then Answered, Ended
+without an answer or Not read. The answer carries the message’s id. While
+the host is handling a request or its reply, **End exchange** sits beside
+the status. After a restart a message with no recorded reply and no live
+delivery says **Delivery unconfirmed**. A message from another chat comes in the same way, "From" or
+"Answer from", its bubble edged with a thin line of the accent so it never
+reads as this chat's own agent; an answer this chat gives to such a message
+says under it where it went ("Sent back to #name"). Such a message is never
+folded into Tools or the Worked group. In the composer, `#` opens a menu of the
+other chats of the workspace (never this one), matched without regard to case
+or accents, with the id beside two chats of one name; it appears without
+animation and takes the keys the `@` menu does (`useWordMenu` in client-core
+drives both). + → Join chats adds a chat as a chip with its avatar instead.
+The chats a message points to go with it (`chatMentionsStore`), a `#name`
+edited away no longer counts, and the model reads which chat each `#name` is.
+A waiting message from another chat says who it is from, the sidebar preview
+names the writer, and ⌘K lists the workspace's other chats by `#name` and
+"New session".
+
 While a turn runs and the agent keeps a list of steps, a thin bar sits above
 the composer card and says where it is: "Step 2 of 3" and the step's text, or
 how many are done once none is left. Pressing it shows the whole list under it.
@@ -498,6 +561,49 @@ megabytes however many scans the chat holds. The file chip shows the real size.
 An image whose bytes were left out is read back in slices when its thumbnail
 is drawn (`chat/attachments/`, `chat.readAttachment`); until then, and if the
 read fails, it is drawn as the file chip.
+
+### Shared work and quotes
+
+The composer’s + menu and the command palette offer **Join chats** and
+**Use context from a chat**. Joining adds a participant. Taking a quote
+adds a removable chip with its source and a one-line preview. The picker
+uses a search field and a scrolling list, with a check mark and an accent
+border on each selected message. **Select text** opens a read-only field
+for selecting a passage with the mouse or keyboard. **Quote selection**
+adds just those words. The other chat stays idle.
+
+**Shared work** in the palette shows the current workspace’s work under
+Running, Needs you and Finished. Each entry uses the same Steps-style card
+as the conversation. The heading gives progress, and each row names its
+chat, reason and status. A busy chat says why its step is queued. Results
+stay with their authors and quotes keep their source. Change the wording
+or assignee before a step runs. Retry keeps finished steps. Stop affects
+only this work.
+
+A sent prompt keeps the chips for its chats and quotes. A quote or result
+opens its source turn, loading older pages if necessary. After two exchanges
+with the same chat, a disclosure above the first bubble folds just those
+messages. The person’s own questions remain visible. Another message opens
+the thread again. The disclosure aligns with the message column. Dialogs
+use the active theme’s text colour even when mounted outside the app root.
+
+A step waiting for another task to leave the same folder says so on the
+card. After a restart, Retry for interrupted execution stays disabled until
+the person confirms they checked for changes left behind. Text-only reviews
+do not need this check.
+
+### Reaching a decision
+
+A decision uses the shared work card. The first rows collect independent
+positions. Once the lead drafts a proposal, those positions fold under
+**Independent positions**. Each version shows its own text, tally, voters
+and reasons. The active round starts with zero approvals. Earlier rounds
+stay readable. **Revise proposal** opens the current text for editing.
+**Ask again** starts a fresh review, up to three rounds.
+
+A unanimous decision offers **Hand off for execution**. Choosing the chat is
+deliberate. The action stays disabled until a chat is selected. Handing off
+creates a separate task in Shared work and leaves the decision readable.
 
 ### The slash menu
 
