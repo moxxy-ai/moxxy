@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Icon } from '@moxxy/desktop-ui';
-import type { UserPromptAttachment } from '@moxxy/sdk';
+import type { ChatContext, MentionedChat, UserPromptAttachment } from '@moxxy/sdk';
+import { ChatSources } from '../chat-talk/ChatSources';
+import { PromptText } from '../mentions/PromptText';
+import { sentPrompt } from '../mentions/prompt-mentions';
 import { attachmentBytes } from '@moxxy/sdk/attachment-payload';
 import { useAttachmentContent } from '../attachments/useAttachmentContent';
 import { imagePreviewSrc, type ImagePreviewItem } from '../image-preview/types';
@@ -59,18 +62,22 @@ function FileChip({ att }: { readonly att: UserPromptAttachment }): JSX.Element 
 
 export function UserBlock({
   text,
+  chats,
+  contexts,
   seq,
   attachments,
   onPreviewImage,
 }: {
   readonly text: string;
+  readonly chats?: readonly MentionedChat[];
+  readonly contexts?: readonly ChatContext[];
   /** The prompt event's seq, so a left-out attachment can be read back. */
   readonly seq?: number;
   readonly attachments?: ReadonlyArray<UserPromptAttachment>;
   readonly onPreviewImage?: (image: ImagePreviewItem) => void;
 }): JSX.Element {
-  const items = attachments ?? [];
-  const hasAttachments = items.length > 0;
+  const prompt = useMemo(() => sentPrompt(text, chats ?? [], attachments ?? []), [text, chats, attachments]);
+  const hasAttachments = prompt.files.length > 0;
   const [full, setFull] = useState(false);
   const lines = countLines(text);
   const long = lines > CLAMP_LINES;
@@ -79,9 +86,10 @@ export function UserBlock({
   const clamped = long && !full;
   return (
     <div className="user-turn" data-testid="block-user">
+      {(prompt.chats.length || contexts?.length) ? <ChatSources chats={prompt.chats} contexts={contexts} /> : null}
       {hasAttachments && (
         <div className="attachments">
-          {items.map((att, i) =>
+          {prompt.files.map(({ att, index: i }) =>
             att.kind === 'image' ? (
               <span className="attachment-image-slot" key={`${att.name ?? 'img'}-${i}`}>
                 <ImageThumb att={att} seq={seq} index={i} onPreviewImage={onPreviewImage} />
@@ -94,7 +102,7 @@ export function UserBlock({
       )}
       {(text.length > 0 || !hasAttachments) && (
         <div className="bubble bubble--user" data-clamped={clamped ? 'true' : undefined}>
-          {text}
+          <PromptText parts={prompt.parts} />
         </div>
       )}
       {long && (

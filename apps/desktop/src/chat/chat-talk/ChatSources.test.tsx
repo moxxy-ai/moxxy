@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { MoxxyEvent } from '@moxxy/sdk';
+import { asSkillId, type MoxxyEvent } from '@moxxy/sdk';
+import { skillAttachment } from '@moxxy/sdk/skill-mentions';
 import { withTranscriptLayout } from '../transcript-test-layout';
 import { Transcript } from '../Transcript';
 import { EventBlockView } from '../blocks/EventBlockView';
@@ -17,6 +18,43 @@ function prompt(n: number) {
 }
 
 describe('sources in chat', () => {
+  it('puts a selected chat and a called skill inside the bubble only once, keeping the other sources', () => {
+    const skill = skillAttachment({
+      id: asSkillId('my/check'), scope: 'user', path: 'check.md', body: 'Review it.',
+      frontmatter: { name: 'quality-check', label: 'Review', aliases: ['check'], description: 'Check the work.' },
+    });
+    const event = {
+      ...prompt(1),
+      text: '#Test review, run @check and ask @nobody about #123.',
+      chats: [{ sessionId: 'tests', name: 'Test review' }, { sessionId: 'notes', name: 'Notes' }],
+      attachments: [{ kind: 'file' as const, name: 'log.txt', content: 'log' }, skill],
+      contexts: [{ sessionId: 'ops', name: 'Ops', turnId: 't', text: 'Ship Friday' }],
+    };
+    render(<EventBlockView event={event} />);
+    const bubble = screen.getByTestId('block-user').querySelector('.bubble--user');
+    expect(bubble).toContainElement(screen.getByRole('button', { name: 'Open #Test review' }));
+    expect(bubble).toContainElement(screen.getByTitle('@check'));
+    expect(bubble).toHaveTextContent('#Test review, run Review and ask @nobody about #123.');
+    expect(bubble?.querySelectorAll('.prompt-mention')).toHaveLength(2);
+    expect(screen.queryByText('quality-check skill')).toBeNull();
+    expect(screen.getByText('log.txt')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open #Notes' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Show source in #Ops' })).toBeVisible();
+  });
+
+  it('recognises earlier Computer Use prompts but never hides a real file named like a skill', () => {
+    const event = {
+      ...prompt(2), text: '@computer_use open the window, then @computer-control again',
+      attachments: [
+        { kind: 'file' as const, name: 'computer-control skill', content: 'my file' },
+        { kind: 'file' as const, name: 'computer-control skill', content: 'The user called this skill with an @ mention: follow it for this request.\n\nBody' },
+      ],
+    };
+    render(<EventBlockView event={event} />);
+    expect(screen.getAllByText('Computer Use')).toHaveLength(2);
+    expect(screen.getAllByText('computer-control skill')).toHaveLength(1);
+  });
+
   it('keeps the chat and quote visible with the sent message on replay', () => {
     const event = {
       ...prompt(1),

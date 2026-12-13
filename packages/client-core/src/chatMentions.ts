@@ -46,20 +46,35 @@ export const chatMentionsStore = {
   },
   /** The chats `prompt` points to, in the order they were picked; the chat's list is then empty. */
   take(workspaceId: string, prompt: string): MentionedChat[] {
-    const chats = this.get(workspaceId)
-      .filter((m) => m.joined || containsMention(prompt, m.name))
+    const selected = this.get(workspaceId);
+    const present = new Set(chatMentionRanges(prompt, selected).map(({ chat }) => chat.sessionId));
+    const chats = selected
+      .filter((m) => m.joined || present.has(m.sessionId))
       .map(({ sessionId, name }) => ({ sessionId, name }));
     set(workspaceId, NONE);
     return chats;
   },
 };
 
-/** `#name` as a whole mention: the name not running on into another letter. */
-function containsMention(prompt: string, name: string): boolean {
-  const at = prompt.indexOf(`#${name}`);
-  if (at < 0) return false;
-  const next = prompt.charAt(at + name.length + 1);
-  return next === '' || !/[\p{L}\p{N}_-]/u.test(next);
+/** Match only picked chats. A longer name owns its whole span, including spaces. */
+export function chatMentionRanges(text: string, chats: readonly MentionedChat[]) {
+  const ranges: { start: number; end: number; chat: MentionedChat }[] = [];
+  if (!chats.length || !text.includes('#')) return ranges;
+  const candidates = [...chats].sort((a, b) => b.name.length - a.name.length);
+  const used = new Set<string>();
+  let end = 0;
+  for (const match of text.matchAll(/(?:^|(?<=[\s(]))#/gu)) {
+    const start = match.index;
+    if (start < end) continue;
+    const first = candidates.find(({ name }) => text.startsWith(name, start + 1)
+      && !/^[\p{L}\p{N}_-]/u.test(text.slice(start + 1 + name.length)));
+    if (!first) continue;
+    const chat = candidates.find((c) => c.name === first.name && !used.has(c.sessionId)) ?? first;
+    used.add(chat.sessionId);
+    end = start + 1 + chat.name.length;
+    ranges.push({ start, end, chat });
+  }
+  return ranges;
 }
 
 export function useChatMentions(workspaceId: string): ReadonlyArray<ChatMention> {

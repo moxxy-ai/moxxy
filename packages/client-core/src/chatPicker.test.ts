@@ -42,6 +42,31 @@ describe('the # menu', () => {
 });
 
 describe('the chats a message points to', () => {
+  it('keeps both picked ids when the two mentions have the same spelling', () => {
+    const ws = 'chat-duplicates';
+    chatMentionsStore.add(ws, { sessionId: 'a', name: 'Docs', joined: false });
+    chatMentionsStore.add(ws, { sessionId: 'b', name: 'Docs', joined: false });
+    expect(chatMentionsStore.take(ws, '#Docs and #Docs')).toEqual([
+      { sessionId: 'a', name: 'Docs' }, { sessionId: 'b', name: 'Docs' },
+    ]);
+  });
+
+  it('recognises a later complete mention after a longer word and ignores a URL fragment', () => {
+    const ws = 'chat-boundaries';
+    chatMentionsStore.add(ws, { sessionId: 'n', name: 'Notes', joined: false });
+    chatMentionsStore.add(ws, { sessionId: 'q', name: 'QA', joined: false });
+    expect(chatMentionsStore.take(ws, 'see /reports#QA and #Notes2026, ask #Notes.')).toEqual([
+      { sessionId: 'n', name: 'Notes' },
+    ]);
+  });
+
+  it('uses the longest picked name when another picked name is its prefix', () => {
+    const ws = 'chat-prefix';
+    chatMentionsStore.add(ws, { sessionId: 'a', name: 'Test', joined: false });
+    chatMentionsStore.add(ws, { sessionId: 'b', name: 'Test review', joined: false });
+    expect(chatMentionsStore.take(ws, '#Test review check this.')).toEqual([{ sessionId: 'b', name: 'Test review' }]);
+  });
+
   it('keeps a picked chat only while its #name is still in the text, and a joined one always', () => {
     const ws = 'ws-mentions-1';
     chatMentionsStore.add(ws, { sessionId: 's-b', name: 'Test review', joined: false });

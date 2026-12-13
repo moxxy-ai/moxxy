@@ -10,27 +10,42 @@ const MENTION = /(?<![\p{L}\p{N}_@.])@(\p{L}[\p{L}\p{N}_-]*)/gu;
 const key = (name: string): string =>
   name.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/gu, 'l').replace(/[_\s]+/gu, '-');
 
+type MentionSource = Skill | Pick<SkillInfo, 'name' | 'aliases'>;
+
+function namesOf(source: MentionSource) {
+  const { name, aliases } = 'frontmatter' in source ? source.frontmatter : source;
+  return [name, ...(aliases ?? [])];
+}
+
+/** The composer and the runner recognise the same words, including repeated aliases. */
+export function skillMentionRanges<T extends MentionSource>(text: string, skills: readonly T[]) {
+  const found: { start: number; end: number; skill: T }[] = [];
+  if (!skills.length || !text.includes('@')) return found;
+  const byKey = new Map<string, T>();
+  for (const skill of skills) {
+    for (const name of namesOf(skill)) byKey.set(key(name), skill);
+  }
+  for (const match of text.matchAll(MENTION)) {
+    const skill = byKey.get(key(match[1] ?? ''));
+    if (skill) found.push({ start: match.index, end: match.index + match[0].length, skill });
+  }
+  return found;
+}
+
 /** The skills a prompt calls by an @ mention of their name or an alias, each once, in mention order. */
 export function mentionedSkills(text: string, skills: ReadonlyArray<Skill>): Skill[] {
-  const byKey = new Map<string, Skill>();
-  for (const skill of skills) {
-    for (const name of [skill.frontmatter.name, ...(skill.frontmatter.aliases ?? [])]) byKey.set(key(name), skill);
-  }
-  const found = new Set<Skill>();
-  for (const [, name] of text.matchAll(MENTION)) {
-    const skill = byKey.get(key(name ?? ''));
-    if (skill) found.add(skill);
-  }
-  return [...found];
+  return [...new Set(skillMentionRanges(text, skills).map(({ skill }) => skill))];
 }
 
 /** The mentioned skill, recorded on the prompt so every surface and every replay sees the same request. */
 export function skillAttachment(skill: Skill): UserPromptAttachment {
+  const { name, aliases, label } = skill.frontmatter;
   const withheld = skill.frontmatter['disallowed-tools'] ?? [];
   const off = withheld.length > 0 ? ` The tools ${withheld.join(', ')} are off for this request.` : '';
   return {
     kind: 'file',
-    name: `${skill.frontmatter.name} skill`,
+    name: `${name} skill`,
+    skillMention: { name, ...(aliases ? { aliases } : {}), ...(label ? { label } : {}) },
     content: `The user called this skill with an @ mention: follow it for this request.${off}\n\n${skill.body}`,
   };
 }

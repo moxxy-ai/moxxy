@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -55,8 +54,6 @@ export interface FocusMiniTextComposer {
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   readonly imagePreview: ReturnType<typeof useImagePreview>;
 }
-
-const MAX_TEXTAREA_HEIGHT = 112;
 
 export function useFocusMiniTextComposer({
   workspaceId,
@@ -141,13 +138,6 @@ export function useFocusMiniTextComposer({
   const abort = useCallback((): void => {
     void chat.abort();
   }, [chat.abort]);
-
-  useLayoutEffect(() => {
-    const input = inputRef.current;
-    if (!input) return;
-    input.style.height = 'auto';
-    input.style.height = `${Math.min(input.scrollHeight, MAX_TEXTAREA_HEIGHT)}px`;
-  }, [draft]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (slash.handleKey(event)) return;

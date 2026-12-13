@@ -2807,6 +2807,28 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   border-bottom-right-radius: var(--radius-chip);
 }
 .bubble--user::selection { background: rgba(255, 255, 255, 0.32); }
+.prompt-mention {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  max-width: 100%;
+  gap: var(--space-4);
+  padding: 1px var(--space-8);
+  border: none;
+  border-radius: var(--radius-pill);
+  color: var(--color-primary-strong);
+  background: var(--color-primary-soft);
+  font: 600 var(--type-label)/1.5 var(--font-chrome);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.prompt-mention > svg { flex: none; }
+button.prompt-mention { cursor: pointer; }
+button.prompt-mention:focus-visible { outline: 2px solid var(--color-on-action); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) {
+  button.prompt-mention:hover { text-decoration: underline; }
+}
 .bubble--user[data-clamped='true'] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -4092,7 +4114,14 @@ button.trigger__chip { text-align: left; cursor: pointer; }
 
 /* The same face and size the sent bubble is drawn in, so what is typed does
  * not change shape when it is sent. */
-.cmdbar__ta {
+.cmdbar__editor {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.cmdbar__ta, .draft-mentions {
+  display: block;
+  width: 100%;
   flex: 1;
   min-width: 0;
   max-height: 190px;
@@ -4103,12 +4132,60 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   font-family: var(--font-prose);
   font-size: var(--type-prose);
   line-height: 22px;
+  font-variant-numeric: normal;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
   color: var(--color-text);
   background: transparent;
   border: none;
   outline: none;
 }
 .cmdbar__ta::placeholder { color: var(--color-text-dim); }
+
+/* The mark paints outside the glyphs without changing a single caret offset. */
+.draft-mentions {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.draft-mentions::after { content: '\200b'; }
+.draft-mentions + .cmdbar__ta {
+  position: relative;
+  color: transparent;
+  caret-color: var(--color-text);
+}
+.draft-mentions + .cmdbar__ta::selection { background: color-mix(in srgb, var(--color-primary) 24%, transparent); }
+.draft-mentions mark {
+  position: relative;
+  background: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 2px var(--color-primary-soft);
+  box-decoration-break: clone;
+}
+.draft-mentions mark[data-labelled] { color: transparent; }
+.draft-mentions__label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  visibility: hidden;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--color-primary-strong);
+  font: 600 var(--type-label)/1 var(--font-chrome);
+}
+.draft-mentions__label::after { content: attr(data-label); }
+.draft-mentions__label svg { flex: none; }
+.draft-mentions mark[data-labelled] .draft-mentions__label { visibility: visible; }
+@media (forced-colors: active) {
+  .draft-mentions { display: none; }
+  .draft-mentions + .cmdbar__ta { color: CanvasText; caret-color: auto; }
+}
 
 .cmdbar__acts {
   display: flex;

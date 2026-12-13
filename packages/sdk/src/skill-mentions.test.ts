@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { asSkillId } from './ids.js';
 import type { ToolRegistry } from './mode.js';
 import type { Skill, SkillFrontmatter } from './skill.js';
-import { insertMention, mentionedSkills, mentionOptions, mentionQueryAt, skillAttachment, withoutTools } from './skill-mentions.js';
+import { insertMention, mentionedSkills, mentionOptions, mentionQueryAt, skillAttachment, skillMentionRanges, withoutTools } from './skill-mentions.js';
 import type { SkillInfo } from './session-like.js';
 import { defineTool } from './define.js';
 import { z } from 'zod/v3';
@@ -19,6 +19,15 @@ const computer = skill({ name: 'computer-control', aliases: ['computer-use'], 'd
 const browser = skill({ name: 'browser' });
 
 describe('mentionedSkills', () => {
+  it('marks every invocation at its original offsets, following the same aliases as the runner', () => {
+    const text = '📌 @computer_use, me@computer-use.pl @Computer-Control @unknown';
+    const ranges = skillMentionRanges(text, [computer.frontmatter, browser.frontmatter]);
+    expect(ranges.map(({ start, end, skill }) => [text.slice(start, end), skill.name])).toEqual([
+      ['@computer_use', 'computer-control'],
+      ['@Computer-Control', 'computer-control'],
+    ]);
+  });
+
   it('finds a skill the prompt names with @, by an alias written with underscores', () => {
     expect(mentionedSkills('@computer_use otwórz Canvę w Arc', [browser, computer])).toEqual([computer]);
   });
@@ -37,6 +46,11 @@ describe('mentionedSkills', () => {
 });
 
 describe('skillAttachment', () => {
+  it('keeps the name, label and aliases needed to recognise a custom skill when reopening a chat', () => {
+    const attachment = skillAttachment(skill({ name: 'quality-check', label: 'Review', aliases: ['check', 'verify'] }));
+    expect(attachment.skillMention).toEqual({ name: 'quality-check', label: 'Review', aliases: ['check', 'verify'] });
+  });
+
   it('carries the skill to the model as a file, saying the user asked for it and which tools are off', () => {
     const attachment = skillAttachment(computer);
 

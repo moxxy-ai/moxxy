@@ -25,6 +25,7 @@ export interface JoinableChat {
 export interface ComposerChats extends WordMenuInDraft<ChatOption> {
   /** The other chats of this workspace. */
   readonly others: ReadonlyArray<JoinableChat>;
+  readonly mentions: readonly ChatMention[];
   /** The chats joined to the message, shown as chips. */
   readonly joined: ReadonlyArray<ChatMention>;
   join(chatId: string): void;
@@ -56,6 +57,7 @@ export function useComposerChats(
   return {
     ...menu,
     others,
+    mentions,
     joined,
     join: (chatId) => {
       const chat = others.find((c) => c.id === chatId);

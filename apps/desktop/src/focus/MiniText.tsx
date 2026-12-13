@@ -10,6 +10,7 @@ import { Transcript } from '@/chat/Transcript';
 import { ComposerStatus } from '@/chat/composer/ComposerStatus';
 import { QueuedChip } from '@/chat/composer/QueuedChip';
 import { SendButton } from '@/chat/composer/SendButton';
+import { PromptField } from '@/chat/mentions/PromptField';
 import { SlashMenu } from '@/chat/composer/slash/SlashMenu';
 import { ImagePreviewModal } from '@/chat/image-preview/ImagePreviewModal';
 import { MoxxyMark } from '@/components/MoxxyMark';
@@ -152,11 +153,11 @@ export function MiniText({
                   onPick={composer.slash.pick}
                 />
               )}
-              <textarea
-                ref={composer.inputRef}
-                className="cmdbar__ta"
+              <PromptField
+                inputRef={composer.inputRef}
+                maxHeight={112}
+                skills={composer.session.skills}
                 autoFocus
-                rows={1}
                 aria-label="Message Moxxy"
                 placeholder={composer.placeholder}
                 value={composer.draft}

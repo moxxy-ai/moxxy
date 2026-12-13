@@ -2605,6 +2605,7 @@ describe('FocusWidget Mini Chat slash menu', () => {
     fireEvent.mouseDown(await screen.findByRole('option', { name: /Moxxy Browser/u }));
 
     expect(input.value).toBe('@moxxy_browser ');
+    expect(screen.getByTestId('draft-mentions').querySelector('mark')).toHaveTextContent('@moxxy_browser');
   });
 
   it('starts a prompt in the mode a typed line names, once the mode is on', async () => {

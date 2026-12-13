@@ -46,6 +46,33 @@ const type = (input: HTMLTextAreaElement, value: string) =>
   fireEvent.change(input, { target: { value, selectionStart: value.length, selectionEnd: value.length } });
 
 describe('Composer @ menu', () => {
+  it('uses the menu label for a tool and lets the system draw text during composition', () => {
+    const { input } = renderComposer();
+    type(input, '@computer_use write');
+    const computer = () => screen.getByTestId('draft-mentions').querySelector('[data-label="Computer Use"]');
+    expect(computer()).not.toBeNull();
+    fireEvent.compositionStart(input);
+    expect(screen.queryByTestId('draft-mentions')).toBeNull();
+    fireEvent.compositionEnd(input);
+    expect(computer()).not.toBeNull();
+    expect(input.value).toBe('@computer_use write');
+  });
+
+  it('highlights only recognised calls without changing the editable prompt or the text sent', () => {
+    const { input, onSend } = renderComposer();
+    type(input, '@com');
+    fireEvent.keyDown(input, { key: 'Tab' });
+    const text = input.value + 'with @moxxy_browser, mail team@browser.test\n@unknown';
+    type(input, text);
+    const layer = screen.getByTestId('draft-mentions');
+    expect(layer.textContent).toBe(text);
+    expect(Array.from(layer.querySelectorAll('mark'), (el) => el.textContent)).toEqual(['@computer_use', '@moxxy_browser']);
+    expect(input.value).toBe(text);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledWith(text, undefined);
+    expect(screen.queryByTestId('draft-mentions')).toBeNull();
+  });
+
   it('offers Computer Use and the Moxxy Browser after @, and Enter puts the pick in instead of sending', () => {
     const { input, onSend } = renderComposer();
 

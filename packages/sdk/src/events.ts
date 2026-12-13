@@ -1,5 +1,6 @@
 import type { EventId, PluginId, SessionId, SkillId, ToolCallId, TurnId } from './ids.js';
 import type { Principal } from './principal.js';
+import type { SkillFrontmatter } from './skill.js';
 
 export type EventSource = 'user' | 'model' | 'tool' | 'plugin' | 'system' | 'compactor';
 
@@ -32,6 +33,8 @@ export interface EventBase {
 
 export interface UserPromptAttachment {
   readonly kind: 'stdin' | 'file' | 'image' | 'document' | 'audio';
+  /** The skill the person named, so a replay needs no access to the current skill registry. */
+  readonly skillMention?: Pick<SkillFrontmatter, 'name' | 'aliases' | 'label'>;
   /**
    * Inline payload. Depends on `kind`:
    *   - `image` / `document` — base64-encoded bytes (a PDF is a `document`).

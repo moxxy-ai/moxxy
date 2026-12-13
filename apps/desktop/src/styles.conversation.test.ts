@@ -303,3 +303,13 @@ it('wraps long decisions and their actions on a narrow conversation', () => {
 it('uses the active text colour for modal titles, including portalled chat pickers', () => {
   expect(ruleFor('.moxxy-modal')).toContain('color: var(--color-text)');
 });
+
+it('keeps mention pills in the line and leaves selection and pointer input to the native field', () => {
+  expect(ruleFor('.prompt-mention')).toContain('var(--radius-pill)');
+  expect(ruleFor('.prompt-mention')).toMatch(/max-width:\s*100%/);
+  expect(ruleFor('.draft-mentions')).toMatch(/pointer-events:\s*none/);
+  expect(ruleFor('.draft-mentions')).toMatch(/white-space:\s*pre-wrap/);
+  expect(ruleFor('.draft-mentions mark')).toContain('var(--radius-pill)');
+  expect(ruleFor('.draft-mentions mark')).toMatch(/box-decoration-break:\s*clone/);
+  expect(ruleFor('button.prompt-mention:focus-visible')).toContain('outline:');
+});

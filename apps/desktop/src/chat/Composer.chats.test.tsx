@@ -86,6 +86,20 @@ const type = (input: HTMLTextAreaElement, value: string) =>
 const sentTurns = () => calls.filter(([name]) => name === 'session.enqueueTurn').map(([, args]) => args);
 
 describe('Composer # menu', () => {
+  it('marks a picked multi-word name in place until edited and leaves unpicked hashes as text', () => {
+    const input = renderComposer();
+    type(input, 'see #123 then ask #te');
+    fireEvent.keyDown(input, { key: 'Tab' });
+    type(input, input.value + 'to check #Notes');
+    const layer = screen.getByTestId('draft-mentions');
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    expect(layer.textContent).toBe(input.value);
+    expect(layer.querySelectorAll('mark')).toHaveLength(1);
+    expect(layer.querySelector('mark')).toHaveTextContent('#Test review');
+    type(input, 'see #123 then ask #Test review2 to check #Notes');
+    expect(screen.queryByTestId('draft-mentions')).toBeNull();
+  });
+
   it('offers only the other chats of this workspace, and Enter puts the pick in without sending', () => {
     const input = renderComposer();
     type(input, 'ask #te');

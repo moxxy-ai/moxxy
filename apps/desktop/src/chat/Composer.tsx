@@ -26,6 +26,7 @@ import { QueuedChip } from './composer/QueuedChip';
 import { AttachmentChip } from './composer/AttachmentChip';
 import { ComposerAlert } from './composer/ComposerAlert';
 import { MentionMenu } from './composer/MentionMenu';
+import { PromptField } from './mentions/PromptField';
 import { SlashMenu } from './composer/slash/SlashMenu';
 import { useSlashMenu, type SlashSession } from './composer/slash/useSlashMenu';
 import { runSessionCommand } from './command-palette/run-command';
@@ -37,7 +38,6 @@ import { ChatMenu } from './composer/ChatMenu';
 import { ContextPicker } from './composer/ContextPicker';
 import { useComposerContexts } from './composer/useComposerContexts';
 import { ChatChip } from './composer/ChatChip';
-import { useAutoGrow } from './composer/useAutoGrow';
 import { getSessionDraft, setSessionDraft } from './composer/sessionDrafts';
 import { useDictation } from './composer/useDictation';
 import {
@@ -232,8 +232,6 @@ export function Composer({
       ta.selectionStart = ta.selectionEnd = ta.value.length;
     });
   }, [pendingDraft, workspaceId, setDraft]);
-
-  useAutoGrow(taRef, draft, MAX_TEXTAREA_HEIGHT);
 
   const modeBusy = !ready || inFlight;
   const slashSource = useMemo(
@@ -446,8 +444,11 @@ export function Composer({
           )}
           {chats.open && <ChatMenu options={chats.options} active={chats.active} onPick={chats.pick} />}
           <OverflowMenu highlighted={autoApprove || inMode} items={overflowItems} />
-          <textarea
-            ref={taRef}
+          <PromptField
+            inputRef={taRef}
+            maxHeight={MAX_TEXTAREA_HEIGHT}
+            chats={chats.mentions}
+            skills={agent.info?.skills}
             data-testid="composer-input"
             data-hotkey="chat.focusComposer"
             aria-label="prompt"
@@ -472,8 +473,6 @@ export function Composer({
               mode,
             })}
             disabled={!ready || compacting}
-            rows={1}
-            className="cmdbar__ta"
           />
           <div className="cmdbar__acts">
             {!voiceModeActive && (

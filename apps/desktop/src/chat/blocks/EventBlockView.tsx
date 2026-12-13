@@ -13,7 +13,6 @@ import { ModeNoteLine } from '../modes/ModeNoteLine';
 import { ModeOutcomeCard } from '../modes/ModeOutcomeCard';
 import { useModeNote, useModeOutcome } from '../modes/ModeTranscriptContext';
 import { usePlanCard } from '../modes/plan-next';
-import { ChatSources } from '../chat-talk/ChatSources';
 import { IncomingChatMessage } from '../chat-talk/ChatMessages';
 import { useReplyGoesBack } from '../chat-talk/useReplyGoesBack';
 
@@ -67,9 +66,10 @@ export function EventBlockView({
         </TraceEntry>
       ) : (
         <TraceEntry kind="commanded" meta={stamp(event.ts)}>
-          {(event.chats?.length || event.contexts?.length) ? <ChatSources event={event} /> : null}
           <UserBlock
             text={event.text}
+            chats={event.chats}
+            contexts={event.contexts}
             seq={event.seq}
             attachments={event.attachments}
             onPreviewImage={onPreviewImage}
