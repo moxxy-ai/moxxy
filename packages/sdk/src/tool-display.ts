@@ -89,8 +89,24 @@ export interface StepListDisplay {
   readonly explanation?: string;
 }
 
+/**
+ * A message the agent sent to another chat of its workspace (`message_chat`),
+ * drawn as an outgoing message rather than a tool row. `delivery` is how it
+ * left: straight to the other chat, or into its queue because it was busy.
+ */
+export interface ChatMessageDisplay {
+  readonly kind: 'chat-message';
+  /** Carried by the other chat's reply (`ChatOrigin.messageId`), so the two meet. */
+  readonly messageId: string;
+  readonly chatId: string;
+  /** The other chat's name when the message left. */
+  readonly chatName: string;
+  readonly message: string;
+  readonly delivery: 'sent' | 'queued';
+}
+
 /** Extensible union of structured tool-result payloads. */
-export type ToolDisplay = FileDiffDisplay | QuestionAnswerDisplay | StepListDisplay;
+export type ToolDisplay = FileDiffDisplay | QuestionAnswerDisplay | StepListDisplay | ChatMessageDisplay;
 
 /**
  * The shape a tool returns when it wants a rich, channel-rendered result.
@@ -111,7 +127,20 @@ export function isToolDisplayResult(x: unknown): x is ToolDisplayResult {
 }
 
 export function isToolDisplay(x: unknown): x is ToolDisplay {
-  return isFileDiffDisplay(x) || isQuestionAnswerDisplay(x) || isStepListDisplay(x);
+  return isFileDiffDisplay(x) || isQuestionAnswerDisplay(x) || isStepListDisplay(x) || isChatMessageDisplay(x);
+}
+
+export function isChatMessageDisplay(x: unknown): x is ChatMessageDisplay {
+  if (typeof x !== 'object' || x === null) return false;
+  const d = x as Record<string, unknown>;
+  return (
+    d.kind === 'chat-message' &&
+    typeof d.messageId === 'string' &&
+    typeof d.chatId === 'string' &&
+    typeof d.chatName === 'string' &&
+    typeof d.message === 'string' &&
+    (d.delivery === 'sent' || d.delivery === 'queued')
+  );
 }
 
 export function isStepListDisplay(x: unknown): x is StepListDisplay {

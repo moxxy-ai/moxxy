@@ -6,6 +6,8 @@ export interface PreviewEvent {
   readonly type: string;
   readonly text?: unknown;
   readonly content?: unknown;
+  /** Who wrote a prompt, when it was not the person (another chat, a trigger). */
+  readonly origin?: { readonly kind?: unknown; readonly name?: unknown };
 }
 
 const EMPTY_RUN = 'No messages yet';
@@ -21,7 +23,9 @@ export function lastMessageText(events: ReadonlyArray<PreviewEvent>): string | n
         : event.type === 'user_prompt'
           ? event.text
           : null;
-    if (typeof raw === 'string' && raw.trim().length > 0) return plainLine(raw);
+    if (typeof raw !== 'string' || raw.trim().length === 0) continue;
+    const from = event.origin?.kind === 'chat' && typeof event.origin.name === 'string' ? event.origin.name : null;
+    return from ? `#${from}: ${plainLine(raw)}` : plainLine(raw);
   }
   return null;
 }

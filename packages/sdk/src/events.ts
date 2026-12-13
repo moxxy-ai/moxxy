@@ -106,6 +106,10 @@ export interface ChatOrigin {
   readonly conversationId: string;
   /** How many messages between chats led here since the person last wrote. */
   readonly hop: number;
+  /** The message this is, or answers: a reply carries the id of the message it answers. */
+  readonly messageId: string;
+  /** On a reply: whether the other chat answered, ended without an answer, or never read the message. */
+  readonly outcome?: 'answered' | 'no-answer' | 'unread';
 }
 
 export interface UserPromptEvent extends EventBase {
@@ -114,6 +118,14 @@ export interface UserPromptEvent extends EventBase {
   readonly attachments?: ReadonlyArray<UserPromptAttachment>;
   /** Set when an ambient trigger fired this turn (see {@link TriggerOrigin}). */
   readonly origin?: TriggerOrigin;
+  /** Chats of the workspace the person pointed to (`#name`, or joined to the message). */
+  readonly chats?: ReadonlyArray<MentionedChat>;
+}
+
+/** A chat the person pointed to in a message: its stable id and its name then. */
+export interface MentionedChat {
+  readonly sessionId: string;
+  readonly name: string;
 }
 
 export interface AssistantChunkEvent extends EventBase {

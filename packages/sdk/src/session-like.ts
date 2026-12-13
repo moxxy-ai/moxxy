@@ -1,4 +1,4 @@
-import type { MoxxyEvent, TriggerOrigin, UserPromptAttachment } from './events.js';
+import type { MentionedChat, MoxxyEvent, TriggerOrigin, UserPromptAttachment } from './events.js';
 import type { SessionId, TurnId } from './ids.js';
 import type { CapabilitySpec } from './isolation.js';
 import type { EventLogReader } from './log.js';
@@ -37,6 +37,8 @@ export interface RunTurnOptions {
    * for an ordinary user-typed turn.
    */
   readonly origin?: TriggerOrigin;
+  /** Chats of the workspace the person pointed to in this message. */
+  readonly chats?: ReadonlyArray<MentionedChat>;
   /**
    * Pre-minted turn id. When omitted, `runTurn` mints one. The runner passes
    * this so it can return the id to the client *before* the turn starts and

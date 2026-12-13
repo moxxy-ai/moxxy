@@ -278,6 +278,16 @@ describe('IPC payload validation', () => {
         attachments: Array.from({ length: 65 }, () => ({ path: '/a', name: 'a' })),
       }),
     ).toThrow();
+    expect(() =>
+      validateIpcInput('session.enqueueTurn', { prompt: 'ask #B', chats: [{ sessionId: 's-b', name: 'B' }] }),
+    ).not.toThrow();
+    expect(() =>
+      validateIpcInput('session.enqueueTurn', {
+        prompt: 'x',
+        chats: Array.from({ length: 21 }, (_, i) => ({ sessionId: `s-${i}`, name: 'n' })),
+      }),
+    ).toThrow();
+    expect(() => validateIpcInput('session.enqueueTurn', { prompt: 'x', chats: [{ sessionId: '', name: 'n' }] })).toThrow();
     expect(() => validateIpcInput('session.queue', undefined)).not.toThrow();
     expect(() => validateIpcInput('session.queue.remove', { id: 'q-1' })).not.toThrow();
     expect(() => validateIpcInput('session.queue.remove', { id: '' })).toThrow();

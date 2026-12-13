@@ -1,0 +1,167 @@
+/**
+ * Pointing a message at other chats of the workspace, as on a messenger: `#`
+ * opens a menu of the other chats (never this one, never another workspace's),
+ * Enter or Tab puts the pick in without sending, Escape keeps the draft, and
+ * "Join chats" in the + menu adds a chat without writing its name. Sending
+ * takes the chats with the message. The real composer and stores; only the IPC
+ * boundary is replaced.
+ */
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { __resetDesksStoreForTests, __setApiOverride, chatMentionsStore, chatStore, desksStore, useChat } from '@moxxy/client-core';
+import { Composer } from './Composer';
+import type { AgentSession } from './agent-picker/useAgentSession';
+import type { SessionInfo } from './agent-picker/types';
+
+const info = { activeProvider: 'p', activeMode: 'default', skills: [] } as unknown as SessionInfo;
+const agent: AgentSession = { info, selectedModel: null, modes: [], onMode: () => {}, onPickProviderModel: async () => {} };
+
+const session = (id: string, name: string, model: string | null = null) => ({ id, name, createdAt: 1, model });
+const DESKS = {
+  activeId: 'd-1',
+  desks: [
+    {
+      id: 'd-1',
+      name: 'Project',
+      cwd: '/p',
+      color: '#888',
+      createdAt: 1,
+      activeSessionId: 'w-a',
+      sessions: [session('w-a', 'Release planning'), session('w-b', 'Test review', 'gpt-6-luna'), session('w-c', 'Przegląd testów')],
+    },
+    { id: 'd-2', name: 'Other', cwd: '/o', color: '#888', createdAt: 1, activeSessionId: 'w-x', sessions: [session('w-x', 'Test elsewhere')] },
+  ],
+};
+
+let calls: Array<[string, unknown]>;
+
+beforeEach(async () => {
+  calls = [];
+  __setApiOverride({
+    invoke: async (name: string, args: unknown) => {
+      calls.push([name, args]);
+      if (name === 'desks.list') return DESKS;
+      if (name === 'session.enqueueTurn') return { turnId: 't-1' };
+      return undefined;
+    },
+    subscribe: () => () => {},
+  } as never);
+  await act(async () => {
+    await desksStore.refresh();
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  chatMentionsStore.take('w-a', '');
+  __resetDesksStoreForTests();
+  __setApiOverride(null);
+});
+
+function SendingComposer(): JSX.Element {
+  const chat = useChat('w-a');
+  return (
+    <Composer
+      agent={agent}
+      ready
+      sending={false}
+      compacting={false}
+      activeTurnId={null}
+      workspaceId="w-a"
+      onOpenVoiceCall={() => {}}
+      onSend={(prompt) => void chat.send(prompt)}
+      onAbort={() => {}}
+    />
+  );
+}
+
+function renderComposer() {
+  render(<SendingComposer />);
+  return screen.getByTestId('composer-input') as HTMLTextAreaElement;
+}
+
+const type = (input: HTMLTextAreaElement, value: string) =>
+  fireEvent.change(input, { target: { value, selectionStart: value.length, selectionEnd: value.length } });
+
+const sentTurns = () => calls.filter(([name]) => name === 'session.enqueueTurn').map(([, args]) => args);
+
+describe('Composer # menu', () => {
+  it('offers only the other chats of this workspace, and Enter puts the pick in without sending', () => {
+    const input = renderComposer();
+    type(input, 'ask #te');
+    const menu = screen.getByRole('listbox', { name: 'Write to a chat' });
+    expect(menu.textContent).toContain('Test review');
+    expect(menu.textContent).toContain('Przegląd testów');
+    expect(menu.textContent).not.toContain('Test elsewhere');
+    expect(menu.textContent).not.toContain('Release planning');
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('ask #Test review ');
+    expect(sentTurns()).toEqual([]);
+  });
+
+  it('closes on Escape and keeps the draft', () => {
+    const input = renderComposer();
+    type(input, '#te');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: 'Write to a chat' })).toBeNull();
+    expect(input.value).toBe('#te');
+  });
+
+  it('sends the picked chat with the message, and not once its name is edited away', async () => {
+    const input = renderComposer();
+    type(input, 'ask #te');
+    fireEvent.keyDown(input, { key: 'Tab' });
+    type(input, `${input.value}which tests fail?`);
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(sentTurns()).toEqual([
+      expect.objectContaining({ prompt: 'ask #Test review which tests fail?', chats: [{ sessionId: 'w-b', name: 'Test review' }] }),
+    ]);
+
+    type(input, 'ask #te');
+    fireEvent.keyDown(input, { key: 'Tab' });
+    type(input, 'ask #Test revi which tests fail?');
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(sentTurns()[1]).not.toHaveProperty('chats');
+  });
+
+  it('joins a chat from the + menu as a chip, which goes with the message until removed', async () => {
+    const input = renderComposer();
+    fireEvent.click(screen.getByRole('button', { name: /more/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Join chats/u }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Test review/u }));
+    const chip = screen.getByTestId('chat-chip');
+    expect(chip).toHaveTextContent('#Test review');
+
+    type(input, 'what fails?');
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(sentTurns()).toEqual([
+      expect.objectContaining({ prompt: 'what fails?', chats: [{ sessionId: 'w-b', name: 'Test review' }] }),
+    ]);
+    expect(screen.queryByTestId('chat-chip')).toBeNull();
+  });
+
+  it('drops a joined chat with its ×', () => {
+    renderComposer();
+    act(() => chatMentionsStore.add('w-a', { sessionId: 'w-c', name: 'Przegląd testów', joined: true }));
+    fireEvent.click(within(screen.getByTestId('chat-chip')).getByRole('button', { name: 'Remove #Przegląd testów' }));
+    expect(screen.queryByTestId('chat-chip')).toBeNull();
+  });
+
+  it('says who a waiting message from another chat is from', () => {
+    renderComposer();
+    act(() =>
+      chatStore.setQueue('w-a', [
+        { id: 'q-1', prompt: 'Which tests fail?', from: { chatId: 'w-b', chatName: 'Test review', messageId: 'm', role: 'request' } },
+      ]),
+    );
+    expect(screen.getByText(/#Test review: Which tests fail\?/u)).toBeInTheDocument();
+    act(() => chatStore.setQueue('w-a', []));
+  });
+});

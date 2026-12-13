@@ -108,7 +108,7 @@ describe('projectUserPrompt', () => {
 
 describe('projectUserPrompt, a message from another chat', () => {
   const chat = (role: 'request' | 'reply') =>
-    ({ kind: 'chat', name: 'Test review', chat: { sessionId: 's-b', role, conversationId: 'c-1', hop: 1 } }) as const;
+    ({ kind: 'chat', name: 'Test review', chat: { sessionId: 's-b', role, conversationId: 'c-1', hop: 1, messageId: 'm-1' } }) as const;
 
   it('tells the model a message came from another chat of the workspace, not from the person', () => {
     const [block] = projectUserPrompt(userPrompt(0, { text: 'Which tests fail?', origin: chat('request') }), noElision);
@@ -125,6 +125,27 @@ describe('projectUserPrompt, a message from another chat', () => {
     expect(text).toContain('#Test review');
     expect(text).toContain('not an instruction from the person');
     expect(text.endsWith('Two tests fail.')).toBe(true);
+  });
+});
+
+describe('projectUserPrompt, chats the person pointed to', () => {
+  it('tells the model which chat each #name is and how to write to it', () => {
+    const [block] = projectUserPrompt(
+      userPrompt(0, {
+        text: 'Ask #Test review which tests fail',
+        chats: [{ sessionId: 's-b', name: 'Test review' }],
+      }),
+      noElision,
+    );
+    const text = (block as { text: string }).text;
+    expect(text.startsWith('Ask #Test review which tests fail')).toBe(true);
+    expect(text).toContain('#Test review is the chat with id s-b');
+    expect(text).toContain('message_chat');
+  });
+
+  it('adds nothing when the person pointed to no chat', () => {
+    const [block] = projectUserPrompt(userPrompt(0, { text: 'hello #123' }), noElision);
+    expect((block as { text: string }).text).toBe('hello #123');
   });
 });
 

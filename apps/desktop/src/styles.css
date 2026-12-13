@@ -2832,6 +2832,74 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   color: var(--color-text-dim);
 }
 
+/* --- Messages between chats -----------------------------------------
+ * Chats of a workspace write to each other as people do on a messenger: the
+ * other chat's avatar and name over the bubble, and under what this chat sent,
+ * how far it got. Both sit on the agent's side; a message from another chat
+ * keeps a thin accent edge so it never reads as this chat's own agent. */
+
+.chat-talk {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: min(100%, 640px);
+}
+.chat-talk__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  font-size: var(--type-label);
+  color: var(--color-text-dim);
+}
+.chat-talk__head > .avatar { --row-bg: var(--color-bg); }
+.chat-talk__name {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-talk__name:hover { text-decoration: underline; }
+}
+.chat-talk__name:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-chip);
+}
+.chat-talk[data-direction='in'] .chat-talk__bubble {
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
+.chat-talk__status {
+  padding: 0 var(--space-6);
+  font-size: var(--type-micro);
+  color: var(--color-text-dim);
+}
+.chat-talk__status[data-tone='done'] { color: var(--color-text-muted); }
+.chat-talk__status[data-tone='warn'] { font-weight: 600; color: var(--color-amber-text); }
+.chat-talk__status[data-tone='live'] {
+  color: var(--color-text-muted);
+  animation: moxxy-badge-breathe 1.6s var(--ease-in-out) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-talk__status[data-tone='live'] { animation: none; }
+}
+/* Under this chat's answer to another chat's message: where it went. */
+.chat-talk__back {
+  padding: var(--space-4) var(--space-6) 0;
+  font-size: var(--type-micro);
+  color: var(--color-text-dim);
+}
+
 .bubble-expand {
   margin-top: var(--space-4);
   padding: 2px var(--space-6);
@@ -3567,6 +3635,42 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   padding: var(--space-8) var(--space-12) 0;
 }
 
+/* A chat joined to the message: its avatar and #name, dropped with its ×. */
+.chat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: 240px;
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-pill);
+  font-size: var(--type-label);
+  color: var(--color-text);
+}
+.chat-chip > .avatar { --row-bg: var(--color-bg); }
+.chat-chip__name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-chip__remove {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-text-dim);
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-chip__remove:hover { color: var(--color-text); background: var(--color-input-soft); }
+}
+
 .cmdbar__notice {
   display: flex;
   align-items: center;
@@ -3693,6 +3797,8 @@ button.trigger__chip { text-align: left; cursor: pointer; }
 .mention-menu__row[data-active='true'] { color: var(--color-text); background: var(--color-input-soft); }
 .mention-menu__label { flex-shrink: 0; font-weight: 600; color: var(--color-text); }
 .mention-menu__hint { color: var(--color-text-dim); }
+.chat-menu__row { gap: var(--space-8); }
+.chat-menu__row > .avatar { --row-bg: var(--color-input-soft); }
 .mention-menu__row[aria-disabled='true'] { opacity: 0.42; cursor: not-allowed; }
 /* Both menus open from a typed character, so they appear without an animation. */
 .mention-menu { animation: none; }

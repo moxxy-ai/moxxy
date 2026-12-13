@@ -1,6 +1,7 @@
-import type { Block as FoldedBlock } from '@moxxy/chat-model';
+import { chatMessageOfCall, type Block as FoldedBlock } from '@moxxy/chat-model';
 import { SkillGroupView } from '../SkillGroupView';
-import { EventBlockView } from './EventBlockView';
+import { EventBlockView, stamp } from './EventBlockView';
+import { OutgoingChatMessage } from '../chat-talk/ChatMessages';
 import { ToolBlock } from './ToolBlock';
 import { SubagentView } from './SubagentView';
 import { SubagentGroupView } from './SubagentGroupView';
@@ -16,7 +17,8 @@ import { TraceEntry } from '../trace/TraceEntry';
  *   - event(assistant_message) the agent's bubble.
  *   - event(reasoning)         folded, quiet.
  *   - event(error/abort)       a note.
- *   - tool-call                one quiet row.
+ *   - tool-call                one quiet row; a message sent to another chat
+ *                              is an outgoing message instead.
  *   - skill-scope              SkillGroupView (banner + nested children).
  *   - subagent / -group        an agent row, or a foldable tree of siblings.
  *   - live-tools               each in-flight call as a row.
@@ -35,7 +37,15 @@ export function BlockView({
   switch (block.kind) {
     case 'event':
       return <EventBlockView event={block.event} onPreviewImage={onPreviewImage} />;
-    case 'tool-call':
+    case 'tool-call': {
+      const sent = chatMessageOfCall(block);
+      if (sent) {
+        return (
+          <TraceEntry kind="chat-out" meta={stamp(block.request.ts)}>
+            <OutgoingChatMessage message={sent} />
+          </TraceEntry>
+        );
+      }
       return (
         <TraceEntry kind="tool">
           <ToolBlock
@@ -45,6 +55,7 @@ export function BlockView({
           />
         </TraceEntry>
       );
+    }
     case 'skill-scope':
       return (
         <TraceEntry kind="tool">

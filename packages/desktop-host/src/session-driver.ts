@@ -24,6 +24,7 @@ import type {
   PermissionDecision,
   QuestionAnswers,
   RunTurnOptions,
+  MentionedChat,
   TriggerOrigin,
   UserPromptAttachment,
 } from '@moxxy/sdk';
@@ -279,7 +280,11 @@ export class SessionDriver {
     inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
     visibility: RunTurnVisibility = 'foreground',
     contextWindow?: number,
-    extras: { readonly origin?: TriggerOrigin; readonly onSettled?: (outcome: TurnOutcome) => void } = {},
+    extras: {
+      readonly origin?: TriggerOrigin;
+      readonly chats?: ReadonlyArray<MentionedChat>;
+      readonly onSettled?: (outcome: TurnOutcome) => void;
+    } = {},
   ): Promise<{ turnId: string }> {
     const id = randomUUID();
     const controller = new AbortController();
@@ -309,6 +314,7 @@ export class SessionDriver {
           ...(contextWindow !== undefined ? { contextWindow } : {}),
           ...(promptAttachments.length > 0 ? { attachments: promptAttachments } : {}),
           ...(extras.origin ? { origin: extras.origin } : {}),
+          ...(extras.chats ? { chats: extras.chats } : {}),
         };
         // RemoteSession's runTurn forwards opts.attachments verbatim
         // to the runner's RunTurnParams, where each becomes a
@@ -391,6 +397,7 @@ export class SessionDriver {
       request.contextWindow,
       {
         ...(request.origin ? { origin: request.origin } : {}),
+        ...(request.chats ? { chats: request.chats } : {}),
         ...(request.onSettled ? { onSettled: request.onSettled } : {}),
       },
     );

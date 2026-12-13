@@ -66,6 +66,7 @@ export async function* runTurn(
       text: prompt,
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
+      ...(opts.chats && opts.chats.length > 0 ? { chats: opts.chats } : {}),
     });
     // The person wrote instead of answering: a turn still waiting on a question must not hold the conversation.
     if (!opts.origin) await session.questions?.closeOnNewMessage(turnId);

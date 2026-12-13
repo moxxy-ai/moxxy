@@ -13,6 +13,8 @@ import { ModeNoteLine } from '../modes/ModeNoteLine';
 import { ModeOutcomeCard } from '../modes/ModeOutcomeCard';
 import { useModeNote, useModeOutcome } from '../modes/ModeTranscriptContext';
 import { usePlanCard } from '../modes/plan-next';
+import { IncomingChatMessage } from '../chat-talk/ChatMessages';
+import { useReplyGoesBack } from '../chat-talk/useReplyGoesBack';
 
 export function AssistantMessageEntry({ text, event, commentary = false, streaming = false }: {
   readonly text: string;
@@ -20,11 +22,17 @@ export function AssistantMessageEntry({ text, event, commentary = false, streami
   readonly commentary?: boolean;
   readonly streaming?: boolean;
 }): JSX.Element {
+  const back = useReplyGoesBack(event && !commentary ? String(event.turnId) : undefined);
   return (
     <TraceEntry kind={commentary ? 'commentary' : 'agent'}
       meta={event ? stamp(event.ts) : streaming && !commentary ? '' : undefined}
       actions={event && <ActionRow text={text} />}>
       <AssistantBlock text={text} streaming={streaming} stopReason={event?.stopReason} />
+      {back && (
+        <span className="chat-talk__back" data-testid="chat-reply-back">
+          Sent back to #{back.chatName}
+        </span>
+      )}
     </TraceEntry>
   );
 }
@@ -42,6 +50,14 @@ export function EventBlockView({
   const plan = usePlanCard(event.id, outcome);
   switch (event.type) {
     case 'user_prompt':
+      // Another chat of the workspace wrote, or answered: a message, not a trigger.
+      if (event.origin?.kind === 'chat') {
+        return (
+          <TraceEntry kind="chat-in" meta={stamp(event.ts)}>
+            <IncomingChatMessage event={event} />
+          </TraceEntry>
+        );
+      }
       // A machine-initiated turn (fired webhook/schedule/workflow) renders as a
       // compact, expandable trigger marker instead of the raw synthesized prompt.
       return event.origin ? (
@@ -123,7 +139,7 @@ export function EventBlockView({
 }
 
 /** When the entry happened, to the minute: a message is not a log line. */
-function stamp(ts: number | undefined): string | undefined {
+export function stamp(ts: number | undefined): string | undefined {
   if (ts === undefined) return undefined;
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return undefined;

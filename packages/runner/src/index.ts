@@ -41,6 +41,7 @@ export {
   type SessionSetFastParams,
   type PermissionCheckParams,
   type ChatsAnswer,
+  type ChatDelivery,
   type ChatsListParams,
   type ChatsMessageParams,
   type ChatsResolver,

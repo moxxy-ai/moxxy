@@ -14,3 +14,4 @@ export * from './voice-feedback-scheduler.js';
 export * from './voice-operations.js';
 export { accountLimitText, conversationAccountLimit, conversationAccountUsage } from './account-limit.js';
 export { activeAgentCliNotice, agentCliApp, agentCliFile, agentCliHeldBack, agentCliKnownIssue, agentCliNotice, agentCliNotices, type AgentCliNotice, type AgentConnectionLike } from './agent-cli.js';
+export * from './chat-talk.js';

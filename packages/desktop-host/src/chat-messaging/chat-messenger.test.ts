@@ -53,8 +53,14 @@ describe('ChatMessenger, two chats talking', () => {
     expect(back?.origin).toMatchObject({
       kind: 'chat',
       name: 'Test review',
-      chat: { sessionId: bId, role: 'reply', hop: 1 },
+      chat: { sessionId: bId, role: 'reply', hop: 1, outcome: 'answered' },
     });
+    // The reply carries the id of the message it answers, as does A's sent message.
+    const messageId = toB?.origin?.chat?.messageId;
+    expect(messageId).toEqual(expect.any(String));
+    expect(back?.origin?.chat?.messageId).toBe(messageId);
+    expect(a.toolOutput('call-1')).toContain(`"messageId":"${messageId}"`);
+    expect(a.toolOutput('call-1')).toContain('"delivery":"sent"');
     expect(a.toolOutput('call-1')).toContain('Sent to #Test review');
     // Exactly one turn per message, and the reply does not bounce on by itself.
     await until(() => a.session.log.ofType('assistant_message').length === 2);
@@ -97,7 +103,14 @@ describe('ChatMessenger, two chats talking', () => {
     await drivers.get(aId)?.enqueueTurn({ prompt: 'ping the test chat' });
     await until(() => a.session.log.ofType('tool_result').length === 1);
     expect(a.toolOutput('call-1')).toContain('busy');
-    expect(drivers.get(bId)?.queuedTurns().map((q) => q.prompt)).toEqual(['Ping']);
+    expect(a.toolOutput('call-1')).toContain('"delivery":"queued"');
+    expect(drivers.get(bId)?.queuedTurns()).toEqual([
+      {
+        id: expect.any(String),
+        prompt: 'Ping',
+        from: { chatId: aId, chatName: 'Release planning', messageId: expect.any(String), role: 'request' },
+      },
+    ]);
   });
 
   it('tells A its message was not read when the person takes it out of B’s queue', async () => {
@@ -120,7 +133,10 @@ describe('ChatMessenger, two chats talking', () => {
 
     await until(() => a.prompts().length === 2);
     expect(a.prompts().at(-1)?.text).toContain('#Test review could not answer');
-    expect(a.prompts().at(-1)?.origin).toMatchObject({ kind: 'chat', chat: { sessionId: bId, role: 'reply' } });
+    expect(a.prompts().at(-1)?.origin).toMatchObject({
+      kind: 'chat',
+      chat: { sessionId: bId, role: 'reply', outcome: 'unread' },
+    });
     expect(b.prompts()).toHaveLength(1);
   });
 
@@ -140,7 +156,10 @@ describe('ChatMessenger, two chats talking', () => {
     drivers.get(bId)?.dispose();
 
     await until(() => a.prompts().length === 2);
-    expect(a.prompts().at(-1)?.origin).toMatchObject({ kind: 'chat', chat: { sessionId: bId, role: 'reply' } });
+    expect(a.prompts().at(-1)?.origin).toMatchObject({
+      kind: 'chat',
+      chat: { sessionId: bId, role: 'reply', outcome: 'no-answer' },
+    });
     expect(a.prompts().at(-1)?.text).toMatch(/#Test review (could not answer|ended its turn without an answer)/);
   });
 

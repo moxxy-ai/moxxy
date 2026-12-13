@@ -19,6 +19,7 @@ export type {
   UserPromptAttachment,
   TriggerOrigin,
   ChatOrigin,
+  MentionedChat,
   AssistantChunkEvent,
   AssistantMessageEvent,
   ReasoningChunkEvent,
@@ -343,6 +344,7 @@ export type {
   DiffRow,
   FileDiffDisplay,
   AnsweredQuestion,
+  ChatMessageDisplay,
   QuestionAnswerDisplay,
   ListedStep,
   StepListDisplay,
@@ -354,6 +356,7 @@ export type {
 export {
   isToolDisplayResult,
   isToolDisplay,
+  isChatMessageDisplay,
   isFileDiffDisplay,
   isQuestionAnswerDisplay,
   isStepListDisplay,

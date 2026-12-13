@@ -18,6 +18,7 @@ import type {
   SurfaceInputMessage,
   SurfaceSize,
   TranscriptionResult,
+  MentionedChat,
   TriggerOrigin,
   UserPromptAttachment,
 } from '@moxxy/sdk';
@@ -474,6 +475,8 @@ export interface RunTurnParams {
   readonly turnId?: string;
   /** Where the turn came from, e.g. another chat (v39). Absent: the person wrote it. */
   readonly origin?: TriggerOrigin;
+  /** Chats of the workspace the person pointed to in this message (v39). */
+  readonly chats?: ReadonlyArray<MentionedChat>;
 }
 export interface RunTurnResult {
   readonly turnId: string;
@@ -511,6 +514,17 @@ export interface ChatsMessageParams {
 /** What the client says back to a chat tool, for the model to read. */
 export interface ChatsAnswer {
   readonly text: string;
+  /** Set when the message went out: what the transcript draws as a sent message. */
+  readonly delivered?: ChatDelivery;
+}
+
+/** A message that left for another chat. */
+export interface ChatDelivery {
+  readonly messageId: string;
+  readonly chatId: string;
+  readonly chatName: string;
+  /** True when the other chat was busy and the message waits in its queue. */
+  readonly queued: boolean;
 }
 
 /** The client side of the chat tools: lists chats and delivers messages. */
@@ -806,9 +820,15 @@ export const runTurnParamsSchema = z.object({
           role: z.enum(['request', 'reply']),
           conversationId: z.string().min(1).max(256),
           hop: z.number().int().min(0).max(1000),
+          messageId: z.string().min(1).max(256),
+          outcome: z.enum(['answered', 'no-answer', 'unread']).optional(),
         })
         .optional(),
     })
+    .optional(),
+  chats: z
+    .array(z.object({ sessionId: z.string().min(1).max(256), name: z.string().max(500) }))
+    .max(20)
     .optional(),
 });
 

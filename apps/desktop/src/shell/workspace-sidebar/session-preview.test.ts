@@ -49,6 +49,14 @@ describe('lastMessageText', () => {
     expect(lastMessageText([{ type: 'user_prompt', text: 'hello' }])).toBe('hello');
   });
 
+  it('names the chat that wrote, as a messenger does', () => {
+    expect(
+      lastMessageText([
+        { type: 'user_prompt', text: 'Which tests fail?', origin: { kind: 'chat', name: 'Release planning' } },
+      ]),
+    ).toBe('#Release planning: Which tests fail?');
+  });
+
   it('is null for an empty or tool-only log', () => {
     expect(lastMessageText([])).toBeNull();
     expect(lastMessageText([{ type: 'tool_result' }])).toBeNull();

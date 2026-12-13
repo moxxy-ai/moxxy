@@ -4,9 +4,11 @@ import {
   fileDiffSummary,
   fileDiffVerb,
   imageToolOutput,
+  isChatMessageDisplay,
   isFileDiffDisplay,
   isQuestionAnswerDisplay,
   isStepListDisplay,
+  isToolDisplay,
   isToolDisplayResult,
   questionAnswerLines,
   stepListOutput,
@@ -253,5 +255,28 @@ describe('stepsAllDone', () => {
       explanation: 'why',
     });
     expect(stepListProgress(stepsAllDone(list))).toEqual({ done: 4, total: 4 });
+  });
+});
+
+describe('isChatMessageDisplay', () => {
+  const display = {
+    kind: 'chat-message',
+    messageId: 'm-1',
+    chatId: 's-b',
+    chatName: 'Test review',
+    message: 'Which tests fail?',
+    delivery: 'sent',
+  };
+
+  it('knows a message sent to another chat', () => {
+    expect(isChatMessageDisplay(display)).toBe(true);
+    expect(isChatMessageDisplay({ ...display, delivery: 'queued' })).toBe(true);
+    expect(isToolDisplay(display)).toBe(true);
+  });
+
+  it('refuses one missing what a bubble needs', () => {
+    expect(isChatMessageDisplay({ ...display, chatId: undefined })).toBe(false);
+    expect(isChatMessageDisplay({ ...display, delivery: 'lost' })).toBe(false);
+    expect(isChatMessageDisplay(null)).toBe(false);
   });
 });

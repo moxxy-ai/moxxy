@@ -897,6 +897,14 @@ describe('session.* attachment provenance', () => {
     }
   });
 
+  it('passes on the chats the person pointed to in a message', async () => {
+    const enqueueTurn = vi.fn(async () => ({ turnId: 't-1' }));
+    publishDriver(WS, { enqueueTurn } as unknown as SessionDriver);
+    const chats = [{ sessionId: 's-b', name: 'Test review' }];
+    await invoke('session.enqueueTurn', { workspaceId: WS, prompt: 'Ask #Test review', chats });
+    expect(enqueueTurn).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Ask #Test review', chats }));
+  });
+
   it('previews a remembered image attachment without sending it', async () => {
     const saved = (await invoke('session.saveImageAttachment', {
       dataBase64: PNG_1x1,

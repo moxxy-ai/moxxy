@@ -29,6 +29,8 @@ export interface PalettePlace extends Place {
   readonly disabled: boolean;
   /** The shortcut that goes there, already formatted. */
   readonly hint?: string;
+  /** What else going there does: open another chat, or ask a new session's name. */
+  readonly run?: () => void;
 }
 
 interface Props {

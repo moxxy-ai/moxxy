@@ -172,6 +172,10 @@ const runTurnSchema = z.object({
   prompt: z.string().max(1_000_000),
   model: z.string().min(1).max(256).optional(),
   visibility: z.enum(['foreground', 'background']).optional(),
+  chats: z
+    .array(z.object({ sessionId: z.string().min(1).max(256), name: z.string().max(500) }))
+    .max(20)
+    .optional(),
   attachments: z
     .array(
       z.object({

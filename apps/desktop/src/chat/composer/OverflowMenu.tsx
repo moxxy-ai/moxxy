@@ -18,6 +18,8 @@ export interface OverflowMenuItem {
     readonly value: string;
     readonly options: ReadonlyArray<SubmenuOption>;
     readonly onSelect: (value: string) => void;
+    /** A list to pick from rather than a setting (Join chats): no current value beside the row. */
+    readonly noValue?: boolean;
   };
 }
 
@@ -189,7 +191,9 @@ function SubmenuRow({
         <span className="menu__text">{item.label}</span>
         {/* The current value reads as the row's right-hand column, the same shape
             the telemetry cells use: label on the left, reading on the right. */}
-        <span className="menu__value">{current ? current.label : submenu.value || '—'}</span>
+        {!submenu.noValue && (
+          <span className="menu__value">{current ? current.label : submenu.value || '—'}</span>
+        )}
         <span className="menu__mark disclosure__chevron" data-open={open} aria-hidden>
           <Icon name="chevron-right" size={13} />
         </span>

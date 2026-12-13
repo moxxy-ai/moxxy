@@ -1,4 +1,4 @@
-import { defineTool, z, type ToolDef } from '@moxxy/sdk';
+import { defineTool, z, type ChatMessageDisplay, type ToolDef } from '@moxxy/sdk';
 import type { ChatsAnswer } from './protocol.js';
 
 /** Hands a chat tool's call to the client that delivers between chats. */
@@ -35,7 +35,20 @@ export function chatTools(bridge: ChatToolsBridge): ReadonlyArray<ToolDef> {
         message: z.string().min(1).max(20_000).describe('What you write to that chat.'),
       }),
       permission: { action: 'allow' },
-      handler: async ({ chat, message }) => (await bridge.message(chat, message)).text,
+      handler: async ({ chat, message }) => {
+        const answer = await bridge.message(chat, message);
+        if (!answer.delivered) return answer.text;
+        const { messageId, chatId, chatName, queued } = answer.delivered;
+        const display: ChatMessageDisplay = {
+          kind: 'chat-message',
+          messageId,
+          chatId,
+          chatName,
+          message,
+          delivery: queued ? 'queued' : 'sent',
+        };
+        return { forModel: answer.text, display };
+      },
     }),
   ];
 }

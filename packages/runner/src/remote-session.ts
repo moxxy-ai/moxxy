@@ -660,6 +660,7 @@ export class RemoteSession implements ClientSession {
       ...(opts.turnId ? { turnId: opts.turnId } : {}),
       // Where the turn came from (v39); an older runner records it as typed.
       ...(opts.origin ? { origin: opts.origin } : {}),
+      ...(opts.chats && opts.chats.length > 0 ? { chats: opts.chats } : {}),
     });
     const turnId = result.turnId as TurnId;
 

@@ -1,5 +1,5 @@
 import type { PromptAttachment, QueuedTurn } from '@moxxy/desktop-ipc-contract';
-import type { TriggerOrigin, UserPromptAttachment } from '@moxxy/sdk';
+import type { MentionedChat, TriggerOrigin, UserPromptAttachment } from '@moxxy/sdk';
 
 /** How a turn ended, for whoever sent its message. */
 export interface TurnOutcome {
@@ -7,6 +7,8 @@ export interface TurnOutcome {
   readonly error: string | null;
   /** The agent's final answer in that turn, when it gave one. */
   readonly answer: string | null;
+  /** True when the message never ran: it left the queue unread. */
+  readonly unread?: boolean;
 }
 
 /** Everything needed to start a queued message as a turn later. */
@@ -14,6 +16,8 @@ export interface TurnRequest {
   readonly prompt: string;
   /** Where the message came from; absent when the person wrote it. */
   readonly origin?: TriggerOrigin;
+  /** Chats of the workspace the person pointed to in it. */
+  readonly chats?: ReadonlyArray<MentionedChat>;
   /** Told once the message's turn has ended (another chat waits for the answer). */
   readonly onSettled?: (outcome: TurnOutcome) => void;
   readonly model?: string;
@@ -96,6 +100,16 @@ export class TurnQueue {
       ...(request.inlineAttachments && request.inlineAttachments.length > 0
         ? { inlineAttachments: request.inlineAttachments }
         : {}),
+      ...(request.origin?.kind === 'chat' && request.origin.chat
+        ? {
+            from: {
+              chatId: request.origin.chat.sessionId,
+              chatName: request.origin.name,
+              messageId: request.origin.chat.messageId,
+              role: request.origin.chat.role,
+            },
+          }
+        : {}),
     }));
   }
 
@@ -110,5 +124,5 @@ export class TurnQueue {
 }
 
 function settleUnread(item: QueuedRequest, reason: string): void {
-  item.request.onSettled?.({ turnId: item.id, error: reason, answer: null });
+  item.request.onSettled?.({ turnId: item.id, error: reason, answer: null, unread: true });
 }

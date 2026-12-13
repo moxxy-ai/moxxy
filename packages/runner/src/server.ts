@@ -423,6 +423,7 @@ export class RunnerServer {
         ? { attachments: params.attachments as ReadonlyArray<UserPromptAttachment> }
         : {}),
       ...(params.origin ? { origin: params.origin } : {}),
+      ...(params.chats ? { chats: params.chats } : {}),
     };
 
     // Drive the turn in the background inside the per-turn scope. Events reach

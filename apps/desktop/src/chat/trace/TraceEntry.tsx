@@ -22,6 +22,9 @@ export type TraceKind =
   | 'terminal'
   | 'subagent'
   | 'trigger'
+  /** A message this chat sent to another chat, or one another chat wrote to it. */
+  | 'chat-out'
+  | 'chat-in'
   | 'system'
   | 'error';
 
@@ -37,6 +40,8 @@ const ROLE: Record<TraceKind, TraceRole> = {
   terminal: 'activity',
   subagent: 'activity',
   trigger: 'note',
+  'chat-out': 'agent',
+  'chat-in': 'agent',
   system: 'note',
   error: 'note',
 };

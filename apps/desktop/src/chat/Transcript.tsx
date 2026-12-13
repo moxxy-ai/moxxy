@@ -30,6 +30,7 @@ import { WorkGroupView } from './WorkGroupView';
 import { ModeTranscriptContext } from './modes/ModeTranscriptContext';
 import { PlanNextContext, type AnswerPlan } from './modes/plan-next';
 import { readModeEvents } from './modes/mode-events';
+import { ChatTalkProvider } from './chat-talk/ChatTalkContext';
 
 interface TranscriptProps {
   readonly events: ReadonlyArray<MoxxyEvent>;
@@ -266,6 +267,7 @@ export function Transcript({
     <ImagePreviewProvider value={onPreviewImage ?? null}>
     <AttachmentReaderProvider workspaceId={workspaceId}>
     <AgentWorkLinkProvider workspaceId={workspaceId ?? null}>
+    <ChatTalkProvider workspaceId={workspaceId ?? null} events={events}>
     {/* Relative wrapper so the jump-to-latest button can float over the
         scroller without joining the virtualised content. */}
     <div className="transcript">
@@ -300,6 +302,7 @@ export function Transcript({
       />
       <JumpToLatest visible={!atBottom} unread={newBelow} onJump={jumpToLatest} />
     </div>
+    </ChatTalkProvider>
     </AgentWorkLinkProvider>
     </AttachmentReaderProvider>
     </ImagePreviewProvider>

@@ -32,6 +32,9 @@ import { runSessionCommand } from './command-palette/run-command';
 import { stepsForCommand } from './command-palette/steppers';
 import type { CommandInfo } from './command-palette/types';
 import { useComposerMentions } from './composer/useComposerMentions';
+import { useComposerChats } from './composer/useComposerChats';
+import { ChatMenu } from './composer/ChatMenu';
+import { ChatChip } from './composer/ChatChip';
 import { useAutoGrow } from './composer/useAutoGrow';
 import { getSessionDraft, setSessionDraft } from './composer/sessionDrafts';
 import { useDictation } from './composer/useDictation';
@@ -90,6 +93,7 @@ interface ComposerProps {
  *   Esc           stand down an armed goal, else clear the draft
  *   /             the modes, the skills and the actions, picked by typing
  *   @             a skill called by name
+ *   #             another chat of the workspace, written to by name
  *
  * Everything that is not typing or sending lives in the "+" menu. What the
  * next turn will do is said above the field only when it is not the default
@@ -160,6 +164,7 @@ export function Composer({
 
   const setDraftEmpty = useCallback(() => setDraft(''), [setDraft]);
   const mentions = useComposerMentions(agent.info?.skills, draft, setDraft, taRef);
+  const chats = useComposerChats(workspaceId, draft, setDraft, taRef);
   const closeGoal = useCallback(() => setGoalArmed(false), []);
 
   const inFlight = activeTurnId !== null || sending;
@@ -253,7 +258,7 @@ export function Composer({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     // An open menu has the arrows, Enter/Tab and Escape before anything else.
-    if (slash.handleKey(e) || mentions.handleKey(e)) return;
+    if (slash.handleKey(e) || mentions.handleKey(e) || chats.handleKey(e)) return;
     // Enter alone submits; Shift+Enter inserts a newline (the browser
     // default). ⌘↵ / Ctrl+↵ also submit so terminal-muscle-memory
     // users aren't surprised.
@@ -318,6 +323,25 @@ export function Composer({
       onClick: onOpenVoiceCall,
     });
   }
+  if (chats.others.length > 0) {
+    overflowItems.push({
+      icon: 'chat',
+      label: 'Join chats',
+      submenu: {
+        value: '',
+        noValue: true,
+        options: chats.others.map((chat) => ({
+          value: chat.id,
+          label: chat.name,
+          hint: chat.model ?? undefined,
+        })),
+        onSelect: (chatId) => {
+          chats.join(chatId);
+          taRef.current?.focus();
+        },
+      },
+    });
+  }
   if (agent.info) {
     overflowItems.push({
       icon: 'sliders',
@@ -361,8 +385,16 @@ export function Composer({
           goalArmed={goalArmed}
           onStandDownGoal={closeGoal}
         />
-        {(attachments.length > 0 || queued.length > 0) && (
+        {(attachments.length > 0 || queued.length > 0 || chats.joined.length > 0) && (
           <div className="cmdbar__pending">
+            {chats.joined.map((chat) => (
+              <ChatChip
+                key={chat.sessionId}
+                id={chat.sessionId}
+                name={chat.name}
+                onRemove={() => chats.unjoin(chat.sessionId)}
+              />
+            ))}
             {attachments.map((a) => (
               <AttachmentChip
                 key={a.path}
@@ -376,7 +408,7 @@ export function Composer({
             {queued.map((q) => (
               <QueuedChip
                 key={q.id}
-                text={q.prompt}
+                text={q.from ? `#${q.from.chatName}: ${q.prompt}` : q.prompt}
                 onForceSend={() => sendQueuedTurnNext(workspaceId, q.id)}
                 onRemove={() => dropQueuedTurn(workspaceId, q.id)}
               />
@@ -395,6 +427,7 @@ export function Composer({
           {mentions.open && (
             <MentionMenu options={mentions.options} active={mentions.active} onPick={mentions.pick} />
           )}
+          {chats.open && <ChatMenu options={chats.options} active={chats.active} onPick={chats.pick} />}
           <OverflowMenu highlighted={autoApprove || inMode} items={overflowItems} />
           <textarea
             ref={taRef}
@@ -405,8 +438,12 @@ export function Composer({
             onChange={(e) => {
               setDraft(e.target.value);
               mentions.trackCaret(e.target);
+              chats.trackCaret(e.target);
             }}
-            onSelect={(e) => mentions.trackCaret(e.currentTarget)}
+            onSelect={(e) => {
+              mentions.trackCaret(e.currentTarget);
+              chats.trackCaret(e.currentTarget);
+            }}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             placeholder={composerPlaceholder({

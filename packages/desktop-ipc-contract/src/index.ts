@@ -132,6 +132,7 @@ export type {
   ActiveTurnSnapshot,
   EnqueueTurnResult,
   QueuedTurn,
+  QueuedTurnSender,
 } from './chat.js';
 export type {
   ChatMediaFile,

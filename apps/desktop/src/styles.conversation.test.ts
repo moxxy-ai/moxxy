@@ -246,3 +246,25 @@ describe('styles.css — a question that blocks the run', () => {
   });
 });
 
+
+describe('styles.css — messages between chats', () => {
+  it('draws them on the agent’s side, the other chat’s name over the bubble', () => {
+    expect(ruleFor('.chat-talk')).toMatch(/align-items:\s*flex-start/);
+    expect(ruleFor('.chat-talk__head')).toMatch(/display:\s*flex/);
+  });
+
+  it('edges a message from another chat with the accent, so it never reads as this chat’s agent', () => {
+    expect(ruleFor(".chat-talk[data-direction='in'] .chat-talk__bubble")).toMatch(/var\(--color-primary\)/);
+  });
+
+  it('says “Needs you” in amber, and lets “Reading…” breathe only when motion is welcome', () => {
+    expect(ruleFor(".chat-talk__status[data-tone='warn']")).toMatch(/var\(--color-amber-text\)/);
+    expect(ruleFor(".chat-talk__status[data-tone='live']")).toMatch(/animation:[^;]*infinite/);
+    expect(css).toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.chat-talk__status\[data-tone='live'\]\s*\{\s*animation:\s*none/);
+  });
+
+  it('underlines the other chat’s name on hover only for a real pointer', () => {
+    expect(css.match(/\.chat-talk__name:hover/g)).toHaveLength(1);
+    expect(css).toMatch(/@media \(hover: hover\) and \(pointer: fine\)\s*\{\s*\.chat-talk__name:hover/);
+  });
+});

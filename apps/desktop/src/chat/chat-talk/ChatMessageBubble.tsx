@@ -1,0 +1,55 @@
+import { SessionAvatar } from '../../shell/workspace-sidebar/SessionAvatar';
+import { MarkdownBody } from '../MarkdownBody';
+
+export type ChatMessageTone = 'live' | 'warn' | 'done' | 'dim';
+
+/**
+ * One message between two chats of a workspace, drawn as on a messenger: the
+ * other chat's avatar and name over the bubble, and under an outgoing one, how
+ * far it has got. `out` is what this chat sent; `in` what the other chat wrote
+ * (`answer` when it answers this chat's message).
+ */
+export function ChatMessageBubble({
+  direction,
+  answer = false,
+  chatId,
+  chatName,
+  text,
+  status,
+  onOpenChat,
+}: {
+  readonly direction: 'out' | 'in';
+  readonly answer?: boolean;
+  readonly chatId: string;
+  readonly chatName: string;
+  readonly text: string;
+  readonly status?: { readonly text: string; readonly tone: ChatMessageTone };
+  readonly onOpenChat: (chatId: string) => void;
+}): JSX.Element {
+  const lead = direction === 'out' ? 'To' : answer ? 'Answer from' : 'From';
+  return (
+    <div className="chat-talk" data-direction={direction} data-testid="chat-message">
+      <div className="chat-talk__head">
+        <SessionAvatar id={chatId} name={chatName} size="bar" />
+        <span className="chat-talk__lead">{lead}</span>
+        <button
+          type="button"
+          className="chat-talk__name"
+          aria-label={`Open #${chatName}`}
+          title={`Open #${chatName}`}
+          onClick={() => onOpenChat(chatId)}
+        >
+          #{chatName}
+        </button>
+      </div>
+      <div className="bubble bubble--agent chat-talk__bubble">
+        <MarkdownBody text={text} streaming={false} />
+      </div>
+      {status && (
+        <span className="chat-talk__status" data-tone={status.tone} data-testid="chat-message-status">
+          {status.text}
+        </span>
+      )}
+    </div>
+  );
+}

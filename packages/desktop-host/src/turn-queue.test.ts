@@ -67,7 +67,9 @@ describe('TurnQueue', () => {
     const a = q.add({ prompt: 'a', onSettled: (o) => outcomes.push(o) });
     q.add({ prompt: 'b', onSettled: (o) => outcomes.push(o) });
     q.remove(a.id);
-    expect(outcomes).toEqual([{ turnId: a.id, error: expect.stringContaining('taken out of the queue'), answer: null }]);
+    expect(outcomes).toEqual([
+      { turnId: a.id, error: expect.stringContaining('taken out of the queue'), answer: null, unread: true },
+    ]);
     q.clear('the chat was deleted');
     expect(q.size).toBe(0);
     expect(outcomes[1]).toMatchObject({ error: expect.stringContaining('the chat was deleted'), answer: null });

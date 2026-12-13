@@ -6,11 +6,12 @@
  * person, and when that chat's turn ends sends its final answer back by itself.
  * Chats are addressed by id; a name works only when one chat has it.
  */
+import { randomUUID } from 'node:crypto';
 import type { EnqueueTurnResult } from '@moxxy/desktop-ipc-contract';
 import type { ChatsAnswer, ChatsListParams, ChatsMessageParams } from '@moxxy/runner';
 import type { ChatOrigin, TriggerOrigin } from '@moxxy/sdk';
 import type { WorkspaceRegistry } from '@moxxy/workspace-registry';
-import type { TurnRequest } from '../turn-queue.js';
+import type { TurnOutcome, TurnRequest } from '../turn-queue.js';
 
 /** Messages between chats one message of the person may lead to. */
 export const DEFAULT_MAX_CHAT_HOPS = 10;
@@ -68,20 +69,25 @@ export class ChatMessenger {
     }
 
     const busy = this.isBusy(target.id);
+    const message = { ...exchange, messageId: randomUUID() };
     const result = await this.deps.deliver(target.id, {
       prompt: request.message,
-      origin: chatOrigin(from.name, { sessionId: fromId, role: 'request', ...exchange }),
-      onSettled: (outcome) => void this.sendBack(target, fromId, exchange, outcome),
+      origin: chatOrigin(from.name, { sessionId: fromId, role: 'request', ...message }),
+      onSettled: (outcome) => void this.sendBack(target, fromId, message, outcome),
     });
-    if ('queuedId' in result || busy) {
+    const queued = 'queuedId' in result || busy;
+    const delivered = { messageId: message.messageId, chatId: target.id, chatName: target.name, queued };
+    if (queued) {
       return {
         text:
           `Sent to #${target.name}. It is busy, so your message waits until it is free; ` +
           'its answer comes back to you as a new message. You can end your turn.',
+        delivered,
       };
     }
     return {
       text: `Sent to #${target.name}. Its answer comes back to you as a new message, so you can end your turn.`,
+      delivered,
     };
   }
 
@@ -89,8 +95,8 @@ export class ChatMessenger {
   private async sendBack(
     target: ChatEntry,
     toId: string,
-    exchange: Pick<ChatOrigin, 'conversationId' | 'hop'>,
-    outcome: { readonly error: string | null; readonly answer: string | null },
+    message: Pick<ChatOrigin, 'conversationId' | 'hop' | 'messageId'>,
+    outcome: TurnOutcome,
   ): Promise<void> {
     const current = (await this.workspaceOf(target.id)).find((c) => c.id === target.id) ?? target;
     const prompt =
@@ -101,7 +107,12 @@ export class ChatMessenger {
     await this.deps
       .deliver(toId, {
         prompt,
-        origin: chatOrigin(current.name, { sessionId: target.id, role: 'reply', ...exchange }),
+        origin: chatOrigin(current.name, {
+          sessionId: target.id,
+          role: 'reply',
+          ...message,
+          outcome: outcome.unread ? 'unread' : outcome.answer !== null ? 'answered' : 'no-answer',
+        }),
       })
       .catch(() => undefined);
   }

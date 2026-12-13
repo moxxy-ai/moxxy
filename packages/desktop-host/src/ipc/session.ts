@@ -129,7 +129,7 @@ export function registerSessionHandlers(
     // requireSession:false — the turn is dispatched through the driver, not the
     // RemoteSession directly, so we only need the id + supervisor (for cwd).
     const { workspaceId: id, supervisor } = resolveCtx(pool, { workspaceId }, { requireSession: false });
-    const { prompt, model, attachments, inlineAttachments } = args;
+    const { prompt, model, attachments, inlineAttachments, chats } = args;
     // Gate attachment paths on provenance before buildAttachments reads them:
     // only user-picked paths or paths under the workspace cwd are allowed, so
     // a hostile renderer can't inline arbitrary files into the prompt.
@@ -165,6 +165,7 @@ export function registerSessionHandlers(
         ...(contextWindow !== undefined ? { contextWindow } : {}),
         ...(safe ? { attachments: safe } : {}),
         ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
+        ...(chats && chats.length > 0 ? { chats } : {}),
       },
     };
   };

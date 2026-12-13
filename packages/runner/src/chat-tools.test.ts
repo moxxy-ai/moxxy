@@ -96,6 +96,40 @@ describe('chat tools on the runner', () => {
     expect(JSON.stringify(result?.output)).toContain('Sent to #Test review');
   });
 
+  it('keeps a delivered message as a chat message every surface can draw, the model reading only the text', async () => {
+    const provider = new FakeProvider({
+      script: [toolUseReply('message_chat', { chat: 'Test review', message: 'Which tests fail?' }, 'call-1'), textReply('Asked.')],
+    });
+    const { session, socketPath } = await serve(provider);
+    const remote = await connect(socketPath);
+    remote.setChatsResolver({
+      list: async () => ({ text: '' }),
+      message: async () => ({
+        text: 'Sent to #Test review.',
+        delivered: { messageId: 'm-1', chatId: 's-b', chatName: 'Test review', queued: true },
+      }),
+    });
+    await until(() => session.tools.has('message_chat'));
+
+    await runToEnd(remote, 'ask the test chat');
+
+    const result = session.log.ofType('tool_result').find((e) => e.callId === 'call-1');
+    expect(result?.output).toEqual({
+      forModel: 'Sent to #Test review.',
+      display: {
+        kind: 'chat-message',
+        messageId: 'm-1',
+        chatId: 's-b',
+        chatName: 'Test review',
+        message: 'Which tests fail?',
+        delivery: 'queued',
+      },
+    });
+    // The model reads the text, never the display.
+    expect(JSON.stringify(provider.received.at(-1)?.messages)).toContain('Sent to #Test review.');
+    expect(JSON.stringify(provider.received.at(-1)?.messages)).not.toContain('chat-message');
+  });
+
   it('hands list_chats to the client and returns its list', async () => {
     const provider = new FakeProvider({ script: [toolUseReply('list_chats', {}, 'call-l'), textReply('ok')] });
     const { session, socketPath } = await serve(provider);
@@ -116,9 +150,29 @@ describe('chat tools on the runner', () => {
     const origin = {
       kind: 'chat' as const,
       name: 'Release planning',
-      chat: { sessionId: 's-a', role: 'request' as const, conversationId: 'c-1', hop: 1 },
+      chat: { sessionId: 's-a', role: 'request' as const, conversationId: 'c-1', hop: 1, messageId: 'm-1' },
     };
     await runToEnd(remote, 'Which tests fail?', { origin });
+    expect(session.log.ofType('user_prompt').at(-1)?.origin).toEqual(origin);
+  });
+
+  it('records the chats the person pointed to in a message', async () => {
+    const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('ok')] }));
+    const remote = await connect(socketPath);
+    const chats = [{ sessionId: 's-b', name: 'Test review' }];
+    await runToEnd(remote, 'Ask #Test review which tests fail', { chats });
+    expect(session.log.ofType('user_prompt').at(-1)?.chats).toEqual(chats);
+  });
+
+  it('records how the other chat answered when the reply says', async () => {
+    const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('ok')] }));
+    const remote = await connect(socketPath);
+    const origin = {
+      kind: 'chat' as const,
+      name: 'Test review',
+      chat: { sessionId: 's-b', role: 'reply' as const, conversationId: 'c-1', hop: 1, messageId: 'm-1', outcome: 'unread' as const },
+    };
+    await runToEnd(remote, '#Test review could not answer', { origin });
     expect(session.log.ofType('user_prompt').at(-1)?.origin).toEqual(origin);
   });
 });

@@ -300,6 +300,11 @@ const extNode = (): RenderNode => ({
 });
 
 describe('groupToolNodes', () => {
+  it('leaves a message sent to another chat out of a tools group, even while it is being sent', () => {
+    const out = groupToolNodes([toolNode('bash'), toolNode('message_chat'), toolNode('mcp__moxxy__message_chat'), toolNode('grep')]);
+    expect(out.map((n) => n.kind)).toEqual(['block', 'block', 'block', 'block']);
+  });
+
   it('collapses ≥2 consecutive non-diff tool blocks into one tool-group keyed on the first id', () => {
     const a = toolNode('bash');
     const b = toolNode('grep');
@@ -586,6 +591,25 @@ describe('groupWorkNodes', () => {
     expect(kinds(out)).toEqual(['block', 'work', 'block', 'work', 'block', 'ext', 'block', 'block', 'block', 'block']);
     expect(work(out[1]).endedAtMs).toBe(5);
     expect(out.slice(4)).toEqual([plan, notice, answered, ...nodes.slice(9)]);
+  });
+
+  it('keeps a message sent to another chat in view, like a message, not a step of the work', () => {
+    const call = toolBlock('message_chat');
+    const sent = blockNode({
+      ...call,
+      request: { ...call.request, ts: 4 } as ToolCallBlockData['request'],
+      outcome: {
+        type: 'tool_result',
+        ok: true,
+        output: {
+          forModel: 'Sent',
+          display: { kind: 'chat-message', messageId: 'm', chatId: 'b', chatName: 'B', message: 'hi', delivery: 'sent' },
+        },
+      } as unknown as ToolCallBlockData['outcome'],
+    });
+    const out = groupWorkNodes([prompt(1), thought(2), tool(3), sent, tool(5), said(6), said(9)]);
+    expect(kinds(out)).toEqual(['block', 'work', 'block', 'work', 'block']);
+    expect(out[2]).toBe(sent);
   });
 
   it('does not make a group of one step, nor fold rows before the first message', () => {

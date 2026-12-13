@@ -9,6 +9,7 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 import type { MoxxyApi, QueuedTurn } from '@moxxy/desktop-ipc-contract';
 import { __setApiOverride } from './transport.js';
 import { chatStore } from './chatStore.js';
+import { chatMentionsStore } from './chatMentions.js';
 import { ChatStoreBridge, dropQueuedTurn, sendQueuedTurnNext, useChat, useQueuedTurns } from './useChat.js';
 
 let seq = 0;
@@ -104,5 +105,19 @@ describe('useChat with the queue in the host', () => {
     expect(chatStore.getQueue(id).map((q) => q.prompt)).toEqual(['c', 'b']);
     expect(host.sent('session.queue.remove')).toEqual([{ workspaceId: id, id: 'q-1' }]);
     expect(host.sent('session.queue.sendNext')).toEqual([{ workspaceId: id, id: 'q-3' }]);
+  });
+
+  it('sends the chats the message points to with it, then forgets them', async () => {
+    const id = ws();
+    const host = fakeHost((command) => (command === 'session.enqueueTurn' ? { turnId: 't-1' } : undefined));
+    chatMentionsStore.add(id, { sessionId: 's-b', name: 'Test review', joined: false });
+    const { result } = renderHook(() => useChat(id));
+    await act(async () => {
+      await result.current.send('Ask #Test review which tests fail');
+    });
+    expect(host.sent('session.enqueueTurn')).toEqual([
+      expect.objectContaining({ prompt: 'Ask #Test review which tests fail', chats: [{ sessionId: 's-b', name: 'Test review' }] }),
+    ]);
+    expect(chatMentionsStore.get(id)).toEqual([]);
   });
 });
