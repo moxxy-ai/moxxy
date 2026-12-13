@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render } from '@testing-library/react';
-import { __setApiOverride } from '@moxxy/client-core';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { __resetDesksStoreForTests, __setApiOverride } from '@moxxy/client-core';
+import { closeNewSessionPrompt, newSessionPromptDeskId } from '@/shell/workspace-sidebar/new-session-prompt';
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { useHotkeyDispatcher } from './useHotkeys';
 import { useAppHotkeys } from './useAppHotkeys';
@@ -73,5 +74,31 @@ describe('useAppHotkeys, work panel', () => {
     render(<Harness toggleBenchFull={vi.fn()} toggleBench={toggleBench} />);
     fireEvent.keyDown(window, { key: 'j', metaKey: true });
     expect(toggleBench).toHaveBeenCalledOnce();
+  });
+});
+
+/** ⌘N and the sidebar's button open the same naming dialog; nothing is created
+ *  until a name is confirmed. */
+describe('useAppHotkeys, new session', () => {
+  afterEach(() => {
+    closeNewSessionPrompt();
+    __resetDesksStoreForTests();
+  });
+
+  it('asks for a name in the active workspace on ⌘N instead of creating a session', async () => {
+    const invoke = vi.fn(async (command: string) =>
+      command === 'desks.list'
+        ? { desks: [{ id: 'desk-1', name: 'W', cwd: '/tmp/w', color: '#000', createdAt: 1, activeSessionId: null, sessions: [] }], activeId: 'desk-1' }
+        : undefined,
+    );
+    __setApiOverride({ invoke, subscribe: () => () => undefined } as unknown as MoxxyApi);
+    render(<Harness toggleBenchFull={vi.fn()} />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('desks.list'));
+    await act(async () => undefined);
+
+    fireEvent.keyDown(window, { key: 'n', metaKey: true });
+
+    expect(newSessionPromptDeskId()).toBe('desk-1');
+    expect(invoke.mock.calls.some(([command]) => command === 'sessions.create')).toBe(false);
   });
 });

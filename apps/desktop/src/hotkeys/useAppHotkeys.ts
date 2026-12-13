@@ -1,5 +1,6 @@
 import { useActiveWorkspaceId, useDesks } from '@moxxy/client-core';
 import { toggleSidebarCollapsed } from '@/lib/useSidebarCollapsed';
+import { promptNewSession } from '@/shell/workspace-sidebar/new-session-prompt';
 import {
   abortTurnPulse,
   focusComposerPulse,
@@ -99,10 +100,7 @@ export function useAppHotkeys(opts: AppHotkeysOptions): void {
       run: () => {
         const deskId = desks.activeId;
         if (!deskId) return;
-        void (async () => {
-          const session = await desks.createSession(deskId);
-          if (session) await desks.setActiveSession(session.id);
-        })();
+        promptNewSession(deskId);
       },
     },
     {

@@ -18,6 +18,7 @@ import { useLiveSessions } from './workspace-sidebar/useLiveSessions';
 import { useSessionActivity } from '@/attention/useSessionActivity';
 import { NameWorkspaceModal } from './workspace-sidebar/NameWorkspaceModal';
 import { RenameSidebarItemModal } from './workspace-sidebar/RenameSidebarItemModal';
+import { promptNewSession, useNewSessionPromptDeskId } from './workspace-sidebar/new-session-prompt';
 import { SidebarChannelsSection } from './SidebarChannels';
 
 /** Stable empty set: while filtering every folder is force-expanded, and a fresh
@@ -49,8 +50,8 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
   const unreadIds = useUnreadWorkspaces();
   const unread = useMemo(() => new Set(unreadIds), [unreadIds]);
   const [busy, setBusy] = useState(false);
-  /** Desk with a session-create in flight; null when idle. */
-  const [sessionBusyDeskId, setSessionBusyDeskId] = useState<string | null>(null);
+  /** Desk whose new session is being named; null when no dialog is open. */
+  const sessionBusyDeskId = useNewSessionPromptDeskId();
   /** Folder the user picked; null when no naming flow is in progress. */
   const [pendingFolder, setPendingFolder] = useState<string | null>(null);
   /** Workspace queued for removal; null when no confirm is open. */
@@ -105,16 +106,10 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
     if (desk) await desks.setActive(desk.id);
   };
 
-  const onNewSession = async (deskId: string): Promise<void> => {
+  const onNewSession = (deskId: string): void => {
     // ADD another conversation under that workspace (unlike `/new`, which
-    // resets the current one in place) and foreground it right away.
-    setSessionBusyDeskId(deskId);
-    try {
-      const session = await desks.createSession(deskId);
-      if (session) await desks.setActiveSession(session.id);
-    } finally {
-      setSessionBusyDeskId(null);
-    }
+    // resets the current one in place), named first in the shared dialog.
+    promptNewSession(deskId);
   };
 
   return (
@@ -132,7 +127,7 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
           disabled={activeDesk === null || sessionBusyDeskId !== null}
           onClick={() => {
             if (!activeDesk) return;
-            void onNewSession(activeDesk.id);
+            onNewSession(activeDesk.id);
             onOpenRun();
           }}
         >
@@ -195,7 +190,7 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
               onOpenRun();
             }}
             onCreateSession={(deskId) => {
-              void onNewSession(deskId);
+              onNewSession(deskId);
               onOpenRun();
             }}
             onRenameSession={(s) => setPendingSessionRename(s)}

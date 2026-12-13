@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { Desk } from '@moxxy/desktop-ipc-contract';
 import { reloadSidebarCollapsedFromStorage } from '@/lib/useSidebarCollapsed';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
+import { closeNewSessionPrompt, newSessionPromptDeskId } from './workspace-sidebar/new-session-prompt';
 
 const mocks = vi.hoisted(() => ({
   desksApi: {} as Record<string, unknown>,
@@ -47,6 +48,7 @@ function renderSidebar(): void {
 }
 
 beforeEach(() => {
+  closeNewSessionPrompt();
   window.localStorage.clear();
   reloadSidebarCollapsedFromStorage();
   mocks.renameSession.mockReset().mockResolvedValue(undefined);
@@ -130,10 +132,11 @@ describe('WorkspaceSidebar session actions', () => {
     expect(screen.getByTestId('index-column').querySelector('.index-col__title')?.textContent).toBe('Workspaces');
   });
 
-  it('starts a new run in the current workspace from the sidebar head', async () => {
+  it('asks for the new run\'s name before creating it in the current workspace', () => {
     renderSidebar();
     fireEvent.click(screen.getByTestId('session-new'));
-    expect(mocks.desksApi.createSession).toHaveBeenCalledWith('desk-1');
+    expect(newSessionPromptDeskId()).toBe('desk-1');
+    expect(mocks.desksApi.createSession).not.toHaveBeenCalled();
   });
 
   it('starts a new workspace from the end of the list', () => {

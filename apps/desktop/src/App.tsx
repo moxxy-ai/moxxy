@@ -55,6 +55,7 @@ import {
 import { useSessionInfoReady } from './app-session-readiness';
 import { useAttention } from './attention/useAttention';
 import { Toasts } from './notices/ToastStack';
+import { NewSessionPromptHost } from './shell/workspace-sidebar/NewSessionPromptHost';
 import { useAppNotices } from './notices/useAppNotices';
 
 /**
@@ -459,6 +460,7 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
       {view !== 'chat' && <GlobalAskFallback workspaceId={activeWorkspaceId} />}
       <WorkflowApprovals modal />
       <ProviderMigrationToast phase={phase} />
+      <NewSessionPromptHost />
       <Toasts />
     </div>
     </ShellNavProvider>
