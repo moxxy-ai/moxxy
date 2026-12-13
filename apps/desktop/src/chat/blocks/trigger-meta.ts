@@ -12,6 +12,8 @@ const KIND_META: Record<TriggerOrigin['kind'], { readonly icon: IconName; readon
   voice: { icon: 'mic', verb: 'conversation' },
   // A turn the vendor's agent took up by itself (a task it ran in the background finished) — "Agent continued".
   agent: { icon: 'agent', verb: 'continued' },
+  // A message from another chat of the workspace, or its answer — "Chat wrote".
+  chat: { icon: 'chat', verb: 'wrote' },
 };
 
 function titleCase(s: string): string {

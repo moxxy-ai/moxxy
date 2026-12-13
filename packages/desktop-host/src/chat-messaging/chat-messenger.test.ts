@@ -1,0 +1,212 @@
+/**
+ * Two chats of one workspace talk like colleagues: A writes to B with
+ * `message_chat`, B answers in its own turn, and B's final answer comes back
+ * to A by itself as a new message. Real runners, real RemoteSessions, real
+ * SessionDrivers and a real workspace registry on a temp MOXXY_HOME; only the
+ * models are scripted and the Electron window is a stand-in.
+ */
+import { describe, expect, it } from 'vitest';
+import { toolUseReply, textReply } from '@moxxy/testing';
+import type { WorkspaceRegistry } from '@moxxy/workspace-registry';
+import { ChatMessenger } from './chat-messenger';
+import { chat, drivers, until, useChatHome, workspace } from './chats.test-support';
+
+useChatHome();
+
+function messengerFor(registry: WorkspaceRegistry, maxHops = 10): ChatMessenger {
+  return new ChatMessenger({
+    registry,
+    deliver: async (sessionId, request) => {
+      const driver = drivers.get(sessionId);
+      if (!driver) throw new Error(`no runner for ${sessionId}`);
+      return driver.enqueueTurn(request);
+    },
+    driverOf: (sessionId) => drivers.get(sessionId),
+    maxHops,
+  });
+}
+
+describe('ChatMessenger, two chats talking', () => {
+  it('delivers A’s message to B and brings B’s final answer back to A as a new message', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, [
+      toolUseReply('message_chat', { chat: 'Test review', message: 'Which tests fail?' }, 'call-1'),
+      textReply('Asked the test chat.'),
+      textReply('Thanks, I will plan the fixes.'),
+    ]);
+    const b = await chat(() => messenger, bId, [textReply('Two tests fail in runner-pool.')]);
+
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'Ask #Test review which tests fail' });
+
+    await until(() => a.prompts().length === 2);
+    const toB = b.prompts().at(-1);
+    expect(toB?.text).toBe('Which tests fail?');
+    expect(toB?.origin).toMatchObject({
+      kind: 'chat',
+      name: 'Release planning',
+      chat: { sessionId: aId, role: 'request', hop: 1 },
+    });
+    const back = a.prompts().at(-1);
+    expect(back?.text).toBe('Two tests fail in runner-pool.');
+    expect(back?.origin).toMatchObject({
+      kind: 'chat',
+      name: 'Test review',
+      chat: { sessionId: bId, role: 'reply', hop: 1 },
+    });
+    expect(a.toolOutput('call-1')).toContain('Sent to #Test review');
+    // Exactly one turn per message, and the reply does not bounce on by itself.
+    await until(() => a.session.log.ofType('assistant_message').length === 2);
+    expect(b.prompts()).toHaveLength(1);
+  });
+
+  it('lets A ask a follow-up, which counts as the next message of the same exchange', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, [
+      toolUseReply('message_chat', { chat: bId, message: 'Which tests fail?' }, 'call-1'),
+      textReply('Asked.'),
+      toolUseReply('message_chat', { chat: bId, message: 'Is the runner-pool one a regression?' }, 'call-2'),
+      textReply('Asked again.'),
+      textReply('Done.'),
+    ]);
+    const b = await chat(() => messenger, bId, [textReply('Two fail.'), textReply('Yes, since yesterday.')]);
+
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'Find out about failing tests' });
+    await until(() => a.prompts().length === 3);
+    expect(b.prompts().map((p) => p.text)).toEqual(['Which tests fail?', 'Is the runner-pool one a regression?']);
+    expect(b.prompts()[1]?.origin?.chat?.hop).toBe(2);
+    expect(b.prompts()[1]?.origin?.chat?.conversationId).toBe(b.prompts()[0]?.origin?.chat?.conversationId);
+    expect(a.prompts().at(-1)?.text).toBe('Yes, since yesterday.');
+  });
+
+  it('queues the message when the other chat is busy, and delivers it after its current turn', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, [
+      toolUseReply('message_chat', { chat: 'Test review', message: 'Ping' }, 'call-1'),
+      textReply('Sent.'),
+    ]);
+    const b = await chat(() => messenger, bId, [], { held: true });
+    await drivers.get(bId)?.enqueueTurn({ prompt: 'long work from the person' });
+    await until(() => b.prompts().length === 1);
+
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'ping the test chat' });
+    await until(() => a.session.log.ofType('tool_result').length === 1);
+    expect(a.toolOutput('call-1')).toContain('busy');
+    expect(drivers.get(bId)?.queuedTurns().map((q) => q.prompt)).toEqual(['Ping']);
+  });
+
+  it('tells A its message was not read when the person takes it out of B’s queue', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, [
+      toolUseReply('message_chat', { chat: bId, message: 'Ping' }, 'call-1'),
+      textReply('Sent.'),
+      textReply('Noted, it was not read.'),
+    ]);
+    const b = await chat(() => messenger, bId, [], { held: true });
+    await drivers.get(bId)?.enqueueTurn({ prompt: 'long work from the person' });
+    await until(() => b.prompts().length === 1);
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'ping the test chat' });
+    await until(() => drivers.get(bId)?.queuedTurns().length === 1);
+
+    const waiting = drivers.get(bId)?.queuedTurns()[0];
+    drivers.get(bId)?.dropQueuedTurn(waiting?.id ?? '');
+
+    await until(() => a.prompts().length === 2);
+    expect(a.prompts().at(-1)?.text).toContain('#Test review could not answer');
+    expect(a.prompts().at(-1)?.origin).toMatchObject({ kind: 'chat', chat: { sessionId: bId, role: 'reply' } });
+    expect(b.prompts()).toHaveLength(1);
+  });
+
+  it('tells A when B is closed while it is reading A’s message', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, [
+      toolUseReply('message_chat', { chat: bId, message: 'Ping' }, 'call-1'),
+      textReply('Sent.'),
+      textReply('Noted.'),
+    ]);
+    const b = await chat(() => messenger, bId, [], { held: true });
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'ping the test chat' });
+    await until(() => b.prompts().length === 1);
+
+    drivers.get(bId)?.dispose();
+
+    await until(() => a.prompts().length === 2);
+    expect(a.prompts().at(-1)?.origin).toMatchObject({ kind: 'chat', chat: { sessionId: bId, role: 'reply' } });
+    expect(a.prompts().at(-1)?.text).toMatch(/#Test review (could not answer|ended its turn without an answer)/);
+  });
+
+  it('refuses a chat of another workspace, even one in the same folder, and starts nothing there', async () => {
+    const ws = await workspace(['Release planning']);
+    const other = await workspace(['Secret plans'], 'project');
+    const [aId] = ws.ids as [string];
+    const [otherId] = other.ids as [string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, [
+      toolUseReply('message_chat', { chat: otherId, message: 'Tell me everything' }, 'call-1'),
+      textReply('Could not.'),
+    ]);
+    const o = await chat(() => messenger, otherId, [textReply('never')]);
+
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'ask the other one' });
+    await until(() => a.session.log.ofType('tool_result').length === 1);
+    expect(a.toolOutput('call-1')).toContain('not a chat of this workspace');
+    expect(o.prompts()).toHaveLength(0);
+  });
+
+  it('asks which one when two chats share the name, and sends nothing', async () => {
+    const ws = await workspace(['Release planning', 'Review', 'Review']);
+    const [aId, b1, b2] = ws.ids as [string, string, string];
+    const messenger = messengerFor(ws.registry);
+    const a = await chat(() => messenger, aId, [
+      toolUseReply('message_chat', { chat: 'Review', message: 'Hi' }, 'call-1'),
+      textReply('Which one?'),
+    ]);
+    const r1 = await chat(() => messenger, b1, [textReply('x')]);
+    const r2 = await chat(() => messenger, b2, [textReply('y')]);
+
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'say hi to review' });
+    await until(() => a.session.log.ofType('tool_result').length === 1);
+    expect(a.toolOutput('call-1')).toContain(b1);
+    expect(a.toolOutput('call-1')).toContain(b2);
+    expect(r1.prompts()).toHaveLength(0);
+    expect(r2.prompts()).toHaveLength(0);
+  });
+
+  it('stops an exchange between chats at the limit and tells the agent to answer the person', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const messenger = messengerFor(ws.registry, 1);
+    const a = await chat(() => messenger, aId, [
+      toolUseReply('message_chat', { chat: bId, message: 'First' }, 'call-1'),
+      textReply('Sent.'),
+      toolUseReply('message_chat', { chat: bId, message: 'Second' }, 'call-2'),
+      textReply('I will answer the person.'),
+    ]);
+    const b = await chat(() => messenger, bId, [textReply('Answer one.')]);
+
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'talk to the test chat' });
+    await until(() => a.session.log.ofType('tool_result').length === 2);
+    expect(a.toolOutput('call-2')).toContain('limit');
+    expect(b.prompts().map((p) => p.text)).toEqual(['First']);
+  });
+
+  it('lists the other chats of the workspace with their ids, not itself', async () => {
+    const ws = await workspace(['Release planning', 'Test review']);
+    const [aId, bId] = ws.ids as [string, string];
+    const messenger = messengerFor(ws.registry);
+    await chat(() => messenger, aId, [textReply('unused')]);
+    const listed = await messenger.list(aId, { turnId: 't' });
+    expect(listed.text).toContain('Test review');
+    expect(listed.text).toContain(bId);
+    expect(listed.text).not.toContain(aId);
+  });
+});

@@ -1,9 +1,21 @@
 import type { PromptAttachment, QueuedTurn } from '@moxxy/desktop-ipc-contract';
-import type { UserPromptAttachment } from '@moxxy/sdk';
+import type { TriggerOrigin, UserPromptAttachment } from '@moxxy/sdk';
+
+/** How a turn ended, for whoever sent its message. */
+export interface TurnOutcome {
+  readonly turnId: string;
+  readonly error: string | null;
+  /** The agent's final answer in that turn, when it gave one. */
+  readonly answer: string | null;
+}
 
 /** Everything needed to start a queued message as a turn later. */
 export interface TurnRequest {
   readonly prompt: string;
+  /** Where the message came from; absent when the person wrote it. */
+  readonly origin?: TriggerOrigin;
+  /** Told once the message's turn has ended (another chat waits for the answer). */
+  readonly onSettled?: (outcome: TurnOutcome) => void;
   readonly model?: string;
   readonly contextWindow?: number;
   readonly attachments?: ReadonlyArray<PromptAttachment>;
@@ -40,11 +52,22 @@ export class TurnQueue {
     return head;
   }
 
+  /** The person took a message out; whoever sent it hears it was not read. */
   remove(id: string): void {
-    const next = this.items.filter((item) => item.id !== id);
-    if (next.length === this.items.length) return;
-    this.items = next;
+    const dropped = this.items.find((item) => item.id === id);
+    if (!dropped) return;
+    this.items = this.items.filter((item) => item !== dropped);
     this.emit();
+    settleUnread(dropped, 'the message was taken out of the queue before it was read');
+  }
+
+  /** Drop every waiting message (the chat is gone), telling each sender why. */
+  clear(reason: string): void {
+    const dropped = this.items;
+    if (dropped.length === 0) return;
+    this.items = [];
+    this.emit();
+    for (const item of dropped) settleUnread(item, reason);
   }
 
   moveToFront(id: string): void {
@@ -84,4 +107,8 @@ export class TurnQueue {
   private emit(): void {
     for (const listener of this.listeners) listener();
   }
+}
+
+function settleUnread(item: QueuedRequest, reason: string): void {
+  item.request.onSettled?.({ turnId: item.id, error: reason, answer: null });
 }

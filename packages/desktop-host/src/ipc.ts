@@ -76,6 +76,7 @@ import { registerChannelsHandlers } from './ipc/channels';
 import { electronFiles, registerFilesHandlers } from './ipc/files';
 import { registerBrowserLinkHandlers } from './ipc/browser-link';
 import { registerVoiceHandlers, type VoiceHandlerDependencies } from './ipc/voice';
+import { chatsResolverFor, createHostChatMessenger, setChatMessenger } from './chat-messaging/host-chat-messenger';
 
 let stopBotModelWatch: (() => void) | null = null;
 
@@ -125,6 +126,8 @@ export function registerIpcHandlers(
   } = {},
 ): void {
   followBotModels(pool);
+  // Chats of a workspace write to each other through one messenger.
+  setChatMessenger(createHostChatMessenger({ desks, pool }));
   // Register the SAME handler bodies onto every transport. `setActiveBus`
   // points the shared `handle()` at one bus for the duration of a sweep; the
   // registrars are oblivious to which transport they're wiring. Pass the
@@ -227,7 +230,7 @@ export function bindWindow(
       if (existing && session && existing.wraps(session)) return;
       if (existing) existing.dispose();
       if (session) {
-        const driver = new SessionDriver(session, window, id, turnQueueFor(id));
+        const driver = new SessionDriver(session, window, id, turnQueueFor(id), chatsResolverFor(id));
         localDrivers.set(id, driver);
         // publishDriver (not drivers.set) so any secondary window that bound
         // while we were already connected — and is parked on whenDriverReady —

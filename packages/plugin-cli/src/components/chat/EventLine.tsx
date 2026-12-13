@@ -22,7 +22,7 @@ export const EventLine: React.FC<{
               <Text dimColor>{`${Glyphs.filled} ${formatTriggerOrigin(event.origin)} · `}</Text>
               <Text>{event.origin.name}</Text>
             </Box>
-            {expandToolOutputs ? (
+            {expandToolOutputs || event.origin.kind === 'chat' ? (
               <Box marginLeft={2}>
                 <Text dimColor>{event.text}</Text>
               </Box>
@@ -183,9 +183,11 @@ const TRIGGER_VERBS: Record<TriggerOrigin['kind'], string> = {
   checkpoint: 'Checkpoint intervened',
   voice: 'Voice conversation',
   agent: 'Agent continued',
+  chat: 'Message from chat',
 };
 
 export function formatTriggerOrigin(origin: TriggerOrigin): string {
+  if (origin.kind === 'chat' && origin.chat?.role === 'reply') return 'Answer from chat';
   return TRIGGER_VERBS[origin.kind];
 }
 

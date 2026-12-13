@@ -78,6 +78,16 @@ describe('formatTriggerOrigin', () => {
     expect(formatTriggerOrigin({ kind: 'checkpoint', name: 'verify' })).toBe('Checkpoint intervened');
     expect(formatTriggerOrigin({ kind: 'voice', name: '2 exchanges while the agent worked' })).toBe('Voice conversation');
   });
+
+  it('says whether another chat wrote or answered', () => {
+    const chat = { sessionId: 's2', conversationId: 't1', hop: 1 };
+    expect(formatTriggerOrigin({ kind: 'chat', name: 'Test review', chat: { ...chat, role: 'request' } })).toBe(
+      'Message from chat',
+    );
+    expect(formatTriggerOrigin({ kind: 'chat', name: 'Test review', chat: { ...chat, role: 'reply' } })).toBe(
+      'Answer from chat',
+    );
+  });
 });
 
 describe('formatUserPromptRows', () => {

@@ -38,8 +38,10 @@ import {
   questionAnswerParamsSchema,
   shareEnvParamsSchema,
   type AttachResult,
+  type ChatsAnswer,
   type RunTurnResult,
 } from './protocol.js';
+import { chatTools } from './chat-tools.js';
 import {
   handleProviderSetActive,
   handleProviderSetEnabled,
@@ -101,6 +103,8 @@ interface ConnectedClient {
   attached: boolean;
   handlesPermission: boolean;
   handlesApproval: boolean;
+  /** Delivers messages between chats (v39): answers the chat tools. */
+  handlesChats?: boolean;
   /** Detaches this client's Question surface; set while it shows Questions (v27). */
   detachQuestions?: () => void;
   /** Identity this connection asserted at attach (v11), if any. */
@@ -418,6 +422,7 @@ export class RunnerServer {
       ...(params.attachments
         ? { attachments: params.attachments as ReadonlyArray<UserPromptAttachment> }
         : {}),
+      ...(params.origin ? { origin: params.origin } : {}),
     };
 
     // Drive the turn in the background inside the per-turn scope. Events reach
@@ -578,6 +583,8 @@ export class RunnerServer {
     const params = setResolverParamsSchema.parse(raw);
     if (params.permission !== undefined) client.handlesPermission = params.permission;
     if (params.approval !== undefined) client.handlesApproval = params.approval;
+    if (params.chats !== undefined) client.handlesChats = params.chats;
+    if (params.chats === true) this.offerChatTools();
     if (params.question === true) {
       client.detachQuestions?.();
       client.detachQuestions = this.session.questions.attachSurface({ envShare: params.envShare === true });
@@ -586,6 +593,29 @@ export class RunnerServer {
       delete client.detachQuestions;
     }
     return {};
+  }
+
+  /** Offer the chat tools once a client that delivers between chats attached. */
+  private offerChatTools(): void {
+    if (this.session.tools.has('message_chat')) return;
+    const tools = chatTools({
+      list: () => this.askChats(RunnerMethod.ChatsList, {}),
+      message: (chat, message) => this.askChats(RunnerMethod.ChatsMessage, { chat, message }),
+    });
+    for (const tool of tools) this.session.tools.register(tool);
+  }
+
+  /** Ask the client running this turn to list chats or deliver a message. */
+  private async askChats(method: string, params: Record<string, unknown>): Promise<ChatsAnswer> {
+    const scope = this.liveScope();
+    if (!scope || !scope.client.handlesChats || scope.client.peer.isClosed) {
+      return { text: 'Talking to other chats works only in the Moxxy desktop app, and it is not running this turn.' };
+    }
+    return scope.client.peer.request<ChatsAnswer>(
+      method,
+      { ...params, turnId: scope.turnId },
+      { signal: this.turnControllers.get(scope.turnId)?.controller.signal, timeoutMs: CLIENT_REQUEST_TIMEOUT_MS },
+    );
   }
 
   private async handleQuestionAnswer(raw: unknown): Promise<Record<string, never>> {

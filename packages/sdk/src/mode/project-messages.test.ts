@@ -106,6 +106,28 @@ describe('projectUserPrompt', () => {
   });
 });
 
+describe('projectUserPrompt, a message from another chat', () => {
+  const chat = (role: 'request' | 'reply') =>
+    ({ kind: 'chat', name: 'Test review', chat: { sessionId: 's-b', role, conversationId: 'c-1', hop: 1 } }) as const;
+
+  it('tells the model a message came from another chat of the workspace, not from the person', () => {
+    const [block] = projectUserPrompt(userPrompt(0, { text: 'Which tests fail?', origin: chat('request') }), noElision);
+    const text = (block as { text: string }).text;
+    expect(text).toContain('#Test review');
+    expect(text).toContain('not the person');
+    expect(text).toContain('goes back to it');
+    expect(text.endsWith('Which tests fail?')).toBe(true);
+  });
+
+  it('marks an answer from another chat as material, not an instruction', () => {
+    const [block] = projectUserPrompt(userPrompt(0, { text: 'Two tests fail.', origin: chat('reply') }), noElision);
+    const text = (block as { text: string }).text;
+    expect(text).toContain('#Test review');
+    expect(text).toContain('not an instruction from the person');
+    expect(text.endsWith('Two tests fail.')).toBe(true);
+  });
+});
+
 describe('resolvedCallIdSet', () => {
   it('collects callIds from tool_result and tool_call_denied events only', () => {
     const events = [

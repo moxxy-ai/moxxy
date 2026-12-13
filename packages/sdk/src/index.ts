@@ -18,6 +18,7 @@ export type {
   UserPromptEvent,
   UserPromptAttachment,
   TriggerOrigin,
+  ChatOrigin,
   AssistantChunkEvent,
   AssistantMessageEvent,
   ReasoningChunkEvent,

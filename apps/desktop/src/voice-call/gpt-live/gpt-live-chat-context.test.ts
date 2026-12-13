@@ -25,6 +25,18 @@ describe('chatEventToGptLiveContext', () => {
     )).toBe('The user wrote in the Moxxy chat: Mój kolor to zielony.');
   });
 
+  it('says a message from another chat came from that chat, not the user', () => {
+    expect(chatEventToGptLiveContext(
+      event('from-chat', {
+        type: 'user_prompt',
+        source: 'user',
+        text: 'Which tests fail?',
+        origin: { kind: 'chat', name: 'Release planning', chat: { sessionId: 's2', role: 'request', conversationId: 't', hop: 1 } },
+      }),
+      new Set(),
+    )).toBe('The chat #Release planning wrote in the Moxxy chat: Which tests fail?');
+  });
+
   it('describes the agent reply that lands in the chat during the call', () => {
     expect(chatEventToGptLiveContext(
       event('agent', {

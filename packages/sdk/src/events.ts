@@ -80,13 +80,32 @@ export interface UserPromptAttachment {
  * or one Moxxy opened to show work the agent left running ending (Codex's
  * helper or background command); `name` says what it took up. Nothing is
  * sent to the agent for it.
+ *
+ * `kind: 'chat'` marks a message another chat of the same workspace sent
+ * (`chat.role: 'request'`) or its answer coming back (`'reply'`); `name` is
+ * that chat's name when it was sent. The model reads it as coming from another
+ * agent, never from the person.
  */
 export interface TriggerOrigin {
-  readonly kind: 'webhook' | 'schedule' | 'workflow' | 'checkpoint' | 'voice' | 'agent';
+  readonly kind: 'webhook' | 'schedule' | 'workflow' | 'checkpoint' | 'voice' | 'agent' | 'chat';
   /** The trigger's name (webhook/schedule/workflow/checkpoint), for the marker label. */
   readonly name: string;
   /** `agent`: the background work whose end the agent took up (`AgentBackgroundWork.id`), when it says. */
   readonly workId?: string;
+  /** `chat`: which chat wrote, and where the message sits in the exchange. */
+  readonly chat?: ChatOrigin;
+}
+
+/** The other side of a message between two chats of one workspace. */
+export interface ChatOrigin {
+  /** The other chat's session id: the stable address; its name may change. */
+  readonly sessionId: string;
+  /** `request`: the other chat asks; `reply`: the other chat's answer to this one. */
+  readonly role: 'request' | 'reply';
+  /** One exchange started by one message of the person, across every chat it reaches. */
+  readonly conversationId: string;
+  /** How many messages between chats led here since the person last wrote. */
+  readonly hop: number;
 }
 
 export interface UserPromptEvent extends EventBase {

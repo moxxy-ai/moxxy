@@ -1,0 +1,124 @@
+/**
+ * Talking to other chats: the runner offers `list_chats` and `message_chat`
+ * once a client that can deliver between chats (the desktop) is attached, and
+ * hands every call to that client. A turn can also carry where it came from
+ * (`origin`), so a message from another chat is recorded as such. Real runner
+ * and RemoteSession; only the model is scripted.
+ */
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Session, autoAllowResolver, silentLogger } from '@moxxy/core';
+import { definePlugin, defineProvider } from '@moxxy/sdk';
+import { defaultModePlugin } from '@moxxy/mode-default';
+import { FakeProvider, textReply, toolUseReply } from '@moxxy/testing';
+import { connectRemoteSession, type RemoteSession } from './remote-session.js';
+import { startRunnerServer, type RunnerServer } from './server.js';
+import { platformSocket } from './socket-path.js';
+
+const servers: RunnerServer[] = [];
+const remotes: RemoteSession[] = [];
+
+afterEach(async () => {
+  await Promise.all(remotes.splice(0).map((r) => r.close()));
+  await Promise.all(servers.splice(0).map((s) => s.close()));
+});
+
+async function serve(provider: FakeProvider): Promise<{ session: Session; socketPath: string }> {
+  const session = new Session({ cwd: process.cwd(), logger: silentLogger, permissionResolver: autoAllowResolver });
+  session.pluginHost.registerStatic(defaultModePlugin);
+  session.pluginHost.registerStatic(
+    definePlugin({
+      name: 'chat-tools-test',
+      providers: [defineProvider({ name: provider.name, models: [...provider.models], createClient: () => provider })],
+    }),
+  );
+  session.providers.setActive(provider.name);
+  const name = `moxxy-chat-tools-${Math.random().toString(36).slice(2, 10)}`;
+  const socketPath = platformSocket(name, path.join(os.tmpdir(), `${name}.sock`));
+  servers.push(await startRunnerServer(session, { socketPath }));
+  return { session, socketPath };
+}
+
+async function connect(socketPath: string): Promise<RemoteSession> {
+  const remote = await connectRemoteSession({ socketPath, role: 'chat-tools-test' });
+  remotes.push(remote);
+  return remote;
+}
+
+async function runToEnd(remote: RemoteSession, prompt: string, opts = {}): Promise<void> {
+  for await (const _e of remote.runTurn(prompt, opts)) void _e;
+}
+
+async function until(predicate: () => boolean): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+describe('chat tools on the runner', () => {
+  it('offers no chat tools until a client that delivers between chats attaches', async () => {
+    const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('ok')] }));
+    const remote = await connect(socketPath);
+    expect(session.tools.has('message_chat')).toBe(false);
+    expect(session.tools.has('list_chats')).toBe(false);
+
+    remote.setChatsResolver({ list: async () => ({ text: '' }), message: async () => ({ text: '' }) });
+    await until(() => session.tools.has('message_chat'));
+    expect(session.tools.has('list_chats')).toBe(true);
+  });
+
+  it('hands message_chat to the client that runs the turn and gives the model its answer', async () => {
+    const provider = new FakeProvider({
+      script: [
+        toolUseReply('message_chat', { chat: 'Test review', message: 'Which tests fail?' }, 'call-1'),
+        textReply('Asked.'),
+      ],
+    });
+    const { session, socketPath } = await serve(provider);
+    const remote = await connect(socketPath);
+    const asked: Array<{ turnId: string; chat: string; message: string }> = [];
+    remote.setChatsResolver({
+      list: async () => ({ text: 'none' }),
+      message: async (request) => {
+        asked.push(request);
+        return { text: 'Sent to #Test review. Its answer comes back as a new message.' };
+      },
+    });
+    await until(() => session.tools.has('message_chat'));
+
+    await runToEnd(remote, 'ask the test chat');
+
+    expect(asked).toEqual([{ turnId: expect.any(String), chat: 'Test review', message: 'Which tests fail?' }]);
+    const result = session.log.ofType('tool_result').find((e) => e.callId === 'call-1');
+    expect(JSON.stringify(result?.output)).toContain('Sent to #Test review');
+  });
+
+  it('hands list_chats to the client and returns its list', async () => {
+    const provider = new FakeProvider({ script: [toolUseReply('list_chats', {}, 'call-l'), textReply('ok')] });
+    const { session, socketPath } = await serve(provider);
+    const remote = await connect(socketPath);
+    remote.setChatsResolver({
+      list: async () => ({ text: '- Test review (id s-b), free' }),
+      message: async () => ({ text: '' }),
+    });
+    await until(() => session.tools.has('list_chats'));
+    await runToEnd(remote, 'who is here?');
+    const result = session.log.ofType('tool_result').find((e) => e.callId === 'call-l');
+    expect(JSON.stringify(result?.output)).toContain('Test review (id s-b)');
+  });
+
+  it('records where a turn came from when the client says', async () => {
+    const { session, socketPath } = await serve(new FakeProvider({ script: [textReply('ok')] }));
+    const remote = await connect(socketPath);
+    const origin = {
+      kind: 'chat' as const,
+      name: 'Release planning',
+      chat: { sessionId: 's-a', role: 'request' as const, conversationId: 'c-1', hop: 1 },
+    };
+    await runToEnd(remote, 'Which tests fail?', { origin });
+    expect(session.log.ofType('user_prompt').at(-1)?.origin).toEqual(origin);
+  });
+});

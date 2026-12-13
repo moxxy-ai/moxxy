@@ -13,6 +13,7 @@ describe('describeTrigger', () => {
     ['workflow', 'workflow', 'Workflow ran'],
     ['checkpoint', 'check', 'Checkpoint intervened'],
     ['voice', 'mic', 'Voice conversation'],
+    ['chat', 'chat', 'Chat wrote'],
   ] as const)('labels the known %s kind', (kind, icon, label) => {
     expect(describeTrigger({ kind, name: 'n' })).toEqual({ icon, label });
   });

@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BrowserWindow } from 'electron';
 
-import type { RemoteSession } from '@moxxy/runner';
+import type { ChatsResolver, RemoteSession } from '@moxxy/runner';
 import { alwaysAllowRule, asTurnId, createDeferredPermissionResolver } from '@moxxy/sdk';
 import type {
   DeferredPermissionResolver,
@@ -24,6 +24,7 @@ import type {
   PermissionDecision,
   QuestionAnswers,
   RunTurnOptions,
+  TriggerOrigin,
   UserPromptAttachment,
 } from '@moxxy/sdk';
 
@@ -33,7 +34,7 @@ import { openAsk, cancelAsksFor } from './ask-broker.js';
 import { buildAttachments } from './attachments.js';
 import { sendEvent } from './send-event.js';
 import { withComputerApprovalFocus } from './computer-approval-focus.js';
-import { TurnQueue, type TurnRequest } from './turn-queue.js';
+import { TurnQueue, type TurnOutcome, type TurnRequest } from './turn-queue.js';
 
 interface ActiveTurn {
   controller: AbortController;
@@ -82,6 +83,8 @@ export class SessionDriver {
     /** The chat's waiting messages. Owned by the host per chat, so a
      *  recreated driver picks up what the previous one left waiting. */
     private readonly queue: TurnQueue = new TurnQueue(),
+    /** Delivers this chat's messages to the other chats of its workspace. */
+    chats?: ChatsResolver,
   ) {
     if ('broadcast' in surface) this.eventSink = surface;
     else this.windows.add(surface);
@@ -190,6 +193,8 @@ export class SessionDriver {
       this.dispose();
     });
 
+    if (chats) this.session.setChatsResolver(chats);
+
     // A message left waiting by the previous driver of this chat runs now.
     this.drainIfIdle();
   }
@@ -274,6 +279,7 @@ export class SessionDriver {
     inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
     visibility: RunTurnVisibility = 'foreground',
     contextWindow?: number,
+    extras: { readonly origin?: TriggerOrigin; readonly onSettled?: (outcome: TurnOutcome) => void } = {},
   ): Promise<{ turnId: string }> {
     const id = randomUUID();
     const controller = new AbortController();
@@ -302,6 +308,7 @@ export class SessionDriver {
           ...(model ? { model } : {}),
           ...(contextWindow !== undefined ? { contextWindow } : {}),
           ...(promptAttachments.length > 0 ? { attachments: promptAttachments } : {}),
+          ...(extras.origin ? { origin: extras.origin } : {}),
         };
         // RemoteSession's runTurn forwards opts.attachments verbatim
         // to the runner's RunTurnParams, where each becomes a
@@ -321,6 +328,7 @@ export class SessionDriver {
           turnId: id,
           error,
         });
+        extras.onSettled?.({ turnId: id, error, answer: this.answerOf(id) });
         // Stopped or failed turns keep the queue moving too.
         if (visibility === 'foreground') this.drainIfIdle();
       }
@@ -381,7 +389,26 @@ export class SessionDriver {
       request.inlineAttachments,
       'foreground',
       request.contextWindow,
+      {
+        ...(request.origin ? { origin: request.origin } : {}),
+        ...(request.onSettled ? { onSettled: request.onSettled } : {}),
+      },
     );
+  }
+
+  /** Where one of this chat's turns came from (another chat, a trigger), if not the person. */
+  turnOrigin(turnId: string): TriggerOrigin | undefined {
+    const prompt = this.session.log.byTurn(asTurnId(turnId)).find((e) => e.type === 'user_prompt');
+    return prompt?.type === 'user_prompt' ? prompt.origin : undefined;
+  }
+
+  /** The agent's last non-empty answer in one turn. */
+  private answerOf(turnId: string): string | null {
+    const answers = this.session.log
+      .byTurn(asTurnId(turnId))
+      .filter((e) => e.type === 'assistant_message' && e.content.trim().length > 0);
+    const last = answers.at(-1);
+    return last?.type === 'assistant_message' ? last.content : null;
   }
 
   /** Start the oldest waiting message when the chat is free. */

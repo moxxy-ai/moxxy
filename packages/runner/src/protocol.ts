@@ -18,6 +18,7 @@ import type {
   SurfaceInputMessage,
   SurfaceSize,
   TranscriptionResult,
+  TriggerOrigin,
   UserPromptAttachment,
 } from '@moxxy/sdk';
 
@@ -218,7 +219,15 @@ import type {
  * a line as one without a picture. This bump sends every older desktop through
  * the installer, so the app it falls back to reads those files too.
  */
-export const RUNNER_PROTOCOL_VERSION = 38;
+/**
+ * v39: chats of one workspace talk to each other. `runTurn` carries the turn's
+ * `origin` (a message from another chat is recorded as such), `setResolver`
+ * takes `chats`, and the runner asks that client to list chats
+ * (`chats.list`) and to deliver a message (`chats.message`) for the
+ * `list_chats` / `message_chat` tools it offers once such a client attached.
+ * Additive: an older runner ignores `origin` and `chats`.
+ */
+export const RUNNER_PROTOCOL_VERSION = 39;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -362,6 +371,10 @@ export const RunnerMethod = {
   PermissionCheck: 'permission.check',
   /** server->client: ask this client to confirm an approval checkpoint. */
   ApprovalConfirm: 'approval.confirm',
+  /** server->client: list the chats the turn's chat can write to (v39). */
+  ChatsList: 'chats.list',
+  /** server->client: deliver a message to another chat (v39). */
+  ChatsMessage: 'chats.message',
 } as const;
 export type RunnerMethod = (typeof RunnerMethod)[keyof typeof RunnerMethod];
 
@@ -459,6 +472,8 @@ export interface RunTurnParams {
    * one; it must be unique — the server rejects an id already in flight.
    */
   readonly turnId?: string;
+  /** Where the turn came from, e.g. another chat (v39). Absent: the person wrote it. */
+  readonly origin?: TriggerOrigin;
 }
 export interface RunTurnResult {
   readonly turnId: string;
@@ -476,6 +491,32 @@ export interface SetResolverParams {
   /** This client shows the session's Questions and can answer them (v27). */
   readonly question?: boolean;
   readonly envShare?: boolean;
+  /** This client delivers messages between chats (v39): the runner offers the chat tools. */
+  readonly chats?: boolean;
+}
+
+/** Params for `chats.list` (server->client, v39). */
+export interface ChatsListParams {
+  readonly turnId: string;
+}
+
+/** Params for `chats.message` (server->client, v39). */
+export interface ChatsMessageParams {
+  readonly turnId: string;
+  /** The chat to write to: its id, or its name when only one chat has it. */
+  readonly chat: string;
+  readonly message: string;
+}
+
+/** What the client says back to a chat tool, for the model to read. */
+export interface ChatsAnswer {
+  readonly text: string;
+}
+
+/** The client side of the chat tools: lists chats and delivers messages. */
+export interface ChatsResolver {
+  list(request: ChatsListParams): Promise<ChatsAnswer>;
+  message(request: ChatsMessageParams): Promise<ChatsAnswer>;
 }
 
 /** Params for `question.answer` (v27). */
@@ -754,6 +795,21 @@ export const runTurnParamsSchema = z.object({
   // Bounded like the other id-bearing params so a hostile client can't stuff
   // an arbitrary blob into every event of the turn.
   turnId: z.string().min(1).max(120).optional(),
+  origin: z
+    .object({
+      kind: z.enum(['webhook', 'schedule', 'workflow', 'checkpoint', 'voice', 'agent', 'chat']),
+      name: z.string().max(500),
+      workId: z.string().max(200).optional(),
+      chat: z
+        .object({
+          sessionId: z.string().min(1).max(256),
+          role: z.enum(['request', 'reply']),
+          conversationId: z.string().min(1).max(256),
+          hop: z.number().int().min(0).max(1000),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 export const abortParamsSchema = z.object({ turnId: z.string() });
@@ -763,6 +819,7 @@ export const setResolverParamsSchema = z.object({
   approval: z.boolean().optional(),
   question: z.boolean().optional(),
   envShare: z.boolean().optional(),
+  chats: z.boolean().optional(),
 });
 
 export const shareEnvParamsSchema = z.object({

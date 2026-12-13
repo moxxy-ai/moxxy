@@ -76,10 +76,17 @@ function fakeServerTransport(): {
   };
 }
 
-/** Methods the SERVER answers (client->server). The two server->client requests
- *  are answered on the client side, so exclude them. */
+/** Requests the server sends to a client; the client answers them, so exclude them. */
+const SERVER_TO_CLIENT: ReadonlyArray<string> = [
+  RunnerMethod.PermissionCheck,
+  RunnerMethod.ApprovalConfirm,
+  RunnerMethod.ChatsList,
+  RunnerMethod.ChatsMessage,
+];
+
+/** Methods the SERVER answers (client->server). */
 const SERVER_HANDLED: ReadonlyArray<string> = Object.values(RunnerMethod).filter(
-  (m) => m !== RunnerMethod.PermissionCheck && m !== RunnerMethod.ApprovalConfirm,
+  (m) => !SERVER_TO_CLIENT.includes(m),
 );
 
 describe('runner dispatch table', () => {
@@ -106,11 +113,10 @@ describe('runner dispatch table', () => {
     expect(missing).toEqual([]);
   });
 
-  it('excludes exactly the two server->client request methods', () => {
+  it('excludes exactly the server->client request methods', () => {
     // Guards against silently dropping a client->server method from the check.
-    expect(SERVER_HANDLED).not.toContain(RunnerMethod.PermissionCheck);
-    expect(SERVER_HANDLED).not.toContain(RunnerMethod.ApprovalConfirm);
+    for (const method of SERVER_TO_CLIENT) expect(SERVER_HANDLED).not.toContain(method);
     expect(SERVER_HANDLED).toContain(RunnerMethod.Attach);
-    expect(SERVER_HANDLED.length).toBe(Object.values(RunnerMethod).length - 2);
+    expect(SERVER_HANDLED.length).toBe(Object.values(RunnerMethod).length - SERVER_TO_CLIENT.length);
   });
 });

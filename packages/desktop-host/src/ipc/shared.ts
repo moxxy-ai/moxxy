@@ -85,8 +85,9 @@ export function turnQueueFor(id: string): TurnQueue {
   return queue;
 }
 
-/** Forget a removed chat's waiting messages. */
+/** Forget a removed chat's waiting messages; chats that sent some hear so. */
 export function forgetTurnQueue(id: string): void {
+  turnQueues.get(id)?.clear('the chat was deleted before it read the message');
   turnQueues.delete(id);
 }
 

@@ -67,6 +67,9 @@ import {
   type EventNotification,
   type InfoChangedNotification,
   type PermissionCheckParams,
+  type ChatsListParams,
+  type ChatsMessageParams,
+  type ChatsResolver,
   type ReplayStartNotification,
   type RunTurnResult,
   type SessionLoadHistoryParams,
@@ -225,6 +228,7 @@ export class RemoteSession implements ClientSession {
   private readonly completedTurns = new Map<TurnId, string | undefined>();
   private permissionResolver: PermissionResolver | null = null;
   private approvalResolver: ApprovalResolver | null = null;
+  private chatsResolver: ChatsResolver | null = null;
   private info: SessionInfo | null = null;
   /** Subscribers to `info.changed` pushes (see {@link onInfoChanged}). */
   private readonly infoListeners = new Set<(info: SessionInfo) => void>();
@@ -317,6 +321,14 @@ export class RemoteSession implements ClientSession {
         return { mode: 'deny', reason: 'no permission resolver on client' } satisfies PermissionDecision;
       }
       return this.permissionResolver.check(call as PendingToolCall, { ...ctx, turnId: String(turnId) });
+    });
+    this.peer.handle(RunnerMethod.ChatsList, (params) => {
+      if (!this.chatsResolver) return { text: 'This client does not deliver between chats.' };
+      return this.chatsResolver.list(params as ChatsListParams);
+    });
+    this.peer.handle(RunnerMethod.ChatsMessage, (params) => {
+      if (!this.chatsResolver) return { text: 'This client does not deliver between chats.' };
+      return this.chatsResolver.message(params as ChatsMessageParams);
     });
     this.peer.handle(RunnerMethod.ApprovalConfirm, (params) => {
       const { request, turnId } = params as ApprovalConfirmParams;
@@ -646,6 +658,8 @@ export class RemoteSession implements ClientSession {
       // reply's turnId stays authoritative: an older server ignores ours and
       // mints its own.
       ...(opts.turnId ? { turnId: opts.turnId } : {}),
+      // Where the turn came from (v39); an older runner records it as typed.
+      ...(opts.origin ? { origin: opts.origin } : {}),
     });
     const turnId = result.turnId as TurnId;
 
@@ -678,6 +692,12 @@ export class RemoteSession implements ClientSession {
   setPermissionResolver(resolver: PermissionResolver): void {
     this.permissionResolver = resolver;
     void this.peer.request(RunnerMethod.SetResolver, { permission: true }).catch(() => undefined);
+  }
+
+  /** Deliver messages between chats for this session's chat tools (v39). */
+  setChatsResolver(resolver: ChatsResolver | null): void {
+    this.chatsResolver = resolver;
+    void this.peer.request(RunnerMethod.SetResolver, { chats: resolver != null }).catch(() => undefined);
   }
 
   setApprovalResolver(resolver: ApprovalResolver | null): void {

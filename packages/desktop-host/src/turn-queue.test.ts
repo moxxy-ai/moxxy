@@ -61,4 +61,15 @@ describe('TurnQueue', () => {
       { id: expect.any(String), prompt: 'look', attachments: [{ path: '/tmp/a.png', name: 'a.png' }] },
     ]);
   });
+  it('tells the sender when its message leaves the queue unread', () => {
+    const q = new TurnQueue();
+    const outcomes: unknown[] = [];
+    const a = q.add({ prompt: 'a', onSettled: (o) => outcomes.push(o) });
+    q.add({ prompt: 'b', onSettled: (o) => outcomes.push(o) });
+    q.remove(a.id);
+    expect(outcomes).toEqual([{ turnId: a.id, error: expect.stringContaining('taken out of the queue'), answer: null }]);
+    q.clear('the chat was deleted');
+    expect(q.size).toBe(0);
+    expect(outcomes[1]).toMatchObject({ error: expect.stringContaining('the chat was deleted'), answer: null });
+  });
 });

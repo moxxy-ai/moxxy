@@ -17,6 +17,9 @@ export function chatEventToGptLiveContext(
   // Checkpoint feedback is mid-turn plumbing; a voice transcript is talk
   // GPT-Live already had.
   const origin = event.type === 'user_prompt' ? event.origin?.kind : undefined;
+  if (event.type === 'user_prompt' && origin === 'chat') {
+    return summarize(`The chat #${event.origin?.name ?? ''} wrote in the Moxxy chat: `, event.text);
+  }
   if (event.type === 'user_prompt' && origin !== 'checkpoint' && origin !== 'voice') {
     return summarize('The user wrote in the Moxxy chat: ', event.text);
   }
