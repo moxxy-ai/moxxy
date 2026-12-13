@@ -240,6 +240,35 @@ describe('AgentCliWatch — the models an agent offers', () => {
 });
 
 describe("the session's info", () => {
+  it('drops account models on sign-out and shows only the next account’s offerings', async () => {
+    const session = new Session({ cwd: '/tmp', silent: true });
+    let account: string | null = 'gemini-pro';
+    const name = 'antigravity';
+    session.providers.register(withModels(
+      name,
+      async () => ({ ...signedIn(), signedIn: account !== null }),
+      async () => account ? [model(account)] : [],
+    ));
+    session.providers.setActive(name);
+    const listed = () => session.getInfo().providers.find((p) => p.name === name)?.models.map((m) => m.id);
+    try {
+      await session.agentClis.check();
+      expect(listed()).toEqual(['gemini-pro']);
+      session.lastResolvedModel = 'gemini-pro';
+      session.lastResolvedProvider = name;
+      account = null;
+      await session.agentClis.check();
+      expect(listed()).toEqual([]);
+      expect(session.agentClis.models(name)).toBeUndefined();
+      expect(session.getInfo().defaultModel).toBeUndefined();
+      account = 'gemini-free';
+      await session.agentClis.check();
+      expect(listed()).toEqual(['gemini-free']);
+    } finally {
+      await session.close();
+    }
+  });
+
   it("offers the models the agent listed in place of the connection's built-in ones", async () => {
     const session = new Session({ cwd: '/tmp', silent: true });
     session.providers.register(withModels('codex-agent', async () => signedIn(), async () => [model('gpt-6.1-sol')]));

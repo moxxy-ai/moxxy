@@ -301,3 +301,52 @@ describe("OpenCode 2's subagents", () => {
     ).toEqual([{ type: 'subagent_completed', id: 'call_1', text: 'Started in the background. OpenCode 2 does not report what it does there or when it ends.' }]);
   });
 });
+
+describe('ACP presentation across agents', () => {
+  it('displays the actual before/after diff when an agent supplies no OpenCode metadata', () => {
+    const t = new AcpTurnTranslator('mcp_moxxy_', '/repo');
+    t.update(started('change', 'Edit notes', { TargetFile: '/repo/notes.md' }));
+    const events = t.update({
+      sessionUpdate: 'tool_call_update', toolCallId: 'change', status: 'completed',
+      content: [{ type: 'diff', path: '/repo/notes.md', oldText: 'old', newText: 'new' }],
+    });
+    expect(events).toMatchObject([{ type: 'tool_result', ok: true, output: {
+      display: { kind: 'file-diff', path: 'notes.md', added: 1, removed: 1 },
+    } }]);
+  });
+  it('keeps the original terminal output when the agent reports only a raw string', () => {
+    const t = new AcpTurnTranslator('mcp_moxxy_');
+    t.update({ sessionUpdate: 'tool_call', toolCallId: 'cmd', status: 'in_progress', title: 'Run', kind: 'execute' });
+    expect(t.update({ sessionUpdate: 'tool_call_update', toolCallId: 'cmd', status: 'completed', rawOutput: '  zażółć\n' }))
+      .toMatchObject([{ type: 'tool_result', ok: true, output: '  zażółć\n' }]);
+  });
+});
+
+describe('ACP calls described by a title', () => {
+  it('uses the full command when showing a request to the permission engine', () => {
+    const t = new AcpTurnTranslator('mcp_moxxy_');
+    const { call } = t.callFor({ toolCallId: 'c', title: 'Run printf…', kind: 'execute', rawInput: { CommandLine: 'printf hello', Cwd: '/tmp/work' } });
+    expect(call).toMatchObject({ name: 'Bash', input: { command: 'printf hello', cwd: '/tmp/work' } });
+  });
+
+  it('identifies file changes by the actual target instead of a shortened title', () => {
+    const t = new AcpTurnTranslator('mcp_moxxy_');
+    const { call } = t.callFor({ toolCallId: 'w', title: 'Write hello…', kind: 'edit', rawInput: { TargetFile: '/tmp/file', CodeContent: 'hello' } });
+    expect(call).toMatchObject({ name: 'Write', input: { file_path: '/tmp/file', content: 'hello' } });
+  });
+
+  it('shows a lent tool only once and keeps unrelated calls and shell commands visible', () => {
+    const t = new AcpTurnTranslator('mcp_moxxy_');
+    expect(t.update(started('direct', 'Run mcp_moxxy_call_tool?', { name: 'browser_open' }))).toEqual([]);
+    expect(t.update(started('proxy', 'MCP Tool call_tool', { ServerName: 'moxxy', ToolName: 'call_tool', Arguments: { name: 'computer_click' } }))).toEqual([]);
+    expect(t.update(started('other', 'MCP Tool call_tool', { ServerName: 'other', ToolName: 'call_tool' }))).toHaveLength(1);
+    expect(t.update(started('shell', 'Run mcp_moxxy_call_tool?', { CommandLine: 'printf test' }))).toHaveLength(1);
+    expect(t.update(finished('direct', 'done', {}))).toEqual([]);
+  });
+});
+
+it('routes the actual Antigravity file request through the Write policy', () => {
+  const t = new AcpTurnTranslator('mcp_moxxy_');
+  const { call } = t.callFor({ toolCallId: 'w', title: 'File denied.txt', kind: 'edit', rawInput: { Content: 'TEST', Path: 'denied.txt' } });
+  expect(call).toEqual({ name: 'Write', input: { file_path: 'denied.txt', content: 'TEST' } });
+});

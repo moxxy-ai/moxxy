@@ -442,6 +442,7 @@ describe('agent connections before any runner is up', () => {
       ['claude-code', 'Claude Code', 'missing'],
       ['codex-agent', 'Codex', 'current'],
       ['opencode', 'OpenCode', 'missing'],
+      ['antigravity', 'Google Antigravity', 'missing'],
     ]);
     expect(entries[1]).toMatchObject({
       ready: false,
@@ -459,7 +460,7 @@ describe('agent connections before any runner is up', () => {
       throw new Error('cannot read');
     });
 
-    expect(entries.map((entry) => entry.name)).toEqual(['claude-code', 'codex-agent', 'opencode']);
+    expect(entries.map((entry) => entry.name)).toEqual(['claude-code', 'codex-agent', 'opencode', 'antigravity']);
     expect(entries.every((entry) => entry.agentCli === undefined)).toBe(true);
   });
 });

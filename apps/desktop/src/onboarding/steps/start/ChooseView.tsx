@@ -57,8 +57,8 @@ export function ChooseView({
           />
         )}
         <ChoiceRow
-          title="Use my Claude or ChatGPT plan"
-          detail="Sign in once. Moxxy uses your plan."
+          title="Use an existing account"
+          detail="Claude, ChatGPT or Google. Free Google accounts work too."
           disabled={busy !== null}
           onPress={onPlans}
         />

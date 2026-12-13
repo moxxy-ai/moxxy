@@ -103,7 +103,7 @@ test('desktop resource verifier starts the embedded CLI and finds the bundled mo
     const report = await verifyDesktopResources(root);
     assert.equal(report.cliVersion, '1.2.3');
     assert.equal(report.providerVersion, '1.2.3');
-    assert.equal(report.seedPackageCount, 7);
+    assert.equal(report.seedPackageCount, 8);
     assert.equal(report.voiceCount, VOICE_CATALOG.length);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -124,7 +124,7 @@ test('desktop resource verifier rejects a plugin seed without the Claude sign-in
   }
 });
 
-test('desktop resource verifier rejects a plugin seed without the Codex and OpenCode agent connections', async () => {
+test('desktop resource verifier rejects a plugin seed without any of the required agent connections', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'moxxy-no-agents-resources-'));
   try {
     await writeValidResources(root, { seedProviders: BASE_PROVIDERS });
@@ -137,6 +137,11 @@ test('desktop resource verifier rejects a plugin seed without the Codex and Open
     await assert.rejects(
       verifyDesktopResources(root, { runCli: false }),
       /plugins-seed manifest does not include @moxxy\/plugin-provider-acp/,
+    );
+    await writeValidResources(root, { seedProviders: [...BASE_PROVIDERS, '@moxxy/plugin-provider-codex-agent', '@moxxy/plugin-provider-acp'] });
+    await assert.rejects(
+      verifyDesktopResources(root, { runCli: false }),
+      /plugins-seed manifest does not include @moxxy\/plugin-provider-antigravity/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -514,7 +519,7 @@ const OFFLINE_VOICE = '@moxxy/plugin-tts-local';
 const CLOUD_VOICE = '@moxxy/plugin-tts-gemini';
 const OFFLINE_TRANSCRIPTION = '@moxxy/plugin-stt-local';
 const BASE_PROVIDERS = ['@moxxy/plugin-provider-openai', '@moxxy/plugin-provider-claude-code'];
-const AGENT_CONNECTIONS = ['@moxxy/plugin-provider-codex-agent', '@moxxy/plugin-provider-acp'];
+const AGENT_CONNECTIONS = ['@moxxy/plugin-provider-codex-agent', '@moxxy/plugin-provider-acp', '@moxxy/plugin-provider-antigravity'];
 
 async function writeValidResources(
   root,

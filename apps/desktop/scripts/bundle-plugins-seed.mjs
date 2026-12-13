@@ -45,9 +45,10 @@ const SEED_PLUGINS = [
   // Claude Pro/Max sign-in — the desktop signs in through it, so it must be
   // registered before the user picks it (not installed on demand).
   'plugin-provider-claude-code',
-  // The other coding agents beside it in Settings: Codex and OpenCode.
+  // The other coding agents beside it in Settings: Codex, OpenCode and Antigravity.
   'plugin-provider-codex-agent',
   'plugin-provider-acp',
+  'plugin-provider-antigravity',
   // Slim-wave batch 1.
   'mode-goal',
   'mode-deep-research',

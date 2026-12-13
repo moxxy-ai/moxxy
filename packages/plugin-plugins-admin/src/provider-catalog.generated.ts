@@ -37,6 +37,22 @@ export const PROVIDER_PLUGIN_CATALOG = [
     }
   },
   {
+    "id": "provider-antigravity",
+    "packageName": "@moxxy/plugin-provider-antigravity",
+    "installSpec": "@moxxy/plugin-provider-antigravity",
+    "label": "Google Antigravity (Gemini)",
+    "description": "Use Gemini through the Antigravity CLI with your Google account and Moxxy tools.",
+    "provides": [
+      {
+        "category": "provider",
+        "name": "antigravity"
+      }
+    ],
+    "provider": {
+      "auth": "oauth"
+    }
+  },
+  {
     "id": "provider-claude-code",
     "packageName": "@moxxy/plugin-provider-claude-code",
     "installSpec": "@moxxy/plugin-provider-claude-code",

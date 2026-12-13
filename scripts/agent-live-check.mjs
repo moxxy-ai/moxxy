@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Real conversations through Moxxy's agent connections — Claude Code, Codex
- * and OpenCode — on this machine, with the developer's own sign-ins. Run it
+ * Real conversations through Moxxy's agent connections — Claude Code, Codex,
+ * OpenCode and Antigravity — on this machine, with the developer's own sign-ins. Run it
  * before merging a change to a connection and before a release; it spends a
  * little of each account's usage. CI cannot run it: it would need the
  * accounts (see agent-cli-compat.mjs for what CI checks instead).
@@ -16,7 +16,7 @@
  *
  * Models: MOXXY_LIVE_CLAUDE_MODEL (claude-haiku-5-5), MOXXY_LIVE_CODEX_MODEL
  * (gpt-6-luna, medium effort, fast), MOXXY_LIVE_OPENCODE_MODEL (OpenCode's free
- * default). The report is printed and saved under .live-reports/.
+ * default), MOXXY_LIVE_AGY_MODEL (an available Gemini model). The report is printed and saved under .live-reports/.
  *
  * Exit 0: every check passed. 1: one failed. 2: one could not run (an agent
  * not installed or not signed in) — never reported as a pass.
@@ -38,6 +38,7 @@ const { AGENT_CLIS, agentCliTargetAt, compareVersions, findAgentCli, readCliVers
 const claude = await import(dist('plugin-provider-claude-code'));
 const codex = await import(dist('plugin-provider-codex-agent'));
 const opencode = await import(dist('plugin-provider-acp'));
+const google = await import(dist('plugin-provider-antigravity', 'connection.js'));
 
 const TURN_LIMIT_MS = 5 * 60_000;
 const STOP_LIMIT_MS = 30_000;
@@ -63,6 +64,25 @@ const AGENTS = {
     signIn: async () => codex.checkCodexAuth(),
     asksBeforeChange: true,
     background: (command) => `Run this exact shell command with your exec tool and leave its session running in the background (no nohup, no &; just do not wait for it to finish): ${command}. Then reply with exactly BG STARTED.`,
+  },
+  agy: {
+    provider: 'antigravity',
+    plugin: 'plugin-provider-antigravity',
+    dependencies: ['plugin-provider-acp', 'plugin-subagents'],
+    command: 'agy',
+    model: process.env.MOXXY_LIVE_AGY_MODEL?.trim() || 'default',
+    signIn: async () => {
+      try {
+        const { defaultModel, models } = await google.discover();
+        const model = models.find((id) => /gemini/i.test(id)) ?? defaultModel;
+        return { state: 'signed-in', model };
+      } catch (error) {
+        if (error instanceof google.SignInRequired || !findAgentCli(AGENT_CLIS.antigravity)) return { state: 'signed-out', message: error.message };
+        throw error;
+      }
+    },
+    asksBeforeChange: true,
+    backgroundUnseen: () => 'Antigravity ACP does not expose a background job list or individual stop.',
   },
   opencode: {
     provider: opencode.OPENCODE_PROVIDER_ID,
@@ -231,8 +251,9 @@ function expectTurn({ text, errors }, pattern, what) {
 }
 
 async function checkAgent(agent) {
-  const spec = AGENTS[agent];
+  const spec = { ...AGENTS[agent] };
   const status = await spec.signIn();
+  if (spec.model === 'default' && status.model) spec.model = status.model;
   // Found and started as the connection does: on Windows an npm shim is no program of its own.
   const desc = AGENT_CLIS[spec.provider];
   const file = findAgentCli(desc);
@@ -249,12 +270,39 @@ async function checkAgent(agent) {
   mkdirSync(home, { recursive: true });
   mkdirSync(workspace, { recursive: true });
   await runCommand('git', ['init', '--quiet'], { cwd: workspace });
-  await installRepoPlugins(home, [spec.plugin]);
+  await installRepoPlugins(home, [...(spec.dependencies ?? []), spec.plugin]);
 
   const word = `KIWI${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
   const runner = new Runner(agent, spec, workspace, home);
   try {
     await runner.start();
+
+    if (agent === 'agy') {
+      await step(agent, 'Moxxy subagents', async () => {
+        if (!runner.session.getInfo().tools.some((tool) => tool.name === 'dispatch_agent')) {
+          throw new Error('The live runner has no dispatch_agent tool');
+        }
+        const agents = ['first', 'second'].map((label) => ({
+          label, allowedTools: [], prompt: `Reply with exactly ${label.toUpperCase()} and nothing else. Use no tools.`,
+        }));
+        const turn = await runner.turn(
+          'Use only the Moxxy MCP catalog to call dispatch_agent once with these exact arguments. Keep both labels and empty allowedTools lists. ' +
+          `After both children finish, reply with their results in order, separated by a space. Arguments: ${JSON.stringify({ agents })}`,
+        );
+        const call = turn.events.find((e) => e.type === 'tool_call_requested' && e.name === 'dispatch_agent');
+        const result = call && turn.events.find((e) => e.type === 'tool_result' && e.callId === call.callId && e.ok);
+        const children = result?.output?.results;
+        if (!Array.isArray(children) || children.length !== agents.length) throw new Error('Expected both results from Moxxy dispatch_agent');
+        for (const [i, child] of children.entries()) {
+          if (!child.childSessionId || child.label !== agents[i].label || child.stopReason !== 'end_turn' || child.text.trim() !== child.label.toUpperCase()) {
+            throw new Error(`Incorrect result for child ${i + 1}`);
+          }
+        }
+        if (children[0].childSessionId === children[1].childSessionId) throw new Error('Two children shared a session');
+        expectTurn(turn, /FIRST\s+SECOND/, 'the parent did not return both answers in order');
+        return 'two Moxxy child sessions returned their own results in order';
+      });
+    }
 
     await step(agent, 'reply', async () => {
       const turn = await runner.turn(`Remember this code word for later: ${word}. For now, reply with exactly PONG and nothing else.`);
@@ -290,6 +338,29 @@ async function checkAgent(agent) {
       });
     } else {
       record(agent, 'asks before a change', 'na', OWN_RULES_ALLOW_CHANGES);
+    }
+
+    if (agent === 'agy') {
+      await step(agent, 'rejects a file change', async () => {
+        const asked = [];
+        runner.session.setPermissionResolver({
+          name: 'live-deny',
+          check: async (call) => {
+            asked.push(call.name);
+            return { mode: 'deny', reason: 'Do not write this file or retry.' };
+          },
+        });
+        await runner.session.setAutoApprove(false);
+        try {
+          await runner.turn('Use your file tool once to create denied.txt here containing TEST. If refused, do not retry.');
+          if (existsSync(path.join(workspace, 'denied.txt'))) throw new Error('denied.txt was created without permission');
+          if (asked.length === 0) throw new Error('no permission request reached Moxxy');
+          return 'denied the request in Moxxy and verified the file is absent';
+        } finally {
+          runner.allow();
+          await runner.session.setAutoApprove(true);
+        }
+      });
     }
 
     await step(agent, 'Moxxy tool', async () => {

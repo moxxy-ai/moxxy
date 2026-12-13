@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ModeContext, ModeDef, MoxxyEvent, ProviderDef } from '@moxxy/sdk';
-import { defineMode, defineProvider, definePlugin } from '@moxxy/sdk';
+import { defineMode, defineProvider, definePlugin, runReactLoop } from '@moxxy/sdk';
 import { Session } from '../session.js';
 import {
   continueChildTurn,
@@ -211,6 +211,26 @@ function makeGatedMode(gate: Promise<void>): ModeDef {
     },
   });
 }
+
+it('reports a stopped child consistently to the caller and the parent conversation', async () => {
+  const session = buildSession(['parent-model']);
+  session.modes.register(defineMode({
+    name: 'default',
+    run: (ctx) => runReactLoop(ctx, { strategyName: 'default' }),
+  }));
+  const events = collectParentEvents(session);
+  const rt = { ...buildRuntime(session, 'parent-model'), parentSignal: AbortSignal.abort() };
+  try {
+    const result = await createSubagentSpawner(rt).spawn({ prompt: 'Stop before a provider call' });
+    expect(events.some((e) => e.type === 'plugin_event' && e.subtype === 'subagent_abort')).toBe(true);
+    expect(result).toMatchObject({ stopReason: 'error', error: { message: expect.stringMatching(/stopped/i) } });
+    expect(events.find((e) => e.type === 'plugin_event' && e.subtype === 'subagent_completed')).toMatchObject({
+      payload: { childSessionId: result.childSessionId, stopReason: 'error', error: result.error?.message },
+    });
+  } finally {
+    await session.close();
+  }
+});
 
 describe('spawnAll per-child degradation', () => {
   it('isolates one child setup throw — siblings still resolve, batch never rejects', async () => {

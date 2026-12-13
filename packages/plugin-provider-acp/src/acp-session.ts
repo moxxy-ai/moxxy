@@ -227,7 +227,7 @@ export class AcpAgentSession implements LiveSession {
     this.connection = connection;
     this.listed = toolsLentTo(settings.agent, settings.tools ?? []);
     this.offered = this.skillsFor(settings.skills);
-    this.mcp.setHandler(idleToolsHandler(this.listed, this.offered));
+    this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, { catalog: this.settings.agent.catalog === true }));
     this.client = this.listen(connection);
   }
 
@@ -296,8 +296,8 @@ export class AcpAgentSession implements LiveSession {
   }
 
   /** Whether this agent was started where the turn runs (a running session cannot move). */
-  fits(settings: Pick<AcpSessionSettings, 'cwd'>): boolean {
-    return settings.cwd === this.settings.cwd;
+  fits(settings: Pick<AcpSessionSettings, 'cwd' | 'agent'>): boolean {
+    return settings.cwd === this.settings.cwd && settings.agent.providerId === this.settings.agent.providerId;
   }
 
   async *turn(req: AgentStepRequest): AsyncGenerator<AgentStepEvent> {
@@ -354,7 +354,7 @@ export class AcpAgentSession implements LiveSession {
           this.listed,
           { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
           this.offered,
-          { lentPictures: this.lentPictures },
+          { lentPictures: this.lentPictures, catalog: this.settings.agent.catalog === true },
         ),
       );
       await this.mcp.announceTools({ signal: req.signal });
@@ -384,7 +384,7 @@ export class AcpAgentSession implements LiveSession {
       if (!req.signal.aborted) yield { type: 'error', message: this.alive ? this.failureMessage(err) : this.endedMessage(), retryable: false };
     } finally {
       req.signal.removeEventListener('abort', onAbort);
-      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered));
+      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, { catalog: this.settings.agent.catalog === true }));
       this.inTurn = false;
       this.dismissQueued();
     }
@@ -509,7 +509,9 @@ export class AcpAgentSession implements LiveSession {
     }
     this.options = session.configOptions ?? [];
     const mode = this.option('mode');
-    if (mode && mode.currentValue !== PLAN_MODE) this.ownMode = mode.currentValue;
+    const interactive = this.settings.agent.interactiveMode;
+    if (interactive) this.ownMode = interactive;
+    else if (mode && mode.currentValue !== PLAN_MODE) this.ownMode = mode.currentValue;
   }
 
   /**
@@ -559,6 +561,9 @@ export class AcpAgentSession implements LiveSession {
     if (effort && level && level.currentValue !== effort && offers(level, effort)) await this.set(level.id, effort);
     const agentMode = this.option('mode');
     const wanted = mode === 'plan' ? PLAN_MODE : this.ownMode;
+    if (this.settings.agent.interactiveMode && (!agentMode || !offers(agentMode, wanted))) {
+      throw new Error(`${this.settings.agent.label} does not offer the requested permission mode (${wanted}).`);
+    }
     if (agentMode && agentMode.currentValue !== wanted && offers(agentMode, wanted)) await this.set(agentMode.id, wanted);
   }
 
@@ -674,7 +679,7 @@ export class AcpAgentSession implements LiveSession {
         this.listed,
         { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
         this.offered,
-        { lentPictures: this.lentPictures },
+        { lentPictures: this.lentPictures, catalog: this.settings.agent.catalog === true },
       ),
     );
     const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures);
@@ -713,7 +718,7 @@ export class AcpAgentSession implements LiveSession {
       }
     } finally {
       req.signal.removeEventListener('abort', onAbort);
-      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered));
+      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, { catalog: this.settings.agent.catalog === true }));
       this.agentTurnPending = false;
       this.readingOwnTurn = false;
       this.inTurn = false;

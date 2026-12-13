@@ -1,7 +1,7 @@
 import type { SharedSkillFolder } from '@moxxy/sdk';
 import { MOXXY_MCP_SERVER, OPENCODE_DEFAULT_MODEL, OPENCODE_PROVIDER_ID } from './constants.js';
 
-/** What differs between agents that speak ACP. OpenCode is the only one so far. */
+/** What differs between agents that speak ACP. */
 export interface AcpAgentSpec {
   readonly providerId: string;
   /** The agent's name in messages ("OpenCode stopped."). */
@@ -11,6 +11,10 @@ export interface AcpAgentSpec {
   readonly mcpServerName: string;
   /** How the agent names a tool of Moxxy's MCP server: those calls are recorded by Moxxy when it runs them. */
   readonly moxxyToolPrefix: string;
+  /** Lend the searchable tool catalog instead of sending every schema to the agent. */
+  readonly catalog?: boolean;
+  /** A mode in which the agent delegates permissions to its ACP client. */
+  readonly interactiveMode?: string;
   /** Moxxy tools the agent has its own of, so they are not lent over MCP; the person's Moxxy skills come as a `load_skill` of their own. */
   readonly ownTools: ReadonlySet<string>;
   /** What the person runs to sign the agent in to a model provider. */

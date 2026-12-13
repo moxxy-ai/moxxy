@@ -3,6 +3,12 @@ import { pinFirstPartySpec } from './pin.js';
 import { resolveProvider } from './provider-catalog.js';
 import { provision, type ProvisionConfigWrite, type ProvisionEffects } from './provision.js';
 
+it('provisions Google OAuth without persisting a placeholder as a model', () => {
+  const google = resolveProvider('antigravity');
+  expect(google).toMatchObject({ auth: 'oauth' });
+  expect(google?.defaultModel).toBeUndefined();
+});
+
 describe('pinFirstPartySpec', () => {
   it('pins a bare first-party package to the cli version', () => {
     expect(pinFirstPartySpec('@moxxy/plugin-provider-anthropic', undefined, '1.2.3')).toBe(

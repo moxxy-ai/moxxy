@@ -1,7 +1,6 @@
-# Do Claude Code, Codex and OpenCode still speak the way Moxxy's agent
+# Do Claude Code, Codex, OpenCode and Antigravity still speak the way Moxxy's agent
 # connections expect? The vendors ship new CLIs on their own schedule, so this
-# runs every day (an hour before the daily release) against the NEWEST CLIs on
-# npm, and against the MINIMUM versions Moxxy still supports.
+# runs every day (an hour before the daily release) against the NEWEST CLIs and against the MINIMUM versions Moxxy still supports.
 #
 # It needs no account, key or secret: each CLI starts in a throwaway home and
 # answers the handshake its connection opens with; Codex's protocol kinds are
@@ -29,6 +28,7 @@ on:
       - 'packages/plugin-provider-claude-code/**'
       - 'packages/plugin-provider-codex-agent/**'
       - 'packages/plugin-provider-acp/**'
+      - 'packages/plugin-provider-antigravity/**'
       - 'scripts/agent-check*.mjs'
       - 'scripts/agent-cli-*.mjs'
       - '.github/workflows/agent-cli-compat.yml'
@@ -71,7 +71,7 @@ jobs:
           pnpm turbo run build
           --filter=@moxxy/agent-connection-kit...
           --filter=@moxxy/plugin-provider-claude-code...
-          --filter=@moxxy/plugin-provider-acp...
+          --filter=@moxxy/plugin-provider-antigravity...
 
       - name: Check the ${{ matrix.install }} CLIs
         run: node scripts/agent-cli-compat.mjs --install ${{ matrix.install }}
