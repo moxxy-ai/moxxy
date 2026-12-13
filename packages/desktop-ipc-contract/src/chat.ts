@@ -15,6 +15,17 @@ export interface PromptAttachment {
  * implementation task owned by a transient surface such as Settings. */
 export type RunTurnVisibility = 'foreground' | 'background';
 
+/** A message waiting in a chat's queue (in the host) while the chat works. */
+export interface QueuedTurn {
+  readonly id: string;
+  readonly prompt: string;
+  readonly attachments?: ReadonlyArray<PromptAttachment>;
+  readonly inlineAttachments?: ReadonlyArray<UserPromptAttachment>;
+}
+
+/** What `session.enqueueTurn` did: started the turn at once, or queued it. */
+export type EnqueueTurnResult = { readonly turnId: string } | { readonly queuedId: string };
+
 export interface RunTurnArgs {
   prompt: string;
   model?: string;

@@ -12,7 +12,7 @@ import { Button, Icon, IconButton } from '@moxxy/desktop-ui';
 import { useShellNav } from '../shell/navigation/ShellNav';
 import { api } from '@moxxy/client-core';
 import { useQueuedTurns } from '@moxxy/client-core';
-import { chatStore } from '@moxxy/client-core';
+import { chatStore, dropQueuedTurn, sendQueuedTurnNext } from '@moxxy/client-core';
 import { composerDraftStore, usePendingComposerDraft } from '@moxxy/client-core';
 import { focusComposerPulse } from '@/lib/chatPulses';
 import { ShellPalette } from '../shell/navigation/ShellPalette';
@@ -377,8 +377,8 @@ export function Composer({
               <QueuedChip
                 key={q.id}
                 text={q.prompt}
-                onForceSend={() => chatStore.forceSendNext(workspaceId, q.id)}
-                onRemove={() => chatStore.dropFromQueue(workspaceId, q.id)}
+                onForceSend={() => sendQueuedTurnNext(workspaceId, q.id)}
+                onRemove={() => dropQueuedTurn(workspaceId, q.id)}
               />
             ))}
           </div>

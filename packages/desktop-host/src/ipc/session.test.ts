@@ -876,6 +876,27 @@ describe('session.* attachment provenance', () => {
     }
   });
 
+  it('queues a message with the same attachment check as sending it now', async () => {
+    const stray = path.join(os.tmpdir(), `session-ipc-queue-stray-${process.pid}.png`);
+    await writeFile(stray, Buffer.from(PNG_1x1, 'base64'));
+    const enqueueTurn = vi.fn(async () => ({ queuedId: 'q-1' }));
+    publishDriver(WS, { enqueueTurn } as unknown as SessionDriver);
+    try {
+      await expect(
+        invoke('session.enqueueTurn', {
+          workspaceId: WS,
+          prompt: 'read this later',
+          attachments: [{ path: stray, name: 'stray.png' }],
+        }),
+      ).resolves.toEqual({ queuedId: 'q-1' });
+      expect(enqueueTurn).toHaveBeenCalledWith(
+        expect.objectContaining({ prompt: 'read this later', attachments: [] }),
+      );
+    } finally {
+      await rm(stray, { force: true });
+    }
+  });
+
   it('previews a remembered image attachment without sending it', async () => {
     const saved = (await invoke('session.saveImageAttachment', {
       dataBase64: PNG_1x1,

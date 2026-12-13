@@ -19,6 +19,8 @@
 import { dialog, BrowserWindow as BrowserWindowApi } from 'electron';
 
 import type { RunnerPool } from '../runner-pool';
+import type { RunTurnArgs } from '@moxxy/desktop-ipc-contract';
+import type { TurnRequest } from '../turn-queue';
 import { authorizeAttachments, rememberPickedAttachment } from '../attachment-authz';
 import { attachmentProblem, persistFileBlob, persistImageBlob, previewImageAttachment } from '../attachments.js';
 import { broadcastHostEvent } from '../event-bus.js';
@@ -117,18 +119,17 @@ export function registerSessionHandlers(
     const { mergeDiscoveredLocalModels } = await import('../provider-discovery.js');
     return mergeDiscoveredLocalModels(session.getInfo());
   });
-  handle('session.runTurn', async ({
-    workspaceId,
-    prompt,
-    model,
-    attachments,
-    inlineAttachments,
-    visibility,
-  }) => {
+  /** What a turn needs from the window's message, made safe and complete:
+   *  only attachments the person picked or that live in the workspace, and
+   *  the model this chat runs. Shared by sending now and sending to the queue. */
+  const prepareTurn = async (
+    workspaceId: string | undefined,
+    args: Omit<RunTurnArgs, 'visibility'>,
+  ): Promise<{ id: string; request: TurnRequest }> => {
     // requireSession:false — the turn is dispatched through the driver, not the
     // RemoteSession directly, so we only need the id + supervisor (for cwd).
     const { workspaceId: id, supervisor } = resolveCtx(pool, { workspaceId }, { requireSession: false });
-    const driver = mustDriver(id);
+    const { prompt, model, attachments, inlineAttachments } = args;
     // Gate attachment paths on provenance before buildAttachments reads them:
     // only user-picked paths or paths under the workspace cwd are allowed, so
     // a hostile renderer can't inline arbitrary files into the prompt.
@@ -156,9 +157,42 @@ export function registerSessionHandlers(
       setSessionModel(id, selectedModel);
     }
     const contextWindow = getSessionModelContextWindow(id);
-    return contextWindow === undefined
-      ? driver.runTurn(prompt, selectedModel, safe, inlineAttachments, visibility)
-      : driver.runTurn(prompt, selectedModel, safe, inlineAttachments, visibility, contextWindow);
+    return {
+      id,
+      request: {
+        prompt,
+        ...(selectedModel !== undefined ? { model: selectedModel } : {}),
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+        ...(safe ? { attachments: safe } : {}),
+        ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
+      },
+    };
+  };
+
+  handle('session.runTurn', async ({ workspaceId, visibility, ...args }) => {
+    const { id, request } = await prepareTurn(workspaceId, args);
+    const driver = mustDriver(id);
+    return request.contextWindow === undefined
+      ? driver.runTurn(request.prompt, request.model, request.attachments, request.inlineAttachments, visibility)
+      : driver.runTurn(
+          request.prompt,
+          request.model,
+          request.attachments,
+          request.inlineAttachments,
+          visibility,
+          request.contextWindow,
+        );
+  });
+  handle('session.enqueueTurn', async ({ workspaceId, ...args }) => {
+    const { id, request } = await prepareTurn(workspaceId, args);
+    return mustDriver(id).enqueueTurn(request);
+  });
+  handle('session.queue', async (args) => resolveDriver(pool, args?.workspaceId)?.queuedTurns() ?? []);
+  handle('session.queue.remove', async ({ workspaceId, id }) => {
+    resolveDriver(pool, workspaceId)?.dropQueuedTurn(id);
+  });
+  handle('session.queue.sendNext', async ({ workspaceId, id }) => {
+    resolveDriver(pool, workspaceId)?.sendQueuedTurnNext(id);
   });
   handle('session.activeTurn', async (args) => ({
     turnId: resolveDriver(pool, args?.workspaceId)?.activeForegroundTurnId() ?? null,

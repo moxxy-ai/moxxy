@@ -554,9 +554,16 @@ describe('useVoiceCall integration', () => {
       if (channel === 'session.synthesize') {
         return { audioBase64: 'AQIDBA==', mimeType: 'audio/wav' };
       }
-      if (channel === 'session.runTurn') {
+      // The host owns the queue: a message sent while a turn runs waits there.
+      if (channel === 'session.queue') return [];
+      if (channel === 'session.enqueueTurn') {
+        const { prompt } = payload as { prompt: string };
+        if (turnCount > 0) {
+          transport.emit('session.queue.changed', { workspaceId, items: [{ id: 'q-1', prompt }] });
+          return { queuedId: 'q-1' };
+        }
         turnCount += 1;
-        return { turnId: `turn-real-${turnCount}`, payload };
+        return { turnId: `turn-real-${turnCount}` };
       }
       if (channel === 'session.abortTurn') return {};
       throw new Error(`unexpected ${channel}`);
@@ -640,8 +647,8 @@ describe('useVoiceCall integration', () => {
       prompt: 'Dodatkowe pytanie',
     }]));
     expect(transport.invoke.mock.calls.filter(
-      ([channel]) => channel === 'session.runTurn',
-    )).toHaveLength(1);
+      ([channel]) => channel === 'session.enqueueTurn',
+    )).toHaveLength(2);
 
     act(() => {
       transport.emit('runner.event', {
@@ -665,10 +672,12 @@ describe('useVoiceCall integration', () => {
       });
     });
 
-    await waitFor(() => expect(transport.invoke.mock.calls.filter(
-      ([channel]) => channel === 'session.runTurn',
-    )).toHaveLength(2));
-    expect(transport.invoke).toHaveBeenLastCalledWith('session.runTurn', expect.objectContaining({
+    // The window leaves the spoken follow-up to the host's queue: it starts
+    // nothing itself when the turn completes.
+    expect(transport.invoke.mock.calls.filter(
+      ([channel]) => channel === 'session.runTurn' || channel === 'session.enqueueTurn',
+    )).toHaveLength(2);
+    expect(transport.invoke).toHaveBeenCalledWith('session.enqueueTurn', expect.objectContaining({
       workspaceId,
       prompt: 'Dodatkowe pytanie',
     }));
@@ -1458,7 +1467,7 @@ describe('useVoiceCall integration', () => {
       if (channel === 'session.hasTranscriber') return true;
       if (channel === 'session.info') return { activeSynthesizer: 'local-supertonic' };
       if (channel === 'session.transcribe') return 'Wywołaj błędny turn';
-      if (channel === 'session.runTurn') throw new Error('Runner dispatch failed');
+      if (channel === 'session.enqueueTurn') throw new Error('Runner dispatch failed');
       throw new Error(`unexpected ${channel}`);
     });
     const audio = createAudioPlatform();

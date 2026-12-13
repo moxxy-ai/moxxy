@@ -15,7 +15,7 @@
  * the provider-response token accounting lives in `./usage`.
  */
 
-import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
+import type { MoxxyEvent } from '@moxxy/sdk';
 import {
   applyAction,
   isRenderedEvent,
@@ -235,36 +235,11 @@ class ChatStore {
     this.emit();
   }
 
-  enqueue(
-    workspaceId: string,
-    prompt: string,
-    attachments?: ReadonlyArray<{ path: string; name: string }>,
-    inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
-  ): string {
+  /** Mirror the chat's queue as the host reports it (the host owns it). */
+  setQueue(workspaceId: string, items: ReadonlyArray<QueuedTurn>): void {
     const slot = this.ensure(workspaceId);
-    // Monotonic id — deriving it from rev+length collides after a shiftQueue
-    // (length shrinks while rev is unchanged), which would make dropFromQueue
-    // silently drop a colliding twin and collide React keys.
-    slot.queueSeq += 1;
-    const id = `q-${slot.queueSeq}`;
-    const queued: QueuedTurn = {
-      id,
-      prompt,
-      ...(attachments && attachments.length > 0 ? { attachments } : {}),
-      ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
-    };
-    slot.queue = [...slot.queue, queued];
+    slot.queue = items.length === 0 ? EMPTY_QUEUE : [...items];
     this.emit();
-    return id;
-  }
-
-  shiftQueue(workspaceId: string): QueuedTurn | null {
-    const slot = this.slots.get(workspaceId);
-    if (!slot || slot.queue.length === 0) return null;
-    const [head, ...rest] = slot.queue;
-    slot.queue = rest;
-    this.emit();
-    return head ?? null;
   }
 
   dropFromQueue(workspaceId: string, id: string): void {

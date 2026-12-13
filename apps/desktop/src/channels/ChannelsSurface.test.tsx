@@ -88,7 +88,7 @@ function installHost(entry: ChannelEntry = discord(), connected = true) {
         tools: [],
       };
     }
-    if (cmd === 'session.runTurn') return { turnId: 't2' };
+    if (cmd === 'session.enqueueTurn') return { turnId: 't2' };
     if (cmd === 'browser.listTabs') return { tabs: [], activeTabId: null };
     // What the diff pane asks for when the work panel opens on it.
     if (cmd === 'git.isRepo') return false;
@@ -173,7 +173,7 @@ describe('ChannelsSurface', () => {
     fireEvent.keyDown(composer, { key: 'Enter' });
 
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('session.runTurn', expect.objectContaining({ workspaceId: CHAT_ID, prompt: 'hej z aplikacji' })),
+      expect(invoke).toHaveBeenCalledWith('session.enqueueTurn', expect.objectContaining({ workspaceId: CHAT_ID, prompt: 'hej z aplikacji' })),
     );
   });
 

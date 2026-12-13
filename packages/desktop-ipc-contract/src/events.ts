@@ -8,7 +8,7 @@ import type { DeepLinkPayload } from './deep-link.js';
 import type { AppInstallProgress } from './apps.js';
 import type { DesksOverview } from './desks.js';
 import type { ChannelRuntimeStatus } from './channels.js';
-import type { RunTurnVisibility } from './chat.js';
+import type { QueuedTurn, RunTurnVisibility } from './chat.js';
 import type { BrowserControlState, BrowserCursor, BrowserTabInfo } from './browser.js';
 import type { AgentCliProgress, TranscriptionSettings } from './settings.js';
 import type { AppNotice } from './notices.js';
@@ -71,6 +71,8 @@ export interface IpcEvents {
   /** The shared per-session model override changed. */
   'session.model.changed': { workspaceId: string; model: string | null; contextWindow?: number };
   /** The shared per-session auto-approve flag changed. */
+  /** The chat's queue in the host changed (a message added, taken, removed or moved). */
+  'session.queue.changed': { workspaceId: string; items: ReadonlyArray<QueuedTurn> };
   'session.autoApprove.changed': { workspaceId: string; enabled: boolean };
   /** The workspace transcript was cleared by another attached surface. */
   'chat.cleared': { workspaceId: string };

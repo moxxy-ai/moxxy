@@ -14,18 +14,14 @@
  * while a chunk is arriving.
  */
 
-import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
+import type { MoxxyEvent } from '@moxxy/sdk';
 import { createRuntime, type ChatRuntime, type Extension } from '../chatModel.js';
 import { EMPTY_USAGE, type UsageSnapshot } from './usage.js';
 
-/** One queued turn — the user hit Enter while a previous turn was in
- *  flight. Drained automatically when the active turn completes. */
-export interface QueuedTurn {
-  readonly id: string;
-  readonly prompt: string;
-  readonly attachments?: ReadonlyArray<{ path: string; name: string }>;
-  readonly inlineAttachments?: ReadonlyArray<UserPromptAttachment>;
-}
+/** One message waiting while the chat works. The host owns the queue and
+ *  starts the next one when the chat is free; the store only mirrors it. */
+export type { QueuedTurn } from '@moxxy/desktop-ipc-contract';
+import type { QueuedTurn } from '@moxxy/desktop-ipc-contract';
 
 /** Immutable view handed to the renderer. `events` is reference-stable
  *  across chunk-only changes so `Transcript`'s fold memo holds. */
@@ -64,10 +60,6 @@ export interface Slot {
   autoApprove: boolean;
   lastSeenRev: number;
   queue: ReadonlyArray<QueuedTurn>;
-  /** Monotonic per-slot counter for queued-turn ids. NOT derived from
-   *  `queue.length`/`rev` (both can repeat after a shift), so ids never
-   *  collide — `dropFromQueue` and React keys stay unambiguous. */
-  queueSeq: number;
   /** Runner `seq` cursor for the next-older page, or null at the start of
    *  history. */
   oldestCursor: number | null;
@@ -123,7 +115,6 @@ export function createSlot(): Slot {
     autoApprove: false,
     lastSeenRev: 0,
     queue: EMPTY_QUEUE,
-    queueSeq: 0,
     oldestCursor: null,
     hasOlder: false,
     loaded: false,

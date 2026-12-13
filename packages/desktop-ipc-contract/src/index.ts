@@ -130,6 +130,8 @@ export type {
   RunTurnResult,
   RunTurnVisibility,
   ActiveTurnSnapshot,
+  EnqueueTurnResult,
+  QueuedTurn,
 } from './chat.js';
 export type {
   ChatMediaFile,

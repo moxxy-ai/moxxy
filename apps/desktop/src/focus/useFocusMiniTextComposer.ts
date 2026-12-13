@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react';
-import { chatStore, useQueuedTurns, type UseChat } from '@moxxy/client-core';
+import { dropQueuedTurn, useQueuedTurns, type UseChat } from '@moxxy/client-core';
 import {
   useComposerAttachments,
   type ComposerAttachment,
@@ -161,7 +161,7 @@ export function useFocusMiniTextComposer({
   };
 
   const removeQueued = useCallback((id: string): void => {
-    if (workspaceId) chatStore.dropFromQueue(workspaceId, id);
+    if (workspaceId) dropQueuedTurn(workspaceId, id);
   }, [workspaceId]);
   const queued = useMemo(() => [
     ...localQueuedTurns.map((turn) => ({

@@ -10,7 +10,7 @@
  *      grows / shrinks with the content — and the mini-text stage
  *      enables edge-resize (`resizable: true`).
  *   4. The text composer in mini-text actually invokes
- *      session.runTurn for the active workspace (the bidirectional
+ *      session.enqueueTurn for the active workspace (the bidirectional
  *      sync test — the focus widget must send to the runner just
  *      like the main window does).
  *   5. A runner.event arriving on the runner.event channel updates
@@ -100,6 +100,11 @@ function installFakeApi(options: FakeApiOptions = {}): IpcSpy {
   let activeSynthesizer = options.activeSynthesizer ?? 'local-supertonic';
   let localVoiceInstalled = options.localVoiceInstalled ?? true;
 
+  let hostQueue: Array<{ id: string; prompt: string }> = [];
+  const publishQueue = (workspaceId: string): void => {
+    for (const cb of subs.get('session.queue.changed') ?? []) cb({ workspaceId, items: [...hostQueue] });
+  };
+
   __setApiOverride({
     invoke: ((channel: string, args: unknown) => {
       invokes.push({ channel, args });
@@ -140,8 +145,20 @@ function installFakeApi(options: FakeApiOptions = {}): IpcSpy {
       if (channel === 'focus.dragEnd') {
         return Promise.resolve(undefined);
       }
-      if (channel === 'session.runTurn') {
-        return Promise.resolve({ turnId: 't-1' });
+      // The host owns the chat's queue: a message sent while a turn runs waits there.
+      if (channel === 'session.enqueueTurn') {
+        const { workspaceId, prompt } = args as { workspaceId: string; prompt: string };
+        if (chatStore.getChat(workspaceId).activeTurnId === null) return Promise.resolve({ turnId: 't-1' });
+        hostQueue.push({ id: `q-${hostQueue.length + 1}`, prompt });
+        publishQueue(workspaceId);
+        return Promise.resolve({ queuedId: `q-${hostQueue.length}` });
+      }
+      if (channel === 'session.queue') return Promise.resolve([...hostQueue]);
+      if (channel === 'session.queue.remove') {
+        const { workspaceId, id } = args as { workspaceId: string; id: string };
+        hostQueue = hostQueue.filter((item) => item.id !== id);
+        publishQueue(workspaceId);
+        return Promise.resolve(undefined);
       }
       if (channel === 'session.runCommand') {
         return Promise.resolve({ kind: 'noop' });
@@ -1218,7 +1235,7 @@ describe('FocusWidget bidirectional sync', () => {
     expect(screen.getByText('internal tool preamble')).toBeTruthy();
   });
 
-  it('sending from mini-text invokes session.runTurn for the active workspace', async () => {
+  it('sending from mini-text sends the message to the chat of the active workspace (session.enqueueTurn)', async () => {
     const spy = installFakeApi();
     render(<FocusWidget />);
 
@@ -1238,9 +1255,9 @@ describe('FocusWidget bidirectional sync', () => {
     fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
 
     await waitFor(() => {
-      const turnCall = spy.invokes.find((i) => i.channel === 'session.runTurn');
+      const turnCall = spy.invokes.find((i) => i.channel === 'session.enqueueTurn');
       expect(turnCall).toBeTruthy();
-      assertDefined(turnCall, 'session.runTurn invoke');
+      assertDefined(turnCall, 'session.enqueueTurn invoke');
       expect((turnCall.args as { prompt: string }).prompt).toBe('hello from focus');
       expect((turnCall.args as { workspaceId: string }).workspaceId).toBe(
         'ws-test',
@@ -1258,15 +1275,15 @@ describe('FocusWidget bidirectional sync', () => {
 
     fireEvent.change(input, { target: { value: 'first line' } });
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
-    expect(spy.invokes.some((invoke) => invoke.channel === 'session.runTurn')).toBe(false);
+    expect(spy.invokes.some((invoke) => invoke.channel === 'session.enqueueTurn')).toBe(false);
 
     fireEvent.change(input, { target: { value: 'first line\nsecond line' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => {
-      const turnCall = spy.invokes.find((invoke) => invoke.channel === 'session.runTurn');
+      const turnCall = spy.invokes.find((invoke) => invoke.channel === 'session.enqueueTurn');
       expect(turnCall).toBeTruthy();
-      assertDefined(turnCall, 'multiline session.runTurn invoke');
+      assertDefined(turnCall, 'multiline session.enqueueTurn invoke');
       expect((turnCall.args as { prompt: string }).prompt).toBe('first line\nsecond line');
     });
   });
@@ -1299,12 +1316,12 @@ describe('FocusWidget bidirectional sync', () => {
     fireEvent.change(input, { target: { value: 'composed text' } });
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
 
-    expect(spy.invokes.some((invoke) => invoke.channel === 'session.runTurn')).toBe(false);
+    expect(spy.invokes.some((invoke) => invoke.channel === 'session.enqueueTurn')).toBe(false);
     expect(input.value).toBe('composed text');
   });
 
   it('shows a removable queue chip instead of starting a second concurrent turn', async () => {
-    const spy = installFakeApi();
+    installFakeApi();
     render(<FocusWidget />);
 
     fireEvent.click(screen.getByRole('button', { name: /click to expand/i }));
@@ -1319,8 +1336,7 @@ describe('FocusWidget bidirectional sync', () => {
     fireEvent.change(input, { target: { value: 'queued prompt' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(spy.invokes.filter((invoke) => invoke.channel === 'session.runTurn')).toHaveLength(1);
-    expect(screen.getByRole('status', { name: /1 queued message/i })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('status', { name: /1 queued message/i })).toBeTruthy());
     expect(await screen.findByText('queued prompt')).toBeTruthy();
     const remove = screen.getByRole('button', { name: /drop queued message/i });
     fireEvent.click(remove);
@@ -1381,9 +1397,9 @@ describe('FocusWidget bidirectional sync', () => {
     fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
 
     await waitFor(() => {
-      const turnCall = spy.invokes.find((i) => i.channel === 'session.runTurn');
+      const turnCall = spy.invokes.find((i) => i.channel === 'session.enqueueTurn');
       expect(turnCall).toBeTruthy();
-      assertDefined(turnCall, 'session.runTurn invoke');
+      assertDefined(turnCall, 'session.enqueueTurn invoke');
       expect((turnCall.args as { attachments?: ReadonlyArray<{ path: string; name: string }> }).attachments).toEqual([
         { path: '/tmp/moxxy-focus/screen.png', name: 'screen.png' },
       ]);
@@ -2578,7 +2594,7 @@ describe('FocusWidget Mini Chat slash menu', () => {
 
     await waitFor(() => expect(sent(spy, 'session.setMode')).toEqual([{ workspaceId: 'ws-test', mode: 'plan' }]));
     expect(input.value).toBe('');
-    expect(sent(spy, 'session.runTurn')).toEqual([]);
+    expect(sent(spy, 'session.enqueueTurn')).toEqual([]);
     expect(await screen.findByTestId('composer-mode')).toHaveTextContent('Plan mode');
   });
 
@@ -2598,11 +2614,11 @@ describe('FocusWidget Mini Chat slash menu', () => {
     enter(input);
 
     await waitFor(() => {
-      const turn = sent(spy, 'session.runTurn')[0] as { prompt: string } | undefined;
+      const turn = sent(spy, 'session.enqueueTurn')[0] as { prompt: string } | undefined;
       expect(turn?.prompt).toBe('move the list to SQLite');
     });
-    const order = spy.invokes.map((invoke) => invoke.channel).filter((c) => c === 'session.setMode' || c === 'session.runTurn');
-    expect(order).toEqual(['session.setMode', 'session.runTurn']);
+    const order = spy.invokes.map((invoke) => invoke.channel).filter((c) => c === 'session.setMode' || c === 'session.enqueueTurn');
+    expect(order).toEqual(['session.setMode', 'session.enqueueTurn']);
     expect(input.value).toBe('');
   });
 
@@ -2620,7 +2636,7 @@ describe('FocusWidget Mini Chat slash menu', () => {
     enter(input);
 
     await waitFor(() => {
-      const turn = sent(spy, 'session.runTurn')[0] as { prompt: string } | undefined;
+      const turn = sent(spy, 'session.enqueueTurn')[0] as { prompt: string } | undefined;
       expect(turn?.prompt).toBe('ship the redesign');
     });
     expect(sent(spy, 'session.setMode')).toEqual([{ workspaceId: 'ws-test', mode: 'goal' }]);
@@ -2648,7 +2664,7 @@ describe('FocusWidget Mini Chat slash menu', () => {
     await waitFor(() =>
       expect(sent(spy, 'session.runCommand')[1]).toEqual({ workspaceId: 'ws-test', name: 'vault', args: 'set KEY' }),
     );
-    expect(sent(spy, 'session.runTurn')).toEqual([]);
+    expect(sent(spy, 'session.enqueueTurn')).toEqual([]);
   });
 
   it('turns auto-approve on for the session', async () => {
@@ -2675,7 +2691,7 @@ describe('FocusWidget Mini Chat slash menu', () => {
     await waitFor(() =>
       expect(sent(spy, 'session.runCommand')).toEqual([{ workspaceId: 'ws-test', name: 'workflows', args: 'run daily-digest' }]),
     );
-    expect(sent(spy, 'session.runTurn')).toEqual([]);
+    expect(sent(spy, 'session.enqueueTurn')).toEqual([]);
   });
 
   it('sends a path as the prompt it is', async () => {
@@ -2685,7 +2701,7 @@ describe('FocusWidget Mini Chat slash menu', () => {
     enter(input);
 
     await waitFor(() => {
-      const turn = sent(spy, 'session.runTurn')[0] as { prompt: string } | undefined;
+      const turn = sent(spy, 'session.enqueueTurn')[0] as { prompt: string } | undefined;
       expect(turn?.prompt).toBe('/Users/me/notes.md explain this');
     });
   });

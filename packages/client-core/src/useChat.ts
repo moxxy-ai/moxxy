@@ -8,6 +8,7 @@ import { wireAskBridge } from './askStore.js';
 import { toErrorMessage } from './errors.js';
 import { desksStore } from './useDesks.js';
 import type { Extension } from './chatModel.js';
+import type { QueuedTurn } from '@moxxy/desktop-ipc-contract';
 
 export type { Extension, RenderNode, FoldedBlock } from './chatModel.js';
 export { buildRenderNodes, groupToolNodes } from './chatModel.js';
@@ -45,12 +46,11 @@ export interface UseChat {
   readonly loadOlder: () => void;
 }
 
-/** Fire a turn against the runner without queueing checks. Shared by the
- *  public `useChat().send` and the queue drainer. The runner echoes a
- *  `user_prompt` event back to every window, so we no longer add an
- *  optimistic transcript block here — the event log is the single
- *  source of truth. */
-async function sendImmediate(
+/** Send a message to the chat. The host runs it now when the chat is free and
+ *  otherwise queues it; it also starts every queued message when the chat
+ *  frees up, so the window never starts one itself. The runner echoes the
+ *  `user_prompt` back to every window, so nothing is added optimistically. */
+async function sendToHost(
   workspaceId: string,
   prompt: string,
   attachments?: ReadonlyArray<{ path: string; name: string }>,
@@ -58,30 +58,29 @@ async function sendImmediate(
 ): Promise<void> {
   const model = chatStore.getModel(workspaceId);
   try {
-    const { turnId } = await api().invoke('session.runTurn', {
+    const result = await api().invoke('session.enqueueTurn', {
       workspaceId,
       prompt,
       ...(model ? { model } : {}),
       ...(attachments && attachments.length > 0 ? { attachments } : {}),
       ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
     });
-    chatStore.dispatch(workspaceId, { type: 'send_started', turnId });
+    if ('turnId' in result) chatStore.dispatch(workspaceId, { type: 'send_started', turnId: result.turnId });
   } catch (e) {
-    chatStore.dispatch(workspaceId, {
-      type: 'send_failed',
-      message: toErrorMessage(e),
-    });
-    // A failed send produces NO turn_complete, so the queue drainer would never
-    // fire — keep the queue moving by sending the next item now. Otherwise every
-    // remaining queued message strands behind the failure with no retry.
-    drainNext(workspaceId);
+    chatStore.dispatch(workspaceId, { type: 'send_failed', message: toErrorMessage(e) });
   }
 }
 
-/** Pop the next queued turn for a workspace and fire it (no-op when empty). */
-function drainNext(workspaceId: string): void {
-  const next = chatStore.shiftQueue(workspaceId);
-  if (next) void sendImmediate(workspaceId, next.prompt, next.attachments, next.inlineAttachments);
+/** Take one waiting message out of the chat's queue (shown gone at once). */
+export function dropQueuedTurn(workspaceId: string, id: string): void {
+  chatStore.dropFromQueue(workspaceId, id);
+  void api().invoke('session.queue.remove', { workspaceId, id }).catch(() => undefined);
+}
+
+/** Move one waiting message to the front so it runs next (shown at once). */
+export function sendQueuedTurnNext(workspaceId: string, id: string): void {
+  chatStore.forceSendNext(workspaceId, id);
+  void api().invoke('session.queue.sendNext', { workspaceId, id }).catch(() => undefined);
 }
 
 /** Sessions the desk registry auto-named — the ones whose sidebar title is
@@ -112,9 +111,8 @@ function scheduleSessionTitleRefresh(workspaceId: string): void {
 
 /**
  * Bridge component — forwards `runner.event` / `runner.turn.complete`
- * from the main process into the workspace-keyed {@link chatStore},
- * drains the per-workspace queue when a turn completes, and rehydrates
- * persisted transcripts on first mount.
+ * and the host's queue from the main process into the workspace-keyed
+ * {@link chatStore}, and rehydrates persisted transcripts on first mount.
  */
 export function ChatStoreBridge(): null {
   const transportRevision = useSyncExternalStore(subscribeTransport, getTransportRevision);
@@ -148,15 +146,14 @@ export function ChatStoreBridge(): null {
         turnId: string;
         error: string | null;
       }) => {
-        // A background/hidden turn (e.g. AI skill drafting) runs as a real
-        // runner turn and still emits turn_complete here — but draining the
-        // user's pending queue on its completion would fire a queued prompt out
-        // of band (possibly while a real foreground turn is still in flight).
-        // dispatch() clears the hidden flag, so capture it BEFORE dispatching.
-        const wasHidden = chatStore.isHidden(turnId);
+        // The host starts the next queued message itself.
         chatStore.dispatch(workspaceId, { type: 'turn_complete', turnId, error });
-        if (wasHidden) return;
-        drainNext(workspaceId);
+      },
+    );
+    const offQueue = api().subscribe(
+      'session.queue.changed',
+      ({ workspaceId, items }: { workspaceId: string; items: ReadonlyArray<QueuedTurn> }) => {
+        chatStore.setQueue(workspaceId, items);
       },
     );
     const offModel = api().subscribe(
@@ -186,6 +183,7 @@ export function ChatStoreBridge(): null {
       offEvent();
       offStarted();
       offComplete();
+      offQueue();
       offModel();
       offAutoApprove();
       offChatCleared();
@@ -201,13 +199,24 @@ export function ChatStoreBridge(): null {
   return null;
 }
 
-const EMPTY_QUEUE_SNAPSHOT: ReadonlyArray<{ readonly id: string; readonly prompt: string }> =
-  Object.freeze([]);
+const EMPTY_QUEUE_SNAPSHOT: ReadonlyArray<QueuedTurn> = Object.freeze([]);
 
-/** Read the queue snapshot for a workspace (composer pending-sends preview). */
-export function useQueuedTurns(
-  workspaceId: string | null,
-): ReadonlyArray<{ readonly id: string; readonly prompt: string }> {
+/** The messages waiting in a chat's queue (composer pending-sends preview).
+ *  Read from the host when shown, then kept current by `session.queue.changed`. */
+export function useQueuedTurns(workspaceId: string | null): ReadonlyArray<QueuedTurn> {
+  useEffect(() => {
+    if (!workspaceId) return;
+    let cancelled = false;
+    void api()
+      .invoke('session.queue', { workspaceId })
+      .then((items) => {
+        if (!cancelled) chatStore.setQueue(workspaceId, items);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId]);
   return useSyncExternalStore(chatStore.subscribe, () =>
     workspaceId ? chatStore.getQueue(workspaceId) : EMPTY_QUEUE_SNAPSHOT,
   );
@@ -275,11 +284,7 @@ export function useChat(workspaceId: string | null): UseChat {
       const cur = chatStore.getChat(workspaceId);
       // Locked while the runner is compacting — don't send or even queue.
       if (cur.compacting) return;
-      if (cur.activeTurnId !== null || cur.sending) {
-        chatStore.enqueue(workspaceId, trimmed, attachments, inlineAttachments);
-        return;
-      }
-      await sendImmediate(workspaceId, trimmed, attachments, inlineAttachments);
+      await sendToHost(workspaceId, trimmed, attachments, inlineAttachments);
     },
     [workspaceId],
   );

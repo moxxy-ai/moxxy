@@ -65,72 +65,38 @@ describe('chatStore slot isolation', () => {
   });
 });
 
-describe('chatStore queue', () => {
-  it('enqueues with unique ids and dequeues FIFO via shiftQueue', () => {
+describe('chatStore queue (a mirror of the host\'s queue)', () => {
+  it('shows the queue the host reports, in its order', () => {
     const id = ws();
-    const q1 = chatStore.enqueue(id, 'first');
-    const q2 = chatStore.enqueue(id, 'second');
-    expect(q1).not.toBe(q2);
+    chatStore.setQueue(id, [
+      { id: 'q-1', prompt: 'first' },
+      { id: 'q-2', prompt: 'second', attachments: [{ path: '/a', name: 'a' }] },
+    ]);
     expect(chatStore.getQueue(id).map((q) => q.prompt)).toEqual(['first', 'second']);
-
-    const head = chatStore.shiftQueue(id);
-    expect(head?.prompt).toBe('first');
-    expect(chatStore.getQueue(id).map((q) => q.prompt)).toEqual(['second']);
-
-    const next = chatStore.shiftQueue(id);
-    expect(next?.prompt).toBe('second');
-    expect(chatStore.shiftQueue(id)).toBeNull();
+    expect(chatStore.getQueue(id)[1]?.attachments).toEqual([{ path: '/a', name: 'a' }]);
+    chatStore.setQueue(id, []);
+    expect(chatStore.getQueue(id)).toEqual([]);
   });
 
-  it('drops a queued turn by id', () => {
+  it('drops a queued turn by id at once, before the host confirms', () => {
     const id = ws();
-    const q1 = chatStore.enqueue(id, 'keep');
-    const q2 = chatStore.enqueue(id, 'drop');
-    chatStore.dropFromQueue(id, q2);
-    expect(chatStore.getQueue(id).map((q) => q.id)).toEqual([q1]);
+    chatStore.setQueue(id, [
+      { id: 'q-1', prompt: 'keep' },
+      { id: 'q-2', prompt: 'drop' },
+    ]);
+    chatStore.dropFromQueue(id, 'q-2');
+    expect(chatStore.getQueue(id).map((q) => q.id)).toEqual(['q-1']);
   });
 
   it('moves a selected queued turn to the front for the next turn', () => {
     const id = ws();
-    chatStore.enqueue(id, 'first');
-    const selected = chatStore.enqueue(id, 'selected');
-    chatStore.enqueue(id, 'last');
-
-    chatStore.forceSendNext(id, selected);
-
-    expect(chatStore.getQueue(id).map((turn) => turn.prompt)).toEqual([
-      'selected',
-      'first',
-      'last',
+    chatStore.setQueue(id, [
+      { id: 'q-1', prompt: 'first' },
+      { id: 'q-2', prompt: 'selected' },
+      { id: 'q-3', prompt: 'last' },
     ]);
-  });
-
-  it('mints unique ids across a shift — no collision drops the wrong twin', () => {
-    const id = ws();
-    // Burst of enqueues with no intervening event (rev/length-derived ids would
-    // repeat after the shift below). The id must survive a shiftQueue.
-    chatStore.enqueue(id, 'a');
-    chatStore.enqueue(id, 'b');
-    chatStore.shiftQueue(id); // removes 'a'; queue.length now 1, rev unchanged
-    const survivor = chatStore.getQueue(id)[0];
-    assertDefined(survivor, 'a queued item survives the shift');
-    const fresh = chatStore.enqueue(id, 'c');
-    // The freshly-minted id must NOT collide with the surviving item's id.
-    expect(fresh).not.toBe(survivor.id);
-    // Dropping the fresh one leaves the survivor intact (no twin-drop).
-    chatStore.dropFromQueue(id, fresh);
-    expect(chatStore.getQueue(id).map((q) => q.prompt)).toEqual(['b']);
-  });
-
-  it('carries attachments only when non-empty', () => {
-    const id = ws();
-    chatStore.enqueue(id, 'with', [{ path: '/a', name: 'a' }]);
-    chatStore.enqueue(id, 'without', []);
-    const [a, b] = chatStore.getQueue(id);
-    assertDefined(a, 'the first queued item is present');
-    assertDefined(b, 'the second queued item is present');
-    expect(a.attachments).toEqual([{ path: '/a', name: 'a' }]);
-    expect(b.attachments).toBeUndefined();
+    chatStore.forceSendNext(id, 'q-2');
+    expect(chatStore.getQueue(id).map((turn) => turn.prompt)).toEqual(['selected', 'first', 'last']);
   });
 });
 

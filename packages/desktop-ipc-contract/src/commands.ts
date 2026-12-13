@@ -47,7 +47,9 @@ import type {
 import type { Desk, DeskSession, DesksOverview, SessionsOverview } from './desks.js';
 import type {
   ActiveTurnSnapshot,
+  EnqueueTurnResult,
   PromptAttachment,
+  QueuedTurn,
   RunTurnArgs,
   RunTurnResult,
 } from './chat.js';
@@ -287,6 +289,18 @@ export interface IpcCommands {
   'session.runTurn': (
     args: RunTurnArgs & { workspaceId?: string },
   ) => Promise<RunTurnResult>;
+  /** Send a message to a chat: it runs at once when the chat is free and
+   *  otherwise waits in the chat's queue in the host, in order, whoever runs
+   *  the turn before it. */
+  'session.enqueueTurn': (
+    args: Omit<RunTurnArgs, 'visibility'> & { workspaceId?: string },
+  ) => Promise<EnqueueTurnResult>;
+  /** The messages waiting in a chat's queue, oldest first. */
+  'session.queue': (args?: { workspaceId?: string }) => Promise<ReadonlyArray<QueuedTurn>>;
+  /** Take one waiting message out of the queue. */
+  'session.queue.remove': (args: { workspaceId?: string; id: string }) => Promise<void>;
+  /** Move one waiting message to the front, so it runs next. */
+  'session.queue.sendNext': (args: { workspaceId?: string; id: string }) => Promise<void>;
   /** Live foreground work owned by the current driver. Persisted history is
    * intentionally excluded so a crashed turn cannot resurrect as running. */
   'session.activeTurn': (args?: { workspaceId?: string }) => Promise<ActiveTurnSnapshot>;

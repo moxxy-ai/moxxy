@@ -28,11 +28,12 @@ import type {
 } from '@moxxy/sdk';
 
 import type { EventSink } from '@moxxy/desktop-ipc-contract/bus';
-import type { IpcEvents, RunTurnVisibility } from '@moxxy/desktop-ipc-contract';
+import type { EnqueueTurnResult, IpcEvents, QueuedTurn, RunTurnVisibility } from '@moxxy/desktop-ipc-contract';
 import { openAsk, cancelAsksFor } from './ask-broker.js';
 import { buildAttachments } from './attachments.js';
 import { sendEvent } from './send-event.js';
 import { withComputerApprovalFocus } from './computer-approval-focus.js';
+import { TurnQueue, type TurnRequest } from './turn-queue.js';
 
 interface ActiveTurn {
   controller: AbortController;
@@ -67,6 +68,9 @@ export class SessionDriver {
    *  this session" answer for the rest of the conversation. Replaced on `/new`,
    *  so a new conversation starts with no session grants. */
   private asker: DeferredPermissionResolver;
+  /** Set by dispose: a closed driver starts nothing from the queue it shares
+   *  with the next driver of the chat. */
+  private disposed = false;
 
   constructor(
     private readonly session: RemoteSession,
@@ -75,9 +79,18 @@ export class SessionDriver {
      *  event so the renderer can route it to the right per-workspace
      *  chat state. */
     private readonly workspaceId: string,
+    /** The chat's waiting messages. Owned by the host per chat, so a
+     *  recreated driver picks up what the previous one left waiting. */
+    private readonly queue: TurnQueue = new TurnQueue(),
   ) {
     if ('broadcast' in surface) this.eventSink = surface;
     else this.windows.add(surface);
+
+    this.disposes.push(
+      this.queue.onChange(() => {
+        this.send('session.queue.changed', { workspaceId, items: this.queue.snapshot() });
+      }),
+    );
 
     // Mirror every event the runner emits.
     const logUnsub = this.session.log.subscribe((event) => {
@@ -176,6 +189,9 @@ export class SessionDriver {
     this.session.onClose(() => {
       this.dispose();
     });
+
+    // A message left waiting by the previous driver of this chat runs now.
+    this.drainIfIdle();
   }
 
   /** The sheet that decides one call. "Allow once" (`allow`) and "Deny" decide
@@ -305,6 +321,8 @@ export class SessionDriver {
           turnId: id,
           error,
         });
+        // Stopped or failed turns keep the queue moving too.
+        if (visibility === 'foreground') this.drainIfIdle();
       }
     });
 
@@ -327,6 +345,51 @@ export class SessionDriver {
       if (turn.visibility === 'foreground') active = turnId;
     }
     return active;
+  }
+
+  /**
+   * Send a message to the chat: it runs at once when nothing runs here and
+   * nothing waits before it; otherwise it waits in the queue and runs when
+   * the chat is free, also after a turn another client ran.
+   */
+  async enqueueTurn(request: TurnRequest): Promise<EnqueueTurnResult> {
+    if (this.queue.size === 0 && this.activeForegroundTurnId() === null) {
+      return this.startRequest(request);
+    }
+    const queued = this.queue.add(request);
+    this.drainIfIdle();
+    return { queuedId: queued.id };
+  }
+
+  queuedTurns(): ReadonlyArray<QueuedTurn> {
+    return this.queue.snapshot();
+  }
+
+  dropQueuedTurn(id: string): void {
+    this.queue.remove(id);
+  }
+
+  sendQueuedTurnNext(id: string): void {
+    this.queue.moveToFront(id);
+  }
+
+  private startRequest(request: TurnRequest): Promise<{ turnId: string }> {
+    return this.runTurn(
+      request.prompt,
+      request.model,
+      request.attachments,
+      request.inlineAttachments,
+      'foreground',
+      request.contextWindow,
+    );
+  }
+
+  /** Start the oldest waiting message when the chat is free. */
+  private drainIfIdle(): void {
+    if (this.disposed || this.activeForegroundTurnId() !== null) return;
+    const next = this.queue.takeNext();
+    if (!next) return;
+    void this.startRequest(next.request).catch(() => this.drainIfIdle());
   }
 
   abortTurn(turnId: string): void {
@@ -368,11 +431,14 @@ export class SessionDriver {
       this.otherTurns.add(turnId);
       this.send('runner.turn.started', { workspaceId: this.workspaceId, turnId, visibility: 'foreground' });
     }
+    let ended = false;
     for (const turnId of [...this.otherTurns]) {
       if (others.has(turnId)) continue;
       this.otherTurns.delete(turnId);
+      ended = true;
       this.send('runner.turn.complete', { workspaceId: this.workspaceId, turnId, error: null });
     }
+    if (ended) this.drainIfIdle();
   }
 
   /** Adopt the conversation's auto-approve when another client (a channel
@@ -385,6 +451,7 @@ export class SessionDriver {
   }
 
   dispose(): void {
+    this.disposed = true;
     // Deny any in-flight prompt so the runner doesn't block on a sheet that's
     // about to vanish with the driver.
     cancelAsksFor(this.workspaceId);

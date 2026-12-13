@@ -167,6 +167,62 @@ const focusMiniTextSize = z
   })
   .strict();
 
+const runTurnSchema = z.object({
+  workspaceId: optionalWorkspace,
+  prompt: z.string().max(1_000_000),
+  model: z.string().min(1).max(256).optional(),
+  visibility: z.enum(['foreground', 'background']).optional(),
+  attachments: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(4096),
+        name: z.string().min(1).max(1024),
+      }),
+    )
+    .max(64)
+    .optional(),
+  // Inline attachments cross the wire as payload —
+  // bound the entry count, the per-entry content size, AND (below) the sum of
+  // all entries so 8 × the per-entry cap can't force ~72 MB of transient decode.
+  inlineAttachments: z
+    .array(
+      z.object({
+        kind: z.enum(USER_PROMPT_ATTACHMENT_KINDS),
+        content: z.string().max(MAX_INLINE_ATTACHMENT_CONTENT),
+        name: z.string().max(1024).optional(),
+        mediaType: z.string().max(128).optional(),
+      }),
+    )
+    .max(8)
+    .superRefine((entries, ctx) => {
+      let total = 0;
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        assertDefined(e, 'entry index is within the bounds of entries');
+        // Binary kinds (image/document/audio) carry base64 bytes that get
+        // decoded host-side / by the provider — a non-base64 string would
+        // decode to garbage, so reject it here (text kinds carry UTF-8 and
+        // are intentionally unconstrained beyond the size cap).
+        if (BASE64_ATTACHMENT_KINDS.has(e.kind) && !BASE64_RE.test(e.content)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [i, 'content'],
+            message: `inline ${e.kind} attachment content must be base64`,
+          });
+        }
+        total += e.content.length;
+        if (total > MAX_INLINE_ATTACHMENTS_TOTAL) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `inline attachments exceed the ${MAX_INLINE_ATTACHMENTS_TOTAL}-char aggregate cap`,
+          });
+          return;
+        }
+      }
+    })
+    .optional(),
+});
+
 export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   // No-arg, but spawns a child process (npm install) — pin the payload to
   // "nothing" so a hostile renderer can't smuggle args across.
@@ -308,61 +364,12 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   // PATHS themselves are authorized separately (a path must be user-picked or
   // live under the workspace cwd) — see `attachment-authz.ts` — because shape
   // validation alone can't tell a legit absolute path from an injected one.
-  'session.runTurn': z.object({
-    workspaceId: optionalWorkspace,
-    prompt: z.string().max(1_000_000),
-    model: z.string().min(1).max(256).optional(),
-    visibility: z.enum(['foreground', 'background']).optional(),
-    attachments: z
-      .array(
-        z.object({
-          path: z.string().min(1).max(4096),
-          name: z.string().min(1).max(1024),
-        }),
-      )
-      .max(64)
-      .optional(),
-    // Inline attachments cross the wire as payload —
-    // bound the entry count, the per-entry content size, AND (below) the sum of
-    // all entries so 8 × the per-entry cap can't force ~72 MB of transient decode.
-    inlineAttachments: z
-      .array(
-        z.object({
-          kind: z.enum(USER_PROMPT_ATTACHMENT_KINDS),
-          content: z.string().max(MAX_INLINE_ATTACHMENT_CONTENT),
-          name: z.string().max(1024).optional(),
-          mediaType: z.string().max(128).optional(),
-        }),
-      )
-      .max(8)
-      .superRefine((entries, ctx) => {
-        let total = 0;
-        for (let i = 0; i < entries.length; i++) {
-          const e = entries[i];
-          assertDefined(e, 'entry index is within the bounds of entries');
-          // Binary kinds (image/document/audio) carry base64 bytes that get
-          // decoded host-side / by the provider — a non-base64 string would
-          // decode to garbage, so reject it here (text kinds carry UTF-8 and
-          // are intentionally unconstrained beyond the size cap).
-          if (BASE64_ATTACHMENT_KINDS.has(e.kind) && !BASE64_RE.test(e.content)) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: [i, 'content'],
-              message: `inline ${e.kind} attachment content must be base64`,
-            });
-          }
-          total += e.content.length;
-          if (total > MAX_INLINE_ATTACHMENTS_TOTAL) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              message: `inline attachments exceed the ${MAX_INLINE_ATTACHMENTS_TOTAL}-char aggregate cap`,
-            });
-            return;
-          }
-        }
-      })
-      .optional(),
-  }),
+  'session.runTurn': runTurnSchema,
+  // A queued message crosses the same boundary as a turn, so it is bound the same way.
+  'session.enqueueTurn': runTurnSchema.omit({ visibility: true }),
+  'session.queue': z.object({ workspaceId: optionalWorkspace }).optional(),
+  'session.queue.remove': z.object({ workspaceId: optionalWorkspace, id: z.string().min(1).max(64) }),
+  'session.queue.sendNext': z.object({ workspaceId: optionalWorkspace, id: z.string().min(1).max(64) }),
   'session.activeTurn': z.object({ workspaceId: optionalWorkspace }).optional(),
   'session.previewAttachment': z
     .object({

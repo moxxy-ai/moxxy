@@ -269,6 +269,21 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('settings.setFast', {})).toThrow();
   });
 
+  it('bounds a queued message like a turn, and the queue commands by id', () => {
+    expect(() => validateIpcInput('session.enqueueTurn', { prompt: 'later' })).not.toThrow();
+    expect(() => validateIpcInput('session.enqueueTurn', { prompt: 'x'.repeat(1_000_001) })).toThrow();
+    expect(() =>
+      validateIpcInput('session.enqueueTurn', {
+        prompt: 'x',
+        attachments: Array.from({ length: 65 }, () => ({ path: '/a', name: 'a' })),
+      }),
+    ).toThrow();
+    expect(() => validateIpcInput('session.queue', undefined)).not.toThrow();
+    expect(() => validateIpcInput('session.queue.remove', { id: 'q-1' })).not.toThrow();
+    expect(() => validateIpcInput('session.queue.remove', { id: '' })).toThrow();
+    expect(() => validateIpcInput('session.queue.sendNext', { id: 'q'.repeat(65) })).toThrow();
+  });
+
   it('bounds session.runTurn prompt + attachments', () => {
     expect(() => validateIpcInput('session.runTurn', { prompt: 'hi' })).not.toThrow();
     expect(() =>

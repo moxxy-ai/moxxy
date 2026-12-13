@@ -38,6 +38,7 @@ import {
   providerActivator,
   publishDriver,
   setActiveBus,
+  turnQueueFor,
   unpublishDriver,
   whenDriverReady,
 } from './ipc/shared';
@@ -226,7 +227,7 @@ export function bindWindow(
       if (existing && session && existing.wraps(session)) return;
       if (existing) existing.dispose();
       if (session) {
-        const driver = new SessionDriver(session, window, id);
+        const driver = new SessionDriver(session, window, id, turnQueueFor(id));
         localDrivers.set(id, driver);
         // publishDriver (not drivers.set) so any secondary window that bound
         // while we were already connected — and is parked on whenDriverReady —

@@ -39,6 +39,7 @@ export { IpcError };
 import type { RunnerSupervisor } from '../runner-supervisor';
 import type { RunnerPool } from '../runner-pool';
 import type { SessionDriver } from '../session-driver';
+import { TurnQueue } from '../turn-queue';
 import type { DeskStore } from '../desks';
 import { buildInProcessPlugins, type InProcessPlugins } from '../in-process-plugins';
 
@@ -70,6 +71,24 @@ export async function buildSessionNameResolver(desks?: DeskStore): Promise<Sessi
  *  window publishes/unpublishes through {@link publishDriver} /
  *  {@link unpublishDriver} so deferred secondary attaches can be drained. */
 export const drivers = new Map<string, SessionDriver>();
+
+/** Each chat's waiting messages, kept apart from its driver so a reconnect
+ *  (a new driver for the same chat) does not lose them. */
+const turnQueues = new Map<string, TurnQueue>();
+
+export function turnQueueFor(id: string): TurnQueue {
+  let queue = turnQueues.get(id);
+  if (!queue) {
+    queue = new TurnQueue();
+    turnQueues.set(id, queue);
+  }
+  return queue;
+}
+
+/** Forget a removed chat's waiting messages. */
+export function forgetTurnQueue(id: string): void {
+  turnQueues.delete(id);
+}
 
 type DriverWaiter = (driver: SessionDriver) => void;
 /** Secondary windows (focus widget) that asked to attach to a workspace's

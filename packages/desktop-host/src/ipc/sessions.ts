@@ -18,7 +18,7 @@
 import type { RunnerPool } from '../runner-pool';
 import { cwdForSession, type DeskStore } from '../desks';
 import { broadcastHostEvent } from '../event-bus';
-import { handle } from './shared';
+import { forgetTurnQueue, handle } from './shared';
 
 export function registerSessionsHandlers(pool: RunnerPool, desks: DeskStore): void {
   // ---- Sessions (per-desk conversations) -----------------------------------
@@ -52,6 +52,8 @@ export function registerSessionsHandlers(pool: RunnerPool, desks: DeskStore): vo
     // deletion). removeSession then deletes the file and seeds a fresh
     // replacement when it was the desk's last session.
     await pool.remove(id);
+    // Its waiting messages go with it.
+    forgetTurnQueue(id);
     const desk = await desks.removeSession(id);
     if (!desk) return;
     // If the removed session belonged to the ACTIVE desk, foreground the
