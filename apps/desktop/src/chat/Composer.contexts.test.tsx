@@ -98,6 +98,53 @@ function openContextFrom(name: RegExp) {
 }
 
 describe('Composer, context from another chat', () => {
+  it('quotes just the selected range with the original turn and never runs the source chat', async () => {
+    const input = renderComposer();
+    openContextFrom(/Test review/u);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select text: Deploy is on Friday.' }));
+    const field = screen.getByRole('textbox', { name: 'Select a passage' }) as HTMLTextAreaElement;
+    expect(field).toHaveAttribute('readonly');
+    const take = screen.getByRole('button', { name: 'Quote selection' });
+    expect(take).toBeDisabled();
+    field.focus();
+    field.setSelectionRange(13, 19);
+    fireEvent.select(field);
+    fireEvent.click(take);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.getByTestId('context-chip')).toHaveTextContent('Friday');
+    expect(screen.getByTestId('context-chip')).not.toHaveTextContent('Deploy');
+    expect(sentTurns()).toEqual([]);
+    type(input, 'Plan around this');
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(sentTurns()).toEqual([expect.objectContaining({
+      contexts: [{ sessionId: 'w-b', name: 'Test review', turnId: 't', text: 'Friday' }],
+    })]);
+  });
+
+  it('can quote from a long message, keeping the original line endings and the quote limit', async () => {
+    const long = { id: '4', turnId: 't4', who: 'person', text: 'x'.repeat(20_001) + '\r\nFirst\r\nSecond' };
+    HISTORY.push(long);
+    try {
+      renderComposer();
+      openContextFrom(/Test review/u);
+      fireEvent.click(await screen.findByRole('button', { name: /^Select text: xxx/ }));
+      const field = screen.getByRole('textbox', { name: 'Select a passage' }) as HTMLTextAreaElement;
+      const take = screen.getByRole('button', { name: 'Quote selection' });
+      field.focus();
+      field.setSelectionRange(0, 20_001);
+      fireEvent.select(field);
+      expect(take).toBeDisabled();
+      field.setSelectionRange(20_002, field.value.length);
+      fireEvent.select(field);
+      fireEvent.click(take);
+      expect(chatContextsStore.get('w-a')).toEqual([
+        { sessionId: 'w-b', name: 'Test review', turnId: 't4', text: 'First\r\nSecond' },
+      ]);
+    } finally {
+      HISTORY.pop();
+    }
+  });
+
   it('reads the other chat’s messages without a turn there, narrows them, and takes one as a chip', async () => {
     const input = renderComposer();
     openContextFrom(/Test review/u);
