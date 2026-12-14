@@ -95,7 +95,8 @@ export class AgentCliWatch {
   /** Ask a usable agent for its models; true when the list changed. A failed or empty answer keeps the last list. */
   private async listModels(def: ProviderDef, report: AgentCliReport): Promise<boolean> {
     const list = def.agentCli?.models;
-    if (!list || report.state === 'missing' || report.signedIn === false) return false;
+    if (report.signedIn === false || report.state === 'missing') return this.offered.delete(def.name);
+    if (!list) return false;
     let models: ReadonlyArray<ModelDescriptor>;
     try {
       models = await list();

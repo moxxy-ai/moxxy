@@ -82,10 +82,18 @@ describe('StartStep', () => {
     renderStep();
 
     expect(screen.getByRole('heading', { name: /Hi, I’m Moxxy/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Use my Claude or ChatGPT plan/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Use an existing account.*Claude, ChatGPT or Google/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Start free/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'I have an API key' })).toBeTruthy();
     await waitFor(() => expect(document.body.textContent).not.toMatch(/\b(provider|CLI|npm|PATH|vault|OAuth|SDK)\b/i));
+  });
+
+  it('shows Google sign-in to people without a paid plan', async () => {
+    host(nothingYet);
+    renderStep();
+    fireEvent.click(screen.getByRole('button', { name: /Use an existing account/ }));
+    expect(await screen.findByRole('button', { name: /^Google/ })).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Pick the one you pay for');
   });
 
   it('offers a plan already signed in on this computer, one press from the chat', async () => {
@@ -104,7 +112,7 @@ describe('StartStep', () => {
     const calls = host(nothingYet);
     renderStep();
 
-    fireEvent.click(screen.getByRole('button', { name: /Use my Claude or ChatGPT plan/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Use an existing account.*Claude, ChatGPT or Google/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Claude/ }));
 
     await waitFor(() => expect(calls).toContainEqual(['agents.run', { provider: 'claude-code', action: 'install' }]));
@@ -114,7 +122,7 @@ describe('StartStep', () => {
     const calls = host([claudeMissing, agent('codex-agent', 'Codex', report({ signedIn: false })), freeMissing]);
     renderStep();
 
-    fireEvent.click(screen.getByRole('button', { name: /Use my Claude or ChatGPT plan/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Use an existing account.*Claude, ChatGPT or Google/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^ChatGPT.*Sign in with your ChatGPT account/ }));
 
     await waitFor(() =>
@@ -126,7 +134,7 @@ describe('StartStep', () => {
     host(nothingYet);
     renderStep();
 
-    fireEvent.click(screen.getByRole('button', { name: /Use my Claude or ChatGPT plan/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Use an existing account.*Claude, ChatGPT or Google/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
 
     expect(screen.getByRole('button', { name: /Start free/ })).toBeTruthy();

@@ -330,10 +330,12 @@ export async function applyInitConfig(
  * `--model` flag is passed. Returns undefined when unset.
  */
 export async function loadActiveModel(opts: UserConfigOptions = {}): Promise<string | undefined> {
-  const doc = await readUserConfigDoc(opts.configPath ?? defaultUserConfigPath());
-  const provider = doc.getIn(['plugins', 'provider', 'default']);
-  if (typeof provider !== 'string') return undefined;
-  const model = doc.getIn(['plugins', 'provider', 'items', provider, 'model']);
+  return (await loadModelDefaults(opts)).model ?? undefined;
+}
+
+/** Older Google setups stored "default" before the account had supplied its model list. */
+export function configuredModelId(provider: string, model: unknown): string | undefined {
+  if (provider === 'antigravity' && model === 'default') return undefined;
   return typeof model === 'string' ? model : undefined;
 }
 
@@ -382,7 +384,7 @@ export async function loadModelDefaults(opts: UserConfigOptions = {}): Promise<S
   const context = readRawEntry(doc, ['context']);
   return {
     provider: typeof provider === 'string' ? provider : null,
-    model: typeof model === 'string' ? model : null,
+    model: typeof provider === 'string' ? configuredModelId(provider, model) ?? null : null,
     effort: storedEffort(context.reasoning),
     fast: context.fast === true,
   };

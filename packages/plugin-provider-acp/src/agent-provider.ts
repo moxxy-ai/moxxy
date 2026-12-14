@@ -59,12 +59,15 @@ export interface AcpAgentProviderConfig {
   readonly sessions?: AgentSessionPool<AcpAgentSession>;
 }
 
-let sharedSessions: AgentSessionPool<AcpAgentSession> | undefined;
+const sharedSessions = new Map<string, AgentSessionPool<AcpAgentSession>>();
 
 /** The live ACP agent sessions of this process, one per Moxxy conversation. */
-export function acpSessions(): AgentSessionPool<AcpAgentSession> {
-  sharedSessions ??= new AgentSessionPool<AcpAgentSession>({ limit: MAX_LIVE_SESSIONS });
-  return sharedSessions;
+export function acpSessions(providerId = OPENCODE_AGENT.providerId): AgentSessionPool<AcpAgentSession> {
+  const existing = sharedSessions.get(providerId);
+  if (existing) return existing;
+  const pool = new AgentSessionPool<AcpAgentSession>({ limit: MAX_LIVE_SESSIONS });
+  sharedSessions.set(providerId, pool);
+  return pool;
 }
 
 /**
@@ -82,8 +85,8 @@ export class AcpAgentProvider implements LLMProvider {
   private readonly agent: AcpAgentSpec;
   private readonly defaultModel: string;
   private readonly start: StartAcpAgent;
-  private readonly readRules: ReadAgentRules;
-  private readonly readMcpServers: ReadAgentMcpServers;
+  private readonly readRules: ReadAgentRules | undefined;
+  private readonly readMcpServers: ReadAgentMcpServers | undefined;
 
   constructor(private readonly config: AcpAgentProviderConfig = {}) {
     this.agent = config.agent ?? OPENCODE_AGENT;
@@ -92,9 +95,17 @@ export class AcpAgentProvider implements LLMProvider {
     this.defaultModel = config.model ?? config.defaultModel ?? this.agent.defaultModel;
     const ids = config.models && config.models.length > 0 ? config.models : [this.defaultModel];
     this.models = [...new Set([this.defaultModel, ...ids])].map(acpModel);
-    this.start = config.startAgent ?? spawnOpenCodeAcp(config.executable ?? 'opencode');
-    this.readRules = config.readRules ?? readOpenCodeRules(config.executable ?? 'opencode');
-    this.readMcpServers = config.readMcpServers ?? readOpenCodeMcpServers(config.executable ?? 'opencode');
+    if (this.name === OPENCODE_AGENT.providerId) {
+      const executable = config.executable ?? 'opencode';
+      this.start = config.startAgent ?? spawnOpenCodeAcp(executable);
+      this.readRules = config.readRules ?? readOpenCodeRules(executable);
+      this.readMcpServers = config.readMcpServers ?? readOpenCodeMcpServers(executable);
+    } else {
+      if (!config.startAgent) throw new Error(`${this.agentName} requires an ACP launcher.`);
+      this.start = config.startAgent;
+      this.readRules = config.readRules;
+      this.readMcpServers = config.readMcpServers;
+    }
   }
 
   /** Any model the agent names can be picked; it gets the same description as the rest. */
@@ -138,7 +149,7 @@ export class AcpAgentProvider implements LLMProvider {
   }
 
   private sessions(): AgentSessionPool<AcpAgentSession> {
-    return this.config.sessions ?? acpSessions();
+    return this.config.sessions ?? acpSessions(this.name);
   }
 
   /** One-off text (summaries, skill drafts): a session of its own in plan mode, without Moxxy's tools. */
@@ -207,8 +218,8 @@ export class AcpAgentProvider implements LLMProvider {
     const settings = {
       agent: this.agent,
       start: this.start,
-      readRules: this.readRules,
-      readMcpServers: this.readMcpServers,
+      ...(this.readRules ? { readRules: this.readRules } : {}),
+      ...(this.readMcpServers ? { readMcpServers: this.readMcpServers } : {}),
       cwd: req.cwd,
       tools: req.allTools ?? req.tools,
       ...(req.skills ? { skills: req.skills } : {}),

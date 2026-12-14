@@ -206,16 +206,16 @@ So: **branch off `development`, PR back into `development`. Never target `main`.
 
 ## Agent connections: live check before merging
 
-Claude Code, Codex and OpenCode are other companies' programs, updated on their own schedule, and CI cannot hold anyone's sign-in. So two checks split the work:
+Claude Code, Codex, OpenCode and Google Antigravity update independently. CI can check their protocols. Real conversations require a local sign-in.
 
-- **CI, no sign-in** — `.github/workflows/agent-cli-compat.yml` runs every day and on PRs that touch a connection: the newest and the minimum CLIs from npm must answer their connection's handshake, Codex's protocol kinds must match the fixture, and OpenCode, started as Moxxy starts it, must keep its HTTP API behind Moxxy's password and offer background subagents. It calls no model. Locally: `pnpm test:agents:compat`.
-- **This machine, real conversations** — `pnpm test:agents:live` (one agent: `--agent claude|codex|opencode`). It runs this repo's connection code against the CLIs you are signed in with: a reply, a file change, a Moxxy tool, a follow-up, Stop during a running command, a resumed conversation after a restart, and background work that Moxxy lists and stops: a command Claude or Codex left running, a subagent OpenCode left working (OpenCode has no background commands). It uses a little of each account; the report lands in `.live-reports/`.
+- **CI** runs `.github/workflows/agent-cli-compat.yml` daily and on PRs that touch a connection. It checks the latest and minimum supported CLIs, including the Google downloads and their checksums. It also checks Codex protocol kinds and OpenCode's protected HTTP API and background support. Run `pnpm test:agents:compat` locally without calling a model.
+- **Local conversations** run through all four connections with `pnpm test:agents:live`. Choose one with `--agent claude|codex|opencode|agy`. The checks cover a reply, a file change, a Moxxy tool, a follow-up, Stop, resuming after restart and supported background work. Google also tests write refusal and two Moxxy subagents. Google ACP does not expose a list or individual stop for its native background jobs. Tests use account quota and write to `.live-reports/`.
 
 **Run `pnpm test:agents:live` on the final local commit before opening a PR into `development`.** Repeat the full check whenever the PR head changes, including after a rebase. Confirm before merging that the report matches the current head. Run it before every release as well. Put the report's commit, the CLI versions and every result in the PR or the hand-off. An agent that could not be checked (not installed, not signed in) is reported as **not checked** — never as passing — and a `FAIL` blocks the merge until it is fixed or the owner accepts it in writing.
 
 ### Holding back a broken agent version
 
-When a new Claude Code, Codex or OpenCode release breaks with Moxxy (the daily `agent-cli-compat.yml` turns red, or a user reports it), add it to `packages/agent-connection-kit/src/agent-versions-blocked.json` under the agent's command, with a reason of a few words:
+When a new Claude Code, Codex, OpenCode or Antigravity release breaks with Moxxy (the daily `agent-cli-compat.yml` turns red, or a user reports it), add it to `packages/agent-connection-kit/src/agent-versions-blocked.json` under the agent's command, with a reason of a few words:
 
 ```json
 "claude": [{ "version": "2.2.0", "reason": "Does not answer in Moxxy" }]
@@ -248,7 +248,7 @@ pnpm -r test              # run every test suite
 pnpm --filter <pkg> test  # run a single package's tests
 pnpm check:deps           # enforce architectural invariants
 pnpm test:agents:compat   # agent CLIs still speak what the connections expect (no sign-in)
-pnpm test:agents:live     # real turns through Claude Code / Codex / OpenCode — before merging
+pnpm test:agents:live     # real turns through Claude Code / Codex / OpenCode / Google Antigravity — before merging
 
 # Try the CLI:
 node packages/cli/dist/bin.js --help

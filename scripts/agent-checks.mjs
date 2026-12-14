@@ -153,3 +153,12 @@ function withoutHtmlComments(text) {
     at = close + 3;
   }
 }
+
+export function checkGoogleHandshake(init) {
+  const capabilities = init.agentCapabilities;
+  if (init.protocolVersion !== 1) throw new Error('Antigravity requires ACP 1');
+  if (!init.authMethods?.some(({ id }) => id === 'oauth-personal')) throw new Error('Antigravity lost oauth-personal');
+  if (!capabilities?.loadSession) throw new Error('Antigravity cannot reload sessions');
+  if (!capabilities.mcpCapabilities?.http) throw new Error('Antigravity lost HTTP MCP');
+  if (!capabilities.promptCapabilities?.image) throw new Error('Antigravity no longer takes image input');
+}

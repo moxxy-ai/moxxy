@@ -123,6 +123,15 @@ the pane and the palette all read that list. Settings holds Providers, Voice,
 Jev, Vault and Preferences, and opens on Providers. Extensions holds MCP and
 Skills.
 
+Google appears alongside the other account choices during setup. In Providers,
+Google Antigravity uses the existing connection row, its letter tile and the
+masked authorization prompt. Searching for Google, Gemini, Antigravity or
+install agy opens Providers. The header and model setting use the account's
+selected model when the person has not chosen one. The connection row and
+the update card both offer Update only when Moxxy can run the updater.
+Otherwise they show the same manual instructions.
+OpenCode remains the account-free option.
+
 The Skills gallery has a "Workspace skills" box: a card holding a workspace
 picker (the active workspace until another is picked), the chosen folder in a
 small mono line, and that workspace's own skills, or a note naming the folders
@@ -165,8 +174,8 @@ Most people see one screen, the question "How do you want to start?"
 
 | Answer | What one press does |
 |---|---|
-| Continue with Claude / ChatGPT | Shown first, lit in the accent, only when that agent is already installed and signed in here; it switches to it and opens the chat. |
-| Use my Claude or ChatGPT plan | Opens the two plans. Each row says in plain words what is next ("Moxxy installs it for you", "Sign in with your ChatGPT account", "Signed in as …") and one press runs the whole chain: install, then the browser sign-in, then the chat. |
+| Continue with Claude / ChatGPT / Google | Appears first in the accent color when the agent is installed and signed in. One press selects it and opens the chat. |
+| Use an existing account | Offers Claude, ChatGPT and Google (including free Google accounts). Each row shows the next step. Moxxy installs the selected CLI if needed and guides the user through sign-in. For Google Antigravity, paste the one-time code or return URL into the masked field to finish. |
 | Start free | Installs OpenCode's free model if needed, then opens the chat. One press shows “Preparing…” while the installer waits for the bundled tools, then starts the installation automatically. |
 | I have an API key | A quiet link to the key form: the service, the key, a link to where keys are made, Connect. |
 

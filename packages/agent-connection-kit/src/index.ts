@@ -34,6 +34,7 @@ export {
   CLAUDE_CLI,
   CODEX_CLI,
   OPENCODE_CLI,
+  ANTIGRAVITY_CLI,
   agentCliTargetAt,
   checkAgentCli,
   agentCliOrigin,

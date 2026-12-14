@@ -283,6 +283,8 @@ async function executeChildLoop(args: {
       // Sum every provider call's tokens so the parent can show how much this
       // child consumed (input + output, matching a context-meter reading).
       capture.tokensUsed += (e.inputTokens ?? 0) + (e.outputTokens ?? 0);
+    } else if (e.type === 'abort') {
+      capture.error ??= 'Subagent stopped.';
     } else if (e.type === 'error' && e.kind === 'fatal') {
       capture.error = e.message;
     }

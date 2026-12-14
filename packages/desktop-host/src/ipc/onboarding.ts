@@ -77,7 +77,7 @@ export function registerOnboardingHandlers(pool: RunnerPool): void {
     const info = remote?.getInfo();
     const known = info?.providers.find((p) => p.name === provider);
     if (known) return known.authKind;
-    const OAUTH_FALLBACK = new Set(['claude-code', 'codex-agent', 'opencode']);
+    const OAUTH_FALLBACK = new Set(['claude-code', 'codex-agent', 'opencode', 'antigravity']);
     return OAUTH_FALLBACK.has(provider) ? 'oauth' : 'api-key';
   });
 }

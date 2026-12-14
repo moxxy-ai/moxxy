@@ -47,6 +47,7 @@ describe('settings.providerCatalog', () => {
       { name: 'claude-code', kind: 'agent' },
       { name: 'codex-agent', kind: 'agent' },
       { name: 'opencode', kind: 'agent' },
+      { name: 'antigravity', kind: 'agent' },
     ]);
   });
 });
@@ -149,6 +150,7 @@ describe('settings.providers', () => {
       expect.objectContaining({ name: 'claude-code', agentCli: expect.objectContaining({ state: 'missing' }) }),
       expect.objectContaining({ name: 'codex-agent', agentCli: expect.objectContaining({ state: 'missing' }) }),
       expect.objectContaining({ name: 'opencode', agentCli: expect.objectContaining({ state: 'missing' }) }),
+      expect.objectContaining({ name: 'antigravity', agentCli: expect.objectContaining({ state: 'missing' }) }),
     ]);
   });
 });

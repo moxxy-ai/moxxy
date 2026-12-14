@@ -31,7 +31,7 @@ const HELP = formatHelp({
       ],
     },
   ],
-  footer: ['<agent> is claude, codex or opencode. Moxxy checks every hour while it runs; this checks now.'],
+  footer: ['<agent> is claude, codex, opencode or agy. Moxxy checks every hour while it runs; this checks now.'],
 });
 
 export interface AgentsDeps {
