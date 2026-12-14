@@ -12,7 +12,7 @@ import type { RenderNode } from '@moxxy/client-core';
 export const OLDER_HISTORY_SCREENS = 4;
 
 export interface TranscriptNavigation {
-  scrollToIndex(options: { index: number | 'LAST'; align: 'end' | 'center'; behavior: 'auto' }): void;
+  scrollToIndex(options: { index: number | 'LAST'; align: 'start' | 'end' | 'center'; behavior: 'auto' }): void;
 }
 
 export interface TranscriptWindowOptions {

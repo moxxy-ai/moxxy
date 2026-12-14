@@ -1,6 +1,8 @@
 import { chatMessageOfCall, sharedWorkOfCall, type Block as FoldedBlock } from '@moxxy/chat-model';
 import { SkillGroupView } from '../SkillGroupView';
 import { EventBlockView, stamp } from './EventBlockView';
+import { pausedMessage } from '../chat-talk/chat-limit';
+import { PausedExchange } from '../chat-talk/PausedExchange';
 import { OutgoingChatMessage } from '../chat-talk/ChatMessages';
 import { SharedWorkBlock } from '../shared-work/SharedWorkBlock';
 import { ToolBlock } from './ToolBlock';
@@ -47,11 +49,13 @@ export function BlockView({
           </TraceEntry>
         );
       }
+      const paused = pausedMessage(block);
+      if (paused) return <TraceEntry kind="chat-out"><PausedExchange message={paused} /></TraceEntry>;
       const sent = chatMessageOfCall(block);
       if (sent) {
         return (
-          <TraceEntry kind="chat-out" meta={stamp(block.request.ts)}>
-            <OutgoingChatMessage message={sent} />
+          <TraceEntry kind="chat-out">
+            <OutgoingChatMessage message={sent} time={stamp(block.request.ts)} />
           </TraceEntry>
         );
       }

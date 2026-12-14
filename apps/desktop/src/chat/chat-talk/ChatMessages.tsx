@@ -17,11 +17,12 @@ const TONE: Record<ChatMessageStatus['kind'], ChatMessageTone> = {
 };
 
 /** A message this chat's agent sent to another chat, with where it stands. */
-export function OutgoingChatMessage({ message }: { readonly message: ChatMessageDisplay }): JSX.Element {
+export function OutgoingChatMessage({ message, time }: { readonly time?: string | undefined; readonly message: ChatMessageDisplay }): JSX.Element {
   const { status, end, failed } = useChatMessageStatus(message);
   const openChat = useOpenChat();
   return (
     <ChatMessageBubble
+      time={time}
       direction="out"
       chatId={message.chatId}
       chatName={message.chatName}
@@ -35,13 +36,14 @@ export function OutgoingChatMessage({ message }: { readonly message: ChatMessage
 }
 
 /** A message another chat wrote to this one, or its answer to this chat's message. */
-export function IncomingChatMessage({ event }: { readonly event: MoxxyEvent }): JSX.Element | null {
+export function IncomingChatMessage({ event, time }: { readonly time?: string | undefined; readonly event: MoxxyEvent }): JSX.Element | null {
   const openChat = useOpenChat();
   const { exchange } = useChatTalk();
   const incoming = incomingChatMessage(event);
   if (!incoming || event.type !== 'user_prompt') return null;
   return (
     <ChatMessageBubble
+      time={time}
       direction="in"
       lead={incomingLabel(incoming)}
       preview={incoming.role === 'reply' ? exchange.previews.get(event.turnId) : undefined}

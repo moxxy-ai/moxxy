@@ -147,9 +147,9 @@ describe('a message this chat sent to another chat', () => {
     expect(screen.getByTestId('chat-message-status')).toHaveTextContent('Answered');
   });
 
-  it('opens the other chat from its name', () => {
+  it('opens the other chat from the avatar in its named button', () => {
     inChatA(<BlockView block={sentCall()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open #Test review' }));
+    fireEvent.click(screen.getByTestId('session-avatar'));
     expect(calls).toContainEqual(['sessions.setActive', { id: B }]);
   });
 });
@@ -166,7 +166,12 @@ describe('a message from another chat', () => {
     expect(bubble.querySelector('blockquote')).toHaveTextContent('Which tests fail?');
     expect(bubble).not.toHaveTextContent('Who is on call?');
     expect(bubble).toHaveTextContent('Two fail.');
-    expect(screen.getAllByRole('button')).toHaveLength(1);
+    const quote = screen.getByLabelText('In reply to');
+    const toggle = screen.getByText('Which tests fail?');
+    expect(quote.querySelector('details')).not.toHaveAttribute('open');
+    fireEvent.click(toggle);
+    expect(quote.querySelector('details')).toHaveAttribute('open');
+    expect(bubble.querySelector('.chat-talk__head time')).toHaveTextContent(/\d\d:\d\d/);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

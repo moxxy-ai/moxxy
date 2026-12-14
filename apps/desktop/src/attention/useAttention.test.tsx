@@ -320,3 +320,22 @@ describe('useAttention', () => {
     expect(show).not.toHaveBeenCalled();
   });
 });
+
+it('keeps internal handoffs quiet while a decision still calls the person', async () => {
+  const rings: number[] = [];
+  render(<Probe ring={() => rings.push(1)} />);
+  start('b', 'worker');
+  act(() => chatStore.dispatch('b', { type: 'event', event: {
+    id: 'm1', turnId: 'worker', type: 'user_prompt', text: 'Check the last scene.', source: 'user',
+    origin: { kind: 'chat', name: 'Lead', chat: { role: 'request', sessionId: 'a', messageId: 'm', hop: 1, conversationId: 'c' } },
+  } as never }));
+  finish('b', 'worker');
+  await settle();
+  expect(getToasts()).toHaveLength(0);
+  expect(rings).toHaveLength(0);
+  start('b', 'worker2');
+  ask('b');
+  await settle();
+  expect(getToasts()).toHaveLength(1);
+  expect(rings).toHaveLength(1);
+});

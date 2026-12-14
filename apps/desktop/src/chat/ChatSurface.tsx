@@ -296,6 +296,8 @@ export function ChatSurface({
           <EmptyState ready={ready} />
         ) : (
           <Transcript
+            searching={Boolean(searchQuery)}
+            chatName={title?.subject ?? activeSessionName ?? undefined}
             events={filteredEvents}
             extensions={searchQuery ? EMPTY_EXTENSIONS : chat.extensions}
             streamingText={searchQuery ? '' : chat.streamingText}

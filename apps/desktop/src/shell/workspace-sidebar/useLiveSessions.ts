@@ -1,6 +1,7 @@
 import { useRef, useSyncExternalStore } from 'react';
 import { chatStore } from '@moxxy/client-core';
 import { turnInFlight } from '@/lib/turn-in-flight';
+import { teamActivity } from '@/chat/chat-talk/team-activity';
 import { lastMessageText } from './session-preview';
 
 /** What this window knows about its runs beyond the session list. */
@@ -31,7 +32,7 @@ export function useLiveSessions(ids: ReadonlyArray<string>): LiveSessions {
     const key: unknown[] = [];
     for (const id of ids) {
       const chat = chatStore.getChat(id);
-      key.push(id, chat.events, turnInFlight(chat));
+      key.push(id, chat.events, chat.activeTurnId, chat.sending, chat.error);
     }
     const previous = cache.current;
     if (previous.key.length === key.length && key.every((part, i) => part === previous.key[i])) {
@@ -41,7 +42,7 @@ export function useLiveSessions(ids: ReadonlyArray<string>): LiveSessions {
     const running = new Set<string>();
     for (const id of ids) {
       const chat = chatStore.getChat(id);
-      const text = lastMessageText(chat.events);
+      const text = teamActivity(chat)?.preview ?? lastMessageText(chat.events);
       if (text) latest.set(id, text);
       if (turnInFlight(chat)) running.add(id);
     }

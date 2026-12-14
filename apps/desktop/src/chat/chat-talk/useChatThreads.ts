@@ -1,4 +1,8 @@
-import { useMemo, useState } from 'react';
+import { teamReports } from './team-report';
+import type { ThreadHeader } from './ChatThreadHeader';
+import { eventOf, teamUpdates, type Peer } from './team-updates';
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { TranscriptNavigation } from '../useTranscriptViewport';
 import { chatMessageOfCall, incomingChatMessage } from '@moxxy/chat-model';
 import { keyOfNode, type RenderNode } from '@moxxy/client-core';
 
@@ -42,29 +46,70 @@ function threadsOf(nodes: readonly RenderNode[]): Thread[] {
   return threads;
 }
 
-export function useChatThreads(nodes: readonly RenderNode[]) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  return useMemo(() => {
-    const headers = new Map<RenderNode, { label: string; expanded: boolean; toggle: () => void }>();
+export function useChatThreads(
+  nodes: readonly RenderNode[],
+  outcomes: ReadonlyMap<string, unknown>,
+  searching: boolean,
+  navigation: RefObject<TranscriptNavigation | null>,
+) {
+  const opening = useRef<string | null>(null);
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const view = useMemo(() => {
+    const headers = new Map<RenderNode, ThreadHeader>();
     const hidden = new Set<RenderNode>();
-    for (const { messages, name } of threadsOf(nodes)) {
-      const [first, ...rest] = messages;
+    const grouped = new Set<RenderNode>();
+    const hiddenTurns = new Map<string, () => void>();
+    function group(messages: RenderNode[], label: string, peers?: readonly Peer[], duration?: string) {
+      const first = messages[0];
       const last = messages.at(-1);
-      if (!first || !last || messages.length < 4) continue;
-      // A new message always opens the thread again.
-      const id = keyOfNode(last);
-      const expanded = !collapsed.has(id);
-      if (!expanded) for (const node of rest) hidden.add(node);
+      if (!first || !last) return;
+      const id = peers ? 'team:' + keyOfNode(first) : 'chat:' + keyOfNode(last);
+      const toggle = () => setToggled((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      });
+      const expanded = peers ? toggled.has(id) : !toggled.has(id);
+      for (const node of messages) {
+        grouped.add(node);
+        if (expanded) continue;
+        if (node !== first) hidden.add(node);
+        const event = eventOf(node);
+        if (event) hiddenTurns.set(event.turnId, toggle);
+      }
       headers.set(first, {
-        label: `Conversation with #${name} · ${messages.length} messages`,
+        label,
         expanded,
-        toggle: () => setCollapsed((prev) => {
-          const next = new Set(prev);
-          if (!next.delete(id)) next.add(id);
-          return next;
-        }),
+        ...(peers ? { peers } : {}),
+        ...(duration ? { duration } : {}),
+        toggle: () => {
+          if (!expanded) opening.current = keyOfNode(first);
+          toggle();
+        },
       });
     }
-    return { headers, nodes: hidden.size ? nodes.filter((node) => !hidden.has(node)) : nodes };
-  }, [nodes, collapsed]);
+    const { reports, groups } = teamReports(nodes, outcomes);
+    if (searching) return { headers, hiddenTurns, nodes, reports: new Map<RenderNode, never>() };
+    for (const { members, label, peers, duration } of groups) group(members, label, peers, duration);
+    for (const { members, label, peers } of teamUpdates(nodes)) {
+      if (!members.some((node) => grouped.has(node))) group(members, label, peers);
+    }
+    for (const { messages, name } of threadsOf(nodes)) {
+      if (messages.length >= 4 && !messages.some((node) => grouped.has(node))) {
+        group(messages, `Conversation with #${name} · ${messages.length} messages`);
+      }
+    }
+    return { headers, hiddenTurns, reports, nodes: hidden.size ? nodes.filter((node) => !hidden.has(node)) : nodes };
+  }, [nodes, outcomes, searching, toggled]);
+  // Revealing past messages is a navigation, not an incoming turn to follow.
+  useLayoutEffect(() => {
+    const key = opening.current;
+    if (!key) return undefined;
+    opening.current = null;
+    const index = view.nodes.findIndex((node) => keyOfNode(node) === key);
+    if (index < 0) return undefined;
+    const frame = requestAnimationFrame(() => navigation.current?.scrollToIndex({ index, align: 'start', behavior: 'auto' }));
+    return () => cancelAnimationFrame(frame);
+  }, [navigation, view.nodes]);
+  return view;
 }

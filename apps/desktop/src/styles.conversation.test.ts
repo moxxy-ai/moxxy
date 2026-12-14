@@ -254,22 +254,29 @@ describe('styles.css — messages between chats', () => {
     expect(ruleFor(".chat-talk[data-direction='out']")).toContain('var(--color-bubble-rule)');
   });
 
-  it('marks the original question with the accent and limits only its excerpt to two lines', () => {
+  it('marks the original question with the accent and keeps its summary to one line', () => {
     expect(ruleFor('.chat-reply')).toContain('var(--color-primary)');
-    expect(ruleFor('.chat-reply > span')).toMatch(/-webkit-line-clamp:\s*2/);
-    expect(ruleFor('.chat-reply > span')).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(ruleFor('.chat-reply summary span')).toMatch(/text-overflow:\s*ellipsis/);
+    expect(ruleFor('.chat-reply summary span')).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  it('fits a team summary to its participants and separates it from the response', () => {
+    expect(ruleFor('.chat-thread')).toContain('align-self: flex-start');
+    expect(ruleFor('.chat-thread')).toContain('margin-bottom: var(--space-16)');
+    expect(ruleFor('.team-report__body h1')).toContain('var(--type-section)');
   });
 
   it('keeps chat exchanges compact without moving the time when the mouse enters', () => {
-    expect(ruleFor('.tr > .chat-talk + .tr__foot')).toContain('min-height: var(--space-16)');
-    expect(ruleFor('.chat-talk > .markdown-body > :last-child')).toContain('margin-bottom: 0 !important');
+    expect(ruleFor('.chat-talk__head time')).toContain('var(--color-text-muted)');
+    expect(ruleFor('.chat-talk__body > .markdown-body > :last-child')).toContain('margin-bottom: 0 !important');
     expect(ruleFor('.chat-talk__update')).toContain('background: none');
   });
 
-  it('says “Needs you” in amber, and lets “Reading…” breathe only when motion is welcome', () => {
-    expect(ruleFor(".chat-talk__status[data-tone='warn']")).toMatch(/var\(--color-amber-text\)/);
-    expect(ruleFor(".chat-talk__status[data-tone='live']")).toMatch(/animation:[^;]*infinite/);
-    expect(css).toMatch(/prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.chat-talk__status\[data-tone='live'\]\s*\{\s*animation:\s*none/);
+  it('keeps status text steady and marks activity with a dot', () => {
+    expect(ruleFor(".chat-talk__status[data-tone='warn']")).toContain('var(--color-amber-text)');
+    expect(ruleFor('.chat-talk__status')).toContain('var(--color-text-muted)');
+    expect(css).not.toMatch(/\.chat-talk__status[^{}]*\{[^}]*animation:/);
+    expect(ruleFor(".chat-talk__status[data-tone='live']::before")).toContain('var(--color-primary)');
   });
 
   it('underlines the other chat’s name on hover only for a real pointer', () => {

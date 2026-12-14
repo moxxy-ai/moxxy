@@ -1,3 +1,5 @@
+import { ChatTalkProvider } from './chat-talk/ChatTalkContext';
+import { BlockView } from './blocks/BlockView';
 /**
  * Pointing a message at other chats of the workspace, as on a messenger: `#`
  * opens a menu of the other chats (never this one, never another workspace's),
@@ -195,5 +197,43 @@ describe('Composer # menu', () => {
     );
     expect(screen.getByText(/#Test review: Which tests fail\?/u)).toBeInTheDocument();
     act(() => chatStore.setQueue('w-a', []));
+  });
+});
+
+describe('paused chat exchange', () => {
+  function paused(chat: string) {
+    const input = { chat, message: 'Keep the closing line.' };
+    const refusal = 'This chain of requests has reached its depth limit of 10. Stop here. Tell the person what is done and what still needs work.';
+    render(
+      <ChatTalkProvider workspaceId="w-a" events={[]}>
+        <BlockView block={{
+          kind: 'tool-call', id: 'retry',
+          request: { type: 'tool_call_requested', name: 'message_chat', input, callId: 'retry' } as never,
+          outcome: { type: 'tool_result', callId: 'retry', ok: true, output: refusal } as never,
+        }} />
+        <SendingComposer />
+      </ChatTalkProvider>,
+    );
+    return screen.getByTestId('composer-input') as HTMLTextAreaElement;
+  }
+
+  it('lets the person review the unsent message inline and keeps the existing draft', async () => {
+    const input = paused('w-b');
+    type(input, 'Earlier notes');
+    expect(screen.queryByTestId('block-tool')).toBeNull();
+    fireEvent.click(screen.getByText('Why did this pause?'));
+    expect(screen.getByText(/10 handoffs/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Draft message to #Test review' }));
+    expect(input.value).toBe('Earlier notes\n\n#Test review Keep the closing line.');
+    expect(sentTurns()).toEqual([]);
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(sentTurns()[0]).toMatchObject({ chats: [{ sessionId: 'w-b', name: 'Test review' }] });
+  });
+
+  it('never prepares a message to another workspace and never leaks an opaque id', () => {
+    paused('w-x');
+    expect(screen.getByText('Message not sent')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Draft message/ })).toBeNull();
+    expect(document.body).not.toHaveTextContent('w-x');
   });
 });

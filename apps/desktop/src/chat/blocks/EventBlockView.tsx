@@ -56,8 +56,8 @@ export function EventBlockView({
       // Another chat of the workspace wrote, or answered: a message, not a trigger.
       if (event.origin?.kind === 'chat') {
         return (
-          <TraceEntry kind="chat-in" meta={stamp(event.ts)}>
-            <IncomingChatMessage event={event} />
+          <TraceEntry kind="chat-in">
+            <IncomingChatMessage event={event} time={stamp(event.ts)} />
           </TraceEntry>
         );
       }

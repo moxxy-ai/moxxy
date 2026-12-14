@@ -57,3 +57,37 @@ describe('useLiveSessions', () => {
     expect(result.current).toBe(first);
   });
 });
+
+it('shows who is working for whom and removes the live claim once the turn ends', () => {
+  const { result } = renderHook(() => useLiveSessions(IDS));
+  act(() => {
+    chatStore.dispatch('live-b', { type: 'send_started', turnId: 'reply' });
+    chatStore.dispatch('live-b', { type: 'event', event: event('user_prompt', 'reply', {
+      text: 'Write the copy.', source: 'user',
+      origin: { kind: 'chat', name: 'Lead', chat: { role: 'request', sessionId: 'live-a', messageId: 'm', hop: 1, conversationId: 'c' } },
+    }) });
+  });
+  expect(result.current.latest.get('live-b')).toBe('Working for #Lead');
+  act(() => {
+    chatStore.dispatch('live-b', { type: 'event', event: event('assistant_message', 'reply', { content: 'Two drafts', stopReason: 'end_turn' }) });
+    chatStore.dispatch('live-b', { type: 'turn_complete', turnId: 'reply', error: null });
+  });
+  expect(result.current.latest.get('live-b')).toBe('Replied to #Lead · Two drafts');
+});
+
+it('retains the lead’s report title when a teammate confirms delivery afterwards', () => {
+  const { result } = renderHook(() => useLiveSessions(IDS));
+  const chat = { role: 'reply', sessionId: 'live-b', hop: 1, conversationId: 'root', outcome: 'answered' };
+  const origin = { kind: 'chat', name: 'Copy', chat: { ...chat, messageId: 'm1' } };
+  const history = [
+    event('user_prompt', 'root', { text: 'Write the campaign.' }),
+    event('user_prompt', 'reply', { text: 'Reviewed.', origin }),
+    event('assistant_message', 'reply', { content: '# Launch\n\n## Film\n\nShot list.', stopReason: 'end_turn' }),
+    event('user_prompt', 'late', { text: 'Sent the last change.', origin: { ...origin, chat: { ...chat, messageId: 'm2' } } }),
+    event('assistant_message', 'late', { content: 'Thanks, received.', stopReason: 'end_turn' }),
+  ];
+  act(() => {
+    for (const item of history) chatStore.dispatch('live-a', { type: 'event', event: item });
+  });
+  expect(result.current.latest.get('live-a')).toBe('Team response · Launch');
+});

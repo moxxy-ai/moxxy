@@ -503,17 +503,35 @@ reply keeps the depth of its request. Each further request adds one level.
 The host limits each chain to ten levels. Parallel requests can share a
 level, so a conversation can contain more than ten messages.
 
-Both directions stay in the agent column. An outgoing bubble has an outline
-and a header with the recipient, live delivery status and **End exchange**
-while the exchange is active. The chat name opens the other conversation.
-A short update from the sending turn uses the quieter commentary style.
-The answer has a filled bubble with the original question in a two-line
-inset above it. The accent marks the excerpt. The full original stays in
-the conversation. The lead matches replies by message and chat IDs. The
+Both directions stay in the agent column. Outgoing requests have a thin
+outline and send icon. The avatar and name share a keyboard-accessible link
+to the other chat. Time and delivery sit in the header. The reading label
+keeps its full contrast beside a steady Signal dot. **End exchange** stays
+available on live requests. Incoming messages have a separate author line
+and a filled bubble aligned under the name. The indent disappears in a
+narrow column. A one-line plain-text excerpt edged in Signal expands in
+place to show the full question. The lead matches replies by message and chat IDs. The
 recipient matches its final answer to the incoming request by turn ID.
 If the original has not loaded, the answer can stand alone. Delivery
 issues have their own labels. After restart, a sent message with neither
 a recorded reply nor an active delivery shows **Delivery unconfirmed**.
+
+Parallel waiting updates with the same short acknowledgement share a
+collapsed row of participant avatars. Its disclosure restores the requests
+and replies in order. A structured Markdown response in the initiating chat
+can show its own titled sections in a **Team response** card. A timed script
+can preview a quoted line from its final shot. The header uses the chat name
+and Moxxy mark. The response is still the author's text. A response alone
+does not certify task completion. After all matched replies arrive, **Team
+activity** folds the exchange above the response with elapsed time, including
+short late acknowledgements. Questions, errors and undelivered messages
+stay visible. Search reads the unfolded text and source links reveal their
+target. Other answers keep their regular bubbles.
+
+At the handoff limit, **Message not sent** shows the unsent text, the
+reason and a draft action for a uniquely identified chat of this workspace.
+The action appends to the composer's existing draft for review. Only the
+person sends it. The limit and workspace checks still apply.
 
 In the composer, `#` opens a menu of the other chats in this workspace.
 Search ignores case and accents. Chats with the same name show their IDs.
@@ -772,6 +790,12 @@ one for the same chat replaces the older, and a click brings the main window
 forward on that chat (`attention/show-banner.ts`). A chat removed while it
 answered calls for nothing, and an answer followed at once by its queued
 message calls only when the last of them is done.
+
+Routine chat handoffs, internal replies and brief receipts stay in the
+conversation and sidebar without a toast, chime or system banner. Loaded
+chats use the participant and direction in the preview. An acknowledgement
+after a team response keeps the response title in view. A decision,
+a blocked exchange or a lead response still uses the attention preferences.
 
 While the main window has the keyboard, a chat that calls also gets a toast in
 the top-right corner, under the header bar, with the same words as its banner;

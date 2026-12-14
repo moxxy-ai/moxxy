@@ -11,7 +11,8 @@ import {
 import { buildRenderNodes, keyOfNode, onShowInChat, type Extension, type RenderNode } from '@moxxy/client-core';
 import { AgentWorkLinkProvider } from './agent-work-link';
 import { BlockView } from './BlockView';
-import { AssistantMessageEntry } from './blocks/EventBlockView';
+import { TeamReport } from './chat-talk/TeamReport';
+import { AssistantMessageEntry, stamp } from './blocks/EventBlockView';
 import { AttachmentReaderProvider } from './attachments/AttachmentReaderContext';
 import { ToolIconProvider } from './ToolIconContext';
 import { ImagePreviewProvider } from './image-preview/ImagePreviewContext';
@@ -30,11 +31,14 @@ import { WorkGroupView } from './WorkGroupView';
 import { ModeTranscriptContext } from './modes/ModeTranscriptContext';
 import { PlanNextContext, type AnswerPlan } from './modes/plan-next';
 import { readModeEvents } from './modes/mode-events';
+import { ChatThreadHeader } from './chat-talk/ChatThreadHeader';
 import { useChatThreads } from './chat-talk/useChatThreads';
 import { useSourceTurn } from './chat-talk/useSourceTurn';
 import { ChatTalkProvider } from './chat-talk/ChatTalkContext';
 
 interface TranscriptProps {
+  readonly searching?: boolean;
+  readonly chatName?: string | undefined;
   readonly events: ReadonlyArray<MoxxyEvent>;
   readonly extensions: ReadonlyArray<Extension>;
   readonly streamingText: string;
@@ -134,6 +138,8 @@ function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingRea
 }
 
 export function Transcript({
+  chatName,
+  searching = false,
   events,
   extensions,
   streamingText,
@@ -179,10 +185,9 @@ export function Transcript({
     ),
     [events, extensions, compactTools, modes, running, hasOlder],
   );
-  const { headers, nodes } = useChatThreads(unfolded);
-  const foldVersion = foldRef.current?.version ?? events.length;
-
   const navigationRef = useRef<TranscriptNavigation>(null);
+  const { headers, nodes, reports, hiddenTurns } = useChatThreads(unfolded, modes.outcomes, searching, navigationRef);
+  const foldVersion = foldRef.current?.version ?? events.length;
 
   // The initial viewport opens on the last message.
   const [atBottom, setAtBottom] = useState(true);
@@ -258,7 +263,7 @@ export function Transcript({
   // on the first word, so finishing the answer cannot remove a row above it.
   const hideEmptyWait = Boolean(replyText && liveWork && !liveWork.comment && liveWork.steps === 0);
   const visibleNodes = useMemo(() => hideEmptyWait ? nodes.slice(0, -1) : nodes, [hideEmptyWait, nodes]);
-  useSourceTurn(workspaceId, visibleNodes, navigationRef, {
+  useSourceTurn(workspaceId, visibleNodes, navigationRef, hiddenTurns, {
     hasOlder, loading: loadingOlder, load: onReachedTop, cursor: oldestCursor,
   });
   const rowKeys = useTranscriptKeys(visibleNodes, workspaceId, Boolean(replyText));
@@ -273,7 +278,7 @@ export function Transcript({
     <ImagePreviewProvider value={onPreviewImage ?? null}>
     <AttachmentReaderProvider workspaceId={workspaceId}>
     <AgentWorkLinkProvider workspaceId={workspaceId ?? null}>
-    <ChatTalkProvider workspaceId={workspaceId ?? null} events={events}>
+    <ChatTalkProvider name={chatName} workspaceId={workspaceId ?? null} events={events}>
     {/* Relative wrapper so the jump-to-latest button can float over the
         scroller without joining the virtualised content. */}
     <div className="transcript">
@@ -294,16 +299,15 @@ export function Transcript({
           if (thread) return (
             <>
               <div className="transcript__row">
-                <button type="button" className="chat-thread" aria-expanded={thread.expanded} onClick={thread.toggle}>
-                  <span aria-hidden>{thread.expanded ? '▾' : '▸'}</span>
-                  {thread.label}
-                </button>
+                <ChatThreadHeader thread={thread} />
               </div>
               {thread.expanded && <Row node={node} workspaceId={workspaceId} foldVersion={foldVersion} />}
             </>
           );
           const e = node.kind === 'block' && node.block.kind === 'event' ? node.block.event : undefined;
           if (e?.type === 'assistant_message' && e.stopReason !== 'tool_use' && !modes.outcomes.has(e.id)) {
+            const report = reports.get(node);
+            if (report) return <div className="transcript__row"><TeamReport report={report} text={e.content} time={stamp(e.ts)} /></div>;
             return <div className="transcript__row"><AssistantMessageEntry event={e} text={e.content} /></div>;
           }
           return <Row node={node} workspaceId={workspaceId}

@@ -20,12 +20,18 @@ export function useSourceTurn(
   chatId: string | undefined,
   nodes: readonly RenderNode[],
   navigation: RefObject<TranscriptNavigation | null>,
+  hiddenTurns: ReadonlyMap<string, () => void>,
   older: { hasOlder?: boolean; loading: boolean; load?: () => void; cursor?: number | null },
 ) {
   const request = useSyncExternalStore(subscribe, () => target);
   const { hasOlder, loading, load, cursor } = older;
   useEffect(() => {
     if (!request || chatId !== request.chatId || loading || !nodes.length) return;
+    const reveal = hiddenTurns.get(request.turnId);
+    if (reveal) {
+      reveal();
+      return;
+    }
     const index = nodes.findIndex((node) =>
       node.kind === 'block' && node.block.kind === 'event' && node.block.event.turnId === request.turnId,
     );
@@ -39,5 +45,5 @@ export function useSourceTurn(
       requestSourceTurn(chatId);
     });
     return () => cancelAnimationFrame(frame);
-  }, [chatId, request, nodes, navigation, loading, hasOlder, load, cursor]);
+  }, [chatId, request, nodes, hiddenTurns, navigation, loading, hasOlder, load, cursor]);
 }

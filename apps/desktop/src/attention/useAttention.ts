@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { chatStore } from '@moxxy/client-core';
 import type { Desk } from '@moxxy/desktop-ipc-contract';
+import { teamActivity } from '../chat/chat-talk/team-activity';
 import { planAttention } from './attention-plan';
 import { bannerText } from './banner-text';
 import { callsForAttention, type Call } from './calls-for-attention';
@@ -56,7 +57,8 @@ export function useAttention({
   // React hands over the stores once they have settled, so an answer followed at
   // once by its queued message is still "working" and does not call.
   useEffect(() => {
-    const calls = callsForAttention({ before: before.current, after: activity, known: now.current.known });
+    const calls = callsForAttention({ before: before.current, after: activity, known: now.current.known })
+      .filter((call) => call.reason === 'asked' || !teamActivity(chatStore.getChat(call.sessionId))?.quiet);
     before.current = activity;
     if (calls.length === 0) return;
     const at = now.current;
