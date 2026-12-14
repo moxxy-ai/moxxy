@@ -174,8 +174,8 @@ Most people see one screen, the question "How do you want to start?"
 
 | Answer | What one press does |
 |---|---|
-| Continue with Claude / ChatGPT | Shown first, lit in the accent, only when that agent is already installed and signed in here; it switches to it and opens the chat. |
-| Use my Claude or ChatGPT plan | Opens the two plans. Each row says in plain words what is next ("Moxxy installs it for you", "Sign in with your ChatGPT account", "Signed in as …") and one press runs the whole chain: install, then the browser sign-in, then the chat. |
+| Continue with Claude / ChatGPT / Google | Appears first in the accent color when the agent is installed and signed in. One press selects it and opens the chat. |
+| Use an existing account | Offers Claude, ChatGPT and Google (including free Google accounts). Each row shows the next step. Moxxy installs the selected CLI if needed and guides the user through sign-in. For Google Antigravity, paste the one-time code or return URL into the masked field to finish. |
 | Start free | Installs OpenCode's free model if needed, then opens the chat. One press shows “Preparing…” while the installer waits for the bundled tools, then starts the installation automatically. |
 | I have an API key | A quiet link to the key form: the service, the key, a link to where keys are made, Connect. |
 
