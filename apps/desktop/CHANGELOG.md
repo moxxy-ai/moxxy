@@ -1,5 +1,29 @@
 # @moxxy/desktop
 
+## 0.54.0
+
+### Minor Changes
+
+- fc849b4: Connect Google Antigravity with a Google account, see the active model and use Moxxy tools and parallel subagents in a resumable chat. Clear account models on sign-out, show when a subagent was stopped and offer Update only for supported installations. Keep the indicator at 100% when Google refuses a request before the usage report catches up.
+
+### Patch Changes
+
+- f9e4bc5: WhatsApp is hidden for now, because its only link is an unofficial client that can get the linked number banned. The desktop Channels place no longer lists it, the plugin catalog and `moxxy onboard` no longer offer it, and new desktop installs no longer carry `@moxxy/plugin-channel-whatsapp`. The package itself stays, and conversations it recorded still read back. Moxxy now talks through Slack, Telegram and Discord.
+- 2e38920: The channel chat and Setup now offer the same connected agents and API models. Telegram shows Connecting until the bot reports its pairing state. Cancelling a pending tool request keeps the tool card marked Cancelled.
+- Updated dependencies [fc849b4]
+- Updated dependencies [f9e4bc5]
+- Updated dependencies [8040fdd]
+  - @moxxy/cli@0.53.0
+  - @moxxy/client-core@0.17.13
+  - @moxxy/desktop-host@0.18.12
+  - @moxxy/sdk@0.53.0
+  - @moxxy/runner@0.2.82
+  - @moxxy/client-platform-web@0.1.97
+  - @moxxy/chat-model@0.5.20
+  - @moxxy/desktop-ipc-contract@0.18.12
+  - @moxxy/plugin-vault@0.53.0
+  - @moxxy/workflows-builder@0.1.78
+
 ## 0.53.0
 
 ### Minor Changes

@@ -1,5 +1,16 @@
 # @moxxy/plugin-plugins-admin
 
+## 0.53.0
+
+### Patch Changes
+
+- f9e4bc5: WhatsApp is hidden for now, because its only link is an unofficial client that can get the linked number banned. The desktop Channels place no longer lists it, the plugin catalog and `moxxy onboard` no longer offer it, and new desktop installs no longer carry `@moxxy/plugin-channel-whatsapp`. The package itself stays, and conversations it recorded still read back. Moxxy now talks through Slack, Telegram and Discord.
+- 8040fdd: The Signal and iMessage channels are gone. The desktop Channels place no longer lists Signal or iMessage, the plugin catalog no longer offers `@moxxy/plugin-channel-signal` or `@moxxy/plugin-channel-imessage`, and `moxxy onboard` no longer offers Signal. Conversations those channels recorded still read back.
+- Updated dependencies [fc849b4]
+- Updated dependencies [8040fdd]
+  - @moxxy/config@0.53.0
+  - @moxxy/sdk@0.53.0
+
 ## 0.52.0
 
 ### Patch Changes

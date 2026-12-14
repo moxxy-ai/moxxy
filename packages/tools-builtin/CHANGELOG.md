@@ -1,5 +1,12 @@
 # @moxxy/tools-builtin
 
+## 0.1.42
+
+### Patch Changes
+
+- Updated dependencies [8040fdd]
+  - @moxxy/sdk@0.53.0
+
 ## 0.1.41
 
 ### Patch Changes

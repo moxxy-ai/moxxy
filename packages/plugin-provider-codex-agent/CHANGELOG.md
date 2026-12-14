@@ -1,5 +1,14 @@
 # @moxxy/plugin-provider-codex-agent
 
+## 0.53.0
+
+### Patch Changes
+
+- Updated dependencies [fc849b4]
+- Updated dependencies [8040fdd]
+  - @moxxy/agent-connection-kit@0.3.0
+  - @moxxy/sdk@0.53.0
+
 ## 0.52.0
 
 ### Patch Changes

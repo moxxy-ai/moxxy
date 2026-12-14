@@ -1,5 +1,12 @@
 # @moxxy/desktop-ipc-contract
 
+## 0.18.12
+
+### Patch Changes
+
+- Updated dependencies [8040fdd]
+  - @moxxy/sdk@0.53.0
+
 ## 0.18.11
 
 ### Patch Changes

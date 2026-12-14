@@ -1,5 +1,16 @@
 # @moxxy/client-core
 
+## 0.17.13
+
+### Patch Changes
+
+- fc849b4: Connect Google Antigravity with a Google account, see the active model and use Moxxy tools and parallel subagents in a resumable chat. Clear account models on sign-out, show when a subagent was stopped and offer Update only for supported installations. Keep the indicator at 100% when Google refuses a request before the usage report catches up.
+- Updated dependencies [8040fdd]
+  - @moxxy/sdk@0.53.0
+  - @moxxy/chat-model@0.5.20
+  - @moxxy/desktop-ipc-contract@0.18.12
+  - @moxxy/workflows-builder@0.1.78
+
 ## 0.17.12
 
 ### Patch Changes

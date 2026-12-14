@@ -1,5 +1,20 @@
 # @moxxy/plugin-telegram
 
+## 0.53.0
+
+### Patch Changes
+
+- b5e6b9e: `/tools` and `/skills` answer again in the Telegram bot. With hundreds of tools the list ran past Telegram's message size, Telegram refused it and the chat got nothing. Both bots now list the names only and say how to see more: `/tools gmail` lists the matching tools with what they do (the Discord commands take the word in their `name` option). Any command reply longer than one message now arrives in several, where Discord used to cut it off. In Telegram, `/cancel` also ends a permission prompt the turn was waiting on: the call is denied and the prompt loses its buttons.
+- 2e38920: The channel chat and Setup now offer the same connected agents and API models. Telegram shows Connecting until the bot reports its pairing state. Cancelling a pending tool request keeps the tool card marked Cancelled.
+- Updated dependencies [b5e6b9e]
+- Updated dependencies [fc849b4]
+- Updated dependencies [8040fdd]
+  - @moxxy/channel-kit@0.53.0
+  - @moxxy/core@0.53.0
+  - @moxxy/config@0.53.0
+  - @moxxy/sdk@0.53.0
+  - @moxxy/plugin-vault@0.53.0
+
 ## 0.52.0
 
 ### Patch Changes

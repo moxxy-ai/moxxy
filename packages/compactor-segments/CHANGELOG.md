@@ -1,5 +1,12 @@
 # @moxxy/compactor-segments
 
+## 0.0.37
+
+### Patch Changes
+
+- Updated dependencies [8040fdd]
+  - @moxxy/sdk@0.53.0
+
 ## 0.0.36
 
 ### Patch Changes

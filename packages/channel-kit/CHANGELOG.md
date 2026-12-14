@@ -1,5 +1,15 @@
 # @moxxy/channel-kit
 
+## 0.53.0
+
+### Patch Changes
+
+- b5e6b9e: `/tools` and `/skills` answer again in the Telegram bot. With hundreds of tools the list ran past Telegram's message size, Telegram refused it and the chat got nothing. Both bots now list the names only and say how to see more: `/tools gmail` lists the matching tools with what they do (the Discord commands take the word in their `name` option). Any command reply longer than one message now arrives in several, where Discord used to cut it off. In Telegram, `/cancel` also ends a permission prompt the turn was waiting on: the call is denied and the prompt loses its buttons.
+- 8040fdd: The Signal and iMessage channels are gone. The desktop Channels place no longer lists Signal or iMessage, the plugin catalog no longer offers `@moxxy/plugin-channel-signal` or `@moxxy/plugin-channel-imessage`, and `moxxy onboard` no longer offers Signal. Conversations those channels recorded still read back.
+- Updated dependencies [8040fdd]
+  - @moxxy/sdk@0.53.0
+  - @moxxy/chat-model@0.5.20
+
 ## 0.52.0
 
 ### Patch Changes
