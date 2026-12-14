@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChatStoreBridge, ConnectionBridge, __setApiOverride } from '@moxxy/client-core';
+import { ChatStoreBridge, ConnectionBridge, connectionStore, __setApiOverride } from '@moxxy/client-core';
 import type { ChannelEntry, ChannelRunMode, ChannelRuntimeStatus } from '@moxxy/desktop-ipc-contract';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { WindowWorkbench } from '../shell/WindowWorkbench';
 import { useWorkbench } from '../shell/useWorkbench';
-import { ChannelsSurface } from './ChannelsSurface';
+import { ChannelsIndex, ChannelsSurface } from './ChannelsSurface';
 
 import { withTranscriptLayout } from '../chat/transcript-test-layout';
 
@@ -13,6 +13,7 @@ withTranscriptLayout();
 
 afterEach(() => {
   cleanup();
+  connectionStore.setActive(null);
   __setApiOverride(null);
 });
 
@@ -45,7 +46,7 @@ const said = (seq: number, type: 'user_prompt' | 'assistant_message', text: stri
 
 // Fake IPC transport — the renderer ↔ main boundary — over a host whose
 // Discord bot runner is attached and holds a short conversation.
-function installHost(entry: ChannelEntry = discord()) {
+function installHost(entry: ChannelEntry = discord(), connected = true) {
   let runMode: ChannelRunMode = entry.status.runMode ?? 'manual';
   const invoke = vi.fn(async (cmd: string, args?: unknown) => {
     if (cmd === 'channels.list') return [{ ...entry, status: { ...entry.status, runMode } }];
@@ -55,18 +56,33 @@ function installHost(entry: ChannelEntry = discord()) {
     }
     if (cmd === 'channels.openChat') return { workspaceId: CHAT_ID };
     if (cmd === 'channels.setModel') return { ...entry.status, runMode, model: (args as { model: string }).model };
+    if (cmd === 'connection.activeWorkspace') return 'app';
     if (cmd === 'connection.snapshotAll') {
+      if (!connected) return [{ workspaceId: CHAT_ID, phase: { phase: 'idle' }, cliPath: null, attempts: 0, log: [] }];
       return [{ workspaceId: CHAT_ID, phase: { phase: 'connected', socket: 's', sessionId: CHAT_ID, activeProvider: 'p', activeMode: null }, cliPath: null, attempts: 0, log: [] }];
     }
     if (cmd === 'chat.loadHistory') {
       return { events: [said(0, 'user_prompt', 'Cześć'), said(1, 'assistant_message', 'W czym mogę pomóc?')], prevCursor: null };
     }
     if (cmd === 'session.activeTurn') return { turnId: null };
+    const app = (args as { workspaceId?: string } | undefined)?.workspaceId === 'app';
+    if (cmd === 'settings.providers') {
+      return [
+        { name: 'p', enabled: true, ready: true },
+        { name: 'openai', enabled: true, ready: true },
+        { name: 'codex-agent', enabled: true, agentName: 'Codex',
+          ...(app ? { agentCli: { state: 'current', signedIn: true } } : {}) },
+      ];
+    }
     if (cmd === 'session.info') {
       return {
         activeProvider: 'p',
         activeMode: 'default',
-        providers: [{ name: 'p', models: [{ id: 'm', contextWindow: 200_000 }] }],
+        providers: [
+          { name: 'p', models: [{ id: 'm', contextWindow: 200_000 }] },
+          { name: 'codex-agent', agentName: 'Codex', models: [{ id: app ? 'gpt-live' : 'fallback' }] },
+          { name: 'openai', models: [{ id: 'gpt-api' }] },
+        ],
         modes: ['default'],
         skills: [],
         tools: [],
@@ -114,6 +130,35 @@ function renderSurface() {
 }
 
 describe('ChannelsSurface', () => {
+  it('waits for the Telegram connection before announcing Live', async () => {
+    const status = { id: 'telegram', configured: true, running: true };
+    const host = installHost({
+      descriptor: {
+        ...discord().descriptor, id: 'telegram', name: 'Telegram',
+        connect: { kind: 'qr', title: 'Connect Telegram', hint: 'Scan' },
+      },
+      status,
+    });
+    render(<ChannelsIndex selected="telegram" onSelect={() => {}} />);
+    const row = await screen.findByTestId('channel-row-telegram');
+    expect(row).toHaveTextContent('Connecting');
+    expect(row.querySelector('[data-state="running"]')).toBeNull();
+    act(() => host.emit('channels.status', { ...status, connected: false }));
+    expect(row).toHaveTextContent('Pairing');
+    act(() => host.emit('channels.status', { ...status, connected: true }));
+    expect(row).toHaveTextContent('Live');
+    act(() => host.emit('channels.status', { ...status, running: false }));
+    expect(row).toHaveTextContent('Ready');
+  });
+
+  it('does not ask to start the bot while its chat is connecting', async () => {
+    installHost(discord(), false);
+    renderSurface();
+    await screen.findByTestId('channel-toggle-discord');
+    expect(await screen.findByText(/Connecting to Discord/)).toBeTruthy();
+    expect(screen.queryByText(/bot is not running/)).toBeNull();
+  });
+
   it('opens a configured channel as a live chat you can write in', async () => {
     const invoke = installHost();
     renderSurface();
@@ -150,6 +195,28 @@ describe('ChannelsSurface', () => {
       expect(invoke).toHaveBeenCalledWith('channels.setModel', { channelId: 'discord', model: 'p::m' }),
     );
     expect(invoke).not.toHaveBeenCalledWith('session.setModel', expect.anything());
+  });
+
+  it('offers the same signed-in agents and API models in the chat and Setup, saving only the bot pick', async () => {
+    const host = installHost();
+    renderSurface();
+    await screen.findByText('Cześć');
+    const checkCatalog = async () => {
+      fireEvent.click(await screen.findByRole('option', { name: 'openai' }));
+      expect(await screen.findByRole('option', { name: 'gpt-api' })).toBeTruthy();
+      fireEvent.click(await screen.findByRole('option', { name: 'codex-agent' }));
+      return screen.findByRole('option', { name: 'gpt-live' });
+    };
+
+    fireEvent.click(await screen.findByTestId('instrument-telemetry'));
+    fireEvent.click(await checkCatalog());
+    await waitFor(() => expect(host).toHaveBeenCalledWith('channels.setModel', {
+      channelId: 'discord', model: 'codex-agent::gpt-live',
+    }));
+    expect(host).not.toHaveBeenCalledWith('session.setProvider', expect.anything());
+    fireEvent.click(screen.getByTestId('channel-setup-discord'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change' }));
+    expect(await checkCatalog()).toBeTruthy();
   });
 
   it('opens a channel that is not set up yet on its setup page', async () => {

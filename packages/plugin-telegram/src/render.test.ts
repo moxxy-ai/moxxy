@@ -55,6 +55,18 @@ describe('TurnRenderer', () => {
     expect(after.activityHtml).toContain('✓');
   });
 
+  it('keeps the cancellation on the tool card when the agent reports a failed result afterwards', () => {
+    const r = new TurnRenderer();
+    r.accept(baseEvent({ type: 'tool_call_requested', callId: c1, name: 'Write', input: {}, source: 'model' }));
+    r.accept(baseEvent({ type: 'tool_call_denied', callId: c1, reason: 'user cancel' }, 1));
+    const frame = r.accept(baseEvent({
+      type: 'tool_result', callId: c1, ok: false, source: 'tool',
+      error: { kind: 'threw', message: 'The user does not want to proceed with this tool use.' },
+    }, 2));
+    expect(frame.activityHtml).toContain('Cancelled');
+    expect(frame.activityHtml).not.toContain('threw');
+  });
+
   it('marks failed tool calls with the error badge', () => {
     const r = new TurnRenderer();
     r.accept(baseEvent({ type: 'tool_call_requested', callId: c1, name: 'Read', input: {}, source: 'model' }, 0));

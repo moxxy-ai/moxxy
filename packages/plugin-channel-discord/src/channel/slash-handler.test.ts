@@ -28,3 +28,10 @@ describe('the voice call application commands', () => {
     expect(names).toEqual(expect.arrayContaining(['call', 'hangup']));
   });
 });
+
+describe('the /tools and /skills application commands', () => {
+  it.each(['tools', 'skills'])('/%s takes an optional word to show only the matching ones', (name) => {
+    const cmd = buildAppCommands(session()).find((c) => c.name === name);
+    expect(cmd?.options).toEqual([expect.objectContaining({ type: 3, name: 'name', required: false })]);
+  });
+});

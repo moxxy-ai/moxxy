@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, isProviderConnected } from '@moxxy/client-core';
 import type { ProviderInfo } from './types';
+import { watchModelCatalog } from './watchModelCatalog';
 
 export interface ProviderGroups {
   /** SDK · OAuth login: the agent app installed on this computer does the work. */
@@ -30,19 +31,12 @@ export function useConnectedProviders(
       setConnected('unknown');
       return;
     }
-    let live = true;
     setConnected('loading');
-    api()
-      .invoke('settings.providers', { workspaceId })
-      .then((entries) => {
-        if (live) setConnected(new Set(entries.filter(isProviderConnected).map((e) => e.name)));
-      })
-      .catch(() => {
-        if (live) setConnected('unknown');
-      });
-    return () => {
-      live = false;
-    };
+    return watchModelCatalog(
+      () => api().invoke('settings.providers', { workspaceId }),
+      (entries) => setConnected(new Set(entries.filter(isProviderConnected).map((e) => e.name))),
+      () => setConnected('unknown'),
+    );
   }, [workspaceId]);
 
   return useMemo(() => {

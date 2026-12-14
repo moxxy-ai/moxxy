@@ -162,6 +162,11 @@ other than the runs, the sidebar's head carries a back control. A place that
 needs a loaded session (Automations, Apps) is shown disabled, with
 the reason, while the session loads.
 
+In Channels, the list, folded group and sidebar share the same live indicator.
+Telegram shows Connecting during startup and Pairing while waiting for a chat.
+Only a paired bot shows Live. The chat header and Setup share the workspace’s
+connection and model catalog. Each bot keeps its own selection.
+
 First run is the one screen with no sidebar, because there is nothing to move
 between yet. It is one form on the sidebar's ground: the mark and a card
 (`onboarding/chrome/Shell.tsx`). It is written for someone who never

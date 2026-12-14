@@ -42,12 +42,14 @@ import { ContextMeter, contextLevel } from './ContextMeter';
  */
 export function Telemetry({
   workspaceId,
+  catalogWorkspaceId = workspaceId,
   info,
   selectedModel,
   disabled,
   onPick,
 }: {
   readonly workspaceId: string;
+  readonly catalogWorkspaceId?: string;
   readonly info: SessionInfo;
   readonly selectedModel: string | null;
   readonly disabled: boolean;
@@ -140,7 +142,7 @@ export function Telemetry({
                 Model
               </h3>
               <ProviderModelGrid
-                workspaceId={workspaceId}
+                workspaceId={catalogWorkspaceId}
                 providers={info.providers}
                 activeProvider={info.activeProvider}
                 activeModel={selectedModel}

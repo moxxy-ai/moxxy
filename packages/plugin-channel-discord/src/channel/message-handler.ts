@@ -1,5 +1,6 @@
 import { assertDefined, type ChannelHandle, type ClientSession as Session } from '@moxxy/sdk';
-import { applySessionAction, type ChatQuestions } from '@moxxy/channel-kit';
+import { applySessionAction, splitPlainText, type ChatQuestions } from '@moxxy/channel-kit';
+import { DISCORD_MESSAGE_LIMIT } from '../render.js';
 import { gateInbound } from '../allow-list.js';
 import type { InboundMessage } from '../schema.js';
 import type { DiscordApprovalResolver } from '../approval.js';
@@ -152,7 +153,7 @@ export async function handleInboundMessage(
       performSessionAction: (action, notice) =>
         performSessionAction(action, notice, state, deps, cb),
     });
-    if (reply) await ctx.reply(reply.length > 1_900 ? reply.slice(0, 1_899) + '…' : reply);
+    for (const part of splitPlainText(reply, DISCORD_MESSAGE_LIMIT)) await ctx.reply(part);
     return;
   }
 

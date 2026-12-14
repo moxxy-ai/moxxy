@@ -97,7 +97,8 @@ describe('SessionPersistence one-time setup (no per-flush open/close)', () => {
       source: 'user',
       text: 'first ever event',
     });
-    await persistence.flush();
+    // restoreEvents reads the event log. flush() only waits for the index.
+    await persistence.settleWrites();
 
     // Never went degraded, and the first event survived.
     expect(persistence.degraded).toBe(false);

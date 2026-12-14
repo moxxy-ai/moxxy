@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api, toErrorMessage } from '@moxxy/client-core';
+import { useCallback, useState } from 'react';
+import { toErrorMessage } from '@moxxy/client-core';
 import { startingModel } from '@moxxy/sdk/starting-model';
+import { useWorkspaceModelCatalog } from '../chat/agent-picker/useWorkspaceModelCatalog';
 import type { ProviderInfo } from '../chat/agent-picker/types';
 
 /**
@@ -45,29 +46,10 @@ export function useChannelModel(options: {
   const { channelId, model, workspaceId, setModel } = options;
   const choice = splitChoice(model);
   const [picking, setPicking] = useState(false);
-  const [providers, setProviders] = useState<ReadonlyArray<ProviderInfo>>([]);
-  const [appProvider, setAppProvider] = useState<string | null>(null);
+  const { catalog, error: catalogError } = useWorkspaceModelCatalog(picking ? workspaceId : null);
+  const providers = catalog?.providers ?? [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!picking || !workspaceId) return;
-    let live = true;
-    api()
-      .invoke('session.info', { workspaceId })
-      .then((info) => {
-        // null = the workspace's runner isn't attached yet; nothing to list.
-        if (!live || !info) return;
-        setProviders(info.providers);
-        setAppProvider(info.activeProvider);
-      })
-      .catch((e: unknown) => {
-        if (live) setError(toErrorMessage(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, [picking, workspaceId]);
 
   const save = useCallback(
     async (next: string | null): Promise<void> => {
@@ -106,10 +88,10 @@ export function useChannelModel(options: {
     closePicker: useCallback(() => setPicking(false), []),
     providers,
     workspaceId,
-    activeProvider: choice?.provider ?? appProvider,
+    activeProvider: choice?.provider ?? catalog?.activeProvider ?? null,
     activeModel: choice?.model ?? null,
     busy,
-    error,
+    error: error ?? catalogError,
     pick,
     resetToDefault: useCallback(() => save(null), [save]),
   };

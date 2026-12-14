@@ -1,7 +1,8 @@
 import { type Bot, type Context, InlineKeyboard } from 'grammy';
 import { assertDefined, isSelectableMode } from '@moxxy/sdk';
 import type { ClientSession as Session } from '@moxxy/sdk';
-import { resolveVoiceToggle } from '@moxxy/channel-kit';
+import { resolveVoiceToggle, skillsForChat, splitPlainText, toolsForChat } from '@moxxy/channel-kit';
+import { TELEGRAM_MESSAGE_LIMIT } from '../render.js';
 import { providerScreen } from './model-picker.js';
 import type { TelegramModel } from './model.js';
 
@@ -62,6 +63,7 @@ export async function runSlash(
   assertDefined(head, 'String.split always yields at least one element');
   const name = head.slice(1);
   const args = rest.join(' ');
+  const say = (reply: string) => sayInParts(ctx, reply);
 
   // 1) Shared registry dispatch.
   const registered = session.commands.get(name);
@@ -74,16 +76,14 @@ export async function runSlash(
         session,
       });
       if (result.kind === 'text') {
-        await ctx.reply(result.text);
+        await say(result.text);
       } else if (result.kind === 'session-action') {
         await cb.performSessionAction(ctx, result.action, result.notice);
       } else if (result.kind === 'error') {
-        await ctx.reply(`error: ${result.message}`);
+        await say(`error: ${result.message}`);
       }
     } catch (err) {
-      await ctx.reply(
-        `command /${name} failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      await say(`command /${name} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     return;
   }
@@ -91,7 +91,7 @@ export async function runSlash(
   // 2) Channel-local cases.
   switch (head) {
     case '/model':
-      if (args.trim()) await ctx.reply(await cb.model.run(args));
+      if (args.trim()) await say(await cb.model.run(args));
       else await renderModelPicker(ctx, cb.model);
       return;
     case '/mode':
@@ -120,34 +120,23 @@ export async function runSlash(
         noSynthesizerHint: VOICE_NO_SYNTH_HINT,
       });
       if (result.persist) await cb.setVoiceReplies(result.enabled);
-      await ctx.reply(result.reply);
+      await say(result.reply);
       return;
     }
-    case '/tools': {
-      const list = session.tools
-        .list()
-        .map((t) => `${t.name} — ${t.description}`)
-        .join('\n');
-      await ctx.reply(list || '(no tools registered)');
+    case '/tools':
+      await say(toolsForChat(session, args));
       return;
-    }
-    case '/skills': {
-      const list = session.skills
-        .list()
-        .map((s) => {
-          const triggers = s.frontmatter.triggers ?? [];
-          const triggerLine = triggers.length
-            ? `\n   triggers: ${triggers.map((t) => `"${t}"`).join(', ')}`
-            : '';
-          return `${s.frontmatter.name} — ${s.frontmatter.description}${triggerLine}`;
-        })
-        .join('\n');
-      await ctx.reply(list || '(no skills discovered)');
+    case '/skills':
+      await say(skillsForChat(session, args));
       return;
-    }
     default:
       await ctx.reply(`unknown command: ${head} (try /help)`);
   }
+}
+
+/** A text reply in as many messages as Telegram's size cap needs (one too long is refused outright). */
+async function sayInParts(ctx: Context, text: string): Promise<void> {
+  for (const part of splitPlainText(text, TELEGRAM_MESSAGE_LIMIT)) await ctx.reply(part);
 }
 
 /** `/model` without an argument: the providers first (see model-picker). */

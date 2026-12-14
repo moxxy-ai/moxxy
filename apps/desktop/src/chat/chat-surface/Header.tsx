@@ -118,6 +118,7 @@ export function Header({
           {agent.info && (
             <Telemetry
               workspaceId={workspaceId}
+              catalogWorkspaceId={agent.catalogWorkspaceId ?? workspaceId}
               info={agent.info}
               selectedModel={agent.selectedModel}
               disabled={agentDisabled}

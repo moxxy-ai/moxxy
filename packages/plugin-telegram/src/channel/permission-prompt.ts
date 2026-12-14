@@ -13,6 +13,9 @@ export interface PermissionPromptDeps {
   readonly logger?: { warn(msg: string, meta?: Record<string, unknown>): void };
 }
 
+/** What a prompt says once its turn was cancelled before anyone answered it. */
+const CANCELLED_NOTE = '⏹ Cancelled — no longer waiting for an answer.';
+
 /**
  * Render an inline-keyboard permission prompt for a pending tool call.
  * The decider promise resolves when the user clicks a button (routed
@@ -43,7 +46,14 @@ export async function askForPermission(
     (description ? `Desc: ${description}\n` : '') +
     `Input: ${truncate(JSON.stringify(call.input), 300)}`;
   try {
-    await deps.bot.api.sendMessage(deps.chatId, summary, { reply_markup: keyboard });
+    const bot = deps.bot;
+    const chatId = deps.chatId;
+    const sent = await bot.api.sendMessage(chatId, summary, { reply_markup: keyboard });
+    deps.resolver.showsPrompt(call.callId, async () => {
+      await bot.api.editMessageText(chatId, sent.message_id, `${summary}\n\n${CANCELLED_NOTE}`, {
+        reply_markup: { inline_keyboard: [] },
+      });
+    });
   } catch (err) {
     deps.logger?.warn('permission send failed', { err: String(err) });
     deps.resolver.resolvePending(call.callId, { mode: 'deny', reason: 'unable to render prompt' });
