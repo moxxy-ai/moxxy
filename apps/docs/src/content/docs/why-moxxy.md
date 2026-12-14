@@ -49,16 +49,6 @@ Three projects people reasonably consider instead of moxxy. All figures
 below were checked in early July 2026 and will drift — treat the linked
 sources as authoritative.
 
-|  | moxxy | [OpenClaw](https://github.com/openclaw/openclaw) | [pi](https://github.com/earendil-works/pi) | [Hermes](https://github.com/NousResearch/hermes-agent) |
-|---|---|---|---|---|
-| Language | TypeScript | TypeScript | TypeScript | Python |
-| GitHub stars (July 2026) | small, young project | ~381k | ~67k | ~208k |
-| Messaging channels | TUI, desktop, Telegram, Discord, Slack, HTTP | 23 (WhatsApp, Telegram, Slack, Discord, iMessage, …) | terminal-focused | Telegram, Discord, Slack, WhatsApp, Signal + more via one gateway |
-| Permission gating | every tool call, by default | allow-lists / pairing per channel | none by design (external containment) | approval hooks |
-| Sandboxing / isolation | opt-in capability isolators (inproc/worker/subprocess/wasm) | opt-in, off by default; main session runs on the host | delegated to containers/VMs | delegated to where you run it |
-| Swappable agent loop | yes — modes are plugins | no | no | no |
-| Multi-surface, one live session | yes (runner protocol) | gateway routes channels to sessions | n/a | gateway with cross-platform continuity |
-
 ### vs OpenClaw
 
 [OpenClaw](https://github.com/openclaw/openclaw) is the giant of the
