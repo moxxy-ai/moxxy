@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import { chatMentionsStore, desksStore, useChannels, useDesks } from '@moxxy/client-core';
-import { openChatContext } from '../../chat/composer/useComposerContexts';
 import { promptNewSession } from '../workspace-sidebar/new-session-prompt';
 import { openSharedWorkView } from '../shared-work/shared-work-view';
 import { chordLabel } from '@/hotkeys/chordLabel';
@@ -86,15 +85,6 @@ function useWorkspaceChatPlaces(): ReadonlyArray<Place & { readonly run: () => v
           keywords: ['join chats', 'dołącz czaty', session.name],
           target: { destination: 'chat' as const },
           run: () => chatMentionsStore.add(recipient, { sessionId: session.id, name: session.name, joined: true }),
-        },
-        {
-          id: `context/${session.id}`,
-          label: `Use context from #${session.name}`,
-          trail: session.model ?? desk.name,
-          icon: 'attach' as const,
-          keywords: ['context', 'kontekst', session.name],
-          target: { destination: 'chat' as const },
-          run: () => openChatContext(recipient, session.id),
         },
       ] : []),
       ...others.map((session) => ({

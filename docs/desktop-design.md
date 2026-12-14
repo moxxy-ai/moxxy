@@ -483,42 +483,43 @@ conversation. The window only shows the queue the host reports
 on the host's queue and show at once. The queue survives a reconnect of the
 chat's runner, but not quitting the app.
 
-Chats of one workspace can write to each other, the way a person writes to a
-colleague. The agent of a chat has two tools, `list_chats` and `message_chat`,
-which its runner hands to the host (`desktop-host/src/chat-messaging/`). The
-host reads the workspace again at every message, so a chat that moved to
-another workspace is out of reach, and a chat in the same folder but another
-workspace never is. The message goes into the other chat's queue like a
-message from the person, starting that chat's runner when it has none, and
-runs on that chat's own model. When that turn ends, its final answer comes
-back to the chat that wrote as a new message; the reply itself is not sent on.
-The model reads both as coming from another agent, never from the person
-(`user_prompt.origin.kind === 'chat'`). One message of the person leads to at
-most ten messages between chats. A message taken out of the queue, or left
-unread because the chat was deleted or closed, comes back as "could not
-answer", so the chat that wrote is never left waiting.
+### Messages between chats
 
-These messages look like a messenger's, not like tool rows
-(`chat/chat-talk/`). What this chat's agent sent (`message_chat`, whose result
-carries a `chat-message` display) is an outgoing message on the agent's side:
-"To", the other chat's avatar and `#name` (pressing it opens that chat), the
-whole text in an agent bubble, and under it a status read live from the other
-chat (`chatMessageStatus` in `@moxxy/chat-model`): Sent, Queued with its place,
-Reading… breathing in the muted text, Needs you in amber, then Answered, Ended
-without an answer or Not read. The answer carries the message’s id. While
-the host is handling a request or its reply, **End exchange** sits beside
-the status. After a restart a message with no recorded reply and no live
-delivery says **Delivery unconfirmed**. A message from another chat comes in the same way, "From" or
-"Answer from", its bubble edged with a thin line of the accent so it never
-reads as this chat's own agent; an answer this chat gives to such a message
-says under it where it went ("Sent back to #name"). Such a message is never
-folded into Tools or the Worked group. In the composer, `#` opens a menu of the
-other chats of the workspace (never this one), matched without regard to case
-or accents, with the id beside two chats of one name; it appears without
-animation and takes the keys the `@` menu does (`useWordMenu` in client-core
-drives both). + → Join chats adds a chat as a chip with its avatar instead.
-The chats a message points to go with it (`chatMentionsStore`), a `#name`
-edited away no longer counts, and the model reads which chat each `#name` is.
+In the desktop app, `list_chats` finds other chats in this workspace,
+`message_chat` sends a request and `share_work` starts a set of steps or a
+joint decision. The host checks both chats’ workspace membership again at
+delivery. Sharing a folder grants no access. Each chat uses its own queue,
+model and permissions.
+
+The person can ask “#Review what did we decide about the release?” in the
+composer. The lead asks that chat for the relevant information. The other
+agent answers from its own conversation. Selecting a chat alone never fetches
+its history. The reply returns as a new turn marked as another agent’s input.
+
+When asked to keep working together, the lead reviews each result and can
+send the next specific request to the same chat by ID. The agent decides
+whether to proceed, report completion or explain a blocker. An automatic
+reply keeps the depth of its request. Each further request adds one level.
+The host limits each chain to ten levels. Parallel requests can share a
+level, so a conversation can contain more than ten messages.
+
+Both directions stay in the agent column. An outgoing bubble has an outline
+and a header with the recipient, live delivery status and **End exchange**
+while the exchange is active. The chat name opens the other conversation.
+A short update from the sending turn uses the quieter commentary style.
+The answer has a filled bubble with the original question in a two-line
+inset above it. The accent marks the excerpt. The full original stays in
+the conversation. The lead matches replies by message and chat IDs. The
+recipient matches its final answer to the incoming request by turn ID.
+If the original has not loaded, the answer can stand alone. Delivery
+issues have their own labels. After restart, a sent message with neither
+a recorded reply nor an active delivery shows **Delivery unconfirmed**.
+
+In the composer, `#` opens a menu of the other chats in this workspace.
+Search ignores case and accents. Chats with the same name show their IDs.
+The menu opens without animation and uses the same keys as the `@` menu
+(`useWordMenu` in client-core drives both). The message carries the selected
+chat IDs. Editing away a `#name` removes the reference.
 A waiting message from another chat says who it is from, the sidebar preview
 names the writer, and ⌘K lists the workspace's other chats by `#name` and
 "New session".
@@ -562,15 +563,12 @@ An image whose bytes were left out is read back in slices when its thumbnail
 is drawn (`chat/attachments/`, `chat.readAttachment`); until then, and if the
 read fails, it is drawn as the file chip.
 
-### Shared work and quotes
+### Shared work and conversation history
 
-The composer’s + menu and the command palette offer **Join chats** and
-**Use context from a chat**. Joining adds a participant. Taking a quote
-adds a removable chip with its source and a one-line preview. The picker
-uses a search field and a scrolling list, with a check mark and an accent
-border on each selected message. **Select text** opens a read-only field
-for selecting a passage with the mouse or keyboard. **Quote selection**
-adds just those words. The other chat stays idle.
+The + menu and command palette offer **Join chats**. A chat selected with
+`#` appears inline in the draft and the sent bubble, as do recognized `@`
+mentions. Chats added from the menu appear above the draft. Earlier
+messages with manually attached quotes keep their links to the source turn.
 
 **Shared work** in the palette shows the current workspace’s work under
 Running, Needs you and Finished. Each entry uses the same Steps-style card
@@ -580,8 +578,8 @@ stay with their authors and quotes keep their source. Change the wording
 or assignee before a step runs. Retry keeps finished steps. Stop affects
 only this work.
 
-A sent prompt keeps the chips for its chats and quotes. A quote or result
-opens its source turn, loading older pages if necessary. After two exchanges
+A shared result or an existing quote opens its source turn, loading older
+pages if necessary. After two exchanges
 with the same chat, a disclosure above the first bubble folds just those
 messages. The person’s own questions remain visible. Another message opens
 the thread again. The disclosure aligns with the message column. Dialogs

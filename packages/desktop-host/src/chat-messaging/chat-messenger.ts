@@ -13,7 +13,7 @@ import type { ChatOrigin, TriggerOrigin } from '@moxxy/sdk';
 import type { WorkspaceRegistry } from '@moxxy/workspace-registry';
 import type { TurnOutcome, TurnRequest } from '../turn-queue.js';
 
-/** Messages between chats one message of the person may lead to. */
+/** Maximum depth of each chain of requests. Parallel requests share a depth. */
 export const DEFAULT_MAX_CHAT_HOPS = 10;
 
 /** What the messenger needs to know about a chat's live driver. */
@@ -97,8 +97,8 @@ export class ChatMessenger {
     if (exchange.hop > this.maxHops) {
       return {
         text:
-          `This exchange between chats has reached its limit of ${this.maxHops} messages. ` +
-          'Do not write to another chat now; answer the person with what you have.',
+          `This chain of requests has reached its depth limit of ${this.maxHops}. ` +
+          'Stop here. Tell the person what is done and what still needs work.',
       };
     }
 
@@ -132,16 +132,11 @@ export class ChatMessenger {
     }
     const queued = 'queuedId' in result || busy;
     const delivered = { messageId: message.messageId, chatId: target.id, chatName: target.name, queued };
-    if (queued) {
-      return {
-        text:
-          `Sent to #${target.name}. It is busy, so your message waits until it is free; ` +
-          'its answer comes back to you as a new message. You can end your turn.',
-        delivered,
-      };
-    }
+    const waiting = queued ? ' It is busy, so your message waits until it is free.' : '';
     return {
-      text: `Sent to #${target.name}. Its answer comes back to you as a new message, so you can end your turn.`,
+      text: `Sent to #${target.name}.${waiting} Its answer starts a new turn here automatically. ` +
+        'Do not poll or resend. End this turn with at most a brief progress update if you need that answer. ' +
+        'Wait for the actual reply before reporting a result.',
       delivered,
     };
   }

@@ -112,7 +112,7 @@ export interface ChatOrigin {
   readonly role: 'request' | 'reply';
   /** One exchange started by one message of the person, across every chat it reaches. */
   readonly conversationId: string;
-  /** How many messages between chats led here since the person last wrote. */
+  /** Request depth in this chain, starting at one. Replies keep the request's depth. */
   readonly hop: number;
   /** The message this is, or answers: a reply carries the id of the message it answers. */
   readonly messageId: string;

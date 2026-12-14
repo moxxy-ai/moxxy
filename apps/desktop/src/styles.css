@@ -2854,29 +2854,48 @@ button.prompt-mention:focus-visible { outline: 2px solid var(--color-on-action);
   color: var(--color-text-dim);
 }
 
-/* --- Messages between chats -----------------------------------------
- * Chats of a workspace write to each other as people do on a messenger: the
- * other chat's avatar and name over the bubble, and under what this chat sent,
- * how far it got. Both sit on the agent's side; a message from another chat
- * keeps a thin accent edge so it never reads as this chat's own agent. */
-
-.chat-talk {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-4);
-  min-width: 0;
-  max-width: min(100%, 640px);
+/* Messages between chats share the agent column. Only the person's bubble uses the action fill. */
+.tr > .chat-talk + .tr__foot { min-height: var(--space-16); }
+.chat-talk__update {
+  background: none;
+  padding: 0 14px var(--space-6);
+  font-size: var(--type-label);
+}
+.chat-talk__update > .markdown-body { color: var(--color-text-muted) !important; }
+/* MarkdownBody sets paragraph margins inline, including on the last paragraph. */
+.chat-talk > .markdown-body > :last-child,
+.chat-reply + .markdown-body > :last-child { margin-bottom: 0 !important; }
+.chat-talk[data-direction='out'] {
+  background: var(--color-main-bg);
+  box-shadow: inset 0 0 0 1px var(--color-bubble-rule);
 }
 .chat-talk__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  margin-bottom: var(--space-6);
+  font: var(--type-label)/1.4 var(--font-chrome);
+  color: var(--color-text-muted);
+}
+.chat-talk__peer {
   display: flex;
   align-items: center;
   gap: var(--space-6);
   min-width: 0;
-  font-size: var(--type-label);
-  color: var(--color-text-dim);
+  max-width: 100%;
+  white-space: nowrap;
 }
-.chat-talk__head > .avatar { --row-bg: var(--color-bg); }
+.chat-talk__peer > .avatar { --row-bg: var(--color-bubble); }
+.chat-talk__end {
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-bubble);
+  font: inherit;
+  color: var(--color-text);
+  cursor: pointer;
+}
 .chat-talk__name {
   min-width: 0;
   overflow: hidden;
@@ -2892,21 +2911,43 @@ button.prompt-mention:focus-visible { outline: 2px solid var(--color-on-action);
 }
 @media (hover: hover) and (pointer: fine) {
   .chat-talk__name:hover { text-decoration: underline; }
+  .chat-talk__end:hover { background: var(--color-bubble-rule); }
 }
+.chat-talk__end:focus-visible,
 .chat-talk__name:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
   border-radius: var(--radius-chip);
 }
-.chat-talk[data-direction='in'] .chat-talk__bubble {
-  box-shadow: inset 2px 0 0 var(--color-primary);
-}
 .chat-talk__status {
-  padding: 0 var(--space-6);
-  font-size: var(--type-micro);
-  color: var(--color-text-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-inline-start: auto;
 }
-.chat-talk__status[data-tone='done'] { color: var(--color-text-muted); }
+.chat-reply {
+  margin: 0 0 var(--space-6);
+  padding: var(--space-6) var(--space-12);
+  border-inline-start: 3px solid var(--color-primary);
+  border-radius: var(--radius-tag) var(--radius-block) var(--radius-block) var(--radius-tag);
+  background: var(--color-bubble-inset);
+  color: var(--color-text-muted);
+  font: var(--type-label)/1.45 var(--font-prose);
+}
+.chat-reply > strong {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-reply > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .chat-talk__status[data-tone='warn'] { font-weight: 600; color: var(--color-amber-text); }
 .chat-talk__status[data-tone='live'] {
   color: var(--color-text-muted);
@@ -3872,44 +3913,6 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   padding: var(--space-8) var(--space-12) 0;
 }
 
-/* A chat joined to the message: its avatar and #name, dropped with its ×. */
-.context-picker, .context-picker__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
-}
-.context-picker__list { max-height: 48vh; overflow-y: auto; }
-.context-picker__row { position: relative; }
-.context-picker__actions { display: flex; justify-content: flex-end; gap: var(--space-8); }
-.context-picker__select { position: absolute; top: var(--space-4); right: var(--space-4); }
-.context-picker__message {
-  width: 100%;
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-12);
-  background: var(--color-card-bg);
-  border: 1px solid var(--color-card-border);
-  border-radius: var(--radius-block);
-  color: var(--color-text);
-  font: inherit;
-  text-align: left;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.context-picker__message[aria-pressed='true'] { border-color: var(--color-accent); }
-.context-picker__author {
-  display: flex;
-  padding-right: 92px;
-  gap: var(--space-6);
-  justify-content: space-between;
-  color: var(--color-text-muted);
-  font-size: var(--type-label);
-}
-.context-picker__message:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-@media (hover: hover) and (pointer: fine) {
-  .context-picker__message:enabled:hover { background: var(--color-input-soft); }
-}
 .chat-thread {
   display: inline-flex;
   align-self: flex-start;

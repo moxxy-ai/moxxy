@@ -68,6 +68,9 @@ describe('chat tools on the runner', () => {
     remote.setChatsResolver({ list: async () => ({ text: '' }), message: async () => ({ text: '' }) });
     await until(() => session.tools.has('message_chat'));
     expect(session.tools.has('list_chats')).toBe(true);
+    const description = session.tools.list().find((tool) => tool.name === 'message_chat')?.description;
+    expect(description).toContain('earlier discussion');
+    expect(description).toContain('review each result');
   });
 
   it('hands message_chat to the client that runs the turn and gives the model its answer', async () => {

@@ -66,6 +66,45 @@ export function incomingChatMessage(event: MoxxyEvent): IncomingChatMessage | nu
   };
 }
 
+export interface ChatReplyPreview {
+  readonly role: IncomingChatMessage['role'];
+  readonly chatName: string;
+  readonly text: string;
+}
+
+export interface ChatExchangeIndex {
+  readonly previews: ReadonlyMap<string, ChatReplyPreview>;
+  readonly sentTurns: ReadonlySet<string>;
+}
+
+/** Match both sides from the loaded transcript alone. A name or row position is never an address. */
+export function chatExchangeIndex(events: readonly MoxxyEvent[]): ChatExchangeIndex {
+  const sent = new Map<string, ChatMessageDisplay>();
+  const previews = new Map<string, ChatReplyPreview>();
+  const sentTurns = new Set<string>();
+  for (const event of events) {
+    if (event.type === 'tool_result') {
+      const message = chatMessageOfCall({ outcome: event });
+      if (message) {
+        sent.set(message.messageId, message);
+        sentTurns.add(event.turnId);
+      }
+      continue;
+    }
+    if (event.type !== 'user_prompt') continue;
+    const incoming = incomingChatMessage(event);
+    if (!incoming || incoming.workId) continue;
+    const { role, chatName, messageId, outcome } = incoming;
+    if (role === 'request') {
+      previews.set(event.turnId, { role, chatName, text: event.text });
+    } else if (!outcome || outcome === 'answered') {
+      const question = sent.get(messageId);
+      if (question?.chatId === incoming.chatId) previews.set(event.turnId, { role, chatName, text: question.message });
+    }
+  }
+  return { previews, sentTurns };
+}
+
 export type ChatMessageStatus =
   | { readonly kind: 'unconfirmed' }
   | { readonly kind: 'sent' }

@@ -86,6 +86,24 @@ const type = (input: HTMLTextAreaElement, value: string) =>
 const sentTurns = () => calls.filter(([name]) => name === 'session.enqueueTurn').map(([, args]) => args);
 
 describe('Composer # menu', () => {
+  it('asks a chat about its own history inline, without a context picker or fetching its log', async () => {
+    const input = renderComposer();
+    fireEvent.click(screen.getByRole('button', { name: /more/i }));
+    expect(screen.queryByRole('menuitem', { name: /Use context from/i })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    type(input, '#te');
+    fireEvent.keyDown(input, { key: 'Tab' });
+    type(input, input.value + 'what did we agree about the release?');
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(sentTurns()[0]).toMatchObject({
+      prompt: '#Test review what did we agree about the release?',
+      chats: [{ sessionId: 'w-b', name: 'Test review' }],
+    });
+    expect(sentTurns()[0]).not.toHaveProperty('contexts');
+    expect(calls.some(([channel]) => channel === 'chat.context')).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('marks a picked multi-word name in place until edited and leaves unpicked hashes as text', () => {
     const input = renderComposer();
     type(input, 'see #123 then ask #te');

@@ -82,6 +82,17 @@ function inChatA(node: JSX.Element, events: ReadonlyArray<MoxxyEvent> = []): voi
 }
 
 describe('a message this chat sent to another chat', () => {
+  it('distinguishes a progress update after sending from the final answer in the next turn', () => {
+    const request = event('send', { type: 'tool_result', ok: true, output: { display: sent } });
+    const update = event('send', { type: 'assistant_message', content: 'Checking with Review.', stopReason: 'end_turn' });
+    const reply = chatPrompt('result', 'Two fail.', { sessionId: B, role: 'reply', messageId: sent.messageId }, 'Test review');
+    const final = event('result', { type: 'assistant_message', content: 'Here are the results.', stopReason: 'end_turn' });
+    inChatA(<><EventBlockView event={update} /><EventBlockView event={final} /></>, [request, update, reply, final]);
+    expect(screen.getByText('Checking with Review.').closest('.tr')).toHaveAttribute('data-kind', 'commentary');
+    expect(screen.getByText('Here are the results.').closest('.tr')).toHaveAttribute('data-kind', 'agent');
+    expect(screen.queryByRole('blockquote')).toBeNull();
+  });
+
   it('ends the live exchange from the sent message without stopping the whole chat', async () => {
     inChatA(<BlockView block={sentCall()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'End exchange' }));
@@ -104,6 +115,8 @@ describe('a message this chat sent to another chat', () => {
     expect(bubble.querySelector('[data-testid="session-avatar"]')).not.toBeNull();
     expect(screen.queryByTestId('block-tool')).toBeNull();
     expect(screen.getByTestId('chat-message-status')).toHaveTextContent('Sent');
+    expect(screen.getByRole('status')).toHaveTextContent('Sent');
+    expect(bubble.querySelector('.chat-talk__head')).toHaveTextContent('Sent');
   });
 
   it('follows the other chat: queued, reading, needs you', () => {
@@ -142,6 +155,30 @@ describe('a message this chat sent to another chat', () => {
 });
 
 describe('a message from another chat', () => {
+  it('shows the specific question inside its reply, with no extra action or dialog', () => {
+    const answer = chatPrompt('ta', 'Two fail.', { sessionId: B, role: 'reply', messageId: sent.messageId }, 'Test review');
+    const first = event('tx', { type: 'tool_result', ok: true, output: { display: sent } });
+    const next = event('tx', { type: 'tool_result', ok: true, output: {
+      display: { ...sent, messageId: 'm-2', message: 'Who is on call?' },
+    } });
+    inChatA(<EventBlockView event={answer} />, [first, next, answer]);
+    const bubble = screen.getByTestId('chat-message');
+    expect(bubble.querySelector('blockquote')).toHaveTextContent('Which tests fail?');
+    expect(bubble).not.toHaveTextContent('Who is on call?');
+    expect(bubble).toHaveTextContent('Two fail.');
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('shows an undelivered request as a delivery issue rather than a reply', () => {
+    const failed = chatPrompt('ta', 'Chat closed.', {
+      sessionId: B, role: 'reply', messageId: sent.messageId, outcome: 'unread',
+    }, 'Test review');
+    inChatA(<EventBlockView event={failed} />, [failed]);
+    expect(screen.getByTestId('chat-message')).toHaveTextContent('Not read');
+    expect(screen.getByTestId('chat-message')).not.toHaveTextContent('Answer from');
+  });
+
   it('comes in with the writer’s avatar and name, and its whole text in view', () => {
     inChatA(
       <EventBlockView
@@ -174,6 +211,9 @@ describe('a message from another chat', () => {
     const asked = chatPrompt('t2', 'Which tests fail?', { sessionId: B, role: 'request', messageId: 'm-9' }, 'Release planning');
     const reply = event('t2', { type: 'assistant_message', content: 'Two fail.', stopReason: 'end_turn' });
     inChatA(<AssistantMessageEntry text="Two fail." event={reply as never} />, [asked, reply]);
-    expect(screen.getByTestId('chat-reply-back')).toHaveTextContent('Sent back to #Release planning');
+    const answer = screen.getByTestId('block-assistant');
+    expect(answer.querySelector('blockquote')).toHaveTextContent('Which tests fail?');
+    expect(answer).toHaveTextContent('Reply to #Release planning');
+    expect(answer).toHaveTextContent('Two fail.');
   });
 });

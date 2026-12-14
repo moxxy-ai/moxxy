@@ -1,19 +1,16 @@
+import type { ChatReplyPreview } from '@moxxy/chat-model';
+import { Icon } from '@moxxy/desktop-ui';
 import { SessionAvatar } from '../../shell/workspace-sidebar/SessionAvatar';
 import { MarkdownBody } from '../MarkdownBody';
+import { ReplyPreview } from './ReplyPreview';
 
 export type ChatMessageTone = 'live' | 'warn' | 'done' | 'dim';
 
-/**
- * One message between two chats of a workspace, drawn as on a messenger: the
- * other chat's avatar and name over the bubble, and under an outgoing one, how
- * far it has got. `out` is what this chat sent; `in` what the other chat wrote
- * (`answer` when it answers this chat's message, `step` when it is a step of a
- * shared work the other chat leads).
- */
+/** Keep the participant, delivery state and reply together in one bubble. */
 export function ChatMessageBubble({
   direction,
-  answer = false,
-  step = false,
+  lead = 'To',
+  preview,
   chatId,
   chatName,
   text,
@@ -23,9 +20,8 @@ export function ChatMessageBubble({
   onOpenChat,
 }: {
   readonly direction: 'out' | 'in';
-  readonly answer?: boolean;
-  /** A step of a shared work the other chat leads. */
-  readonly step?: boolean;
+  readonly lead?: string;
+  readonly preview?: ChatReplyPreview | undefined;
   readonly chatId: string;
   readonly chatName: string;
   readonly text: string;
@@ -34,34 +30,33 @@ export function ChatMessageBubble({
   readonly endFailed?: boolean | undefined;
   readonly onOpenChat: (chatId: string) => void;
 }): JSX.Element {
-  const lead = direction === 'out' ? 'To' : answer ? 'Answer from' : step ? 'Step from' : 'From';
   return (
-    <div className="chat-talk" data-direction={direction} data-testid="chat-message">
+    <div className="bubble bubble--agent chat-talk" data-direction={direction} data-testid="chat-message">
       <div className="chat-talk__head">
-        <SessionAvatar id={chatId} name={chatName} size="bar" />
-        <span className="chat-talk__lead">{lead}</span>
-        <button
-          type="button"
-          className="chat-talk__name"
-          aria-label={`Open #${chatName}`}
-          title={`Open #${chatName}`}
-          onClick={() => onOpenChat(chatId)}
-        >
-          #{chatName}
-        </button>
-      </div>
-      <div className="bubble bubble--agent chat-talk__bubble">
-        <MarkdownBody text={text} streaming={false} />
-      </div>
-      {status && (
-        <div className="chat-talk__head">
-          <span className="chat-talk__status" data-tone={status.tone} data-testid="chat-message-status">
+        <div className="chat-talk__peer">
+          <SessionAvatar id={chatId} name={chatName} size="bar" />
+          <span>{lead}</span>
+          <button
+            type="button"
+            className="chat-talk__name"
+            aria-label={`Open #${chatName}`}
+            title={`Open #${chatName}`}
+            onClick={() => onOpenChat(chatId)}
+          >
+            #{chatName}
+          </button>
+        </div>
+        {status && (
+          <span role="status" className="chat-talk__status" data-tone={status.tone} data-testid="chat-message-status">
+            {status.tone === 'done' && <Icon name="check" size={14} aria-hidden />}
             {status.text}
           </span>
-          {onEnd && <button type="button" className="chat-talk__name" onClick={onEnd}>End exchange</button>}
-          {endFailed && <span role="alert">Couldn’t end exchange. Try again.</span>}
-        </div>
-      )}
+        )}
+        {onEnd && <button type="button" className="chat-talk__end" onClick={onEnd}>End exchange</button>}
+      </div>
+      {endFailed && <span role="alert">Couldn’t end exchange. Try again.</span>}
+      {preview && <ReplyPreview preview={preview} />}
+      <MarkdownBody text={text} streaming={false} />
     </div>
   );
 }

@@ -108,7 +108,7 @@ describe('ChatMessenger, two chats talking', () => {
     expect(b.prompts()).toHaveLength(1);
   });
 
-  it('lets A ask a follow-up, which counts as the next message of the same exchange', async () => {
+  it('returns each result to the lead for the next step until the lead finishes', async () => {
     const ws = await workspace(['Release planning', 'Test review']);
     const [aId, bId] = ws.ids as [string, string];
     const messenger = messengerFor(ws.registry);
@@ -117,16 +117,22 @@ describe('ChatMessenger, two chats talking', () => {
       textReply('Asked.'),
       toolUseReply('message_chat', { chat: bId, message: 'Is the runner-pool one a regression?' }, 'call-2'),
       textReply('Asked again.'),
+      toolUseReply('message_chat', { chat: bId, message: 'Fix and verify the regression.' }, 'call-3'),
+      textReply('Verifying.'),
       textReply('Done.'),
     ]);
-    const b = await chat(() => messenger, bId, [textReply('Two fail.'), textReply('Yes, since yesterday.')]);
+    const b = await chat(() => messenger, bId, [textReply('Two fail.'), textReply('Yes, since yesterday.'), textReply('Tests pass.')]);
 
-    await drivers.get(aId)?.enqueueTurn({ prompt: 'Find out about failing tests' });
-    await until(() => a.prompts().length === 3);
-    expect(b.prompts().map((p) => p.text)).toEqual(['Which tests fail?', 'Is the runner-pool one a regression?']);
-    expect(b.prompts()[1]?.origin?.chat?.hop).toBe(2);
-    expect(b.prompts()[1]?.origin?.chat?.conversationId).toBe(b.prompts()[0]?.origin?.chat?.conversationId);
-    expect(a.prompts().at(-1)?.text).toBe('Yes, since yesterday.');
+    await drivers.get(aId)?.enqueueTurn({ prompt: 'Work with Test review until the regression is fixed.' });
+    await until(() => a.prompts().length === 4 && messenger.pending(aId).length === 0);
+    expect(b.prompts().map((p) => p.text)).toEqual([
+      'Which tests fail?', 'Is the runner-pool one a regression?', 'Fix and verify the regression.',
+    ]);
+    expect(b.prompts().map((p) => p.origin?.chat?.hop)).toEqual([1, 2, 3]);
+    expect(new Set(b.prompts().map((p) => p.origin?.chat?.conversationId)).size).toBe(1);
+    expect(a.prompts().at(-1)?.text).toBe('Tests pass.');
+    expect(a.toolOutput('call-2')).toContain('Do not poll');
+    expect(a.toolOutput('call-2')).toContain('Wait for the actual reply before reporting a result');
   });
 
   it('queues the message when the other chat is busy, and delivers it after its current turn', async () => {
@@ -274,7 +280,7 @@ describe('ChatMessenger, two chats talking', () => {
 
     await drivers.get(aId)?.enqueueTurn({ prompt: 'talk to the test chat' });
     await until(() => a.session.log.ofType('tool_result').length === 2);
-    expect(a.toolOutput('call-2')).toContain('limit');
+    expect(a.toolOutput('call-2')).toContain('depth limit');
     expect(b.prompts().map((p) => p.text)).toEqual(['First']);
   });
 

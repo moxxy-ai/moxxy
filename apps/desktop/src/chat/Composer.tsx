@@ -35,8 +35,6 @@ import type { CommandInfo } from './command-palette/types';
 import { useComposerMentions } from './composer/useComposerMentions';
 import { useComposerChats } from './composer/useComposerChats';
 import { ChatMenu } from './composer/ChatMenu';
-import { ContextPicker } from './composer/ContextPicker';
-import { useComposerContexts } from './composer/useComposerContexts';
 import { ChatChip } from './composer/ChatChip';
 import { getSessionDraft, setSessionDraft } from './composer/sessionDrafts';
 import { useDictation } from './composer/useDictation';
@@ -167,7 +165,6 @@ export function Composer({
   const setDraftEmpty = useCallback(() => setDraft(''), [setDraft]);
   const mentions = useComposerMentions(agent.info?.skills, draft, setDraft, taRef);
   const chats = useComposerChats(workspaceId, draft, setDraft, taRef);
-  const contexts = useComposerContexts(workspaceId, chats.others);
   const closeGoal = useCallback(() => setGoalArmed(false), []);
 
   const inFlight = activeTurnId !== null || sending;
@@ -341,10 +338,6 @@ export function Composer({
           taRef.current?.focus();
         },
       },
-    }, {
-      icon: 'attach',
-      label: 'Use context from a chat',
-      submenu: { ...submenu, onSelect: contexts.open },
     });
   }
   if (agent.info) {
@@ -390,7 +383,7 @@ export function Composer({
           goalArmed={goalArmed}
           onStandDownGoal={closeGoal}
         />
-        {(attachments.length > 0 || queued.length > 0 || chats.joined.length > 0 || contexts.parts.length > 0) && (
+        {(attachments.length > 0 || queued.length > 0 || chats.joined.length > 0) && (
           <div className="cmdbar__pending">
             {chats.joined.map((chat) => (
               <ChatChip
@@ -399,16 +392,6 @@ export function Composer({
                 name={chat.name}
                 onRemove={() => chats.unjoin(chat.sessionId)}
               />
-            ))}
-            {contexts.parts.map((part, index) => (
-              <span className="chat-chip" data-testid="context-chip" key={index} title={part.text}>
-                <Icon name="attach" size={12} />
-                <span className="chat-chip__name">#{part.name} · {part.text}</span>
-                <button type="button" className="chat-chip__remove" aria-label={`Remove context from #${part.name}`}
-                  onClick={() => contexts.remove(index)}>
-                  <Icon name="x" size={12} />
-                </button>
-              </span>
             ))}
             {attachments.map((a) => (
               <AttachmentChip
@@ -523,7 +506,6 @@ export function Composer({
           {notice}
         </p>
       )}
-      {contexts.picker && <ContextPicker picker={contexts.picker} />}
       {actions && (
         <ShellPalette
           workspaceId={workspaceId}

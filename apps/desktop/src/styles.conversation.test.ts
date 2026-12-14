@@ -248,13 +248,22 @@ describe('styles.css — a question that blocks the run', () => {
 
 
 describe('styles.css — messages between chats', () => {
-  it('draws them on the agent’s side, the other chat’s name over the bubble', () => {
-    expect(ruleFor('.chat-talk')).toMatch(/align-items:\s*flex-start/);
-    expect(ruleFor('.chat-talk__head')).toMatch(/display:\s*flex/);
+  it('wraps the sender and delivery details together in a narrow chat', () => {
+    expect(ruleFor('.chat-talk__head')).toMatch(/flex-wrap:\s*wrap/);
+    expect(ruleFor('.chat-talk__name')).toMatch(/text-overflow:\s*ellipsis/);
+    expect(ruleFor(".chat-talk[data-direction='out']")).toContain('var(--color-bubble-rule)');
   });
 
-  it('edges a message from another chat with the accent, so it never reads as this chat’s agent', () => {
-    expect(ruleFor(".chat-talk[data-direction='in'] .chat-talk__bubble")).toMatch(/var\(--color-primary\)/);
+  it('marks the original question with the accent and limits only its excerpt to two lines', () => {
+    expect(ruleFor('.chat-reply')).toContain('var(--color-primary)');
+    expect(ruleFor('.chat-reply > span')).toMatch(/-webkit-line-clamp:\s*2/);
+    expect(ruleFor('.chat-reply > span')).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  it('keeps chat exchanges compact without moving the time when the mouse enters', () => {
+    expect(ruleFor('.tr > .chat-talk + .tr__foot')).toContain('min-height: var(--space-16)');
+    expect(ruleFor('.chat-talk > .markdown-body > :last-child')).toContain('margin-bottom: 0 !important');
+    expect(ruleFor('.chat-talk__update')).toContain('background: none');
   });
 
   it('says “Needs you” in amber, and lets “Reading…” breathe only when motion is welcome', () => {
@@ -290,17 +299,12 @@ describe('styles.css — the shared work card', () => {
   });
 });
 
-it('keeps long context messages inside the picker and visibly marks a chosen message', () => {
-  expect(ruleFor('.context-picker__message')).toMatch(/overflow-wrap:\s*anywhere/);
-  expect(ruleFor(".context-picker__message[aria-pressed='true']")).toMatch(/var\(--color-accent/);
-});
-
 it('wraps long decisions and their actions on a narrow conversation', () => {
   expect(ruleFor('.work-decision')).toMatch(/overflow-wrap:\s*anywhere/);
   expect(ruleFor('.work-decision__actions')).toMatch(/flex-wrap:\s*wrap/);
 });
 
-it('uses the active text colour for modal titles, including portalled chat pickers', () => {
+it('uses the active text colour for modal titles, including portalled dialogs', () => {
   expect(ruleFor('.moxxy-modal')).toContain('color: var(--color-text)');
 });
 

@@ -1,4 +1,5 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { chatExchangeIndex, type ChatExchangeIndex } from '@moxxy/chat-model';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { useChatExchanges } from '@moxxy/client-core';
 
@@ -7,10 +8,11 @@ interface ChatTalk {
   readonly workspaceId: string | null;
   /** Its events: the answers to its messages, and the prompts its answers go back to. */
   readonly events: ReadonlyArray<MoxxyEvent>;
+  readonly exchange: ChatExchangeIndex;
   readonly pending: readonly string[] | undefined;
 }
 
-const NONE: ChatTalk = { workspaceId: null, events: [], pending: undefined };
+const NONE: ChatTalk = { workspaceId: null, events: [], exchange: chatExchangeIndex([]), pending: undefined };
 const ChatTalkContext = createContext<ChatTalk>(NONE);
 
 /** What the messages between chats in a transcript read about the chat on screen. */
@@ -24,7 +26,8 @@ export function ChatTalkProvider({
   readonly children: ReactNode;
 }): JSX.Element {
   const pending = useChatExchanges(workspaceId);
-  return <ChatTalkContext.Provider value={{ workspaceId, events, pending }}>{children}</ChatTalkContext.Provider>;
+  const exchange = useMemo(() => chatExchangeIndex(events), [events]);
+  return <ChatTalkContext.Provider value={{ workspaceId, events, exchange, pending }}>{children}</ChatTalkContext.Provider>;
 }
 
 export function useChatTalk(): ChatTalk {

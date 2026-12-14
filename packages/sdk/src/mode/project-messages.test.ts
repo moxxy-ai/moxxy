@@ -116,6 +116,8 @@ describe('projectUserPrompt, a message from another chat', () => {
     expect(text).toContain('#Test review');
     expect(text).toContain('not the person');
     expect(text).toContain('goes back to it');
+    expect(text).toContain('only the relevant details');
+    expect(text).toContain('not the transcript');
     expect(text.endsWith('Which tests fail?')).toBe(true);
   });
 
@@ -125,6 +127,23 @@ describe('projectUserPrompt, a message from another chat', () => {
     expect(text).toContain('#Test review');
     expect(text).toContain('not an instruction from the person');
     expect(text.endsWith('Two tests fail.')).toBe(true);
+  });
+
+  it('resumes the requested task with the same peer by id and stops on a failed delivery', () => {
+    const reply = chat('reply');
+    const read = (outcome: 'answered' | 'unread' | 'no-answer') => {
+      const origin = { ...reply, chat: { ...reply.chat, outcome } };
+      const [block] = projectUserPrompt(userPrompt(0, { text: 'Result', origin }), noElision);
+      return (block as { text: string }).text;
+    };
+    expect(read('answered')).toContain('message_chat');
+    expect(read('answered')).toContain('s-b');
+    expect(read('answered')).toContain('until done');
+    expect(read('answered')).toContain('ask for missing details instead of guessing');
+    for (const reason of ['unread', 'no-answer'] as const) {
+      expect(read(reason)).toContain('Do not retry automatically');
+      expect(read(reason)).not.toContain('message_chat');
+    }
   });
 });
 
@@ -165,6 +184,8 @@ describe('projectUserPrompt, chats the person pointed to', () => {
     const text = (block as { text: string }).text;
     expect(text.startsWith('Ask #Test review which tests fail')).toBe(true);
     expect(text).toContain('#Test review is the chat with id s-b');
+    expect(text).toContain('earlier discussion');
+    expect(text).toContain('ask that chat');
     expect(text).toContain('message_chat');
     expect(text).toContain('share_work');
   });

@@ -10,6 +10,7 @@ import {
 } from '@moxxy/sdk';
 import {
   chatMessageOfCall,
+  chatExchangeIndex,
   chatMessageStatus,
   chatMessageStatusText,
   incomingChatMessage,
@@ -52,6 +53,28 @@ function call(name: string, output?: unknown): { request: ToolCallRequestedEvent
 const idle = { events: [], activeTurnId: null, queue: [], asking: false };
 
 describe('chat messages in a transcript', () => {
+  it('pairs replies with their exact request on both sides, even when answers arrive out of order', () => {
+    const sent = (display: ChatMessageDisplay): MoxxyEvent => ({
+      ...prompt('a', ''), type: 'tool_result', callId: display.messageId, ok: true, output: { display },
+    } as MoxxyEvent);
+    const reply = (id: string, peer = 's-b') =>
+      prompt('reply-' + id, 'Result', { sessionId: peer, role: 'reply', messageId: id });
+    const { previews, sentTurns } = chatExchangeIndex([
+      sent(message), sent({ ...message, messageId: 'm-2', message: 'What changed?' }),
+      reply('m-2'), reply('m-1'), reply('unknown'),
+      sent({ ...message, messageId: 'm-3' }), reply('m-3', 'different-peer'),
+      sent({ ...message, messageId: 'm-5' }),
+      prompt('failed', 'Not read', { sessionId: 's-b', role: 'reply', messageId: 'm-5', outcome: 'unread' }),
+      prompt('other', 'Private question'),
+      prompt('request', 'Can you verify it?', { sessionId: 's-b', role: 'request', messageId: 'm-4' }),
+    ]);
+    expect(previews.get('reply-m-1')).toMatchObject({ role: 'reply', text: 'Which tests fail?' });
+    expect(previews.get('reply-m-2')?.text).toBe('What changed?');
+    expect(previews.get('request')).toMatchObject({ role: 'request', text: 'Can you verify it?', chatName: 'Test review' });
+    expect(previews.size).toBe(3);
+    expect([...sentTurns]).toEqual(['a']);
+  });
+
   it('knows the calls drawn as talk between chats, also as an agent connection names them', () => {
     expect(isChatTalkCallName('message_chat')).toBe(true);
     expect(isChatTalkCallName('mcp__moxxy__message_chat')).toBe(true);

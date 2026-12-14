@@ -14,7 +14,8 @@ import { ModeOutcomeCard } from '../modes/ModeOutcomeCard';
 import { useModeNote, useModeOutcome } from '../modes/ModeTranscriptContext';
 import { usePlanCard } from '../modes/plan-next';
 import { IncomingChatMessage } from '../chat-talk/ChatMessages';
-import { useReplyGoesBack } from '../chat-talk/useReplyGoesBack';
+import { useChatAnswer } from '../chat-talk/useChatAnswer';
+import { ReplyPreview } from '../chat-talk/ReplyPreview';
 
 export function AssistantMessageEntry({ text, event, commentary = false, streaming = false }: {
   readonly text: string;
@@ -22,15 +23,17 @@ export function AssistantMessageEntry({ text, event, commentary = false, streami
   readonly commentary?: boolean;
   readonly streaming?: boolean;
 }): JSX.Element {
-  const back = useReplyGoesBack(event && !commentary ? String(event.turnId) : undefined);
+  const back = useChatAnswer(event && !commentary && event.stopReason === 'end_turn' ? event.turnId : undefined);
   return (
-    <TraceEntry kind={commentary ? 'commentary' : 'agent'}
+    <TraceEntry kind={commentary || back?.update ? 'commentary' : 'agent'}
       meta={event ? stamp(event.ts) : streaming && !commentary ? '' : undefined}
       actions={event && <ActionRow text={text} />}>
-      <AssistantBlock text={text} streaming={streaming} stopReason={event?.stopReason} />
-      {back && (
+      <AssistantBlock text={text} streaming={streaming} stopReason={event?.stopReason} chatUpdate={back?.update}>
+        {back?.preview && <ReplyPreview preview={back.preview} />}
+      </AssistantBlock>
+      {back?.destination && (
         <span className="chat-talk__back" data-testid="chat-reply-back">
-          Sent back to #{back.chatName}
+          Sent back to #{back.destination.chatName}
         </span>
       )}
     </TraceEntry>

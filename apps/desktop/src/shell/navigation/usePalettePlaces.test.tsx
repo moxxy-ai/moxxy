@@ -129,7 +129,7 @@ describe('usePalettePlaces, the chats of the workspace', () => {
     const join = result.current.places.find((place) => place.label === 'Join #Test review');
     if (join) act(() => result.current.onPlace?.(join));
     expect(chatMentionsStore.take('w-a', '')).toEqual([{ sessionId: 'w-b', name: 'Test review' }]);
-    expect(labels).toContain('Use context from #Test review');
+    expect(labels).not.toContain('Use context from #Test review');
     expect(labels).not.toContain('Use context from #Elsewhere');
 
     const chat = result.current.places.find((place) => place.label === '#Test review');

@@ -30,7 +30,9 @@ export function chatTools(bridge: ChatToolsBridge): ReadonlyArray<ToolDef> {
         'Send a message to another chat of this workspace, as you would write to a colleague. ' +
         'It returns at once; the other chat works on it in its own turn and its final answer ' +
         'comes back to you as a new message. Use the chat id from list_chats, or the name the ' +
-        'person wrote after # when only one chat has it. To ask a follow-up, send another message.',
+        'person wrote after # when only one chat has it. Ask that chat directly for context ' +
+        'from an earlier discussion. If asked to collaborate until done, review each result ' +
+        'and send the next concrete step to the same id until complete or blocked.',
       inputSchema: z.object({
         chat: z.string().min(1).max(256).describe('The chat id, or its exact name.'),
         message: z.string().min(1).max(20_000).describe('What you write to that chat.'),
