@@ -1,0 +1,77 @@
+{
+  "name": "@moxxy/plugin-provider-antigravity",
+  "version": "0.53.0",
+  "description": "Google Antigravity agent for Moxxy over the official agy ACP server.",
+  "keywords": [
+    "moxxy",
+    "google",
+    "antigravity",
+    "gemini",
+    "acp"
+  ],
+  "homepage": "https://moxxy.ai",
+  "bugs": {
+    "url": "https://github.com/moxxy-ai/moxxy/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moxxy-ai/moxxy.git",
+    "directory": "packages/plugin-provider-antigravity"
+  },
+  "author": "Michal Makowski <michal.makowski97@gmail.com>",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist .turbo"
+  },
+  "dependencies": {
+    "@moxxy/agent-connection-kit": "workspace:*",
+    "@moxxy/sdk": "workspace:*",
+    "@moxxy/plugin-provider-acp": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@moxxy/tsconfig": "workspace:*",
+    "@moxxy/vitest-preset": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "moxxy": {
+    "plugin": {
+      "entry": "./dist/index.js",
+      "kind": "provider"
+    },
+    "catalog": {
+      "label": "Google Antigravity (Gemini)",
+      "description": "Use Gemini through the Antigravity CLI with your Google account and Moxxy tools.",
+      "provides": [
+        {
+          "category": "provider",
+          "name": "antigravity"
+        }
+      ],
+      "provider": {
+        "auth": "oauth"
+      }
+    }
+  }
+}

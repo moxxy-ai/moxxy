@@ -18,7 +18,7 @@ import {
   usedUpLimitText,
 } from '@moxxy/channel-kit';
 
-const TELEGRAM_MESSAGE_LIMIT = 4000; // 4096 minus a safety margin
+export const TELEGRAM_MESSAGE_LIMIT = 4000; // 4096 minus a safety margin
 
 /**
  * Minimum activity-block line count before the final frame folds it into an
@@ -136,7 +136,8 @@ export class TurnRenderer {
       }
       case 'tool_result': {
         const entry = this.tools.get(String(event.callId));
-        if (!entry) break;
+        // An agent may follow a denial with its own generic tool failure.
+        if (!entry || (!event.ok && entry.status.kind === 'denied')) break;
         const started =
           entry.status.kind === 'pending' ? entry.status.startedAt : Date.now();
         const ms = Date.now() - started;
@@ -310,6 +311,7 @@ function statusBadge(status: ToolStatus): string {
     case 'err':
       return `✗ error: <i>${escape(status.message).slice(0, 80)}</i>`;
     case 'denied':
+      if (status.reason === 'user cancel') return '▪ <i>Cancelled</i>';
       return `✗ <i>denied: ${escape(status.reason).slice(0, 80)}</i>`;
   }
 }

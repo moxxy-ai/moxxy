@@ -69,8 +69,8 @@ try {
 
   // Reproduce the real clean-machine contract: Node/npm are present, but Git
   // is not a desktop prerequisite. The copied seed lock must keep npm from
-  // re-resolving WhatsApp → Baileys → libsignal through a git URL while adding
-  // the unrelated optional local voice package.
+  // re-resolving any seeded dependency through a git URL while adding the
+  // unrelated optional local voice package.
   const noGitEnv = {
     ...smokeEnv,
     PATH: path.dirname(process.execPath),

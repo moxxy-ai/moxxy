@@ -1,5 +1,15 @@
 # @moxxy/runner
 
+## 0.2.82
+
+### Patch Changes
+
+- Updated dependencies [fc849b4]
+- Updated dependencies [8040fdd]
+  - @moxxy/core@0.53.0
+  - @moxxy/config@0.53.0
+  - @moxxy/sdk@0.53.0
+
 ## 0.2.81
 
 ### Patch Changes

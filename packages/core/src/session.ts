@@ -844,7 +844,7 @@ export class Session implements ClientSession, SessionRuntime {
       }
     }
     const declared = this.providers.list().find((p) => p.name === active);
-    const defaultModel = active
+    const defaultModel = active && this.agentClis.report(active)?.signedIn !== false
       ? resolveTurnModel(this, {
           name: active,
           models: activeProviderModels ?? (declared ? declared.models : []),
@@ -862,12 +862,10 @@ export class Session implements ClientSession, SessionRuntime {
       providers: this.providers.list().map((p) => {
         const agentCli = this.agentClis.report(p.name);
         const starterModel = (p.name === active ? activeStarterModel : undefined) ?? p.starterModel;
+        const models = this.agentClis.models(p.name) ?? (p.name === active && activeProviderModels ? activeProviderModels : p.models);
         return {
           name: p.name,
-          models: withRecordedContextWindows(
-            this.agentClis.models(p.name) ?? (p.name === active && activeProviderModels ? activeProviderModels : p.models),
-            recordedContextWindows(contextWindowEvents, p.name),
-          ),
+          models: agentCli?.signedIn === false ? [] : withRecordedContextWindows(models, recordedContextWindows(contextWindowEvents, p.name)),
           authKind: p.auth?.kind === 'oauth' ? 'oauth' : 'api-key',
           ...(starterModel ? { starterModel } : {}),
           ...(p.agentName ? { agentName: p.agentName } : {}),

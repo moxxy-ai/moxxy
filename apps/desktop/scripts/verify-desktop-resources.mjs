@@ -28,7 +28,7 @@ const VOICE_PLUGINS = [LOCAL_VOICE_PLUGIN, '@moxxy/plugin-tts-gemini'];
 const TRANSCRIPTION_PLUGINS = ['@moxxy/plugin-stt-local'];
 /** Settings → Providers → Coding agents lists Claude, Codex and OpenCode; the
  *  last two are not on npm, so a seed without them leaves no way to add them. */
-const AGENT_CONNECTIONS = ['@moxxy/plugin-provider-codex-agent', '@moxxy/plugin-provider-acp'];
+const AGENT_CONNECTIONS = ['@moxxy/plugin-provider-codex-agent', '@moxxy/plugin-provider-acp', '@moxxy/plugin-provider-antigravity'];
 const REQUIRED_SEED_PACKAGES = [
   ...SIGN_IN_PROVIDERS,
   ...VOICE_PLUGINS,

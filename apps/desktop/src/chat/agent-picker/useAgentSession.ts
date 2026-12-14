@@ -15,6 +15,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { api, chatStore, useConnection } from '@moxxy/client-core';
 import { startingModel } from '@moxxy/sdk/starting-model';
 import { SESSION_INFO_REFRESH_EVENT, type SessionInfo } from './types';
+import { useWorkspaceModelCatalog } from './useWorkspaceModelCatalog';
 import { isSessionInfoReady } from '../../app-session-readiness';
 import {
   getModelContextWindowPreference,
@@ -25,6 +26,7 @@ import {
 const SESSION_INFO_RETRY_MS = 250;
 
 export interface AgentSession {
+  readonly catalogWorkspaceId?: string;
   /** Latest ready session.info, or null until the runner exposes providers. */
   readonly info: SessionInfo | null;
   /** Shared per-session model override (null = runner's default). */
@@ -46,6 +48,7 @@ export interface AgentSession {
  * runs the bot's model, which the host pushes here (`session.model.changed`).
  */
 export interface ModelOwner {
+  readonly catalogWorkspaceId?: string | null;
   /** Save `model` of `provider` as the owner's model. */
   readonly pick: (provider: string, model: string) => Promise<void>;
 }
@@ -55,7 +58,7 @@ export function useAgentSession(
   disabled: boolean,
   modelOwner?: ModelOwner,
 ): AgentSession {
-  const [info, setInfo] = useState<SessionInfo | null>(null);
+  const [sessionInfo, setInfo] = useState<SessionInfo | null>(null);
   const { snapshot } = useConnection(workspaceId);
   const connectedRefreshKey =
     snapshot?.phase.phase === 'connected'
@@ -63,6 +66,9 @@ export function useAgentSession(
       : snapshot?.phase.phase ?? 'missing';
   const runnerConnected = snapshot?.phase.phase === 'connected';
   const ownsModel = modelOwner !== undefined;
+  const catalogWorkspaceId = modelOwner?.catalogWorkspaceId ?? null;
+  const { catalog } = useWorkspaceModelCatalog(catalogWorkspaceId);
+  const info = sessionInfo && catalog ? { ...sessionInfo, providers: catalog.providers } : sessionInfo;
   const selectedModel = useSyncExternalStore(chatStore.subscribe, () =>
     chatStore.getModel(workspaceId),
   );
@@ -182,5 +188,12 @@ export function useAgentSession(
 
   const modes = info?.modes ?? [];
 
-  return { info, selectedModel, modes, onMode, onPickProviderModel };
+  return {
+    info,
+    catalogWorkspaceId: catalogWorkspaceId ?? workspaceId,
+    selectedModel,
+    modes,
+    onMode,
+    onPickProviderModel,
+  };
 }

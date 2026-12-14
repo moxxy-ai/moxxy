@@ -42,6 +42,7 @@ describe('startOption', () => {
   it('names the agents the way a person knows them', () => {
     expect(startOption('claude-code', claude, idle).name).toBe('Claude');
     expect(startOption('codex-agent', undefined, idle).name).toBe('ChatGPT');
+    expect(startOption('antigravity', undefined, idle).name).toBe('Google');
     expect(startOption('opencode', undefined, idle).name).toBe('Free model');
   });
 

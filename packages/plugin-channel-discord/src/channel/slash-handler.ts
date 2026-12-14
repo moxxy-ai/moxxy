@@ -1,4 +1,5 @@
 import type { ClientSession as Session } from '@moxxy/sdk';
+import { skillsForChat, toolsForChat } from '@moxxy/channel-kit';
 import type { ChannelLogger } from './discord-like.js';
 
 export interface SlashCallbacks {
@@ -69,20 +70,10 @@ export async function runSlash(
       return cb.call();
     case 'hangup':
       return cb.hangup();
-    case 'tools': {
-      const list = session.tools
-        .list()
-        .map((t) => `${t.name} — ${t.description}`)
-        .join('\n');
-      return list || '(no tools registered)';
-    }
-    case 'skills': {
-      const list = session.skills
-        .list()
-        .map((s) => `${s.frontmatter.name} — ${s.frontmatter.description}`)
-        .join('\n');
-      return list || '(no skills discovered)';
-    }
+    case 'tools':
+      return toolsForChat(session, args);
+    case 'skills':
+      return skillsForChat(session, args);
     default:
       return `unknown command: /${name} (try /help)`;
   }
@@ -110,6 +101,14 @@ export interface AppCommandJson {
 /** The option chat-input commands read their argument from (`/model name:…`). */
 export const APP_COMMAND_ARG_OPTION = 'name';
 
+/** `/tools word:…` and `/skills word:…`: show only the ones that match, with what they do. */
+const FILTER_OPTION: AppCommandOptionJson = {
+  type: 3,
+  name: APP_COMMAND_ARG_OPTION,
+  description: 'A word: show only the matching ones, with what they do',
+  required: false,
+};
+
 /**
  * Build the application-command list to publish: the shared registry commands
  * (parity with Telegram's `publishBotCommands`) plus the Discord-local ones.
@@ -136,8 +135,8 @@ export function buildAppCommands(session: Session): AppCommandJson[] {
     },
     { name: 'call', description: 'Start a voice call with the bot' },
     { name: 'hangup', description: 'End the voice call' },
-    { name: 'tools', description: 'List the tools the active session can call' },
-    { name: 'skills', description: 'List the discovered skills' },
+    { name: 'tools', description: 'List the tools the active session can call', options: [FILTER_OPTION] },
+    { name: 'skills', description: 'List the discovered skills', options: [FILTER_OPTION] },
     { name: 'cancel', description: 'Abort the current turn' },
     { name: 'allow', description: 'Allow this guild channel to drive moxxy (paired user only)' },
     { name: 'deny', description: 'Remove this guild channel from the allow-list' },

@@ -23,6 +23,8 @@ describe('searchPlaces', () => {
     ['default model', { destination: 'settings', section: 'providers' }],
     ['reasoning effort', { destination: 'settings', section: 'providers' }],
     ['fast mode', { destination: 'settings', section: 'providers' }],
+    ['antigravity', { destination: 'settings', section: 'providers' }],
+    ['gemini', { destination: 'settings', section: 'providers' }],
     ['opencode', { destination: 'settings', section: 'providers' }],
     ['claude code', { destination: 'settings', section: 'providers' }],
     ['install codex', { destination: 'settings', section: 'providers' }],

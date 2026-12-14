@@ -30,7 +30,7 @@ export function PlanView({
 }): JSX.Element {
   const signing = plans.find((plan) => plan.provider === signingIn) ?? null;
   return (
-    <StepCard title="Use your plan" sub="Pick the one you pay for. Moxxy opens your browser so you can sign in once.">
+    <StepCard title="Use your account" sub="Choose a service. Moxxy opens your browser so you can sign in.">
       <div className="onboard-choices">
         {plans.map((plan) => (
           <ChoiceRow

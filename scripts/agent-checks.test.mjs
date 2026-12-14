@@ -160,3 +160,13 @@ test('installs the minimum version from the package it was published under, the 
   assert.equal(npmInstallSpec({ ...opencode, minimumVersion: '2.1.0' }, 'minimum'), '@opencode/cli@2.1.0');
   assert.equal(npmInstallSpec(codex, 'minimum'), '@openai/codex@0.155.1');
 });
+
+test('the Google handshake requires personal sign-in, session history and Moxxy tools', async () => {
+  const { checkGoogleHandshake } = await import('./agent-checks.mjs');
+  const capabilities = { loadSession: true, mcpCapabilities: { http: true }, promptCapabilities: { image: true } };
+  const init = { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }], agentCapabilities: capabilities };
+  assert.doesNotThrow(() => checkGoogleHandshake(init));
+  assert.throws(() => checkGoogleHandshake({ ...init, authMethods: [{ id: 'gemini-api-key' }] }), /oauth-personal/);
+  assert.throws(() => checkGoogleHandshake({ ...init, agentCapabilities: { ...capabilities, mcpCapabilities: {} } }), /HTTP/);
+  assert.throws(() => checkGoogleHandshake({ ...init, agentCapabilities: { ...capabilities, promptCapabilities: {} } }), /image/);
+});

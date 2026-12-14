@@ -8,7 +8,7 @@ import { agentConnectionView, type AgentCliJob } from '@moxxy/client-core';
 import type { ProviderEntry } from '@moxxy/desktop-ipc-contract';
 
 /** The plans a person may already pay for, in the order they are offered. */
-export const PLAN_PROVIDERS = ['claude-code', 'codex-agent'] as const;
+export const PLAN_PROVIDERS = ['claude-code', 'codex-agent', 'antigravity'] as const;
 /** The connection behind "Start free": OpenCode's free model needs no account. */
 export const FREE_PROVIDER = 'opencode';
 
@@ -39,6 +39,7 @@ export interface StartOption {
 const NAME: Record<StartProvider, string> = {
   'claude-code': 'Claude',
   'codex-agent': 'ChatGPT',
+  antigravity: 'Google',
   opencode: 'Free model',
 };
 

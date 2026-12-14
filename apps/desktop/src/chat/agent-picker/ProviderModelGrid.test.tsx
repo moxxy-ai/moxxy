@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { __setApiOverride } from '@moxxy/client-core';
 import type { MoxxyApi, ProviderEntry } from '@moxxy/desktop-ipc-contract';
 import type { AgentCliReport } from '@moxxy/sdk';
+import { SESSION_INFO_REFRESH_EVENT } from './types';
 import { ProviderModelGrid } from './ProviderModelGrid';
 
 afterEach(() => {
@@ -271,6 +272,17 @@ describe('ProviderModelGrid providers', () => {
     expect(screen.queryByRole('option', { name: 'anthropic' })).toBeNull();
     expect(screen.queryByRole('option', { name: 'local' })).toBeNull();
     expect(invoke).toHaveBeenCalledWith('settings.providers', { workspaceId: 'ws-1' });
+  });
+
+  it('adds an agent that finishes signing in while the picker is open', async () => {
+    let connected = settings;
+    renderGrid(async () => connected);
+    await screen.findByRole('option', { name: 'claude-code' });
+    expect(screen.queryByRole('option', { name: 'codex-agent' })).toBeNull();
+
+    connected = settings.map((p) => p.name === 'codex-agent' ? { ...p, agentCli: signedIn } : p);
+    window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT));
+    expect(await screen.findByRole('option', { name: 'codex-agent' })).toBeTruthy();
   });
 
   it('shows only the running provider until Settings answers', () => {

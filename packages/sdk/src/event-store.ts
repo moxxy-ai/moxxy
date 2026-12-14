@@ -23,9 +23,11 @@ export const SESSION_SOURCES = [
   'mobile',
   'slack',
   'telegram',
+  // The Signal channel was removed; kept so sessions it recorded still read back.
   'signal',
   'whatsapp',
   'discord',
+  // The iMessage channel was removed; kept so sessions it recorded still read back.
   'imessage',
 ] as const;
 

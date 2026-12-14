@@ -10,12 +10,13 @@ import {
   type UseChannels,
 } from '@moxxy/client-core';
 import type { ChannelEntry, ConnectionPhase } from '@moxxy/desktop-ipc-contract';
-import { ChannelActions, ChannelPage, ChannelRunButton, ledState, useChannelPage } from '../apps/ChannelsPanel';
+import { ChannelActions, ChannelPage, ChannelRunButton, useChannelPage } from '../apps/ChannelsPanel';
 import { ChatSurface } from '../chat/ChatSurface';
 import type { ModelOwner } from '../chat/agent-picker/useAgentSession';
 import { IndexColumn, IndexEmpty, IndexRow } from '../shell/IndexColumn';
 import { BarActions, InstrumentBar } from '../shell/InstrumentBar';
 import { useChannelWorkbench } from '../shell/WindowWorkbench';
+import { channelNote, ledState } from './channelStatus';
 import { ChannelModelSection } from './ChannelModelSection';
 import { ChannelRunModeSection } from './ChannelRunModeSection';
 import { useChannelModel } from './useChannelModel';
@@ -32,13 +33,6 @@ import { useChannelRunMode } from './useChannelRunMode';
  * column deserves to show which ones are actually running.
  */
 
-function channelNote(entry: ChannelEntry): string | null {
-  if (entry.status.error) return 'Error';
-  if (entry.status.running) return entry.status.connected === false ? 'Pairing' : 'Live';
-  if (entry.status.configured) return 'Ready';
-  return null;
-}
-
 export function ChannelsIndex({
   selected,
   onSelect,
@@ -48,7 +42,7 @@ export function ChannelsIndex({
 }): JSX.Element | null {
   const channels = useChannels();
   const [folded, setFolded] = useState(false);
-  const running = channels.list.filter((e) => e.status.running).length;
+  const live = channels.list.some((e) => channelNote(e) === 'Live');
 
   return (
     <IndexColumn title="channels">
@@ -73,7 +67,7 @@ export function ChannelsIndex({
         <span className="index-group__label">Catalog</span>
         {/* Folded, the group still reports how many are live — that is the one
          *  fact you would open it to check. */}
-        {folded && running > 0 && <span className="led" data-state="running" aria-hidden />}
+        {folded && live && <span className="led" data-state="running" aria-hidden />}
         <span className="index-group__count">{channels.list.length}</span>
       </div>
       {!folded &&
@@ -203,6 +197,7 @@ function ChannelChat({
 }): JSX.Element {
   const { descriptor } = entry;
   const chat = useChannelChat(descriptor.id);
+  const catalogWorkspaceId = useActiveWorkspaceId();
   const state = useChannelPage(entry, channels);
   const actions = (
     <BarActions>
@@ -229,7 +224,8 @@ function ChannelChat({
       <ChannelChatSurface
         workspaceId={chat.workspaceId}
         name={descriptor.name}
-        {...(descriptor.supportsModel ? { modelOwner: botModel(descriptor.id, channels.setModel) } : {})}
+        running={entry.status.running}
+        {...(descriptor.supportsModel ? { modelOwner: botModel(descriptor.id, channels.setModel, catalogWorkspaceId) } : {})}
       />
       {actions}
     </>
@@ -238,17 +234,23 @@ function ChannelChat({
 
 /** The bot owns its chat's model: a pick in the chat header is the bot's model
  *  (the same `channels.setModel` as Setup), which the bot runs next. */
-function botModel(channelId: string, setModel: UseChannels['setModel']): ModelOwner {
-  return { pick: (provider, model) => setModel(channelId, `${provider}::${model}`) };
+function botModel(
+  channelId: string,
+  setModel: UseChannels['setModel'],
+  catalogWorkspaceId: string | null,
+): ModelOwner {
+  return { catalogWorkspaceId, pick: (provider, model) => setModel(channelId, `${provider}::${model}`) };
 }
 
 function ChannelChatSurface({
   workspaceId,
   name,
+  running,
   modelOwner,
 }: {
   readonly workspaceId: string;
   readonly name: string;
+  readonly running: boolean;
   readonly modelOwner?: ModelOwner;
 }): JSX.Element {
   const phase = useConnection(workspaceId).snapshot?.phase ?? NOT_ATTACHED;
@@ -274,7 +276,7 @@ function ChannelChatSurface({
               color: 'var(--color-text-dim)',
             }}
           >
-            The {name} bot is not running — start it to chat here. Earlier messages stay below.
+            {running ? `Connecting to ${name}…` : `The ${name} bot is not running — start it to chat here. Earlier messages stay below.`}
           </p>
         )
       }

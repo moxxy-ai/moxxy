@@ -117,6 +117,9 @@ function slashInteraction(
     reply: async (p) => {
       replies.push(p);
     },
+    followUp: async (p) => {
+      replies.push(p);
+    },
   };
 }
 
@@ -405,5 +408,46 @@ describe('handleInteraction — a Question button', () => {
     await handleInteraction(buttonInteraction(red.data, STRANGER), state, deps(questions), callbacks());
 
     expect(updates.map((u) => u.kind)).toEqual(['show']);
+  });
+});
+
+describe('handleInteraction — /tools and /skills', () => {
+  const sessionWithTools = (count: number) => {
+    const session = new Session({ cwd: tmp, logger: silentLogger, permissionResolver: autoAllowResolver });
+    for (let i = 0; i < count; i += 1) {
+      session.tools.register(
+        defineTool({
+          name: `tool_${String(i).padStart(3, '0')}`,
+          description: `Does thing ${i}. ${'A long explanation of what this does. '.repeat(4)}`,
+          inputSchema: z.object({}),
+          handler: () => 'ok',
+        }),
+      );
+    }
+    return session;
+  };
+
+  it('sends every tool name, in private messages within Discord\'s limit, instead of cutting the list', async () => {
+    const session = sessionWithTools(486);
+    const interaction = slashInteraction('tools');
+
+    await handleInteraction(interaction, { session, turnController: null }, deps(), callbacks());
+
+    expect(interaction.replies.length).toBeGreaterThan(1);
+    for (const reply of interaction.replies) {
+      expect(reply.content.length).toBeLessThanOrEqual(2000);
+      expect(reply.ephemeral).toBe(true);
+    }
+    const all = interaction.replies.map((r) => r.content).join('\n');
+    for (const tool of session.tools.list()) expect(all).toContain(tool.name);
+  });
+
+  it('passes the word typed in the "name" option as a filter', async () => {
+    const session = sessionWithTools(3);
+    const interaction = slashInteraction('tools', { stringOptions: { name: 'tool_001' } });
+
+    await handleInteraction(interaction, { session, turnController: null }, deps(), callbacks());
+
+    expect(interaction.replies[0]?.content).toMatch(/^1 tool matches "tool_001":\n\ntool_001 — Does thing 1\./);
   });
 });

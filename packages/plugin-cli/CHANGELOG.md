@@ -1,5 +1,21 @@
 # @moxxy/plugin-cli
 
+## 0.53.0
+
+### Patch Changes
+
+- Updated dependencies [b5e6b9e]
+- Updated dependencies [fc849b4]
+- Updated dependencies [f9e4bc5]
+- Updated dependencies [8040fdd]
+  - @moxxy/channel-kit@0.53.0
+  - @moxxy/core@0.53.0
+  - @moxxy/config@0.53.0
+  - @moxxy/plugin-plugins-admin@0.53.0
+  - @moxxy/sdk@0.53.0
+  - @moxxy/chat-model@0.5.20
+  - @moxxy/plugin-mcp@0.53.0
+
 ## 0.52.0
 
 ### Minor Changes

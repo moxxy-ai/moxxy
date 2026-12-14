@@ -1,5 +1,13 @@
 # @moxxy/isolator-wasm
 
+## 0.0.89
+
+### Patch Changes
+
+- Updated dependencies [8040fdd]
+  - @moxxy/sdk@0.53.0
+  - @moxxy/plugin-security@0.53.0
+
 ## 0.0.88
 
 ### Patch Changes

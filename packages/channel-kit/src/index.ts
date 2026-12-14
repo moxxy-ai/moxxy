@@ -2,7 +2,7 @@
  * @moxxy/channel-kit — shared machinery for building moxxy messaging channels.
  *
  * Extracted from the Telegram and Slack channel plugins so new channels
- * (Discord, WhatsApp, Signal, ...) are thin adapters: messenger-specific quirks
+ * (Discord, WhatsApp, ...) are thin adapters: messenger-specific quirks
  * (formatting, transport error handling, signature schemes, pairing wording)
  * stay in each plugin; the load-bearing loop mechanics live here.
  */
@@ -107,3 +107,11 @@ export {
   usedUpLimitText,
 } from './agent-work.js';
 export { imageUploads, type ImageUpload, type ImageUploadLimits } from './tool-images.js';
+export {
+  listForChat,
+  skillsForChat,
+  splitPlainText,
+  toolsForChat,
+  type ChatListEntry,
+  type ChatListLabels,
+} from './chat-lists.js';

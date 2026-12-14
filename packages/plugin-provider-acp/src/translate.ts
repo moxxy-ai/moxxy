@@ -112,10 +112,10 @@ export class AcpTurnTranslator {
       state = { tool: update.title ?? 'tool', kind: update.kind, input: {}, shown: undefined, ended: false };
       this.calls.set(update.toolCallId, state);
     }
-    if (this.isMoxxyTool(state.tool)) return [];
     if (update.kind) state.kind = update.kind;
     const raw = asRecord(update.rawInput);
     if (Object.keys(raw).length > 0) state.input = { ...state.input, ...raw };
+    if (this.isMoxxyTool(state)) return [];
 
     const events: AgentStepEvent[] = [];
     const done = update.status === 'completed' || update.status === 'failed';
@@ -141,7 +141,7 @@ export class AcpTurnTranslator {
         );
         return events;
       }
-      const diff = update.status === 'completed' ? fileDiffOf(state.tool, state.input, update.rawOutput, this.cwd) : undefined;
+      const diff = update.status === 'completed' ? fileDiffOf(state.tool, state.input, update.rawOutput, this.cwd) ?? contentDiff(update, this.cwd) : undefined;
       // OpenCode writes its whole todo list each time; the list it wrote is the result shown.
       const steps = update.status === 'completed' && state.tool === 'todowrite' ? stepsFromTodos(state.input.todos) : undefined;
       const recalled = state.recalled;
@@ -178,7 +178,7 @@ export class AcpTurnTranslator {
   }
 
   private show(callId: string, state: CallState): AgentStepEvent[] {
-    if (state.shown || this.isMoxxyTool(state.tool)) return [];
+    if (state.shown || this.isMoxxyTool(state)) return [];
     state.shown = shownCall(state.tool, state.kind, state.input);
     if (SUBAGENT_TOOLS.has(state.tool)) return [subagentStarted(callId, state.input)];
     return [{ type: 'tool_call', callId, name: state.shown.name, input: state.shown.input }];
@@ -191,8 +191,11 @@ export class AcpTurnTranslator {
     return lent && images.every((image) => lent.has(image.base64)) ? { ...output, retention: WORKING_RETENTION } : output;
   }
 
-  private isMoxxyTool(tool: string): boolean {
-    return tool.startsWith(this.moxxyToolPrefix);
+  private isMoxxyTool({ tool, input }: CallState): boolean {
+    if (typeof input.CommandLine === 'string') return false;
+    const title = tool.replace(/^Run /, '').replace(/\?$/, '');
+    if (title.startsWith(this.moxxyToolPrefix)) return true;
+    return input.ServerName === 'moxxy' && typeof input.ToolName === 'string' && title === 'MCP Tool ' + input.ToolName;
   }
 
   private flushText(stopReason: 'tool_use' | 'end_turn'): AgentStepEvent[] {
@@ -232,6 +235,18 @@ function taskResultOf(output: string): string {
 export function shownCall(tool: string, kind: AcpToolKind | undefined, input: Record<string, unknown>): AcpShownCall {
   const pick = (pairs: ReadonlyArray<readonly [string, string]>): Record<string, unknown> =>
     Object.fromEntries(pairs.flatMap(([from, to]) => (input[from] === undefined ? [] : [[to, input[from]]])));
+  // Antigravity titles are abbreviated for display. Permissions must see the actual arguments.
+  if (typeof input.CommandLine === 'string') {
+    return { name: 'Bash', input: pick([['CommandLine', 'command'], ['Cwd', 'cwd'], ['Description', 'description']]) };
+  }
+  if (kind === 'read' && typeof input.AbsolutePath === 'string') return { name: 'Read', input: { file_path: input.AbsolutePath } };
+  if (typeof input.Path === 'string' && typeof input.Content === 'string' && (kind === 'edit' || tool.startsWith('File '))) {
+    return { name: 'Write', input: { file_path: input.Path, content: input.Content } };
+  }
+  if (kind === 'edit' && typeof input.TargetFile === 'string') {
+    if (typeof input.CodeContent === 'string') return { name: 'Write', input: { file_path: input.TargetFile, content: input.CodeContent } };
+    return { name: 'Edit', input: { ...input, file_path: input.TargetFile } };
+  }
   switch (tool) {
     // OpenCode 2 calls its shell tool `shell`.
     case 'bash':
@@ -290,6 +305,17 @@ function fileDiffOf(tool: string, input: Record<string, unknown>, rawOutput: unk
   return undefined;
 }
 
+function contentDiff(call: AcpToolCall, cwd: string): FileDiffDisplay | undefined {
+  const part = call.content?.find((item) => item.type === 'diff');
+  if (!part || part.oldText === undefined) return undefined;
+  return fileDiffFromText({
+    path: diffPathIn(cwd, part.path),
+    mode: part.oldText === null ? 'create' : 'update',
+    before: part.oldText ?? '',
+    after: part.newText,
+  });
+}
+
 function imageDigest(image: ToolImage): string {
   return createHash('sha256').update(image.base64).digest('hex');
 }
@@ -309,7 +335,7 @@ function toolOutput(update: AcpToolCall): string {
     if (part.type === 'diff') return [`${part.path}\n${part.newText}`];
     return [];
   });
-  return texts.join('\n');
+  return texts.length === 0 && typeof update.rawOutput === 'string' ? update.rawOutput : texts.join('\n');
 }
 
 function textOf(content: unknown): string {

@@ -1482,3 +1482,20 @@ describe('a version Moxxy knows breaks', () => {
     expect(existsSync(ran)).toBe(false);
   });
 });
+
+describe('Google Antigravity', () => {
+  it('uses the native Google CLI on each platform without an npm install or update', () => {
+    const cli = AGENT_CLIS.antigravity;
+    expect(cli).toMatchObject({ command: 'agy', updateArgs: ['update'], executableEnv: 'AGY_EXECUTABLE' });
+    if (!cli) throw new Error('Missing Google connection');
+    for (const os of ['linux', 'darwin', 'win32'] as const) {
+      expect(installInvocation(cli, os).args.join(' ')).toContain('https://antigravity.google/cli/install.' + (os === 'win32' ? 'ps1' : 'sh'));
+    }
+    const installed = 'C:\\Users\\A\\AppData\\Local\\agy\\bin\\agy.exe';
+    const source = agentCliOrigin(cli, installed, { home: 'C:\\Users\\A', platform: 'win32' });
+    expect(source.origin).toBe('installer');
+    expect(agentCliUpdatePlan(cli, installed, source)).toEqual({ kind: 'own' });
+    expect(agentVersionSource(cli, source).key).toBe('native:agy');
+    expect(agentCliUpdatePlan(cli, '/tools/agy', { origin: 'unknown' }).kind).toBe('manual');
+  });
+});

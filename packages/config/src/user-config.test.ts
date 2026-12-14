@@ -10,6 +10,7 @@ import {
   loadCategoryItemConfig,
   setCategoryDefault,
   loadDisabledProviders,
+  loadActiveModel,
   loadModelDefaults,
   loadSkillHomeFolders,
   replaceProviderName,
@@ -220,6 +221,17 @@ describe('setProviderEnabled', () => {
 describe('model defaults', () => {
   it('are empty before anything is set', async () => {
     await expect(loadModelDefaults({ configPath })).resolves.toEqual({ provider: null, model: null, effort: 'off', fast: false });
+  });
+
+  it('lets the TUI and desktop use the Google account model for existing default entries', async () => {
+    const provider = 'antigravity';
+    await setModelDefaults({ model: { provider, model: 'default' } }, { configPath });
+    await expect(loadActiveModel({ configPath })).resolves.toBeUndefined();
+    await expect(loadModelDefaults({ configPath })).resolves.toMatchObject({ provider, model: null });
+
+    await setModelDefaults({ model: { provider, model: 'gemini-4-neon' } }, { configPath });
+    await expect(loadActiveModel({ configPath })).resolves.toBe('gemini-4-neon');
+    await expect(loadModelDefaults({ configPath })).resolves.toMatchObject({ model: 'gemini-4-neon' });
   });
 
   it('set the provider, its model, the effort and the fast tier where every surface reads them', async () => {

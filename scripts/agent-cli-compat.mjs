@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Do Claude Code, Codex and OpenCode still speak the way Moxxy's agent
+ * Do Claude Code, Codex, OpenCode and Antigravity still speak the way Moxxy's agent
  * connections expect? Checked with no account and no key, so it runs on CI:
  * each CLI starts in a home of its own, answers the handshake its connection
  * opens with, Codex's protocol kinds are compared with the fixture the
@@ -16,25 +16,26 @@
  * Exit 0: every check passed. 1: one failed. 2: a check could not run (a CLI
  * missing, say), which is not a pass.
  */
-import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { codexKindsFromGenerated, diffKinds, newestFixture, npmInstallSpec, parseAgentArgs, renderReport, summarize, taskRunsInBackground } from './agent-checks.mjs';
+import { checkGoogleHandshake, codexKindsFromGenerated, diffKinds, newestFixture, npmInstallSpec, parseAgentArgs, renderReport, summarize, taskRunsInBackground } from './agent-checks.mjs';
 import { findTarget, gitState, isolatedEnv, runTarget, startRpc } from './agent-cli-env.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = (pkg, file) => pathToFileURL(path.join(repoRoot, 'packages', pkg, 'dist', file)).href;
-const { CLAUDE_CLI, CODEX_CLI, OPENCODE_CLI, compareVersions, parseVersion } = await import(dist('agent-connection-kit', 'index.js'));
+const { ANTIGRAVITY_CLI, CLAUDE_CLI, CODEX_CLI, OPENCODE_CLI, compareVersions, parseVersion } = await import(dist('agent-connection-kit', 'index.js'));
 const { CLAUDE_AGENT_SDK_VERSION, ensureClaudeAgentSdk } = await import(dist('plugin-provider-claude-code', 'sdk-install.js'));
 const { ACP_PROTOCOL_VERSION } = await import(dist('plugin-provider-acp', 'protocol.js'));
 const { CLIENT_CAPABILITIES } = await import(dist('plugin-provider-acp', 'acp-session.js'));
+const { agentArguments } = await import(dist('plugin-provider-antigravity', 'connection.js'));
 const { OPENCODE_FREE_MODELS } = await import(dist('plugin-provider-acp', 'constants.js'));
 const { opencodeAcpLaunch, opencodeServesApiBesideAcp } = await import(dist('plugin-provider-acp', 'executable.js'));
 
-const AGENTS = { claude: CLAUDE_CLI, codex: CODEX_CLI, opencode: OPENCODE_CLI };
+const AGENTS = { claude: CLAUDE_CLI, codex: CODEX_CLI, opencode: OPENCODE_CLI, agy: ANTIGRAVITY_CLI };
 const root = mkdtempSync(path.join(tmpdir(), 'moxxy-agent-compat-'));
 const results = [];
 const versions = {};
@@ -44,11 +45,12 @@ const record = (agent, check, status, detail) => {
 };
 const message = (error) => (error instanceof Error ? error.message : String(error));
 
-/** The CLI to check: the one on PATH, or a fresh npm install of the newest or the minimum version. */
+/** The CLI to check: the one on PATH, or a fresh install of the newest or the minimum version. */
 async function cliFor(agent, install) {
   const desc = AGENTS[agent];
   if (install === 'path') return { target: findTarget(desc.command) };
   const prefix = path.join(root, `${agent}-cli`);
+  if (agent === 'agy') return { target: await installGoogleCli(desc, prefix, install) };
   const spec = npmInstallSpec(desc, install);
   const npm = findTarget('npm');
   if (!npm) throw new Error('npm not found on PATH');
@@ -231,6 +233,7 @@ async function checkAgent(agent, install) {
   }
   const version = await checkVersion(agent, target, env);
   if (!version) return;
+  if (agent === 'agy') await checkGoogle(target, env, home);
   if (agent === 'claude') await checkClaude(target, env, home);
   if (agent === 'codex') await checkCodex(target, env, version);
   if (agent === 'opencode') await checkOpenCode(target, env, home, version);
@@ -239,7 +242,7 @@ async function checkAgent(agent, install) {
 async function main() {
   const { agents, install } = parseAgentArgs(process.argv.slice(2), Object.keys(AGENTS));
   const startedAt = new Date().toISOString();
-  console.log(`Agent CLI compatibility — ${agents.join(', ')} (${install === 'path' ? 'CLIs on PATH' : `${install} from npm`})`);
+  console.log(`Agent CLI compatibility — ${agents.join(', ')} (${install === 'path' ? 'CLIs on PATH' : `${install} from vendors`})`);
   for (const agent of agents) {
     try {
       await checkAgent(agent, install);
@@ -259,3 +262,49 @@ main()
     process.exitCode = 1;
   })
   .finally(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+
+// Google publishes native binaries. The pinned ACP registry entry supplies the minimum release and digest.
+async function installGoogleCli(desc, prefix, install) {
+  const get = async (url) => {
+    const response = await fetch(url, { signal: AbortSignal.timeout(90000), redirect: 'error' });
+    if (!response.ok) throw new Error('Antigravity download returned ' + response.status);
+    return response;
+  };
+  let release;
+  if (install === 'minimum') {
+    const source = 'https://raw.githubusercontent.com/agentclientprotocol/registry/3947e4d039bd5bcd1f250516161bdf7d98dff1a2/antigravity-acp/agent.json';
+    const registry = await (await get(source)).json();
+    if (registry.version !== desc.minimumVersion) throw new Error('Update the pinned Antigravity release');
+    const platform = process.platform === 'win32' ? 'windows' : process.platform;
+    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+    const file = registry.distribution.binary[platform + '-' + arch];
+    release = { url: file.archive, sha256: file.sha256 };
+  } else {
+    release = await (await get(desc.nativeManifest)).json();
+  }
+  if (!release.url.startsWith('https://storage.googleapis.com/antigravity-public/antigravity-cli/')) throw new Error('Unexpected Antigravity download URL');
+  const bytes = Buffer.from(await (await get(release.url)).arrayBuffer());
+  const algorithm = install === 'minimum' ? 'sha256' : 'sha512';
+  if (createHash(algorithm).update(bytes).digest('hex') !== release[algorithm]) throw new Error('Antigravity checksum mismatch');
+  mkdirSync(prefix);
+  if (process.platform === 'win32') {
+    writeFileSync(path.join(prefix, 'agy.exe'), bytes);
+    return findTarget('agy', prefix);
+  }
+  const archive = path.join(prefix, 'cli.tar.gz');
+  writeFileSync(archive, bytes);
+  const unpack = await runTarget(findTarget('tar'), ['-xzf', archive, '-C', prefix, 'antigravity']);
+  if (unpack.code !== 0) throw new Error('Could not unpack Antigravity CLI');
+  return findTarget('antigravity', prefix);
+}
+
+async function checkGoogle(target, env, home) {
+  const rpc = startRpc(target, agentArguments(), { cwd: home, env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } });
+  try {
+    const init = await rpc.request('initialize', { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: CLIENT_CAPABILITIES });
+    checkGoogleHandshake(init);
+    record('agy', 'ACP handshake', 'pass', 'Google sign-in, session load, HTTP MCP and images');
+  } finally {
+    await rpc.close();
+  }
+}

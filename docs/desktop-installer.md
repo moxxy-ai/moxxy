@@ -99,7 +99,6 @@ A failed download (offline computer) shows a retry.
 | `ffmpeg` | microphone capture in the terminal UI; decoding compressed audio in `@moxxy/plugin-stt-local` | the desktop records through the app itself and its default transcriber takes the audio as is |
 | Playwright + its browser | `browser_session` when moxxy runs as a CLI | the desktop drives its own built-in browser pane |
 | Apps from the in-app catalog (e.g. the Anonymizer model) | each app | installed when the user adds the app |
-| `signal-cli` | the Signal channel | third-party program with its own installer |
 
 ## Building the installers
 

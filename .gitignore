@@ -29,3 +29,7 @@ packages/plugin-computer-control/native/linux/build/
 
 # Reports of the local live agent check (scripts/agent-live-check.mjs)
 .live-reports/
+
+# Keep new audit reports local
+/docs/audit/
+/docs/audits/

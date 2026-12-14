@@ -402,7 +402,7 @@ nothing, and reads that output itself when you write next. If you write
 first, it shows at the top of your turn. OpenCode waits for its helpers and
 commands before it ends its turn, so nothing of its work comes later.
 
-Telegram, Discord, Slack, Signal, WhatsApp and iMessage show such a turn too:
+Telegram, Discord and Slack show such a turn too:
 "agent continued: …", the helper's answer, then what the agent said.
 
 Moxxy's rules (`~/.moxxy/permissions.json` and plugins that refuse calls) apply

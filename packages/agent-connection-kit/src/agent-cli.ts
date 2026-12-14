@@ -40,7 +40,9 @@ export interface AgentCliDescriptor {
   /** The variable that points at another file to run (`CODEX_EXECUTABLE`); every lookup honours it. */
   readonly executableEnv: string;
   /** The npm package whose `latest` tag is the vendor's newest release. */
-  readonly npmPackage: string;
+  readonly npmPackage?: string;
+  /** Native clients are distributed outside npm. */
+  readonly nativeManifest?: string;
   /** The oldest version Moxxy was checked against; older ones must be updated first. */
   readonly minimumVersion: string;
   /** npm packages of older releases, which the agent's own update still handles (OpenCode 1). */
@@ -202,11 +204,31 @@ export const OPENCODE_CLI: AgentCliDescriptor = {
   },
 };
 
+const agyPlatform = process.platform === 'win32' ? 'windows' : process.platform;
+const agyArch = process.arch === 'x64' ? 'amd64' : process.arch;
+const agyLibc = process.platform === 'linux' && !(process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime ? '_musl' : '';
+
+export const ANTIGRAVITY_CLI: AgentCliDescriptor = {
+  name: 'Google Antigravity',
+  command: 'agy',
+  executableEnv: 'AGY_EXECUTABLE',
+  minimumVersion: '1.5.29',
+  nativeManifest: `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${agyPlatform}_${agyArch}${agyLibc}.json`,
+  updateArgs: ['update'],
+  install: {
+    posix: downloadInstaller('https://antigravity.google/cli/install.sh', 'bash'),
+    windows: 'irm https://antigravity.google/cli/install.ps1 | iex',
+  },
+  installDirs: ['.local/bin', 'AppData/Local/agy/bin'],
+  windowsShim: { entry: 'agy.exe', runs: 'native' },
+};
+
 /** The agent CLI behind each agent connection, by provider name. */
 export const AGENT_CLIS: Readonly<Record<string, AgentCliDescriptor>> = {
   'claude-code': CLAUDE_CLI,
   'codex-agent': CODEX_CLI,
   opencode: OPENCODE_CLI,
+  antigravity: ANTIGRAVITY_CLI,
 };
 
 /** Where to look for a CLI; every field defaults to this process's own. */
@@ -322,9 +344,9 @@ export function agentCliOrigin(desc: AgentCliDescriptor, file: string, opts: Age
   const seen = [file.replaceAll('\\', '/').toLowerCase(), slashed.toLowerCase()];
   const shimmed = platform === 'win32' ? windowsToolShim(desc, file, opts.read ?? ((f) => readFileSync(f, 'utf8'))) : null;
   if (shimmed) return shimmed;
-  const manager = PACKAGE_TOOLS.find((tool) => seen.some((p) => tool.owns.test(p)));
+  const manager = desc.npmPackage && PACKAGE_TOOLS.find((tool) => seen.some((p) => tool.owns.test(p)));
   if (manager) return { origin: manager.origin };
-  const npmPrefix =
+  const npmPrefix = !desc.npmPackage ? null :
     npmGlobalPrefix(real, desc.npmPackage, platform) ??
     (platform === 'win32' ? npmWindowsShimPrefix(file, desc.npmPackage, opts.exists ?? existsSync) : null);
   if (npmPrefix) return { origin: 'npm', npmPrefix };
@@ -337,7 +359,7 @@ export function agentCliOrigin(desc: AgentCliDescriptor, file: string, opts: Age
   }
   const winget = /\/Microsoft\/WinGet\/Packages\/([^/_]+)_/i.exec(slashed);
   if (winget?.[1]) return { origin: 'winget', winget: { id: winget[1] } };
-  if (comparable(slashed).includes(comparable(`/node_modules/${desc.npmPackage}/`))) return { origin: 'npm' };
+  if (desc.npmPackage && comparable(slashed).includes(comparable(`/node_modules/${desc.npmPackage}/`))) return { origin: 'npm' };
   const home = opts.home ?? homedir();
   const folder = comparable(paths.dirname(file));
   if (desc.installDirs.some((dir) => comparable(paths.join(home, ...dir.split('/'))) === folder)) return { origin: 'installer' };
@@ -377,7 +399,7 @@ const MISE_PATH = /\/mise\/(?:installs|shims)\//;
  * tool's default ones. Null when the shim is not one of theirs.
  */
 function windowsToolShim(desc: AgentCliDescriptor, file: string, read: (file: string) => string): AgentCliSource | null {
-  if (!WINDOWS_SHIMS.has(path.win32.extname(file).toLowerCase())) return null;
+  if (!desc.npmPackage || !WINDOWS_SHIMS.has(path.win32.extname(file).toLowerCase())) return null;
   let text: string;
   try {
     text = read(file);
@@ -444,6 +466,9 @@ export function agentCliUpdatePlan(
   file: string,
   source: AgentCliSource,
 ): AgentCliUpdatePlan {
+  if (!desc.npmPackage) {
+    return source.origin === 'installer' ? { kind: 'own' } : { kind: 'manual', hint: 'update it through its original installer' };
+  }
   const tool = PACKAGE_TOOLS.find((candidate) => candidate.origin === source.origin);
   if (tool) {
     const args = [...tool.args(desc.npmPackage), ...(source.toolFolders?.args ?? [])];
@@ -516,6 +541,7 @@ const SHIM_TARGET = /"%(?:~dp0|dp0%)\\?([^"]+)"/g;
  * Volta shim names only the tool, which Volta keeps in its image.
  */
 function windowsShimRoot(desc: AgentCliDescriptor, found: string, read: (file: string) => string): string {
+  if (!desc.npmPackage) return path.win32.dirname(found);
   const pkg = `${desc.npmPackage.replaceAll('/', '\\')}\\`.toLowerCase();
   let file = found;
   for (let hop = 0; hop < 2; hop++) {
@@ -662,7 +688,17 @@ export function agentVersionSource(
       },
     };
   }
-  return { key: desc.npmPackage, fetch: () => fetchNpmLatest(desc.npmPackage, { fetchImpl }) };
+  const { npmPackage, nativeManifest } = desc;
+  if (npmPackage) return { key: npmPackage, fetch: () => fetchNpmLatest(npmPackage, { fetchImpl }) };
+  return {
+    key: `native:${desc.command}`,
+    fetch: async () => {
+      if (!nativeManifest) return null;
+      const body = await readUrl(nativeManifest, fetchImpl);
+      const version: unknown = body && JSON.parse(body)?.version;
+      return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : null;
+    },
+  };
 }
 
 function wingetArgs(command: 'show' | 'upgrade', id: string): ReadonlyArray<string> {
@@ -779,7 +815,7 @@ export async function checkAgentCli(
   const found = await installedVersion(desc, opts);
   const source = versionSourceOf(desc, found.file, opts);
   const offered = deps.latest
-    ? await deps.latest(desc.npmPackage, { refresh })
+    ? await deps.latest(desc.npmPackage ?? source.key, { refresh })
     : await latestAgentVersion(source.key, { refresh, fetchLatest: source.fetch, ...cacheOption(opts) });
   const notBrought = (await readLatestCache(opts.cacheFile ?? defaultCacheFile()))[source.key]?.notBrought;
   const blocked = deps.blocked
@@ -1232,7 +1268,7 @@ async function whatTheUpdateLeft(
 
 /** The update that reaches the vendor's latest release: the major one when the installed CLI is a major release behind. */
 async function updateArgsFor(desc: AgentCliDescriptor, target: ExecutableTarget, opts: AgentCliActionOptions): Promise<ReadonlyArray<string>> {
-  if (!desc.majorUpdateArgs) return desc.updateArgs;
+  if (!desc.majorUpdateArgs || !desc.npmPackage) return desc.updateArgs;
   const [installed, latest] = await Promise.all([
     readCliVersion(target),
     (opts.latest ?? ((pkg: string) => latestAgentVersion(pkg)))(desc.npmPackage).catch(() => null),

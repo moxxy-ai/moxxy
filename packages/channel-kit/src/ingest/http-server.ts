@@ -3,8 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { readRequestBody } from '@moxxy/sdk/server';
 
 /**
- * HTTP scaffold for inbound-webhook channels (Slack Events API today; Discord /
- * WhatsApp / Signal-style ingest next). Binds a `node:http` server to an
+ * HTTP scaffold for inbound-webhook channels (Slack Events API today). Binds a `node:http` server to an
  * ephemeral loopback port; the channel exposes it publicly via a tunnel.
  *
  * The scaffold owns the gates that must run BEFORE any payload is trusted

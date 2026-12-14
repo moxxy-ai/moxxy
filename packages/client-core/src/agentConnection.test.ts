@@ -88,6 +88,14 @@ describe('an agent connection row', () => {
     });
   });
 
+  it('keeps the manual update instructions without offering an action the installer refuses', () => {
+    const manualUpdate = 'update it through its original installer';
+    const cli = report({ command: 'agy', state: 'update-available', installed: '1.5.29', latest: '1.5.30', manualUpdate });
+    const row = view(entry(cli, { name: 'antigravity', agentName: 'Google Antigravity' }));
+    expect(row.detail).toContain(manualUpdate);
+    expect(row).toMatchObject({ state: 'update-available', action: null });
+  });
+
   it('offers no update of a CLI inside an app, which the app updates', () => {
     const inside = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
 

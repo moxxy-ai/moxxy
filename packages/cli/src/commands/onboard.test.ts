@@ -3,7 +3,7 @@ import { buildChannelChoices, catalogChannelEntry } from './onboard.js';
 
 describe('catalogChannelEntry', () => {
   it('resolves every onboardable messenger through catalog `provides`', () => {
-    for (const name of ['discord', 'telegram', 'whatsapp', 'signal', 'slack']) {
+    for (const name of ['discord', 'telegram', 'slack']) {
       const entry = catalogChannelEntry(name);
       expect(entry, name).toBeDefined();
       expect(entry!.provides).toEqual(
@@ -23,8 +23,6 @@ describe('buildChannelChoices', () => {
     expect(choices.map((c) => c.value)).toEqual([
       'discord',
       'telegram',
-      'whatsapp',
-      'signal',
       'slack',
     ]);
   });
@@ -46,8 +44,7 @@ describe('buildChannelChoices', () => {
     }
   });
 
-  it('surfaces the WhatsApp ToS warning in its hint', () => {
-    const whatsapp = buildChannelChoices(new Set()).find((c) => c.value === 'whatsapp')!;
-    expect(whatsapp.hint).toMatch(/ToS|UNOFFICIAL/i);
+  it('does not offer WhatsApp while its only link risks a ban', () => {
+    expect(buildChannelChoices(new Set()).some((c) => c.value === 'whatsapp')).toBe(false);
   });
 });

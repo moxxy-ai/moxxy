@@ -59,6 +59,7 @@ export {
   applyInitConfig,
   clearCategoryDefault,
   clearPluginState,
+  configuredModelId,
   defaultUserConfigPath,
   isPluginDisabled,
   loadActiveModel,
