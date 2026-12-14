@@ -444,7 +444,9 @@ function titleFromFirstPrompt(firstPrompt: string | null): string | null {
 
 /** Messaging-channel bots (Discord, Telegram, …) run their own sticky session
  *  in their own process; resuming one here would start a second writer on its
- *  log. They get a read-only view under Channels instead. */
+ *  log. They get a read-only view under Channels instead. `signal` and
+ *  `imessage` are removed channels, kept so their old sessions stay out of
+ *  the resumable list. */
 const CHANNEL_SOURCES: ReadonlySet<string> = new Set(['slack', 'telegram', 'signal', 'whatsapp', 'discord', 'imessage']);
 
 /** Which sidecars surface as sessions. App-created (desktop/mobile) sessions

@@ -42,9 +42,9 @@ recovery:    whichever prerequisite is missing, as today
   1. **Use my Claude or ChatGPT plan**, detail "Sign in once. Moxxy uses your plan."
   2. **Start free**, detail "Free model, no account needed." (OpenCode's free model)
   3. a quiet text link under the list: **I have an API key**
-- If a coding agent is already installed and signed in on this computer, the
-  matching row says so ("Signed in as ana@… · Claude") and one press finishes
-  setup. Idea from t3code's provider readiness, reimplemented here.
+- Moxxy automatically detects installed coding agents and their authentication
+  status. If an agent is already signed in, the user can complete setup with a
+  single click.
 - "Start free" uses OpenCode's free model. Moxxy installs OpenCode only when
   the person chooses "Start free".
 

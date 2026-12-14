@@ -4,6 +4,12 @@ import { CHANNEL_CATALOG, listChannelCatalog, type ChannelCatalogEntry } from '.
 import { assertDefined } from '@moxxy/sdk';
 
 describe('CHANNEL_CATALOG', () => {
+  it('offers exactly the supported messengers: Slack, Telegram and Discord', () => {
+    // WhatsApp is hidden: its only link is the unofficial Baileys client, which
+    // can get the user's number banned. Its package stays for a later official link.
+    expect(Object.keys(CHANNEL_CATALOG).sort()).toEqual(['discord', 'slack', 'telegram']);
+  });
+
   it('pins the exact vault keys each channel plugin reads', () => {
     // These MUST match the plugins' keys.ts (slack: SLACK_*_KEY, telegram:
     // TELEGRAM_TOKEN_KEY). A drift here is a silent misconfig — the desktop would
@@ -111,10 +117,7 @@ type PluginModule = { default?: { channels?: ReadonlyArray<ChannelDef> } };
 const PLUGIN_LOADERS: Readonly<Record<string, () => Promise<PluginModule>>> = {
   slack: () => import('../../plugin-channel-slack/src/index.ts'),
   telegram: () => import('../../plugin-telegram/src/index.ts'),
-  signal: () => import('../../plugin-channel-signal/src/index.ts'),
-  whatsapp: () => import('../../plugin-channel-whatsapp/src/index.ts'),
   discord: () => import('../../plugin-channel-discord/src/index.ts'),
-  imessage: () => import('../../plugin-channel-imessage/src/index.ts'),
 };
 
 type FieldContract = { readonly required: boolean; readonly type: 'password' | 'text' };
