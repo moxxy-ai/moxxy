@@ -57,4 +57,7 @@ export interface ChatMediaImageChunk {
   readonly data: string;
   /** The whole image's length in base64 characters. */
   readonly total: number;
+  /** For a picture read from a file: which version of the file the slice is
+   *  from. A reader that sees it change between slices starts over. */
+  readonly version?: string;
 }

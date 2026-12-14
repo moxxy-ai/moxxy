@@ -175,6 +175,30 @@ describe('readChatMediaImage', () => {
     ]);
   });
 
+  it('starts over when the picture file changes between slices, so two versions are never joined', async () => {
+    const versions = [
+      { version: '10:1', whole: 'OLDOLDOLDO' },
+      { version: '10:2', whole: 'NEWNEWNEWN' },
+    ];
+    let reads = 0;
+    host((_command, args) => {
+      // The file is rewritten after the first slice.
+      const current = versions[reads++ === 0 ? 0 : 1]!;
+      const offset = Number(args.offset);
+      return { mediaType: 'image/png', data: current.whole.slice(offset, offset + 4), total: 10, version: current.version };
+    });
+    expect(await readChatMediaImage('w1', 'p:/a.png')).toEqual({ mediaType: 'image/png', base64: 'NEWNEWNEWN' });
+  });
+
+  it('gives up on a picture that keeps changing while it is read', async () => {
+    let reads = 0;
+    host((_command, args) => {
+      const offset = Number(args.offset);
+      return { mediaType: 'image/png', data: 'AAAAAAAAAA'.slice(offset, offset + 4), total: 10, version: String(reads++) };
+    });
+    expect(await readChatMediaImage('w1', 'p:/a.png')).toBeNull();
+  });
+
   it('answers null for an image the chat no longer has', async () => {
     host(() => null);
     expect(await readChatMediaImage('w1', 'a:0:0')).toBeNull();

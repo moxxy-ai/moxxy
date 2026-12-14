@@ -5,7 +5,6 @@
  * that is not this desktop's.
  */
 
-import { ATTACHMENT_READ_CHUNK_CHARS } from '@moxxy/sdk';
 import type { ChatMediaStore } from '../chat-media/store';
 import type { DeskStore } from '../desks';
 import { isReadableSession } from './chat';
@@ -40,13 +39,7 @@ export function registerChatMediaHandlers(
 
   handle('chat.readMediaImage', async ({ workspaceId, id, offset }) => {
     if (!(await isReadableSession(workspaceId, desks))) return null;
-    const image = await store.image(workspaceId, id);
-    if (!image) return null;
-    return {
-      mediaType: image.mediaType,
-      data: image.base64.slice(offset, offset + ATTACHMENT_READ_CHUNK_CHARS),
-      total: image.base64.length,
-    };
+    return store.imageChunk(workspaceId, id, offset);
   });
 
   handle('chat.openMediaFile', async ({ workspaceId, id }) => {

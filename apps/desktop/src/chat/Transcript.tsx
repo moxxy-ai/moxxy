@@ -13,6 +13,7 @@ import { AgentWorkLinkProvider } from './agent-work-link';
 import { BlockView } from './BlockView';
 import { AssistantMessageEntry } from './blocks/EventBlockView';
 import { AttachmentReaderProvider } from './attachments/AttachmentReaderContext';
+import { PictureReaderProvider } from './markdown/PictureReaderContext';
 import { ToolIconProvider } from './ToolIconContext';
 import { ImagePreviewProvider } from './image-preview/ImagePreviewContext';
 import { ToolGroupView } from './ToolGroupView';
@@ -27,6 +28,8 @@ import { useStickToLatest } from './useStickToLatest';
 import type { ImagePreviewItem } from './image-preview/types';
 import { transcriptNodes } from './transcript-nodes';
 import { WorkGroupView } from './WorkGroupView';
+import { ImageStrip } from './blocks/ToolImages';
+import { ResultImagesShown, useResultImages } from './result-images/useResultImages';
 import { ModeTranscriptContext } from './modes/ModeTranscriptContext';
 import { PlanNextContext, type AnswerPlan } from './modes/plan-next';
 import { readModeEvents } from './modes/mode-events';
@@ -90,9 +93,14 @@ interface RowProps {
 }
 
 function Row(props: RowProps): JSX.Element {
+  // Pictures a turn made stay in sight while its work is folded away.
+  const images = useResultImages(props.node, props.foldVersion);
   return (
     <div className="transcript__row">
-      <NodeView {...props} />
+      <ResultImagesShown.Provider value={images !== null}>
+        <NodeView {...props} />
+      </ResultImagesShown.Provider>
+      {images && <ImageStrip images={images} />}
     </div>
   );
 }
@@ -265,6 +273,7 @@ export function Transcript({
     <ToolIconProvider workspaceId={workspaceId}>
     <ImagePreviewProvider value={onPreviewImage ?? null}>
     <AttachmentReaderProvider workspaceId={workspaceId}>
+    <PictureReaderProvider workspaceId={workspaceId}>
     <AgentWorkLinkProvider workspaceId={workspaceId ?? null}>
     {/* Relative wrapper so the jump-to-latest button can float over the
         scroller without joining the virtualised content. */}
@@ -301,6 +310,7 @@ export function Transcript({
       <JumpToLatest visible={!atBottom} unread={newBelow} onJump={jumpToLatest} />
     </div>
     </AgentWorkLinkProvider>
+    </PictureReaderProvider>
     </AttachmentReaderProvider>
     </ImagePreviewProvider>
     </ToolIconProvider>

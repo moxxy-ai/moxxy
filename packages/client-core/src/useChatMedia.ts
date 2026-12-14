@@ -142,15 +142,37 @@ export function useChatMediaThumbnail(workspaceId: string | null, id: string, sh
   return shown ? (kept ?? (loaded?.key === key ? loaded.src : null)) : null;
 }
 
-/** A library image whole, read slice by slice; null when the chat no longer has it. */
+/** How many times a picture file that changes while it is read is read again from the start. */
+const READ_ATTEMPTS = 3;
+
+/**
+ * A library image whole, read slice by slice; null when the chat no longer has
+ * it. A picture read from a file names its version on every slice: when the
+ * file changes between slices the read starts over, so slices of two versions
+ * are never joined into one broken picture.
+ */
 export async function readChatMediaImage(
   workspaceId: string,
   id: string,
 ): Promise<{ readonly mediaType: string; readonly base64: string } | null> {
+  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+    const read = await readOnce(workspaceId, id);
+    if (read !== 'changed') return read;
+  }
+  return null;
+}
+
+async function readOnce(
+  workspaceId: string,
+  id: string,
+): Promise<{ readonly mediaType: string; readonly base64: string } | null | 'changed'> {
   let base64 = '';
+  let version: string | undefined;
   for (;;) {
     const chunk = await api().invoke('chat.readMediaImage', { workspaceId, id, offset: base64.length });
     if (!chunk?.data) return null;
+    if (base64 === '') version = chunk.version;
+    else if (chunk.version !== version) return 'changed';
     base64 += chunk.data;
     if (base64.length === chunk.total) return { mediaType: chunk.mediaType, base64 };
     if (base64.length > chunk.total) return null;

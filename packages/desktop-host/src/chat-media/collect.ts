@@ -28,7 +28,7 @@ import { gfm } from 'micromark-extension-gfm';
 import { attachmentBytes, isTurnSettled, isWorkingScreenshot, toolImagesOf, type MoxxyEvent, type UserPromptAttachment } from '@moxxy/sdk';
 import { storedAttachmentDigest } from '@moxxy/core';
 import type { ChatMediaItem, ChatMediaOwner } from '@moxxy/desktop-ipc-contract';
-import { localMediaFilePath } from './local-file';
+import { localMediaFilePath, pictureId, pictureType } from './local-file';
 
 /** Where an event's line sits in the log file, in bytes. */
 export interface LineAt {
@@ -43,6 +43,8 @@ export interface ChatMediaEntry {
   readonly index: number;
   /** What an agent image looks like ({@link ImageFingerprint}), to find a repeat of its screen. */
   readonly look?: string;
+  /** Where a picture a message showed from a file is; its bytes are read from there. */
+  readonly file?: string;
 }
 
 /**
@@ -65,7 +67,7 @@ export interface ChatMediaState {
   readonly working?: ReadonlyArray<number>;
 }
 
-const STATE_VERSION = 4;
+const STATE_VERSION = 5;
 const itemBase = {
   id: z.string(),
   owner: z.enum(['me', 'agent']),
@@ -77,6 +79,7 @@ const cachedEntry = z.object({
   at: z.object({ offset: z.number().int().nonnegative(), length: z.number().int().nonnegative() }),
   index: z.number().int().nonnegative(),
   look: z.string().optional(),
+  file: z.string().optional(),
   item: z.discriminatedUnion('kind', [
     z.object({
       ...itemBase,
@@ -263,6 +266,10 @@ export class ChatMediaCollector {
     if (!text) return;
     for (const link of linksIn(text)) {
       const base = { owner, seq: event.seq, ts: event.ts, caption: captionOf(link.context) };
+      if (link.picture) {
+        this.addPicture(link.url, base, at);
+        continue;
+      }
       const file = localMediaFilePath(link.url);
       if (file) {
         this.put(`path:${file}`, {
@@ -290,6 +297,24 @@ export class ChatMediaCollector {
         index: 0,
       });
     }
+  }
+
+  /** A picture a message shows from a file on this computer; any other picture address is left out. */
+  private addPicture(
+    url: string,
+    base: { readonly owner: ChatMediaOwner; readonly seq: number; readonly ts: number; readonly caption: string },
+    at: LineAt,
+  ): void {
+    const id = pictureId(url);
+    const mediaType = id && pictureType(id);
+    if (!id || !mediaType) return;
+    const file = id.slice('p:'.length);
+    this.put(`pic:${file}`, {
+      item: { ...base, kind: 'image', id, mediaType, name: path.basename(file), bytes: 0 },
+      at,
+      index: 0,
+      file,
+    });
   }
 
   /** Forget the agent's earlier capture of the screen `look` shows: the new one replaces it. */
@@ -329,6 +354,7 @@ interface MdNode {
   readonly value?: string;
   readonly url?: string;
   readonly identifier?: string;
+  readonly alt?: string | null;
   readonly children?: ReadonlyArray<MdNode>;
 }
 
@@ -337,6 +363,8 @@ interface FoundLink {
   readonly label: string;
   /** The text of the block the link sits in. */
   readonly context: string;
+  /** Drawn in place (`![alt](url)`), not a link to click. */
+  readonly picture?: true;
 }
 
 /** Blocks whose text is a link's context. */
@@ -362,6 +390,10 @@ function linksIn(markdown: string): FoundLink[] {
           : undefined;
     if (url) {
       found.push({ url, label: textOf(node), context: context ? textOf(context) : textOf(node) });
+      return;
+    }
+    if (node.type === 'image' && node.url) {
+      found.push({ url: node.url, label: node.alt ?? '', context: context ? textOf(context) : (node.alt ?? ''), picture: true });
       return;
     }
     for (const child of node.children ?? []) walk(child, context);

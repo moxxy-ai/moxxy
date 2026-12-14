@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { EventLog, SessionPersistence } from '@moxxy/core';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { removeDir } from '@moxxy/vitest-preset/fs';
+import { ATTACHMENT_READ_CHUNK_CHARS } from '@moxxy/sdk';
 import { ChatMediaStore, type Thumbnailer } from './store';
 
 const SESSION = '01JCHATMEDIA0000000000000A';
@@ -326,6 +327,124 @@ describe('ChatMediaStore', () => {
       ['gone.txt', null],
       ['real.txt', 12],
     ]);
+  });
+
+  it('lists a picture a message shows from a file on the disk, and serves it for the chat to draw', async () => {
+    const folder = path.join(root, 'Moxxy Film');
+    await mkdir(folder);
+    const picture = path.join(folder, 'Rozmowa.png');
+    const bytes = Buffer.from('a picture of the conversation');
+    await writeFile(picture, bytes);
+    await append(say(`Here is the mockup:\n\n![Group chat](<${picture}>)`));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+
+    const library = await store.library(SESSION);
+    expect(library.map((entry) => entry.item)).toEqual([
+      expect.objectContaining({ kind: 'image', owner: 'agent', name: 'Rozmowa.png', mediaType: 'image/png', bytes: bytes.length }),
+    ]);
+    const id = library[0]!.item.id;
+    expect(await store.image(SESSION, id)).toEqual({ mediaType: 'image/png', base64: bytes.toString('base64') });
+    expect(await store.thumbnail(SESSION, id)).not.toBeNull();
+    // The chat names the picture by the address it was written with.
+    const escaped = `p:${picture.replaceAll(' ', '%20')}`;
+    expect(await store.image(SESSION, escaped)).toEqual({ mediaType: 'image/png', base64: bytes.toString('base64') });
+    expect(await store.image(SESSION, `p:file://${picture.replaceAll(' ', '%20')}`)).toEqual({ mediaType: 'image/png', base64: bytes.toString('base64') });
+  });
+
+  it('serves only pictures the chat showed, and only image files', async () => {
+    const shown = path.join(root, 'shown.png');
+    const secret = path.join(root, 'secret.png');
+    const notes = path.join(root, 'notes.txt');
+    await writeFile(shown, 'shown');
+    await writeFile(secret, 'never shown');
+    await writeFile(notes, 'text');
+    await append(say(`![a](${shown}) ![b](${notes}) [link only](${secret})`));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+
+    expect(await store.image(SESSION, `p:${secret}`)).toBeNull();
+    expect(await store.image(SESSION, `p:${notes}`)).toBeNull();
+    expect(await store.image(SESSION, `p:${shown}`)).not.toBeNull();
+    const kinds = (await store.library(SESSION)).map((entry) => [entry.item.kind, path.basename(entry.item.kind === 'link' ? entry.item.url : (entry.item.name ?? ''))]);
+    expect(kinds).toContainEqual(['image', 'shown.png']);
+    expect(kinds).not.toContainEqual(['image', 'notes.txt']);
+  });
+
+  it('serves a shown picture again after its file is rewritten', async () => {
+    const picture = path.join(root, 'mockup.png');
+    await writeFile(picture, 'first version');
+    await append(say(`![mockup](${picture})`));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    expect(await store.image(SESSION, `p:${picture}`)).toEqual({ mediaType: 'image/png', base64: png('first version') });
+    await writeFile(picture, 'other version');
+    await utimes(picture, new Date(), new Date(Date.now() + 5_000));
+    expect(await store.image(SESSION, `p:${picture}`)).toEqual({ mediaType: 'image/png', base64: png('other version') });
+  });
+
+  it('serves a shown picture in slices that join to its exact bytes, two pictures read in turns', async () => {
+    // Two slices and a remainder, and a size that is not a multiple of three.
+    const sizes = [(ATTACHMENT_READ_CHUNK_CHARS / 4) * 3 * 2 + 1, 1234];
+    const pictures = await Promise.all(
+      sizes.map(async (size, i) => {
+        const file = path.join(root, `mockup-${i}.png`);
+        const bytes = randomBytes(size);
+        await writeFile(file, bytes);
+        return { id: `p:${file}`, file, base64: bytes.toString('base64') };
+      }),
+    );
+    await append(say(pictures.map((p) => `![m](${p.file})`).join('\n\n')));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    const got = pictures.map(() => '');
+    for (let round = 0; got.some((g, i) => g.length < pictures[i]!.base64.length); round++) {
+      expect(round).toBeLessThan(10);
+      for (const [i, picture] of pictures.entries()) {
+        if (got[i]!.length >= picture.base64.length) continue;
+        const chunk = await store.imageChunk(SESSION, picture.id, got[i]!.length);
+        expect(chunk).toMatchObject({ mediaType: 'image/png', total: picture.base64.length });
+        expect(chunk!.data.length).toBeLessThanOrEqual(ATTACHMENT_READ_CHUNK_CHARS);
+        got[i] += chunk!.data;
+      }
+    }
+    expect(got).toEqual(pictures.map((p) => p.base64));
+  });
+
+  it('names the version of a picture file, so a reader notices it changed between slices', async () => {
+    const picture = path.join(root, 'changing.png');
+    await writeFile(picture, randomBytes((ATTACHMENT_READ_CHUNK_CHARS / 4) * 3 + 10));
+    await append(say(`![m](${picture})`));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    const first = await store.imageChunk(SESSION, `p:${picture}`, 0);
+    expect(first?.version).toEqual(expect.any(String));
+    await writeFile(picture, randomBytes((ATTACHMENT_READ_CHUNK_CHARS / 4) * 3 + 10));
+    await utimes(picture, new Date(), new Date(Date.now() + 5_000));
+    const second = await store.imageChunk(SESSION, `p:${picture}`, ATTACHMENT_READ_CHUNK_CHARS);
+    expect(second?.version).not.toBe(first?.version);
+  });
+
+  it('refuses a slice that does not start on a whole group of bytes', async () => {
+    const picture = path.join(root, 'odd.png');
+    await writeFile(picture, randomBytes(100));
+    await append(say(`![m](${picture})`));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    expect(await store.imageChunk(SESSION, `p:${picture}`, 3)).toBeNull();
+    expect(await store.imageChunk(SESSION, `p:${picture}`, 1_000_000)).toBeNull();
+  });
+
+  it('serves an image kept in the log in slices too', async () => {
+    const base64 = png('a screenshot');
+    await append(event({ type: 'tool_call_requested', callId: 'c', name: 'view_image', input: {} }), event({ type: 'tool_result', callId: 'c', ok: true, output: { mediaType: 'image/png', base64 } }));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    expect(await store.imageChunk(SESSION, 't:1:0', 0)).toEqual({ mediaType: 'image/png', data: base64, total: base64.length });
+  });
+
+  it('answers null for a shown picture that is no longer on the disk', async () => {
+    const picture = path.join(root, 'gone.png');
+    await writeFile(picture, 'soon gone');
+    await append(say(`![gone](${picture})`));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    expect(await store.image(SESSION, `p:${picture}`)).not.toBeNull();
+    await rm(picture);
+    expect(await store.image(SESSION, `p:${picture}`)).toBeNull();
+    expect(await store.thumbnail(SESSION, `p:${picture}`)).toBeNull();
   });
 
   it("reads the startup chat, whose id is '__unbound__'", async () => {

@@ -19,9 +19,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rm, stat, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { defaultSessionsDir, eventFromLogLine, isMoxxyEventShape, mediaDirOf } from '@moxxy/core';
-import { toolImagesOf, type MoxxyEvent } from '@moxxy/sdk';
+import { ATTACHMENT_READ_CHUNK_CHARS, invariant, toolImagesOf, type MoxxyEvent } from '@moxxy/sdk';
 import { moxxyPath, writeFileAtomic } from '@moxxy/sdk/server';
-import type { ChatMediaImageData } from '@moxxy/desktop-ipc-contract';
+import type { ChatMediaImageChunk, ChatMediaImageData } from '@moxxy/desktop-ipc-contract';
 import {
   ChatMediaCollector,
   imageKey,
@@ -29,6 +29,7 @@ import {
   type ChatMediaState,
   type ImageFingerprint,
 } from './collect';
+import { pictureId } from './local-file';
 
 /** Makes a small copy of an image, or null when it cannot (a type Electron does not decode). */
 export type Thumbnailer = (
@@ -68,6 +69,10 @@ const WANTED_TYPES = ['user_prompt', 'assistant_message', 'tool_call_requested',
 );
 const READ_CHUNK = 1024 * 1024;
 const HEAD_BYTES = 64 * 1024;
+// A picture file's slices join only when each one is whole groups of four base64 characters.
+invariant(ATTACHMENT_READ_CHUNK_CHARS % 4 === 0, 'a picture slice holds whole groups of three bytes');
+/** A picture a message shows from a file is read up to this size; a larger one is not drawn. */
+const PICTURE_MAX_BYTES = 32 * 1024 * 1024;
 /** An image Electron cannot shrink is drawn whole up to this size. */
 const WHOLE_THUMBNAIL_MAX_BYTES = 1536 * 1024;
 /** One path segment: no separators, no dots. A leading `_` is the startup chat's `__unbound__`. */
@@ -98,6 +103,27 @@ export class ChatMediaStore {
 
   async image(sessionId: string, id: string): Promise<ChatMediaImageData | null> {
     return this.serial(sessionId, () => this.readImage(sessionId, id));
+  }
+
+  /**
+   * One slice of a library image from `offset` base64 characters. A picture
+   * shown from a file is read only where the slice lies, so serving it holds
+   * one slice in memory, however large the file and however many pictures the
+   * chat reads at once.
+   */
+  async imageChunk(sessionId: string, id: string, offset: number): Promise<ChatMediaImageChunk | null> {
+    return this.serial(sessionId, async () => {
+      const found = await this.find(sessionId, id);
+      if (!found || found.entry.item.kind !== 'image') return null;
+      if (found.entry.file) return readPictureSlice(found.entry.file, found.entry.item.mediaType, offset);
+      const image = await this.readImage(sessionId, id);
+      if (!image) return null;
+      return {
+        mediaType: image.mediaType,
+        data: image.base64.slice(offset, offset + ATTACHMENT_READ_CHUNK_CHARS),
+        total: image.base64.length,
+      };
+    });
   }
 
   async thumbnail(sessionId: string, id: string): Promise<ChatMediaImageData | null> {
@@ -199,7 +225,9 @@ export class ChatMediaStore {
     sessionId: string,
     id: string,
   ): Promise<{ readonly key: string; readonly entry: ChatMediaEntry } | null> {
-    return (await this.catchUp(sessionId)).collector.find(id);
+    // A picture shown from a file is asked for by the address the message wrote.
+    const wanted = id.startsWith('p:') ? pictureId(id.slice('p:'.length)) : id;
+    return wanted ? (await this.catchUp(sessionId)).collector.find(wanted) : null;
   }
 
   /** Forget the chat's index, so the next look reads its log again. */
@@ -234,6 +262,7 @@ export class ChatMediaStore {
   private async readImage(sessionId: string, id: string): Promise<ChatMediaImageData | null> {
     const found = await this.find(sessionId, id);
     if (!found || found.entry.item.kind !== 'image') return null;
+    if (found.entry.file) return this.readPicture(found.entry.file, found.entry.item.mediaType);
     const image = await this.imageAt(sessionId, found.entry);
     if (image?.base64 === '') return null;
     if (image && imageKey(image.base64) === found.key) return image;
@@ -255,6 +284,13 @@ export class ChatMediaStore {
       return image ? { mediaType: image.mediaType, base64: image.base64 } : null;
     }
     return null;
+  }
+
+  /** A picture file a message showed, whole (for a small copy), while it is still a file of a size worth drawing. */
+  private async readPicture(file: string, mediaType: string): Promise<ChatMediaImageData | null> {
+    if (!(await pictureInfo(file))) return null;
+    const bytes = await readFile(file).catch(() => null);
+    return bytes ? { mediaType, base64: bytes.toString('base64') } : null;
   }
 
   private fresh(): Loaded {
@@ -340,9 +376,46 @@ const THUMB_TYPES: ReadonlyArray<readonly [string, string]> = [
 
 async function withFileSize(entry: ChatMediaEntry): Promise<ChatMediaEntry> {
   const { item } = entry;
+  if (item.kind === 'image' && entry.file) {
+    const info = await stat(entry.file).catch(() => null);
+    return { ...entry, item: { ...item, bytes: info?.isFile() ? info.size : 0 } };
+  }
   if (item.kind !== 'file' || item.path === null) return entry;
   const info = await stat(item.path).catch(() => null);
   return { ...entry, item: { ...item, bytes: info?.isFile() ? info.size : null } };
+}
+
+
+
+/** A picture file still on the disk and of a size worth drawing, or null. */
+async function pictureInfo(file: string): Promise<{ readonly size: number; readonly mtimeMs: number } | null> {
+  const info = await stat(file).catch(() => null);
+  return info?.isFile() && info.size > 0 && info.size <= PICTURE_MAX_BYTES ? info : null;
+}
+
+/**
+ * The slice of a picture file's base64 that starts at `offset` characters.
+ * Four base64 characters are three bytes, so a slice that starts on a whole
+ * group is the base64 of the bytes from `offset / 4 * 3`, and the slices join
+ * to exactly the base64 of the whole file. Any other start is refused.
+ */
+async function readPictureSlice(file: string, mediaType: string, offset: number): Promise<ChatMediaImageChunk | null> {
+  const info = await pictureInfo(file);
+  if (!info || !Number.isSafeInteger(offset) || offset < 0 || offset % 4 !== 0) return null;
+  const total = Math.ceil(info.size / 3) * 4;
+  const start = (offset / 4) * 3;
+  if (start >= info.size) return null;
+  const length = Math.min((ATTACHMENT_READ_CHUNK_CHARS / 4) * 3, info.size - start);
+  const handle = await open(file, 'r').catch(() => null);
+  if (!handle) return null;
+  try {
+    const bytes = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(bytes, 0, length, start);
+    if (bytesRead !== length) return null;
+    return { mediaType, data: bytes.toString('base64'), total, version: `${info.size}:${info.mtimeMs}` };
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Feed the whole lines of `[from, to)` to the collector; returns where the last whole line ends. */

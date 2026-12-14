@@ -2190,6 +2190,31 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   line-height: 0;
 }
 
+/* A picture a message shows from a file: as wide as the message, never taller than the view. */
+.markdown-picture {
+  display: block;
+  max-width: 100%;
+  max-height: min(70vh, 640px);
+  margin: 0.4em 0;
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-card);
+  object-fit: contain;
+}
+.markdown-picture-button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.markdown-picture--placeholder {
+  display: inline-block;
+  padding: var(--space-4) var(--space-8);
+  color: var(--color-text-muted);
+  font-size: var(--type-meta);
+  border-style: dashed;
+}
+
 /* A moving luminance band reads as active work while keeping the row's muted
  * palette. `prefers-reduced-motion` below collapses it to a static color. */
 /* Two class names, so this wins on SPECIFICITY rather than on being declared

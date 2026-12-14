@@ -15,16 +15,20 @@ import { localFilePath, windowsLinkSlashes } from './local-file-link';
 import { linkTarget } from './link-menu';
 import { ChatLink } from './ChatLink';
 import { CopyBlock } from './markdown/CopyBlock';
+import { MarkdownPicture } from './markdown/MarkdownPicture';
 import { useStreamingMarkdownText } from './useStreamingMarkdownText';
 import remarkGfm from 'remark-gfm';
 import { previewStreamingLink } from './markdown/preview-streaming-link';
 import { agentMarkupAsMarkdown } from '@moxxy/chat-model';
 import type { Components } from 'react-markdown';
 
-/** Keep links to local files (only as an `<a href>`) for the link component to
- *  route through the host; every other URL keeps the default scheme allow-list. */
+/** Keep local files (a link's `href`, a picture's `src`) for the link and the
+ *  picture components to route through the host; every other URL keeps the
+ *  default scheme allow-list. */
 const urlTransform: UrlTransform = (url, key, node) =>
-  node.tagName === 'a' && key === 'href' && localFilePath(url) ? url : defaultUrlTransform(url);
+  ((node.tagName === 'a' && key === 'href') || (node.tagName === 'img' && key === 'src')) && localFilePath(url)
+    ? url
+    : defaultUrlTransform(url);
 
 const components: Components = {
   p: (p) => <p style={{ margin: '0 0 0.7em' }} {...p} />,
@@ -46,6 +50,8 @@ const components: Components = {
     const link = linkTarget(p.href);
     return link ? <ChatLink {...p} link={link} /> : <span>{p.children}</span>;
   },
+  // A picture from a file on this computer cannot be loaded by the window itself.
+  img: ({ src, alt }) => <MarkdownPicture src={src} alt={alt} />,
   code: ({ className, children, ...rest }) => {
     const isBlock = /language-/.test(className ?? '');
     if (!isBlock) {
