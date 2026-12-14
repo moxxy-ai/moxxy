@@ -105,6 +105,35 @@ describe('useMediaPane', () => {
     await waitFor(() => expect(result.current.preview?.image?.base64).toBe('bytes-of-i1'));
   });
 
+  it('stops reading an image the preview no longer shows', async () => {
+    let answerSlice: () => void = () => undefined;
+    const invoke = vi.fn(
+      (command: string, args: { offset?: number }) =>
+        new Promise((resolve) => {
+          if (command === 'chat.media') return resolve({ items: ITEMS });
+          // A big image: two slices, the first answered when the test says so.
+          const slice = { mediaType: 'image/png', data: 'AAAA', total: 8 };
+          if (args.offset === 0) answerSlice = () => resolve(slice);
+          else resolve(slice);
+        }),
+    );
+    __setApiOverride({
+      invoke: invoke as unknown as MoxxyApi['invoke'],
+      subscribe: (() => () => undefined) as MoxxyApi['subscribe'],
+    });
+    const { result } = renderHook(() => useMediaPane('w1'));
+    await waitFor(() => expect(result.current.items).toHaveLength(3));
+
+    act(() => result.current.openImage('i3'));
+    await waitFor(() => expect(invoke.mock.calls.filter(([name]) => name === 'chat.readMediaImage')).toHaveLength(1));
+    act(() => result.current.preview?.close());
+    await act(async () => answerSlice());
+
+    expect(invoke.mock.calls.filter(([name]) => name === 'chat.readMediaImage')).toHaveLength(1);
+    expect(result.current.preview).toBeNull();
+    expect(result.current.notice).toBeNull();
+  });
+
   it('opens a file through the host, and says so when it cannot', async () => {
     const invoke = host({
       open: async () => {

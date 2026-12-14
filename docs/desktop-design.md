@@ -741,7 +741,12 @@ control. Search and the All / You / Agent sender filter sit below it; changing
 chats resets these controls. Typing and switching filters do not animate.
 
 Images form a responsive square grid under quiet month headings. Only visible
-tiles and their immediate neighbours request thumbnails. A small spark marks
+tiles and their immediate neighbours request thumbnails, one at a time per
+chat, in the order the tiles asked. A tile that leaves the view before its turn
+is never asked for, and asks again when it comes back. While an image opens in
+the preview, no new thumbnail starts, so the image waits for one thumbnail at
+most; closing the preview or moving to another image stops reading the old one
+(`thumbnail-queue.ts` in client-core). A small spark marks
 an agent image without making its tile a different colour. Clicking opens the
 existing image preview, with previous/next controls and arrow keys through the
 filtered images. If an image file is unavailable, the pane shows a notice. Clicking

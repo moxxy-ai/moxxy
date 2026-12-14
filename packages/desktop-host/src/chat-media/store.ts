@@ -116,7 +116,7 @@ export class ChatMediaStore {
       const found = await this.find(sessionId, id);
       if (!found || found.entry.item.kind !== 'image') return null;
       if (found.entry.file) return readPictureSlice(found.entry.file, found.entry.item.mediaType, offset);
-      const image = await this.readImage(sessionId, id);
+      const image = await this.readImage(sessionId, id, found);
       if (!image) return null;
       return {
         mediaType: image.mediaType,
@@ -259,8 +259,13 @@ export class ChatMediaStore {
    * line that now holds another picture (the log was rewritten) rebuilds the
    * index, and the answer is still only ever that same picture.
    */
-  private async readImage(sessionId: string, id: string): Promise<ChatMediaImageData | null> {
-    const found = await this.find(sessionId, id);
+  private async readImage(
+    sessionId: string,
+    id: string,
+    // A caller that has just looked the entry up passes it, so the log is not checked twice.
+    known?: { readonly key: string; readonly entry: ChatMediaEntry },
+  ): Promise<ChatMediaImageData | null> {
+    const found = known ?? (await this.find(sessionId, id));
     if (!found || found.entry.item.kind !== 'image') return null;
     if (found.entry.file) return this.readPicture(found.entry.file, found.entry.item.mediaType);
     const image = await this.imageAt(sessionId, found.entry);

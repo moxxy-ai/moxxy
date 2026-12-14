@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ChatMediaItem } from '@moxxy/desktop-ipc-contract';
 import { api } from './transport.js';
 import { toErrorMessage } from './errors.js';
+import { thumbnailQueueOf } from './thumbnail-queue.js';
 
 /** Events after which the library can hold something new. */
 const CHANGING_EVENTS = new Set(['user_prompt', 'assistant_message', 'tool_result']);
@@ -118,28 +119,37 @@ export function useChatMediaThumbnail(workspaceId: string | null, id: string, sh
     }
     if (!workspaceId || !shown || thumbnails.has(key)) return undefined;
     let live = true;
-    api()
-      .invoke('chat.mediaThumbnail', { workspaceId, id })
-      .then(
-        (image) => {
-          if (!image || generation !== thumbnailGeneration) return;
-          const src = `data:${image.mediaType};base64,${image.base64}`;
-          thumbnails.set(key, src);
-          while (thumbnails.size > MAX_THUMBNAILS) {
-            const oldest = thumbnails.keys().next().value;
-            if (oldest === undefined) break;
-            thumbnails.delete(oldest);
-          }
-          if (live) setLoaded({ key, src });
-        },
-        () => undefined,
-      );
+    // In the chat's queue: a tile that scrolls away before its turn is never asked for.
+    const drop = thumbnailQueueOf(workspaceId).request(() =>
+      api()
+        .invoke('chat.mediaThumbnail', { workspaceId, id })
+        .then(
+          (image) => {
+            if (!image || generation !== thumbnailGeneration) return;
+            const src = `data:${image.mediaType};base64,${image.base64}`;
+            thumbnails.set(key, src);
+            while (thumbnails.size > MAX_THUMBNAILS) {
+              const oldest = thumbnails.keys().next().value;
+              if (oldest === undefined) break;
+              thumbnails.delete(oldest);
+            }
+            if (live) setLoaded({ key, src });
+          },
+          () => undefined,
+        ),
+    );
     return () => {
       live = false;
+      drop();
     };
   }, [workspaceId, id, key, shown, generation]);
 
   return shown ? (kept ?? (loaded?.key === key ? loaded.src : null)) : null;
+}
+
+/** Says when a read is no longer wanted; an `AbortSignal` is one. */
+export interface StopSignal {
+  readonly aborted: boolean;
 }
 
 /** How many times a picture file that changes while it is read is read again from the start. */
@@ -149,26 +159,37 @@ const READ_ATTEMPTS = 3;
  * A library image whole, read slice by slice; null when the chat no longer has
  * it. A picture read from a file names its version on every slice: when the
  * file changes between slices the read starts over, so slices of two versions
- * are never joined into one broken picture.
+ * are never joined into one broken picture. While it is read the chat's
+ * thumbnails wait, and once `signal` aborts no further slice is asked for
+ * (the answer is then null).
  */
 export async function readChatMediaImage(
   workspaceId: string,
   id: string,
+  signal?: StopSignal,
 ): Promise<{ readonly mediaType: string; readonly base64: string } | null> {
-  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-    const read = await readOnce(workspaceId, id);
-    if (read !== 'changed') return read;
+  // The chat's thumbnails wait, so this image is not served behind them.
+  const release = thumbnailQueueOf(workspaceId).hold();
+  try {
+    for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+      const read = await readOnce(workspaceId, id, signal);
+      if (read !== 'changed') return read;
+    }
+    return null;
+  } finally {
+    release();
   }
-  return null;
 }
 
 async function readOnce(
   workspaceId: string,
   id: string,
+  signal: StopSignal | undefined,
 ): Promise<{ readonly mediaType: string; readonly base64: string } | null | 'changed'> {
   let base64 = '';
   let version: string | undefined;
   for (;;) {
+    if (signal?.aborted) return null;
     const chunk = await api().invoke('chat.readMediaImage', { workspaceId, id, offset: base64.length });
     if (!chunk?.data) return null;
     if (base64 === '') version = chunk.version;

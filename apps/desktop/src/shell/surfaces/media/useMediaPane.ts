@@ -89,8 +89,10 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
   useEffect(() => {
     if (!workspaceId || previewId === null) return undefined;
     let live = true;
+    // Closing the preview or moving to another image stops reading this one.
+    const wanted = new AbortController();
     const item = imagesNow.current.find((candidate) => candidate.id === previewId);
-    readChatMediaImage(workspaceId, previewId).then(
+    readChatMediaImage(workspaceId, previewId, wanted.signal).then(
       (whole) => {
         if (!live) return;
         if (!whole) {
@@ -109,6 +111,7 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
     );
     return () => {
       live = false;
+      wanted.abort();
     };
   }, [workspaceId, previewId]);
 
