@@ -1,4 +1,4 @@
-import { agentCliNotice } from '@moxxy/chat-model';
+import { agentCliNotice, agentCliUpdateHint, type AgentConnectionLike } from '@moxxy/chat-model';
 import type { AgentCliAction, ProviderEntry } from '@moxxy/desktop-ipc-contract';
 
 /** The states an agent connection's row can be in, from what the runner and this window know. */
@@ -47,6 +47,15 @@ export interface AgentConnectionView {
   readonly details: string | null;
 }
 
+/** A past update must not restore a retry the latest check no longer offers. */
+export function currentAgentCliJob(entry: AgentConnectionLike, job: AgentCliJob | null | undefined): AgentCliJob | undefined {
+  if (!job || job.running || job.action !== 'update') return job ?? undefined;
+  if (job.note) return entry.agentCli && agentCliUpdateHint(entry.agentCli) ? undefined : job;
+  const action = agentCliNotice(entry)?.action;
+  // A "gone" result can arrive just before the runner reports the CLI missing.
+  return action === 'update' || (job.retry === 'install' && action === 'install') ? job : undefined;
+}
+
 /**
  * The row of an agent connection (Claude, Codex, OpenCode) in Settings and in
  * onboarding. The runner's check says what is installed and signed in; this
@@ -58,7 +67,7 @@ export function agentConnectionView(
 ): AgentConnectionView {
   const agent = entry.agentName ?? entry.name;
   const report = entry.agentCli;
-  const { job } = local;
+  const job = currentAgentCliJob(entry, local.job);
   const view = (state: AgentConnectionState, detail: string, action: AgentConnectionAction | null): AgentConnectionView => ({
     state,
     detail: job?.note ?? (job?.error && action !== null ? job.error : detail),

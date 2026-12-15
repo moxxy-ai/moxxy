@@ -33,26 +33,21 @@ export function agentCliNotice(connection: AgentConnectionLike): AgentCliNotice 
   const base = { provider: connection.name, command: report.command };
   const file = agentCliFile(report);
   const where = file ? ` at ${file}` : '';
-  const app = agentCliApp(report);
-  const heldBack = agentCliHeldBack(report, agent);
+  const hint = agentCliUpdateHint(report, agent);
   switch (report.state) {
     case 'missing':
       return { ...base, severity: 'required', action: 'install', text: `${agent} is not installed` };
     case 'update-required': {
       const old = `${agent} ${report.installed ?? ''}`.trim() + `${where} is older than Moxxy works with`;
-      return app
-        ? { ...base, severity: 'required', action: null, text: `${old} — it is part of ${app}, which updates it` }
-        : heldBack
-          ? { ...base, severity: 'required', action: null, text: `${old} — ${heldBack}` }
-          : report.manualUpdate
-            ? { ...base, severity: 'required', action: null, text: `${old} — ${report.manualUpdate}` }
-            : { ...base, severity: 'required', action: 'update', text: `${old} — update it to ${report.minimum} or newer` };
+      return hint
+        ? { ...base, severity: 'required', action: null, text: `${old} — ${hint}` }
+        : { ...base, severity: 'required', action: 'update', text: `${old} — update it to ${report.minimum} or newer` };
     }
     case 'update-available': {
       // An app brings its own copy up to date; there is nothing to do here.
       // A broken version installed needs no word: the update is what fixes it.
-      return report.latest && !app
-        ? { ...base, severity: 'available', action: report.manualUpdate ? null : 'update', text: `${agent} ${report.latest} is out — you have ${report.installed ?? 'an older one'}${where}${report.manualUpdate ? ` — ${report.manualUpdate}` : ''}` }
+      return report.latest && report.origin !== 'app'
+        ? { ...base, severity: 'available', action: hint ? null : 'update', text: `${agent} ${report.latest} is out — you have ${report.installed ?? 'an older one'}${where}${hint ? ` — ${hint}` : ''}` }
         : null;
     }
     case 'current': {
@@ -100,11 +95,19 @@ export function agentCliFile(report: AgentCliReport): string | null {
 
 /** The macOS app the checked CLI is part of ("ChatGPT.app"), which updates it; null for any other copy. */
 export function agentCliApp(report: AgentCliReport): string | null {
-  const file = report.origin === 'app' ? report.path : undefined;
+  if (report.origin !== 'app') return null;
+  const file = report.path;
   const at = file?.indexOf('.app/Contents/') ?? -1;
-  if (!file || at < 0) return null;
+  if (!file || at < 0) return 'an app';
   const bundle = file.slice(0, at + '.app'.length);
   return bundle.slice(bundle.lastIndexOf('/') + 1);
+}
+
+/** What to say instead of offering Update. Older runners may report only the launcher path. */
+export function agentCliUpdateHint(report: AgentCliReport, agent?: string): string | null {
+  const app = agentCliApp(report);
+  if (app) return report.manualUpdate ?? `it is part of ${app}, which updates it`;
+  return agentCliHeldBack(report, agent) ?? report.manualUpdate ?? null;
 }
 
 /** {@link agentCliNotice} for the conversation's active connection. */

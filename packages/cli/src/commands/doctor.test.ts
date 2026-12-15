@@ -78,6 +78,14 @@ describe('buildAgentCliDoctorChecks', () => {
     ]);
   });
 
+  it.each(['update-available', 'update-required'] as const)('shows the manual instructions when %s', (state) => {
+    const entry = codex(state, '0.155.1');
+    const report = { ...entry.report, manualUpdate: 'update it with mise' };
+    const check = buildAgentCliDoctorChecks([{ ...entry, report }], new Set())[0];
+    expect(check?.message).toContain('update it with mise');
+    expect(check?.message).not.toContain('moxxy agents update');
+  });
+
   it('fails only for the connection Moxxy is set to use', () => {
     expect(buildAgentCliDoctorChecks([codex('missing', null)], new Set())).toEqual([
       { id: 'agent:codex-agent', status: 'ok', message: 'Codex is not installed — moxxy agents install codex to use it' },

@@ -119,6 +119,9 @@ function differs(a: AgentCliReport, b: AgentCliReport): boolean {
   return (
     a.state !== b.state ||
     a.installed !== b.installed ||
+    a.path !== b.path ||
+    a.origin !== b.origin ||
+    a.manualUpdate !== b.manualUpdate ||
     a.latest !== b.latest ||
     a.signedIn !== b.signedIn ||
     a.account !== b.account ||

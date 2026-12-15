@@ -67,6 +67,16 @@ function run(args: string[], over: Partial<AgentsDeps> = {}) {
 }
 
 describe('moxxy agents status', () => {
+  it.skipIf(process.platform === 'win32')('gives the manual update instructions for a mise shim', async () => {
+    const bin = path.join(newHome(), 'mise', 'shims');
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(process.execPath, path.join(bin, 'opencode'));
+    const { out } = await run(['status'], { pathEnv: bin, agents: { opencode: { ...OPENCODE, minimumVersion: '99.0.0' } } });
+
+    expect(out).toContain('update it with mise');
+    expect(out).not.toContain('moxxy agents update opencode');
+  });
+
   it('lists each agent with its version and what to do next', async () => {
     cli('claude', '.local/bin/claude', '2.1.300 (Claude Code)');
     cli('codex', '.local/bin/codex', 'codex-cli 0.150.0');

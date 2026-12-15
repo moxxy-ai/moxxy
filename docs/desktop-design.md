@@ -130,6 +130,11 @@ install agy opens Providers. The header and model setting use the account's
 selected model when the person has not chosen one. The connection row and
 the update card both offer Update only when Moxxy can run the updater.
 Otherwise they show the same manual instructions.
+For a CLI managed by a desktop app, optional updates stay quiet. A required
+update names the app when known and offers no Update button. A previous
+failure only offers Try again while the current check still allows the update.
+Claude Code's own macOS bundle in its native installer directory can update
+itself.
 OpenCode remains the account-free option.
 
 The Skills gallery has a "Workspace skills" box: a card holding a workspace
