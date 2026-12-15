@@ -6,6 +6,12 @@ import type { Thumbnailer } from './store';
 /** The shorter side of a thumbnail: a library tile at twice the pixel density. */
 const THUMB_SIDE = 320;
 
+/** The only types `nativeImage.createFromBuffer` decodes; GIF, WebP, BMP, AVIF and SVG come back empty. */
+const DECODED_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg']);
+
+/** Whether {@link electronThumbnail} can shrink an image of this type. */
+export const electronCanThumbnail = (mediaType: string): boolean => DECODED_TYPES.has(mediaType.toLowerCase());
+
 /**
  * Shrink an image with Electron, so no image library ships for it. A copy
  * keeps its transparency as PNG; anything opaque (every screenshot) becomes a

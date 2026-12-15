@@ -79,6 +79,8 @@ const localTranscriptionModelSchema = z.enum(['parakeet', 'turbo']);
 const chatMediaItemArgs = z
   .object({ workspaceId: z.string().min(1).max(256), id: z.string().min(1).max(200) })
   .strict();
+/** A thumbnail the window drew: at most 2 MiB of PNG or JPEG, as base64. */
+const MAX_DRAWN_THUMBNAIL_CHARS = Math.ceil((2 * 1024 * 1024) / 3) * 4;
 /** Mirrors the runner's per-side cap for a recorded exchange. */
 const MAX_VOICE_EXCHANGE_TEXT = 100_000;
 /** ~30 MB of base64 — generous for a voice clip, bounded so a renderer
@@ -637,6 +639,13 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   'chat.media': z.object({ workspaceId: z.string().min(1).max(256) }).strict(),
   'chat.mediaThumbnail': chatMediaItemArgs,
   'chat.readMediaImage': chatMediaItemArgs.extend({ offset: z.number().int().nonnegative() }).strict(),
+  'chat.saveMediaThumbnail': chatMediaItemArgs
+    .extend({
+      version: z.string().min(1).max(64).optional(),
+      mediaType: z.enum(['image/png', 'image/jpeg']),
+      base64: z.string().min(1).max(MAX_DRAWN_THUMBNAIL_CHARS),
+    })
+    .strict(),
   'chat.openMediaFile': chatMediaItemArgs,
   // Vault writes are security-sensitive: lock the key name to a safe slug
   // (letters/digits + . _ / - , no traversal) and bound the secret size.

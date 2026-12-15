@@ -631,6 +631,18 @@ export interface IpcCommands {
   /** A small copy of a library image, made once and kept. `null` when the
    *  item is gone or cannot be drawn small. */
   'chat.mediaThumbnail': (args: { workspaceId: string; id: string }) => Promise<ChatMediaImageData | null>;
+  /** Keep a thumbnail the window drew of a library image the host could not
+   *  shrink, so the next look (also after a restart) does not read the whole
+   *  image again. The host keeps its own copy of it, made from these bytes,
+   *  and only for an image it has none of; a picture file's only for the
+   *  `version` it was drawn from, still on the disk. True when kept. */
+  'chat.saveMediaThumbnail': (args: {
+    workspaceId: string;
+    id: string;
+    version?: string;
+    mediaType: 'image/png' | 'image/jpeg';
+    base64: string;
+  }) => Promise<boolean>;
   /** One slice of a library image's bytes from `offset` characters; repeat
    *  with `offset += data.length` until `total`. */
   'chat.readMediaImage': (args: {

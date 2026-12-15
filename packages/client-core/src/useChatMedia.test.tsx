@@ -12,6 +12,8 @@ import {
   useChatMedia,
   useChatMediaThumbnail,
   __clearChatMediaThumbnails,
+  type TileImage,
+  type ShrinkImage,
 } from './useChatMedia.js';
 import { __clearThumbnailQueues } from './thumbnail-queue.js';
 
@@ -163,6 +165,18 @@ describe('useChatMediaThumbnail', () => {
     expect(calls('chat.mediaThumbnail')).toHaveLength(1);
   });
 
+  it('asks again for a picture file that was rewritten, and keeps each version apart', async () => {
+    let drawn = 0;
+    const { calls } = host(() => ({ mediaType: 'image/jpeg', base64: `V${++drawn}` }));
+    const picture = (version: string) => ({ mediaType: 'image/png', bytes: 5, seq: 1, version });
+    const first = renderHook(() => useChatMediaThumbnail('w1', 'p:/a.png', true, picture('5:1')));
+    await waitFor(() => expect(first.result.current).toBe('data:image/jpeg;base64,V1'));
+
+    const rewritten = renderHook(() => useChatMediaThumbnail('w1', 'p:/a.png', true, picture('5:2')));
+    await waitFor(() => expect(rewritten.result.current).toBe('data:image/jpeg;base64,V2'));
+    expect(calls('chat.mediaThumbnail')).toHaveLength(2);
+  });
+
   /** A host whose thumbnails answer only when the test says so. */
   function slowThumbnails() {
     const waiting: Array<{ id: string; answer: (ok: boolean) => void }> = [];
@@ -229,6 +243,177 @@ describe('useChatMediaThumbnail', () => {
     renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true));
     renderHook(() => useChatMediaThumbnail('w2', 't:9:0', true));
     expect(asked()).toEqual(['t:1:0', 't:9:0']);
+  });
+});
+
+describe('useChatMediaThumbnail drawing its own small image', () => {
+  /** Stands in for the window's image decoder, which the test DOM does not have. */
+  const joinParts: ShrinkImage = async ({ parts }) => ({ mediaType: 'image/png', base64: parts.join('.') });
+  const own = (overrides: Partial<TileImage> = {}): TileImage => ({
+    mediaType: 'image/bmp',
+    bytes: 6,
+    seq: 1,
+    shrink: joinParts,
+    ...overrides,
+  });
+
+  /** A host with no thumbnail of its own, serving `whole` four characters a slice, each when the test says so. */
+  function hostWithoutThumbnails(whole = 'AAAABBBB', { version, keeps = true }: { version?: string; keeps?: boolean } = {}) {
+    const pending: Array<{ id: string; offset: number; answer: () => void }> = [];
+    const fake = host(
+      (command, args) =>
+        new Promise((resolve, reject) => {
+          if (command === 'chat.saveMediaThumbnail') return keeps ? resolve(true) : reject(new Error('disk full'));
+          if (command !== 'chat.readMediaImage') return resolve(null);
+          const offset = Number(args.offset);
+          pending.push({
+            id: String(args.id),
+            offset,
+            answer: () =>
+              resolve({ mediaType: 'image/bmp', data: whole.slice(offset, offset + 4), total: whole.length, version }),
+          });
+        }),
+    );
+    const slices = (id: string) =>
+      fake
+        .calls('chat.readMediaImage')
+        .filter(([, args]) => (args as { id: string }).id === id)
+        .map(([, args]) => (args as { offset: number }).offset);
+    const answer = async (id: string) => {
+      const at = pending.findIndex((slice) => slice.id === id);
+      if (at < 0) throw new Error(`no slice of ${id} is waiting`);
+      await act(async () => pending.splice(at, 1)[0]!.answer());
+    };
+    return { ...fake, slices, answer };
+  }
+
+  it('reads an image the host could not shrink slice by slice and draws it in the window', async () => {
+    const { slices, answer } = hostWithoutThumbnails();
+    const tile = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own()));
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0]));
+    await answer('t:1:0');
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0, 4]));
+    await answer('t:1:0');
+    await waitFor(() => expect(tile.result.current).toBe('data:image/png;base64,AAAA.BBBB'));
+
+    const again = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own()));
+    expect(again.result.current).toBe('data:image/png;base64,AAAA.BBBB');
+  });
+
+  it('hands its drawing to the host to keep, naming the version of the file it drew', async () => {
+    const { slices, answer, calls } = hostWithoutThumbnails('AAAABBBB', { version: '6:1' });
+    const tile = renderHook(() => useChatMediaThumbnail('w1', 'p:/scan.bmp', true, own({ version: '6:1' })));
+    await waitFor(() => expect(slices('p:/scan.bmp')).toEqual([0]));
+    await answer('p:/scan.bmp');
+    await waitFor(() => expect(slices('p:/scan.bmp')).toEqual([0, 4]));
+    await answer('p:/scan.bmp');
+    await waitFor(() => expect(tile.result.current).toBe('data:image/png;base64,AAAA.BBBB'));
+    expect(calls('chat.saveMediaThumbnail').map(([, args]) => args)).toEqual([
+      { workspaceId: 'w1', id: 'p:/scan.bmp', version: '6:1', mediaType: 'image/png', base64: 'AAAA.BBBB' },
+    ]);
+  });
+
+  it('shows its drawing even when the host cannot keep it', async () => {
+    const { slices, answer } = hostWithoutThumbnails('AAAA', { keeps: false });
+    const tile = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own()));
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0]));
+    await answer('t:1:0');
+    await waitFor(() => expect(tile.result.current).toBe('data:image/png;base64,AAAA'));
+  });
+
+  it.each([
+    ['a PNG', { mediaType: 'image/png' }],
+    ['a JPEG', { mediaType: 'image/jpeg' }],
+    ['an image over 32 MB', { bytes: 32 * 1024 * 1024 + 1 }],
+    ['an image of no known size', { bytes: 0 }],
+  ])('leaves %s without a thumbnail when the host has none', async (_name, overrides) => {
+    const { calls } = hostWithoutThumbnails();
+    const tile = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own(overrides)));
+    await waitFor(() => expect(calls('chat.mediaThumbnail')).toHaveLength(1));
+    await act(async () => undefined);
+    expect(calls('chat.readMediaImage')).toHaveLength(0);
+    expect(tile.result.current).toBeNull();
+  });
+
+  it('does not read again an image it could not draw, until it changes', async () => {
+    let drawn = 0;
+    const cannot: ShrinkImage = async () => {
+      drawn += 1;
+      return null;
+    };
+    const { slices, answer } = hostWithoutThumbnails('AAAA');
+    const first = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own({ shrink: cannot })));
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0]));
+    await answer('t:1:0');
+    await waitFor(() => expect(drawn).toBe(1));
+    first.unmount();
+
+    const again = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own({ shrink: cannot })));
+    await act(async () => undefined);
+    expect(slices('t:1:0')).toEqual([0]);
+    again.unmount();
+
+    renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own({ shrink: cannot, bytes: 9 })));
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0, 0]));
+  });
+
+  it('tries again next time when the image could not be read, unlike one the window could not draw', async () => {
+    // The host answers no slice once (its log was being written), then serves the image.
+    let reads = 0;
+    const { calls } = host((command, args) => {
+      if (command !== 'chat.readMediaImage') return null;
+      reads += 1;
+      if (reads === 1) return null;
+      const offset = Number(args.offset);
+      return { mediaType: 'image/bmp', data: 'AAAABBBB'.slice(offset, offset + 4), total: 8 };
+    });
+    const first = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own()));
+    await waitFor(() => expect(calls('chat.readMediaImage')).toHaveLength(1));
+    await act(async () => undefined);
+    expect(first.result.current).toBeNull();
+    first.unmount();
+
+    const again = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own()));
+    await waitFor(() => expect(again.result.current).toBe('data:image/png;base64,AAAA.BBBB'));
+  });
+
+  it('stops while an image is opened, and starts over once it is shown', async () => {
+    const { slices, answer } = hostWithoutThumbnails();
+    const tile = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true, own()));
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0]));
+
+    const opened = readChatMediaImage('w1', 't:5:0');
+    await answer('t:1:0');
+    await act(async () => undefined);
+    expect(slices('t:1:0')).toEqual([0]);
+
+    await answer('t:5:0');
+    await waitFor(() => expect(slices('t:5:0')).toEqual([0, 4]));
+    await answer('t:5:0');
+    expect(await opened).toEqual({ mediaType: 'image/bmp', base64: 'AAAABBBB' });
+
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0, 0]));
+    await answer('t:1:0');
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0, 0, 4]));
+    await answer('t:1:0');
+    await waitFor(() => expect(tile.result.current).toBe('data:image/png;base64,AAAA.BBBB'));
+  });
+
+  it('stops when the tile leaves the view, and does not start again by itself', async () => {
+    const { slices, answer, calls } = hostWithoutThumbnails();
+    const tile = renderHook(({ shown }) => useChatMediaThumbnail('w1', 't:1:0', shown, own()), {
+      initialProps: { shown: true },
+    });
+    await waitFor(() => expect(slices('t:1:0')).toEqual([0]));
+    tile.rerender({ shown: false });
+    await answer('t:1:0');
+    await act(async () => undefined);
+    expect(slices('t:1:0')).toEqual([0]);
+    expect(calls('chat.mediaThumbnail')).toHaveLength(1);
+
+    // The next tile is not held behind the one that left.
+    renderHook(() => useChatMediaThumbnail('w1', 't:2:0', true));
+    await waitFor(() => expect(calls('chat.mediaThumbnail')).toHaveLength(2));
   });
 });
 

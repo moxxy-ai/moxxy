@@ -37,6 +37,11 @@ export function registerChatMediaHandlers(
     return store.thumbnail(workspaceId, id);
   });
 
+  handle('chat.saveMediaThumbnail', async ({ workspaceId, id, version, base64 }) => {
+    if (!(await isReadableSession(workspaceId, desks))) return false;
+    return store.saveThumbnail(workspaceId, id, { version, bytes: Buffer.from(base64, 'base64') });
+  });
+
   handle('chat.readMediaImage', async ({ workspaceId, id, offset }) => {
     if (!(await isReadableSession(workspaceId, desks))) return null;
     return store.imageChunk(workspaceId, id, offset);

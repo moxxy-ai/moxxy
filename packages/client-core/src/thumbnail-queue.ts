@@ -21,6 +21,11 @@ export class ThumbnailQueue {
     };
   }
 
+  /** Whether a whole image is being read; a long job stops at its next step and asks again. */
+  get held(): boolean {
+    return this.holds > 0;
+  }
+
   /** Starts no new job until the returned function is called. */
   hold(): () => void {
     this.holds += 1;

@@ -113,6 +113,18 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('chat.readMediaImage', { ...read, offset: 0.5 })).toThrow();
   });
 
+  it('takes a thumbnail the window drew only as a bounded PNG or JPEG of a library item', () => {
+    const save = { workspaceId: 'w1', id: 'p:/a.bmp', version: '10:2', mediaType: 'image/png', base64: 'AAAA' };
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', save)).not.toThrow();
+    const { version: _version, ...logImage } = save;
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...logImage, id: 'a:4:0' })).not.toThrow();
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, mediaType: 'image/svg+xml' })).toThrow();
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, base64: '' })).toThrow();
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, base64: 'A'.repeat(2_800_004) })).toThrow();
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, version: 'v'.repeat(65) })).toThrow();
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, path: '/etc/passwd' })).toThrow();
+  });
+
   it('rejects non-http(s) openExternal URLs', () => {
     expect(() => validateIpcInput('onboarding.openExternal', { url: 'https://ok.com' })).not.toThrow();
     expect(() => validateIpcInput('onboarding.openExternal', { url: 'file:///etc/passwd' })).toThrow();

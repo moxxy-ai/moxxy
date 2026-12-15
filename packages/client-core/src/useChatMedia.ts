@@ -91,26 +91,86 @@ export function useChatMedia(workspaceId: string | null): ChatMediaState {
 
 /** Thumbnails already read, by chat and item: scrolling back draws them at once. */
 const thumbnails = new Map<string, string>();
+/** Images the window's decoder refused, so scrolling past one does not read it again. */
+const cannotDraw = new Set<string>();
 let thumbnailGeneration = 0;
 /** Enough for a long scroll through one library; the oldest go first. */
 const MAX_THUMBNAILS = 400;
+/** Types the host shrinks itself: when it has no thumbnail of one, the window cannot draw one either. */
+const HOST_SHRINKS = new Set(['image/png', 'image/jpeg', 'image/jpg']);
+/** The largest image a tile reads whole to draw its own thumbnail: the host's limit for a picture file. */
+const OWN_THUMBNAIL_MAX_BYTES = 32 * 1024 * 1024;
 
 /** Test seam: forget the thumbnails read so far. */
 export function __clearChatMediaThumbnails(): void {
   thumbnails.clear();
+  cannotDraw.clear();
   thumbnailGeneration += 1;
+}
+
+/** A whole image as the slices it was read in. Each slice is whole groups of four base64 characters, so it decodes alone. */
+export interface ImageSlices {
+  readonly mediaType: string;
+  readonly parts: ReadonlyArray<string>;
+  /** For a picture file: the version its slices were read from. */
+  readonly version?: string;
+}
+
+/**
+ * Draws a small copy of a whole image in the window, as a PNG (when it has
+ * transparency) or a JPEG, the types the host keeps; null when it cannot.
+ */
+export type ShrinkImage = (
+  image: ImageSlices,
+) => Promise<{ readonly mediaType: 'image/png' | 'image/jpeg'; readonly base64: string } | null>;
+
+/** What a tile knows of its image, besides its id. */
+export interface TileImage {
+  readonly mediaType: string;
+  readonly bytes: number;
+  /** The message that carried it; with `bytes`, tells a changed image from one already tried. */
+  readonly seq: number;
+  /** A picture file's version on the disk: a rewritten file gets a new thumbnail. */
+  readonly version?: string;
+  /**
+   * Draws a small copy in the window when the host has none (an image of a
+   * type the host cannot shrink, too large to be sent whole). Without it such
+   * a tile keeps its icon.
+   */
+  readonly shrink?: ShrinkImage;
+}
+
+function remember(key: string, src: string): void {
+  thumbnails.set(key, src);
+  while (thumbnails.size > MAX_THUMBNAILS) {
+    const oldest = thumbnails.keys().next().value;
+    if (oldest === undefined) break;
+    thumbnails.delete(oldest);
+  }
 }
 
 /**
  * A library image's thumbnail as a data URL, asked for only once `shown` (the
  * tile scrolled into view) and kept for the next time. `null` until then, and
- * when the host has none.
+ * when there is none. When the host has none and the window can do better
+ * (`image.shrink`), the image is read slice by slice and drawn here; that
+ * read stops at the next slice when the tile leaves the view, and while a
+ * whole image is opened, after which it starts over.
  */
-export function useChatMediaThumbnail(workspaceId: string | null, id: string, shown: boolean): string | null {
+export function useChatMediaThumbnail(
+  workspaceId: string | null,
+  id: string,
+  shown: boolean,
+  image?: TileImage,
+): string | null {
   const generation = thumbnailGeneration;
-  const key = `${generation}\u0000${workspaceId ?? ''}\u0000${id}`;
+  const key = `${generation}\u0000${workspaceId ?? ''}\u0000${id}\u0000${image?.version ?? ''}`;
   const [loaded, setLoaded] = useState<{ readonly key: string; readonly src: string } | null>(null);
   const kept = thumbnails.get(key) ?? null;
+  const ownMediaType = image?.mediaType;
+  const ownBytes = image?.bytes ?? 0;
+  const ownSeq = image?.seq;
+  const shrink = image?.shrink;
 
   useEffect(() => {
     if (!shown) {
@@ -119,30 +179,62 @@ export function useChatMediaThumbnail(workspaceId: string | null, id: string, sh
     }
     if (!workspaceId || !shown || thumbnails.has(key)) return undefined;
     let live = true;
+    const queue = thumbnailQueueOf(workspaceId);
+    const keep = (src: string): void => {
+      if (generation !== thumbnailGeneration) return;
+      remember(key, src);
+      if (live) setLoaded({ key, src });
+    };
+    const tried = `${key}\u0000${ownSeq ?? ''}\u0000${ownBytes}`;
+    const drawsOwn =
+      shrink !== undefined &&
+      ownMediaType !== undefined &&
+      !HOST_SHRINKS.has(ownMediaType.toLowerCase()) &&
+      ownBytes > 0 &&
+      ownBytes <= OWN_THUMBNAIL_MAX_BYTES;
+    const drawOwn = async (): Promise<void> => {
+      if (!drawsOwn || cannotDraw.has(tried)) return;
+      const stop: StopSignal = {
+        get aborted() {
+          return !live || queue.held;
+        },
+      };
+      const read = await readWhole(workspaceId, id, stop);
+      if (read === 'stopped') {
+        // Opened images go first; this tile asks again, unless it has left the view.
+        if (live) drop = queue.request(drawOwn);
+        return;
+      }
+      // Not read this time (gone, or its log was being written): the next look tries again.
+      if (!read) return;
+      const small = await shrink(read).catch(() => null);
+      if (!small) {
+        // The window's decoder refused it: reading it again would not help until it changes.
+        cannotDraw.add(tried);
+        return;
+      }
+      keep(`data:${small.mediaType};base64,${small.base64}`);
+      // The host keeps its own copy for the next look, also after a restart; the tile does not wait for it.
+      void api()
+        .invoke('chat.saveMediaThumbnail', { workspaceId, id, version: read.version, ...small })
+        .catch(() => undefined);
+    };
     // In the chat's queue: a tile that scrolls away before its turn is never asked for.
-    const drop = thumbnailQueueOf(workspaceId).request(() =>
-      api()
-        .invoke('chat.mediaThumbnail', { workspaceId, id })
-        .then(
-          (image) => {
-            if (!image || generation !== thumbnailGeneration) return;
-            const src = `data:${image.mediaType};base64,${image.base64}`;
-            thumbnails.set(key, src);
-            while (thumbnails.size > MAX_THUMBNAILS) {
-              const oldest = thumbnails.keys().next().value;
-              if (oldest === undefined) break;
-              thumbnails.delete(oldest);
-            }
-            if (live) setLoaded({ key, src });
-          },
-          () => undefined,
-        ),
-    );
+    let drop = queue.request(async () => {
+      let small: { readonly mediaType: string; readonly base64: string } | null;
+      try {
+        small = await api().invoke('chat.mediaThumbnail', { workspaceId, id });
+      } catch {
+        return;
+      }
+      if (small) keep(`data:${small.mediaType};base64,${small.base64}`);
+      else if (live) await drawOwn();
+    });
     return () => {
       live = false;
       drop();
     };
-  }, [workspaceId, id, key, shown, generation]);
+  }, [workspaceId, id, key, shown, generation, ownMediaType, ownBytes, ownSeq, shrink]);
 
   return shown ? (kept ?? (loaded?.key === key ? loaded.src : null)) : null;
 }
@@ -171,31 +263,43 @@ export async function readChatMediaImage(
   // The chat's thumbnails wait, so this image is not served behind them.
   const release = thumbnailQueueOf(workspaceId).hold();
   try {
-    for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-      const read = await readOnce(workspaceId, id, signal);
-      if (read !== 'changed') return read;
-    }
-    return null;
+    const read = await readWhole(workspaceId, id, signal);
+    return read && read !== 'stopped' ? { mediaType: read.mediaType, base64: read.parts.join('') } : null;
   } finally {
     release();
   }
+}
+
+/** The image's slices, read again from the start when it changes on the way; 'stopped' once `signal` aborts. */
+async function readWhole(
+  workspaceId: string,
+  id: string,
+  signal: StopSignal | undefined,
+): Promise<ImageSlices | null | 'stopped'> {
+  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+    const read = await readOnce(workspaceId, id, signal);
+    if (read !== 'changed') return read;
+  }
+  return null;
 }
 
 async function readOnce(
   workspaceId: string,
   id: string,
   signal: StopSignal | undefined,
-): Promise<{ readonly mediaType: string; readonly base64: string } | null | 'changed'> {
-  let base64 = '';
+): Promise<ImageSlices | null | 'changed' | 'stopped'> {
+  const parts: string[] = [];
+  let length = 0;
   let version: string | undefined;
   for (;;) {
-    if (signal?.aborted) return null;
-    const chunk = await api().invoke('chat.readMediaImage', { workspaceId, id, offset: base64.length });
+    if (signal?.aborted) return 'stopped';
+    const chunk = await api().invoke('chat.readMediaImage', { workspaceId, id, offset: length });
     if (!chunk?.data) return null;
-    if (base64 === '') version = chunk.version;
+    if (length === 0) version = chunk.version;
     else if (chunk.version !== version) return 'changed';
-    base64 += chunk.data;
-    if (base64.length === chunk.total) return { mediaType: chunk.mediaType, base64 };
-    if (base64.length > chunk.total) return null;
+    parts.push(chunk.data);
+    length += chunk.data.length;
+    if (length === chunk.total) return { mediaType: chunk.mediaType, parts, version };
+    if (length > chunk.total) return null;
   }
 }

@@ -746,7 +746,27 @@ chat, in the order the tiles asked. A tile that leaves the view before its turn
 is never asked for, and asks again when it comes back. While an image opens in
 the preview, no new thumbnail starts, so the image waits for one thumbnail at
 most; closing the preview or moving to another image stops reading the old one
-(`thumbnail-queue.ts` in client-core). A small spark marks
+(`thumbnail-queue.ts` in client-core). The host shrinks PNG and JPEG and
+draws any other image up to 1.5 MB whole. For a larger image of another type
+(a BMP scan, a WebP, a GIF) it answers with no thumbnail before reading it,
+and the tile draws its own: it reads the image slice by slice in its turn
+(up to 32 MB), the window decodes it and draws a copy of at most 640 px, a
+PNG when it has transparency and a JPEG otherwise (`shrink-image.ts` in the
+Media pane). That read stops at the next slice when the tile leaves the
+view, and when an image opens in the preview, after which it starts over. An
+image the window cannot draw either keeps its icon and is not read again
+until it changes. The tile shows its drawing at once and hands it to the host
+(`chat.saveMediaThumbnail`), which keeps Electron's own copy of it (bytes it
+cannot read are refused) beside its other thumbnails, so the next look, also
+after a restart, does not read the image again. A picture file's drawing is
+kept only for the version of the file it was drawn from, and every tile of a
+picture file names that version, so a rewritten file gets a new thumbnail in
+the window and on the disk. Every chat's thumbnails together are kept to
+about 500 MB: a thumbnail is dated when it is shown, and the room is checked
+at start and every 32 thumbnails written, when those shown longest ago are
+removed until the rest fit. Between two checks the thumbnails written since
+can pass the limit by up to 31 thumbnails (usually a few MB); on Windows a
+thumbnail being read at that moment stays until the next check. A small spark marks
 an agent image without making its tile a different colour. Clicking opens the
 existing image preview, with previous/next controls and arrow keys through the
 filtered images. If an image file is unavailable, the pane shows a notice. Clicking

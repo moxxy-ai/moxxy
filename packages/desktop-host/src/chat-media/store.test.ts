@@ -282,6 +282,213 @@ describe('ChatMediaStore', () => {
     expect(await store.thumbnail(SESSION, 'a:0:0')).toEqual({ mediaType: 'image/gif', base64: png('gif') });
   });
 
+  describe('an image Electron cannot shrink', () => {
+    const big = randomBytes(1536 * 1024 + 3);
+    /** Counts the images handed to Electron: one handed over was read whole first. */
+    const counting = () => {
+      const seen: string[] = [];
+      const thumbnail: Thumbnailer = async (_bytes, mediaType) => {
+        seen.push(mediaType);
+        return null;
+      };
+      return { seen, thumbnail };
+    };
+    const onlyPngAndJpeg = (mediaType: string): boolean => mediaType === 'image/png' || mediaType === 'image/jpeg';
+
+    it('answers no thumbnail for a large one without reading it, so the window can draw it', async () => {
+      await append(
+        event({
+          type: 'user_prompt',
+          text: '',
+          attachments: [{ kind: 'image', content: big.toString('base64'), name: 'a.bmp', mediaType: 'image/bmp' }],
+        }),
+      );
+      const { seen, thumbnail } = counting();
+      const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail, canThumbnail: onlyPngAndJpeg });
+      expect(await store.thumbnail(SESSION, 'a:0:0')).toBeNull();
+      expect(seen).toEqual([]);
+    });
+
+    it('answers no thumbnail for a large picture file without reading it', async () => {
+      const picture = path.join(root, 'Scan.bmp');
+      await writeFile(picture, big);
+      await append(say(`![scan](${picture})`));
+      const { seen, thumbnail } = counting();
+      const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail, canThumbnail: onlyPngAndJpeg });
+      expect(await store.thumbnail(SESSION, `p:${picture}`)).toBeNull();
+      expect(seen).toEqual([]);
+    });
+
+    it('still draws a small one whole', async () => {
+      await append(
+        event({
+          type: 'user_prompt',
+          text: '',
+          attachments: [{ kind: 'image', content: png('gif'), name: 'a.gif', mediaType: 'image/gif' }],
+        }),
+      );
+      const { thumbnail } = counting();
+      const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail, canThumbnail: onlyPngAndJpeg });
+      expect(await store.thumbnail(SESSION, 'a:0:0')).toEqual({ mediaType: 'image/gif', base64: png('gif') });
+    });
+
+    it('still shrinks a large one of a type Electron reads', async () => {
+      await append(
+        event({
+          type: 'user_prompt',
+          text: '',
+          attachments: [{ kind: 'image', content: big.toString('base64'), name: 'a.png', mediaType: 'image/png' }],
+        }),
+      );
+      const { seen, thumbnail } = counting();
+      const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail, canThumbnail: onlyPngAndJpeg });
+      await store.thumbnail(SESSION, 'a:0:0');
+      expect(seen).toEqual(['image/png']);
+    });
+  });
+
+  describe('the room thumbnails take', () => {
+    const thumbsDir = (): string => path.join(cacheDir, SESSION, 'thumbs');
+    /** Counts the thumbnails made: one made again was dropped from the disk. */
+    const making = () => {
+      const made: string[] = [];
+      const thumbnail: Thumbnailer = async (bytes) => {
+        made.push(bytes.toString());
+        return { mediaType: 'image/jpeg', bytes: Buffer.from(`small ${bytes.toString()}`) };
+      };
+      return { made, thumbnail };
+    };
+    const attach = (...names: string[]) =>
+      append(
+        ...names.map((name) =>
+          event({ type: 'user_prompt', text: '', attachments: [{ kind: 'image', content: png(name), name, mediaType: 'image/png' }] }),
+        ),
+      );
+    /** The thumbnail written last, dated `seconds`, as if last shown then. */
+    const dateNewest = async (seconds: number, before: ReadonlySet<string>) => {
+      const added = (await readdir(thumbsDir())).filter((name) => !before.has(name));
+      for (const name of added) await utimes(path.join(thumbsDir(), name), seconds, seconds);
+    };
+    const listed = async () => new Set(await readdir(thumbsDir()).catch(() => [] as string[]));
+
+    it('drops the thumbnails shown longest ago once they take more than the limit', async () => {
+      await attach('img-a', 'img-b', 'img-c', 'img-d');
+      const { made, thumbnail } = making();
+      // Room for three of them: each is "small img-x", 11 bytes.
+      const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail, thumbnailCacheBytes: 33 });
+      for (const [at, id] of ['a:0:0', 'a:1:0', 'a:2:0', 'a:3:0'].entries()) {
+        const before = await listed();
+        await store.thumbnail(SESSION, id);
+        await dateNewest(1_000 * (at + 1), before);
+      }
+      // a was shown again just now; b is now the one shown longest ago.
+      await store.thumbnail(SESSION, 'a:0:0');
+      await store.sweep();
+
+      made.length = 0;
+      for (const id of ['a:0:0', 'a:1:0', 'a:2:0', 'a:3:0']) await store.thumbnail(SESSION, id);
+      expect(made).toEqual(['img-b']);
+    });
+
+    it('checks the room as thumbnails are written, not only at start', async () => {
+      const names = Array.from({ length: 40 }, (_, n) => `img-${String(n).padStart(2, '0')}`);
+      await attach(...names);
+      const { thumbnail } = making();
+      const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail, thumbnailCacheBytes: 10 * 12 });
+      for (let seq = 0; seq < names.length; seq++) await store.thumbnail(SESSION, `a:${seq}:0`);
+      expect((await readdir(thumbsDir())).length).toBeLessThan(names.length);
+    });
+  });
+
+  describe('a thumbnail the window drew', () => {
+    const big = randomBytes(1536 * 1024 + 3);
+    const onlyPngAndJpeg = (mediaType: string): boolean => mediaType === 'image/png' || mediaType === 'image/jpeg';
+    /** Stands in for Electron: reads only what starts "drawing", and writes its own copy of it. */
+    const electron = () => {
+      const calls = { count: 0 };
+      const thumbnail: Thumbnailer = async (bytes) => {
+        calls.count += 1;
+        if (!bytes.subarray(0, 7).equals(Buffer.from('drawing'))) return null;
+        return { mediaType: 'image/jpeg', bytes: Buffer.concat([Buffer.from('host copy of '), bytes]) };
+      };
+      return { calls, thumbnail };
+    };
+    const drawing = Buffer.from('drawing of the scan');
+    const hostCopy = { mediaType: 'image/jpeg', base64: Buffer.concat([Buffer.from('host copy of '), drawing]).toString('base64') };
+    const storeWith = (thumbnail: Thumbnailer, extra: Partial<ConstructorParameters<typeof ChatMediaStore>[0]> = {}) =>
+      new ChatMediaStore({ sessionsDir, cacheDir, thumbnail, canThumbnail: onlyPngAndJpeg, ...extra });
+    const attachBmp = () =>
+      append(
+        event({
+          type: 'user_prompt',
+          text: '',
+          attachments: [{ kind: 'image', content: big.toString('base64'), name: 'scan.bmp', mediaType: 'image/bmp' }],
+        }),
+      );
+
+    it('keeps its own copy of it, and serves that after a restart without reading the image', async () => {
+      await attachBmp();
+      const first = electron();
+      expect(await storeWith(first.thumbnail).saveThumbnail(SESSION, 'a:0:0', { bytes: drawing })).toBe(true);
+
+      const restarted = electron();
+      expect(await storeWith(restarted.thumbnail).thumbnail(SESSION, 'a:0:0')).toEqual(hostCopy);
+      expect(restarted.calls.count).toBe(0);
+    });
+
+    it('keeps nothing it cannot read itself, nor anything too large', async () => {
+      await attachBmp();
+      const { thumbnail, calls } = electron();
+      const store = storeWith(thumbnail);
+      expect(await store.saveThumbnail(SESSION, 'a:0:0', { bytes: Buffer.from('<script>not a picture') })).toBe(false);
+      const huge = Buffer.concat([Buffer.from('drawing'), Buffer.alloc(2 * 1024 * 1024)]);
+      expect(await store.saveThumbnail(SESSION, 'a:0:0', { bytes: huge })).toBe(false);
+      expect(calls.count).toBe(1);
+      expect(await store.thumbnail(SESSION, 'a:0:0')).toBeNull();
+    });
+
+    it('keeps nothing for an image the host shrinks itself, or one the chat does not hold', async () => {
+      await append(
+        event({
+          type: 'user_prompt',
+          text: '',
+          attachments: [{ kind: 'image', content: big.toString('base64'), name: 'a.png', mediaType: 'image/png' }],
+        }),
+      );
+      const store = storeWith(electron().thumbnail);
+      expect(await store.saveThumbnail(SESSION, 'a:0:0', { bytes: drawing })).toBe(false);
+      expect(await store.saveThumbnail(SESSION, 'a:7:0', { bytes: drawing })).toBe(false);
+      expect(await store.saveThumbnail(SESSION, `p:${path.join(root, 'elsewhere.bmp')}`, { bytes: drawing })).toBe(false);
+    });
+
+    it('keeps a drawing of a picture file only for the version it was drawn from', async () => {
+      const picture = path.join(root, 'Scan.bmp');
+      await writeFile(picture, big);
+      await utimes(picture, 1_000, 1_000);
+      await append(say(`![scan](${picture})`));
+      const store = storeWith(electron().thumbnail);
+      const versionOf = async () => {
+        const [entry] = await store.library(SESSION);
+        return entry?.item.kind === 'image' ? entry.item.version : undefined;
+      };
+      const drawnFrom = await versionOf();
+
+      // The file changed while the window drew it.
+      await writeFile(picture, Buffer.concat([big, Buffer.from('more')]));
+      await utimes(picture, 2_000, 2_000);
+      expect(await store.saveThumbnail(SESSION, `p:${picture}`, { version: drawnFrom, bytes: drawing })).toBe(false);
+      expect(await store.saveThumbnail(SESSION, `p:${picture}`, { bytes: drawing })).toBe(false);
+
+      expect(await store.saveThumbnail(SESSION, `p:${picture}`, { version: await versionOf(), bytes: drawing })).toBe(true);
+      expect(await store.thumbnail(SESSION, `p:${picture}`)).toEqual(hostCopy);
+
+      // Rewritten again: the kept drawing is of the old picture, so there is none.
+      await writeFile(picture, big);
+      await utimes(picture, 3_000, 3_000);
+      expect(await store.thumbnail(SESSION, `p:${picture}`)).toBeNull();
+    });
+  });
+
   it('answers null for an id the chat does not hold', async () => {
     await append(say('nothing here'));
     const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
@@ -327,6 +534,28 @@ describe('ChatMediaStore', () => {
       ['gone.txt', null],
       ['real.txt', 12],
     ]);
+  });
+
+  it('names the version of a picture file, so a rewritten file is told apart', async () => {
+    const picture = path.join(root, 'mockup.png');
+    await writeFile(picture, 'first');
+    await utimes(picture, 1_000, 1_000);
+    await append(say(`![mockup](${picture})`));
+    const store = new ChatMediaStore({ sessionsDir, cacheDir, thumbnail: halve });
+    const versionOf = async () => {
+      const [entry] = await store.library(SESSION);
+      return entry?.item.kind === 'image' ? entry.item.version : 'not an image';
+    };
+    const first = await versionOf();
+    expect(first).toEqual(expect.any(String));
+
+    await writeFile(picture, 'second');
+    await utimes(picture, 2_000, 2_000);
+    const second = await versionOf();
+    expect(second).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
+    // The same version the slices of the file name.
+    expect((await store.imageChunk(SESSION, `p:${picture}`, 0))?.version).toBe(second);
   });
 
   it('lists a picture a message shows from a file on the disk, and serves it for the chat to draw', async () => {

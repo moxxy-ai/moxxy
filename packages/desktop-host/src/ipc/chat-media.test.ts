@@ -125,6 +125,9 @@ describe('chat media IPC', () => {
     expect(await call('chat.media', { workspaceId: STRANGER })).toBeNull();
     expect(await call('chat.mediaThumbnail', { workspaceId: STRANGER, id: 'a:0:0' })).toBeNull();
     expect(await call('chat.readMediaImage', { workspaceId: STRANGER, id: 'a:0:0', offset: 0 })).toBeNull();
+    expect(
+      await call('chat.saveMediaThumbnail', { workspaceId: STRANGER, id: 'a:0:0', mediaType: 'image/png', base64: PNG }),
+    ).toBe(false);
     await expect(call('chat.openMediaFile', { workspaceId: STRANGER, id: 'a:0:1' })).rejects.toThrow();
     expect(opened).toEqual([]);
   });

@@ -70,7 +70,7 @@ import { registerVaultHandlers } from './ipc/vault';
 import { registerChatHandlers } from './ipc/chat';
 import { registerChatMediaHandlers, watchChatMediaCleanup } from './ipc/chat-media';
 import { ChatMediaStore } from './chat-media/store';
-import { electronFingerprint, electronThumbnail } from './chat-media/electron-images';
+import { electronCanThumbnail, electronFingerprint, electronThumbnail } from './chat-media/electron-images';
 import { registerChannelsHandlers } from './ipc/channels';
 import { electronFiles, registerFilesHandlers } from './ipc/files';
 import { registerBrowserLinkHandlers } from './ipc/browser-link';
@@ -84,7 +84,11 @@ let chatMedia: ChatMediaStore | null = null;
  *  keeps two readers of one chat from writing the index over each other. */
 function chatMediaStore(): ChatMediaStore {
   if (!chatMedia) {
-    chatMedia = new ChatMediaStore({ thumbnail: electronThumbnail, fingerprint: electronFingerprint });
+    chatMedia = new ChatMediaStore({
+      thumbnail: electronThumbnail,
+      canThumbnail: electronCanThumbnail,
+      fingerprint: electronFingerprint,
+    });
     watchChatMediaCleanup(chatMedia, desktopEventBus);
     // The index of a chat removed since (from any surface) goes at start.
     void chatMedia.sweep().catch(() => undefined);

@@ -16,7 +16,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, open, readdir, readFile, rm, stat, type FileHandle } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat, utimes, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { defaultSessionsDir, eventFromLogLine, isMoxxyEventShape, mediaDirOf } from '@moxxy/core';
 import { ATTACHMENT_READ_CHUNK_CHARS, invariant, toolImagesOf, type MoxxyEvent } from '@moxxy/sdk';
@@ -41,6 +41,18 @@ export interface ChatMediaStoreOptions {
   readonly sessionsDir?: string;
   readonly cacheDir?: string;
   readonly thumbnail: Thumbnailer;
+  /**
+   * Whether `thumbnail` can shrink an image of this type. A larger image it
+   * cannot is answered with no thumbnail before it is read, and the window
+   * draws its own. Without it every image is handed to `thumbnail`.
+   */
+  readonly canThumbnail?: (mediaType: string) => boolean;
+  /**
+   * The room every chat's thumbnails are kept to together; those shown
+   * longest ago go first. Checked at start and every few thumbnails written,
+   * so it can be passed by those written in between. 500 MiB when not given.
+   */
+  readonly thumbnailCacheBytes?: number;
   /** Lets the agent's screenshots of one screen show once; without it only identical bytes merge. */
   readonly fingerprint?: ImageFingerprint;
 }
@@ -75,6 +87,12 @@ invariant(ATTACHMENT_READ_CHUNK_CHARS % 4 === 0, 'a picture slice holds whole gr
 const PICTURE_MAX_BYTES = 32 * 1024 * 1024;
 /** An image Electron cannot shrink is drawn whole up to this size. */
 const WHOLE_THUMBNAIL_MAX_BYTES = 1536 * 1024;
+/** The room every chat's thumbnails are kept to: about ten thousand of them. */
+const THUMBNAIL_CACHE_BYTES = 500 * 1024 * 1024;
+/** How many thumbnails are written between checks of their room (it is also checked at start). */
+const WRITES_PER_ROOM_CHECK = 32;
+/** The largest thumbnail the window may hand over to be kept. */
+const DRAWN_THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024;
 /** One path segment: no separators, no dots. A leading `_` is the startup chat's `__unbound__`. */
 const SAFE_SESSION_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$/;
 
@@ -82,6 +100,10 @@ export class ChatMediaStore {
   private readonly sessionsDir: string;
   private readonly cacheDir: string;
   private readonly makeThumbnail: Thumbnailer;
+  private readonly canThumbnail: (mediaType: string) => boolean;
+  private readonly thumbnailCacheBytes: number;
+  /** Thumbnails written since their room was last checked. */
+  private writesSinceCheck = 0;
   private readonly fingerprint: ImageFingerprint | undefined;
   private readonly loaded = new Map<string, Loaded>();
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -90,6 +112,8 @@ export class ChatMediaStore {
     this.sessionsDir = options.sessionsDir ?? defaultSessionsDir();
     this.cacheDir = options.cacheDir ?? moxxyPath('cache', 'chat-media');
     this.makeThumbnail = options.thumbnail;
+    this.canThumbnail = options.canThumbnail ?? (() => true);
+    this.thumbnailCacheBytes = options.thumbnailCacheBytes ?? THUMBNAIL_CACHE_BYTES;
     this.fingerprint = options.fingerprint;
   }
 
@@ -128,23 +152,46 @@ export class ChatMediaStore {
 
   async thumbnail(sessionId: string, id: string): Promise<ChatMediaImageData | null> {
     return this.serial(sessionId, async () => {
-      const image = await this.readImage(sessionId, id);
+      const found = await this.find(sessionId, id);
+      if (!found || found.entry.item.kind !== 'image') return null;
+      // Too large to send whole and not one Electron reads: the window draws it, and this answers its copy.
+      if (!this.canThumbnail(found.entry.item.mediaType) && (await imageSize(found.entry)) > WHOLE_THUMBNAIL_MAX_BYTES) {
+        const drawn = await drawnName(found);
+        return drawn ? this.readKept(sessionId, drawn.name) : null;
+      }
+      const image = await this.readImage(sessionId, id, found);
       if (!image) return null;
       const name = createHash('sha1').update(image.base64).digest('hex').slice(0, 20);
-      const dir = path.join(this.sessionCache(sessionId), 'thumbs');
-      for (const [ext, mediaType] of THUMB_TYPES) {
-        const kept = await readFile(path.join(dir, `${name}.${ext}`)).catch(() => null);
-        if (kept) return { mediaType, base64: kept.toString('base64') };
-      }
+      const kept = await this.readKept(sessionId, name);
+      if (kept) return kept;
       const bytes = Buffer.from(image.base64, 'base64');
       const small = await this.makeThumbnail(bytes, image.mediaType).catch(() => null);
       if (!small) return bytes.length <= WHOLE_THUMBNAIL_MAX_BYTES ? image : null;
-      const ext = THUMB_TYPES.find(([, mediaType]) => mediaType === small.mediaType)?.[0];
-      if (ext) {
-        await mkdir(dir, { recursive: true });
-        await writeFileAtomic(path.join(dir, `${name}.${ext}`), small.bytes);
-      }
+      await this.keep(sessionId, name, small);
       return { mediaType: small.mediaType, base64: small.bytes.toString('base64') };
+    });
+  }
+
+  /**
+   * Keep a thumbnail the window drew of an image this cannot shrink. What is
+   * kept is Electron's own copy of the drawing, so bytes that are not a
+   * picture it reads are never written, and a picture file's drawing is kept
+   * only while the file is still the `version` it was drawn from.
+   */
+  async saveThumbnail(
+    sessionId: string,
+    id: string,
+    drawing: { readonly version?: string; readonly bytes: Buffer },
+  ): Promise<boolean> {
+    if (drawing.bytes.length === 0 || drawing.bytes.length > DRAWN_THUMBNAIL_MAX_BYTES) return false;
+    return this.serial(sessionId, async () => {
+      const found = await this.find(sessionId, id);
+      if (!found || found.entry.item.kind !== 'image' || this.canThumbnail(found.entry.item.mediaType)) return false;
+      const drawn = await drawnName(found);
+      if (!drawn || drawn.version !== drawing.version) return false;
+      const small = await this.makeThumbnail(drawing.bytes, 'image/png').catch(() => null);
+      if (!small) return false;
+      return this.keep(sessionId, drawn.name, small);
     });
   }
 
@@ -179,7 +226,11 @@ export class ChatMediaStore {
     });
   }
 
-  /** Drop the index of every chat whose log is gone (a removed chat, from any surface). */
+  /**
+   * Drop the index of every chat whose log is gone (a removed chat, from any
+   * surface), and the thumbnails shown longest ago while all of them take
+   * more than their room.
+   */
   async sweep(): Promise<void> {
     const names = await readdir(this.cacheDir).catch(() => [] as string[]);
     for (const name of names) {
@@ -190,6 +241,62 @@ export class ChatMediaStore {
         await rm(path.join(this.cacheDir, name), { recursive: true, force: true });
       });
     }
+    await this.fitThumbnails().catch(() => undefined);
+  }
+
+  /**
+   * Remove the thumbnails shown longest ago (a thumbnail's file is dated
+   * when it is shown) until every chat's together fit their room. A chat
+   * reading one at the same moment only makes it again.
+   */
+  private async fitThumbnails(): Promise<void> {
+    this.writesSinceCheck = 0;
+    const kept: Array<{ readonly file: string; readonly size: number; readonly shown: number }> = [];
+    for (const name of await readdir(this.cacheDir).catch(() => [] as string[])) {
+      if (!SAFE_SESSION_ID.test(name)) continue;
+      const dir = this.thumbsDir(name);
+      for (const file of await readdir(dir).catch(() => [] as string[])) {
+        const info = await stat(path.join(dir, file)).catch(() => null);
+        if (info?.isFile()) kept.push({ file: path.join(dir, file), size: info.size, shown: info.mtimeMs });
+      }
+    }
+    let total = kept.reduce((sum, thumb) => sum + thumb.size, 0);
+    kept.sort((a, b) => a.shown - b.shown);
+    for (const thumb of kept) {
+      if (total <= this.thumbnailCacheBytes) break;
+      // Windows refuses to remove a file being read: it stays until the next check.
+      if (await rm(thumb.file, { force: true }).then(() => true, () => false)) total -= thumb.size;
+    }
+  }
+
+  // ---------- kept thumbnails ---------------------------------------------------
+
+  private async readKept(sessionId: string, name: string): Promise<ChatMediaImageData | null> {
+    for (const [ext, mediaType] of THUMB_TYPES) {
+      const file = path.join(this.thumbsDir(sessionId), `${name}.${ext}`);
+      const kept = await readFile(file).catch(() => null);
+      if (!kept) continue;
+      // Dated when shown, so the room is made from those shown longest ago.
+      const now = new Date();
+      await utimes(file, now, now).catch(() => undefined);
+      return { mediaType, base64: kept.toString('base64') };
+    }
+    return null;
+  }
+
+  private async keep(
+    sessionId: string,
+    name: string,
+    small: { readonly mediaType: string; readonly bytes: Buffer },
+  ): Promise<boolean> {
+    const ext = THUMB_TYPES.find(([, mediaType]) => mediaType === small.mediaType)?.[0];
+    if (!ext) return false;
+    await mkdir(this.thumbsDir(sessionId), { recursive: true });
+    await writeFileAtomic(path.join(this.thumbsDir(sessionId), `${name}.${ext}`), small.bytes);
+    this.writesSinceCheck += 1;
+    // A thumbnail written is served even when making room fails.
+    if (this.writesSinceCheck >= WRITES_PER_ROOM_CHECK) await this.fitThumbnails().catch(() => undefined);
+    return true;
   }
 
   // ---------- reading the log -------------------------------------------------
@@ -356,6 +463,10 @@ export class ChatMediaStore {
     return path.join(this.cacheDir, sessionId);
   }
 
+  private thumbsDir(sessionId: string): string {
+    return path.join(this.sessionCache(sessionId), 'thumbs');
+  }
+
   private indexPath(sessionId: string): string {
     return path.join(this.sessionCache(sessionId), 'index.json');
   }
@@ -383,14 +494,45 @@ async function withFileSize(entry: ChatMediaEntry): Promise<ChatMediaEntry> {
   const { item } = entry;
   if (item.kind === 'image' && entry.file) {
     const info = await stat(entry.file).catch(() => null);
-    return { ...entry, item: { ...item, bytes: info?.isFile() ? info.size : 0 } };
+    return info?.isFile()
+      ? { ...entry, item: { ...item, bytes: info.size, version: pictureVersion(info) } }
+      : { ...entry, item: { ...item, bytes: 0 } };
   }
   if (item.kind !== 'file' || item.path === null) return entry;
   const info = await stat(item.path).catch(() => null);
   return { ...entry, item: { ...item, bytes: info?.isFile() ? info.size : null } };
 }
 
+/**
+ * The name a thumbnail the window drew is kept under, without reading the
+ * image: a picture in the log by its bytes' digest (the index's key), a
+ * picture file by its path and the version on the disk now. Null for a file
+ * that is gone.
+ */
+async function drawnName(found: {
+  readonly key: string;
+  readonly entry: ChatMediaEntry;
+}): Promise<{ readonly name: string; readonly version?: string } | null> {
+  let version: string | undefined;
+  if (found.entry.file) {
+    const info = await pictureInfo(found.entry.file);
+    if (!info) return null;
+    version = pictureVersion(info);
+  }
+  const digest = createHash('sha1').update(`${found.key}\u0000${version ?? ''}`).digest('hex').slice(0, 20);
+  return { name: `drawn-${digest}`, version };
+}
 
+/** How large an image is: a picture file as it is on the disk now, any other as the log recorded it. */
+async function imageSize(entry: ChatMediaEntry): Promise<number> {
+  if (entry.file) return (await pictureInfo(entry.file))?.size ?? 0;
+  return entry.item.kind === 'image' ? entry.item.bytes : 0;
+}
+
+/** Which version of a picture file is on the disk: its slices, its tile and its kept thumbnail all name it so. */
+function pictureVersion(info: { readonly size: number; readonly mtimeMs: number }): string {
+  return `${info.size}:${info.mtimeMs}`;
+}
 
 /** A picture file still on the disk and of a size worth drawing, or null. */
 async function pictureInfo(file: string): Promise<{ readonly size: number; readonly mtimeMs: number } | null> {
@@ -417,7 +559,7 @@ async function readPictureSlice(file: string, mediaType: string, offset: number)
     const bytes = Buffer.alloc(length);
     const { bytesRead } = await handle.read(bytes, 0, length, start);
     if (bytesRead !== length) return null;
-    return { mediaType, data: bytes.toString('base64'), total, version: `${info.size}:${info.mtimeMs}` };
+    return { mediaType, data: bytes.toString('base64'), total, version: pictureVersion(info) };
   } finally {
     await handle.close();
   }

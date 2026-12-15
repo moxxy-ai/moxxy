@@ -158,7 +158,7 @@ function ImageTile({
   readonly item: ChatMediaImage;
   readonly onOpen: (id: string) => void;
 }): JSX.Element {
-  const { ref, src } = useMediaTile(workspaceId, item.id);
+  const { ref, src } = useMediaTile(workspaceId, item);
   return (
     <button
       ref={ref}

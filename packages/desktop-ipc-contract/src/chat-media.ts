@@ -20,6 +20,9 @@ export interface ChatMediaImage extends ChatMediaItemBase {
   readonly mediaType: string;
   readonly name: string | null;
   readonly bytes: number;
+  /** For a picture shown from a file: which version of the file is on the
+   *  disk now, as its slices name it. A rewritten file gets a new thumbnail. */
+  readonly version?: string;
 }
 
 export interface ChatMediaFile extends ChatMediaItemBase {
