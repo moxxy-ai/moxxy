@@ -49,7 +49,7 @@ beforeEach(async () => {
     handle: (channel: IpcCommandName, handler: Handler) => handlers.set(channel, handler),
   } as unknown as CommandBus);
   const desks = {
-    deskForSession: async (id: string) => (id === SESSION ? { id: 'desk-1' } : null),
+    canReadSession: async (id: string) => id === SESSION,
   } as unknown as DeskStore;
   const store = new ChatMediaStore({
     sessionsDir: path.join(tmp, 'sessions'),

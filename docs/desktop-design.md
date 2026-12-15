@@ -777,6 +777,15 @@ that is gone, too large or not a picture shows its description with "image not
 available" instead of a broken image. A relative address and a picture from the
 web are drawn as the message wrote them.
 
+Every read the pane makes (the list, each thumbnail, each slice of an image)
+first checks that the chat is one this desktop shows, and refuses any other.
+A plain chat is checked from its own description, its log and the desk file
+(`canReadSession` in workspace-registry), so the check does not grow with the
+number of chats on the computer; an older save, an unusual id, or a hidden or
+unknown chat gets the answer of the full chat listing, which is the same answer
+the desk list gives. Nothing about a chat is remembered between reads, so a
+removed chat stops being readable at once.
+
 ### Agents
 
 Agents is the sixth pane, also found by name in ⌘K ("background work", "helpers"). It lists the times the agent set itself to come back ("Scheduled"), then the chat's helpers and the commands its agent left running, those that run now first (`shell/surfaces/agents`). It is drawn with the Media pane's pieces: the same header with its count, captions in the muted text colour, and rows with the icon on a 32 px tile, the name and one line under it. A state is a dot and a word (an accent dot running, green done, red failed), the way a run says its state. A scheduled wakeup says when the agent comes back and how soon ("Back at 22:59 · in 3 min", or "Next at" for one that repeats), read from Claude's own list of what it set (`SessionInfo.scheduledWakeups`, from its `Stop` hook); Moxxy cannot cancel one, so the row has no control, and the agent cancels it when asked in the chat. Picking one opens its mini chat: a helper's task in a bubble on the right, what it said and the tools it called in order, then its answer; for a command, once it ended, what it printed last (its line is the heading, and the agent's summary shows only when it says more). A running work has Stop; nothing here writes to the agent. Durations count up while something runs and do not animate otherwise. "Show in chat" scrolls the chat to the "Agent continued" entry the work opened, and marks it a moment.

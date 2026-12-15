@@ -22,6 +22,7 @@ import {
   defaultSessionsDir,
   deleteSession,
   listSessionMetas,
+  readOwnSessionMeta,
   seedSessionMeta,
   setSessionGroup,
   setSessionTitle,
@@ -130,6 +131,22 @@ export class WorkspaceRegistry {
     return (
       view.desks.find((desk) => desk.sessions.some((session) => session.id === sessionId)) ?? null
     );
+  }
+
+  /**
+   * Whether a session is one this desktop shows: the same answer as
+   * `deskForSession(sessionId) !== null`, asked on every media read. A plain
+   * chat is answered from its own files and the desk file, without reading
+   * every session's description; anything less certain (an older save, an
+   * unusual id, a hidden or unknown chat) gets the full listing's answer.
+   */
+  async canReadSession(sessionId: string): Promise<boolean> {
+    const own = await readOwnSessionMeta(sessionId, defaultSessionsDir());
+    if (own && shouldShow(own)) {
+      const desks = deriveDesks(await this.loadDoc(), [own]);
+      if (desks.some((desk) => desk.sessions.some((session) => session.id === sessionId))) return true;
+    }
+    return (await this.deskForSession(sessionId)) !== null;
   }
 
   // ---- Desk mutations (overlay only) ----------------------------------------

@@ -96,6 +96,7 @@ export {
   defaultSessionsDir,
   readIndex as readSessionIndex,
   readSessionMeta,
+  readOwnSessionMeta,
   restoreEvents as restoreSessionEvents,
   readEventPage as readSessionEventPage,
   pageEvents,

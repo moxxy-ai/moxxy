@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { removeDir } from '@moxxy/vitest-preset/fs';
-import { readIndex, readSessionMeta } from './persistence.js';
+import { listSessionMetas, readIndex, readOwnSessionMeta, readSessionMeta } from './persistence.js';
 
 // `readSessionMeta` answers "what does the index say about THIS session" for the
 // boot path that opens one conversation. It must give exactly the row
@@ -107,5 +107,52 @@ describe('readSessionMeta', () => {
   it('returns null for a folder that does not exist', async () => {
     const dir = path.join(await makeTempDir(), 'never-created');
     await expect(readSessionMeta('ANY', dir)).resolves.toBeNull();
+  });
+});
+
+describe('readOwnSessionMeta', () => {
+  it('gives the listing\'s row from the session\'s own files, and null when that is not certain', async () => {
+    const dir = await makeTempDir();
+    const ids = await writeCorpus(dir);
+    const listed = await listSessionMetas(dir, { hydrateStale: true });
+
+    for (const id of ids) {
+      const own = await readOwnSessionMeta(id, dir);
+      // Never a different answer: the listing's row, or no answer at all.
+      if (own !== null) expect({ id, own }).toEqual({ id, own: listed.find((row) => row.id === id) });
+    }
+    // A plain save is answered alone...
+    for (const id of ['PLAIN', 'DUP', 'FOREIGN', 'UNSTAMPED', 'CRLF']) {
+      expect({ id, answered: (await readOwnSessionMeta(id, dir)) !== null }).toEqual({ id, answered: true });
+    }
+    // ...an older save, a misnamed or broken description, a missing log or session is left to the listing.
+    for (const id of ['LEGACY', 'INNER', 'MISNAMED', 'NOLOG', 'CORRUPT', 'FROM-INDEX', 'MISSING', 'index']) {
+      expect({ id, own: await readOwnSessionMeta(id, dir) }).toEqual({ id, own: null });
+    }
+  });
+
+  it('fills a stale description from its log, as the listing does', async () => {
+    const dir = await makeTempDir();
+    await writeCorpus(dir);
+    expect((await readOwnSessionMeta('UNSTAMPED', dir))?.firstPrompt).toBe('unstamped');
+  });
+
+  it('never leaves the folder for an id that is a path or names something else', async () => {
+    const root = await makeTempDir();
+    const dir = path.join(root, 'sessions');
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(root, 'outside.json'), sidecar('outside'), 'utf8');
+    await fs.writeFile(path.join(root, 'outside.jsonl'), '', 'utf8');
+    for (const id of ['../outside', '..', '', 'a/b', 'a\\b', 'a:b', 'a.b']) {
+      expect({ id, own: await readOwnSessionMeta(id, dir) }).toEqual({ id, own: null });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('does not follow a link the listing would not count', async () => {
+    const dir = await makeTempDir();
+    await fs.writeFile(path.join(dir, 'REAL.json'), sidecar('LINKED', { eventCount: 1, firstPrompt: 'x' }), 'utf8');
+    await fs.symlink(path.join(dir, 'REAL.json'), path.join(dir, 'LINKED.json'));
+    await fs.writeFile(path.join(dir, 'LINKED.jsonl'), '', 'utf8');
+    expect(await readOwnSessionMeta('LINKED', dir)).toBeNull();
   });
 });

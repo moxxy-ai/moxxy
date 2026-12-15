@@ -74,7 +74,8 @@ export async function isReadableSession(workspaceId: string, desks: DeskStore): 
   // bot is down — but only for catalog channels, never a guessed id.
   if (listChannelCatalog().some((e) => channelSessionId(e.descriptor.id) === workspaceId)) return true;
   try {
-    return (await desks.deskForSession(workspaceId)) !== null;
+    // Asked on every media read: answered from the chat's own files when it is a plain one.
+    return await desks.canReadSession(workspaceId);
   } catch {
     // A corrupt/unreadable registry must fail closed at this trust boundary.
     return false;

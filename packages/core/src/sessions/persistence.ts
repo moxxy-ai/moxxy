@@ -577,6 +577,38 @@ export async function readSessionMeta(
   return hydrateMetaFirstPrompt(meta, dir);
 }
 
+/** An id that names its own files: no path separators, no dots. */
+const PLAIN_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The {@link listSessionMetas} row of ONE session (as with `hydrateStale`),
+ * read from that session's own `<id>.json` and log only, never the folder.
+ * Null whenever that is not certain: an id that is not plain, a description
+ * kept under another file name, a broken one, one naming another session, or
+ * no log. A caller that needs an answer for those reads the full listing.
+ */
+export async function readOwnSessionMeta(
+  sessionId: string,
+  dir = defaultSessionsDir(),
+): Promise<SessionMeta | null> {
+  // `index.json` is never a session's description in the listing.
+  if (!PLAIN_SESSION_ID.test(sessionId) || sessionId === 'index') return null;
+  const metaFile = path.join(dir, `${sessionId}.json`);
+  try {
+    // Regular files only, as the listing counts them (a link is not one).
+    const [metaStat, logStat] = await Promise.all([
+      fs.lstat(metaFile),
+      fs.lstat(path.join(dir, `${sessionId}.jsonl`)),
+    ]);
+    if (!metaStat.isFile() || !logStat.isFile()) return null;
+    const raw = JSON.parse(await fs.readFile(metaFile, 'utf8')) as unknown;
+    if (!isSessionMeta(raw) || raw.id !== sessionId) return null;
+    return shouldHydrateMeta(raw) ? await hydrateMetaFirstPrompt(raw, dir) : raw;
+  } catch {
+    return null;
+  }
+}
+
 async function hydrateMetaFirstPrompt(meta: SessionMeta, dir: string): Promise<SessionMeta> {
   const stats = await matchingSessionStatsFromLog(meta.id, path.join(dir, `${meta.id}.jsonl`));
   if (!stats) return meta;
