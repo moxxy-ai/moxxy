@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { __resetAgentClisForTests, __setApiOverride } from '@moxxy/client-core';
 import type { AgentCliReport, SessionInfo } from '@moxxy/sdk';
 import { AgentUpdateToast } from './AgentUpdateToast';
-import { useAgentCliNotices } from '../chat/useAgentCliNotice';
+import { agentCliCards, useAgentCliNotices } from '../chat/useAgentCliNotice';
 import { __resetToastsForTests, getToasts } from './toast-store';
 
 afterEach(() => {
@@ -59,6 +59,19 @@ function Bar({ sessionInfo }: { readonly sessionInfo: SessionInfo }): JSX.Elemen
 }
 
 describe('the agent CLI toast', () => {
+  it('only keeps Try again while the new report still allows the update', () => {
+    const failed = {
+      action: 'update' as const, retry: 'update' as const, running: false, error: 'Offline', note: null, line: null, fraction: null,
+    };
+    const cards = (over: Partial<AgentCliReport>) => agentCliCards(info(report(over)), { 'codex-agent': failed });
+    expect(cards({})[0]?.job).toBe(failed);
+    expect(cards({ origin: 'app', path: '/usr/local/bin/codex' })).toEqual([]);
+    expect(cards({ state: 'current' })).toEqual([]);
+    expect(cards({ manualUpdate: 'update it with mise' })).toMatchObject([{ notice: { action: null }, job: undefined }]);
+    expect(cards({ state: 'update-required', knownIssue: { version: '0.170.0', reason: 'Cannot start' } }))
+      .toMatchObject([{ notice: { action: null }, job: undefined }]);
+  });
+
   it('names the copy it is about and offers no button for one inside an app', async () => {
     const calls = host();
     const inside = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
@@ -78,7 +91,9 @@ describe('the agent CLI toast', () => {
     const bar = await screen.findByTestId('agent-update-toast');
     expect(bar).toHaveTextContent('Update available: Codex');
     expect(screen.getByText('v0.155.1 → v0.162.1')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Update Codex' }));
+    const update = screen.getByRole('button', { name: 'Update Codex' });
+    expect(update).toHaveClass('btn-primary');
+    fireEvent.click(update);
     await waitFor(() => expect(calls).toContainEqual(['agents.run', { provider: 'codex-agent', action: 'update' }]));
   });
 

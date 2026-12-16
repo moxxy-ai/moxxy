@@ -107,6 +107,11 @@ describe('an agent connection row', () => {
     expect(view(entry(report({ state: 'update-available', installed: '0.155.1', path: inside, origin: 'app' })))).toMatchObject({ state: 'connected', action: null });
   });
 
+  it('does not offer an update for a launcher pointing into an app', () => {
+    const cli = report({ state: 'update-available', path: '/Users/me/bin/codex', origin: 'app', installed: '0.155.1' });
+    expect(view(entry(cli))).toMatchObject({ state: 'connected', action: null });
+  });
+
   it('offers an update the vendor published', () => {
     expect(view(entry(report({ state: 'update-available', installed: '0.155.1' })))).toMatchObject({
       state: 'update-available',
@@ -149,6 +154,15 @@ describe('an agent connection row', () => {
       state: 'unavailable',
       detail: "Codex is installed, but Moxxy could not read its version",
       action: 'check',
+    });
+  });
+
+  it('replaces a previous update result with the new instructions when the owner changes', () => {
+    const managed = entry(report({ state: 'update-required', installed: '0.150.0', origin: 'app', manualUpdate: 'Update ChatGPT.app' }));
+    const job: AgentCliJob = { action: 'update', retry: 'update', running: false, line: null, fraction: null, error: null, note: 'Still on the old version' };
+    expect(view(managed, job)).toMatchObject({ action: null, detail: expect.stringContaining('Update ChatGPT.app') });
+    expect(view(entry(report({ state: 'unknown', installed: null })), { ...job, error: 'Offline', note: null })).toMatchObject({
+      action: 'check', detail: expect.stringContaining('could not read its version'),
     });
   });
 

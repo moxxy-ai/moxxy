@@ -11,7 +11,7 @@ import {
   type AgentCliDescriptor,
   defaultCacheFile,
 } from '@moxxy/agent-connection-kit';
-import { agentCliApp, agentCliFile, agentCliHeldBack, agentCliKnownIssue } from '@moxxy/chat-model';
+import { agentCliFile, agentCliKnownIssue, agentCliUpdateHint } from '@moxxy/chat-model';
 import type { AgentCliReport } from '@moxxy/sdk';
 import type { ParsedArgv } from '../argv.js';
 import { hasBoolFlag, helpRequested } from '../argv-helpers.js';
@@ -118,16 +118,13 @@ function agentNames(agents: Readonly<Record<string, AgentCliDescriptor>>): strin
 }
 
 function describe(desc: AgentCliDescriptor, report: AgentCliReport): string {
-  const app = agentCliApp(report);
-  const fix = app ? `part of ${app}, which updates it` : `moxxy agents update ${desc.command}`;
+  const fix = agentCliUpdateHint(report) ?? `moxxy agents update ${desc.command}`;
   const issue = agentCliKnownIssue(report);
-  // A held-back newest version matters only when it stands in the way of updating one too old.
-  const heldBack = agentCliHeldBack(report);
   switch (report.state) {
     case 'missing':
       return `not installed · moxxy agents install ${desc.command}`;
     case 'update-required':
-      return colors.yellow(`update required — Moxxy works with ${report.minimum} or newer · ${heldBack ?? fix}`);
+      return colors.yellow(`update required — Moxxy works with ${report.minimum} or newer · ${fix}`);
     case 'update-available':
       return `${report.latest ?? 'a newer version'} is out · ${fix}`;
     case 'unknown':

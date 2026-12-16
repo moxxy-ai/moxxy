@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
 import { existsSync, realpathSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
@@ -318,6 +318,22 @@ export interface AgentCliOriginOptions {
   readonly read?: (file: string) => string;
 }
 
+/** Claude's native installer can package the CLI itself as the outermost macOS app. */
+function isNativeClaudeBundle(real: string, app: string, home: string): boolean {
+  if (path.posix.basename(app) !== 'claude.app' || real !== path.posix.join(app, 'Contents/MacOS/claude')) return false;
+  try {
+    const versions = path.posix.join(realpathSync(home), '.local/share/claude/versions');
+    if (!app.startsWith(versions + '/')) return false;
+    const info = path.posix.join(app, 'Contents/Info.plist');
+    const id = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', info], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 1000,
+    });
+    return id.trim() === 'com.anthropic.claude-code';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Where the CLI at `file` came from, by where it really is: inside a macOS
  * app (`*.app/Contents/`, which the app updates itself), in a Homebrew
@@ -337,7 +353,12 @@ export function agentCliOrigin(desc: AgentCliDescriptor, file: string, opts: Age
   if (platform === 'darwin') {
     for (const candidate of [file, real]) {
       const at = candidate.indexOf('.app/Contents/');
-      if (at >= 0) return { origin: 'app', app: path.posix.basename(candidate.slice(0, at + '.app'.length)) };
+      if (at < 0) continue;
+      const app = candidate.slice(0, at + '.app'.length);
+      if (desc.command === CLAUDE_CLI.command && candidate === real && isNativeClaudeBundle(real, app, opts.home ?? homedir())) {
+        return { origin: 'installer' };
+      }
+      return { origin: 'app', app: path.posix.basename(app) };
     }
   }
   const slashed = real.replaceAll('\\', '/');
@@ -459,13 +480,14 @@ export type AgentCliUpdatePlan =
  * Who may update the copy at `file`: the tool that owns it when that is
  * proven, the agent's own command when the copy is the vendor's, and the
  * person when neither is sure, so an update never lands on another install.
- * Homebrew, winget and apps are handled where the update runs.
+ * Homebrew and winget are handled where the update runs.
  */
 export function agentCliUpdatePlan(
   desc: AgentCliDescriptor,
   file: string,
   source: AgentCliSource,
 ): AgentCliUpdatePlan {
+  if (source.origin === 'app') return { kind: 'manual', hint: `it is part of ${source.app ?? 'an app'}, which updates it` };
   if (!desc.npmPackage) {
     return source.origin === 'installer' ? { kind: 'own' } : { kind: 'manual', hint: 'update it through its original installer' };
   }
@@ -679,10 +701,12 @@ export function agentVersionSource(
   }
   const channel = desc.releaseChannel;
   if (source.origin === 'installer' && channel) {
+    const choice = chosenChannel(channel, opts.home ?? homedir());
+    const key = `channel:${desc.command}`;
     return {
-      key: `channel:${desc.command}`,
+      key: choice === channel.fallback ? key : `${key}:${choice}`,
       fetch: async () => {
-        const url = channel.url(await chosenChannel(channel, opts.home ?? homedir()));
+        const url = channel.url(choice);
         const text = await readUrl(url, fetchImpl).catch(() => null);
         return text && /^\d+(\.\d+)+/.test(text.trim()) ? text.trim() : null;
       },
@@ -705,9 +729,9 @@ function wingetArgs(command: 'show' | 'upgrade', id: string): ReadonlyArray<stri
   return [command, '--id', id, '--exact', '--disable-interactivity', '--accept-source-agreements'];
 }
 
-async function chosenChannel(channel: NonNullable<AgentCliDescriptor['releaseChannel']>, home: string): Promise<string> {
+function chosenChannel(channel: NonNullable<AgentCliDescriptor['releaseChannel']>, home: string): string {
   try {
-    const settings: unknown = JSON.parse(await readFile(path.join(home, ...channel.settingsFile.split('/')), 'utf8'));
+    const settings: unknown = JSON.parse(readFileSync(path.join(home, ...channel.settingsFile.split('/')), 'utf8'));
     const chosen = (settings as Record<string, unknown> | null)?.[channel.setting];
     return typeof chosen === 'string' && chosen ? chosen : channel.fallback;
   } catch {
@@ -813,7 +837,8 @@ export async function checkAgentCli(
 ): Promise<AgentCliReport> {
   const refresh = opts.refresh === true;
   const found = await installedVersion(desc, opts);
-  const source = versionSourceOf(desc, found.file, opts);
+  const origin = found.file ? agentCliOrigin(desc, found.file, originOptions(opts)) : null;
+  const source = agentVersionSource(desc, origin ?? { origin: 'unknown' }, opts);
   const offered = deps.latest
     ? await deps.latest(desc.npmPackage ?? source.key, { refresh })
     : await latestAgentVersion(source.key, { refresh, fetchLatest: source.fetch, ...cacheOption(opts) });
@@ -827,7 +852,6 @@ export async function checkAgentCli(
   const latest = offered && (offered === notBrought || heldBack) ? found.version : offered;
   const brokenInstalled = found.version ? blockedAgentVersion(blocked, desc.command, found.version) : undefined;
   const knownIssue = brokenInstalled ?? heldBack;
-  const origin = found.file ? agentCliOrigin(desc, found.file, originOptions(opts)) : null;
   const manualUpdate = found.file && origin ? manualUpdateOf(agentCliUpdatePlan(desc, found.file, origin), found.file, opts) : null;
   const base = {
     command: desc.command,
@@ -872,17 +896,9 @@ function blockedCacheFileFor(opts: VersionLookup): string {
 }
 
 /** The newest version the last check found for this copy, when Moxxy knows it breaks; read from the caches only. */
-async function heldBackUpdate(desc: AgentCliDescriptor, file: string, opts: AgentCliSearch & VersionLookup): Promise<BlockedAgentVersion | undefined> {
-  const latest = (await readLatestCache(opts.cacheFile ?? defaultCacheFile()))[versionSourceOf(desc, file, opts).key]?.version;
+async function heldBackUpdate(desc: AgentCliDescriptor, key: string, opts: VersionLookup): Promise<BlockedAgentVersion | undefined> {
+  const latest = (await readLatestCache(opts.cacheFile ?? defaultCacheFile()))[key]?.version;
   return latest ? blockedAgentVersion(await cachedBlockedAgentVersions(blockedCacheFileFor(opts)), desc.command, latest) : undefined;
-}
-
-function versionSourceOf(desc: AgentCliDescriptor, file: string | undefined, opts: AgentCliSearch & VersionLookup): AgentVersionSource {
-  const source: AgentCliSource = file ? agentCliOrigin(desc, file, originOptions(opts)) : { origin: 'unknown' };
-  return agentVersionSource(desc, source, {
-    ...(opts.home !== undefined ? { home: opts.home } : {}),
-    ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
-  });
 }
 
 function originOptions(opts: AgentCliSearch): AgentCliOriginOptions {
@@ -1163,11 +1179,14 @@ async function updateAgentCli(
   const found = findAgentCli(desc, opts);
   if (!found) return { ok: false, message: `${desc.name} is not installed.` };
   const source = agentCliOrigin(desc, found, originOptions(opts));
-  if (source.origin === 'app') return { ok: false, message: `The ${desc.name} at ${found} is part of ${source.app ?? 'an app'} and updates with it.` };
   const plan = agentCliUpdatePlan(desc, found, source);
-  if (plan.kind === 'manual') return { ok: false, message: `Moxxy cannot update the ${desc.name} at ${found}: ${plan.hint}.` };
+  if (plan.kind === 'manual') {
+    if (source.origin === 'app') return { ok: false, message: `The ${desc.name} at ${found} is part of ${source.app ?? 'an app'} and updates with it.` };
+    return { ok: false, message: `Moxxy cannot update the ${desc.name} at ${found}: ${plan.hint}.` };
+  }
   // An update always brings the newest version, so one Moxxy knows breaks is not run at all.
-  const held = opts.cacheFile ? await heldBackUpdate(desc, found, opts) : undefined;
+  const { key } = agentVersionSource(desc, source, opts);
+  const held = opts.cacheFile ? await heldBackUpdate(desc, key, opts) : undefined;
   if (held) {
     return {
       ok: false,
@@ -1178,7 +1197,7 @@ async function updateAgentCli(
   const updater = await startUpdater(desc, found, source, plan, opts, platform);
   if ('refused' in updater) return updater.refused;
   const result = await watch(updater.child, opts, `"${updater.command}"`);
-  return result.ok && before ? whatTheUpdateLeft(desc, found, before, result, opts) : result;
+  return result.ok && before ? whatTheUpdateLeft(desc, key, before, result, opts) : result;
 }
 
 /** Starts whatever owns the copy. Every way of updating ends in the same check of what it left. */
@@ -1253,7 +1272,7 @@ async function versionAfterUpdate(desc: AgentCliDescriptor, opts: AgentCliAction
 
 async function whatTheUpdateLeft(
   desc: AgentCliDescriptor,
-  found: string,
+  key: string,
   before: string,
   result: AgentCliActionResult,
   opts: AgentCliActionOptions,
@@ -1262,7 +1281,7 @@ async function whatTheUpdateLeft(
   if (after === 'gone') return { ok: false, outcome: 'gone', message: `${desc.name} no longer runs after the update; install it again.` };
   if (after === 'silent') return { ok: true, outcome: 'unverified', message: `The update ended, but ${desc.name} did not say its version. It may need a restart.` };
   if (after !== before) return { ...result, outcome: 'updated' };
-  if (opts.cacheFile) await rememberNotBrought(opts.cacheFile, versionSourceOf(desc, found, opts).key);
+  if (opts.cacheFile) await rememberNotBrought(opts.cacheFile, key);
   return { ok: true, outcome: 'unchanged', message: `${desc.name} is still ${before}. A new version may show after a restart.` };
 }
 

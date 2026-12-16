@@ -15,6 +15,8 @@ export default [
       '**/node_modules/**',
       '**/.turbo/**',
       '**/coverage/**',
+      // Local agent reports can include generated scripts and copies of earlier builds.
+      '.live-reports/**',
       // CMake's output for the native Computer Use helpers (it writes files named *.ts).
       'packages/plugin-computer-control/native/**/build/**',
       '**/*.timestamp-*.mjs',

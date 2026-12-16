@@ -70,6 +70,17 @@ describe('activeAgentCliNotice', () => {
     expect(activeAgentCliNotice([provider('codex-agent', report({ state: 'update-available', installed: '0.155.1', path: inside, origin: 'app' }))], 'codex-agent')).toBeNull();
   });
 
+  it('never offers an app-owned CLI through a symlink, including reports from older runners', () => {
+    const linked = { path: '/Users/me/.local/bin/codex', origin: 'app' as const };
+    const notice = (over: Partial<AgentCliReport>) =>
+      activeAgentCliNotice([provider('codex-agent', report({ ...linked, ...over }))], 'codex-agent');
+    const manualUpdate = 'it is part of ChatGPT.app, which updates it';
+    expect(notice({ state: 'update-available' })).toBeNull();
+    expect(notice({ state: 'update-available', manualUpdate })).toBeNull();
+    expect(notice({ state: 'update-required' })).toMatchObject({ action: null, text: expect.stringContaining('part of an app') });
+    expect(notice({ state: 'update-required', manualUpdate })).toMatchObject({ action: null, text: expect.stringContaining(manualUpdate) });
+  });
+
   it('is quiet when current, unreadable, or about a connection that is not active', () => {
     expect(activeAgentCliNotice([provider('codex-agent', report({}))], 'codex-agent')).toBeNull();
     expect(activeAgentCliNotice([provider('codex-agent', report({ state: 'unknown', installed: null }))], 'codex-agent')).toBeNull();
