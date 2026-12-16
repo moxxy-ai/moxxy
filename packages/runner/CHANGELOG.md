@@ -1,5 +1,13 @@
 # @moxxy/runner
 
+## 0.2.83
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+- @moxxy/core@0.53.1
+- @moxxy/config@0.53.1
+
 ## 0.2.82
 
 ### Patch Changes

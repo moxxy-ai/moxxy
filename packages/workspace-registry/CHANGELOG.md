@@ -1,5 +1,13 @@
 # @moxxy/workspace-registry
 
+## 0.2.66
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+- @moxxy/core@0.53.1
+- @moxxy/desktop-ipc-contract@0.18.13
+
 ## 0.2.65
 
 ### Patch Changes

@@ -429,6 +429,48 @@ describe('where a CLI came from', () => {
       expect(agentCliOrigin(CLAUDE_CLI, file, { home })).toEqual({ origin: 'installer' });
     });
 
+    it.skipIf(process.platform !== 'darwin')('keeps the native Claude update channel through the version link to claude.app', () => {
+      const root = newHome();
+      const versions = '.local/share/claude/versions';
+      const contents = 'bundles/2.1.347@868551ef31b5.0c25410a/claude.app/Contents';
+      const dir = path.join(root, versions, contents);
+      mkdirSync(path.join(dir, 'MacOS'), { recursive: true });
+      writeFileSync(path.join(dir, 'MacOS/claude'), '');
+      const plist = path.join(dir, 'Info.plist');
+      const version = linked(`${versions}/2.1.347`, `${contents}/MacOS/claude`);
+      const file = linked('.local/bin/claude', version);
+      const source = () => agentCliOrigin(CLAUDE_CLI, file, { home: root });
+      const metadata = (id: string) => `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string></dict></plist>`;
+
+      expect(source().origin).toBe('app');
+      writeFileSync(plist, metadata('com.anthropic.claudefordesktop'));
+      expect(source().origin).toBe('app');
+      writeFileSync(plist, metadata('com.anthropic.claude-code'));
+      const native = source();
+      expect(native).toEqual({ origin: 'installer' });
+      expect(agentVersionSource(CLAUDE_CLI, native, { home: root }).key).toBe('channel:claude');
+      expect(agentCliUpdatePlan(CLAUDE_CLI, file, native)).toEqual({ kind: 'own' });
+      expect(agentCliOrigin(CODEX_CLI, file, { home: root }).origin).toBe('app');
+      expect(agentCliOrigin(CLAUDE_CLI, file, { home: path.dirname(root) }).origin).toBe('app');
+    });
+
+    it('keeps the outer desktop app in the update plan even through a launcher symlink', async () => {
+      const root = newHome();
+      const binary = path.join(root, 'Applications/Claude.app/Contents/Resources/claude.app/Contents/MacOS/claude');
+      mkdirSync(path.dirname(binary), { recursive: true });
+      writeFileSync(binary, '', { mode: 0o755 });
+      const file = linked('.local/bin/claude', binary);
+      const opts = { platform: 'darwin' as const, home: root, pathEnv: '', command: file };
+      const source = agentCliOrigin(CLAUDE_CLI, file, opts);
+      expect(source).toEqual({ origin: 'app', app: 'Claude.app' });
+      expect(agentCliUpdatePlan(CLAUDE_CLI, file, source)).toEqual({
+        kind: 'manual', hint: 'it is part of Claude.app, which updates it',
+      });
+      expect(await runAgentCliAction(CLAUDE_CLI, 'update', opts)).toEqual({
+        ok: false, message: `The Claude Code at ${file} is part of Claude.app and updates with it.`,
+      });
+    });
+
     it('is Homebrew for a cask or a formula, with its folder and name', () => {
       const cask = cli(CLAUDE_CLI, 'brew/Caskroom/claude-code/2.1.63/claude', '2.1.63 (Claude Code)');
       const formula = cli(OPENCODE_CLI, 'brew/Cellar/opencode/1.19.0/bin/opencode', '1.19.0');
@@ -935,6 +977,18 @@ describe('what to check after a failed install', () => {
 });
 
 describe('the source of the newest version an install can get', () => {
+  it('keeps stable and latest separate when Claude changes channel before the cache expires', () => {
+    const root = newHome();
+    const settings = path.join(root, '.claude/settings.json');
+    mkdirSync(path.dirname(settings));
+    const source = () => agentVersionSource(CLAUDE_CLI, { origin: 'installer' }, { home: root });
+    const latest = source();
+    writeFileSync(settings, JSON.stringify({ autoUpdatesChannel: 'stable' }));
+    expect(source().key).not.toBe(latest.key);
+    writeFileSync(settings, JSON.stringify({ autoUpdatesChannel: 'latest' }));
+    expect(source().key).toBe(latest.key);
+  });
+
   const answer = (body: string): typeof fetch => (async () => new Response(body)) as typeof fetch;
 
   it("asks Anthropic's channel for a copy from its installer, not npm", async () => {

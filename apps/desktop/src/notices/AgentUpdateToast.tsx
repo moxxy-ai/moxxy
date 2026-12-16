@@ -40,7 +40,7 @@ export function AgentUpdateToast({ notice }: { readonly notice: AgentCliNoticeVi
         )}
       </div>
       {!notice.running && notice.fix && (
-        <button type="button" className="agent-update__fix" aria-label={notice.fixName} onClick={notice.fix}>
+        <button type="button" className="btn-primary agent-update__fix" aria-label={notice.fixName} onClick={notice.fix}>
           {notice.fixLabel}
         </button>
       )}

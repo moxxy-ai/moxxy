@@ -1,5 +1,11 @@
 # @moxxy/jev
 
+## 0.2.25
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+
 ## 0.2.24
 
 ### Patch Changes

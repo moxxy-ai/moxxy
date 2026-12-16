@@ -1,5 +1,11 @@
 # @moxxy/plugin-view
 
+## 0.53.1
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+
 ## 0.53.0
 
 ### Patch Changes

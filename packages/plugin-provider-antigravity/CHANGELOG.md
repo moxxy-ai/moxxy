@@ -1,5 +1,13 @@
 # @moxxy/plugin-provider-antigravity
 
+## 0.53.1
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+- @moxxy/plugin-provider-acp@0.53.1
+- @moxxy/agent-connection-kit@0.3.1
+
 ## 0.53.0
 
 ### Minor Changes

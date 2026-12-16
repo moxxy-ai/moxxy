@@ -240,6 +240,31 @@ describe('AgentCliWatch — the models an agent offers', () => {
 });
 
 describe("the session's info", () => {
+  it('pushes changes to the launcher, owner and update instructions even at the same version', async () => {
+    const session = new Session({ cwd: process.cwd(), silent: true });
+    const name = 'codex-agent';
+    const original: AgentCliReport = { ...report('update-available', '0.155.1'), path: '/bin/codex', origin: 'installer' };
+    const moved = { ...original, path: '/tools/codex' };
+    const managed: AgentCliReport = { ...moved, origin: 'app' };
+    const explained = { ...managed, manualUpdate: 'it is part of ChatGPT.app, which updates it' };
+    let current = original;
+    session.providers.register(agent(name, async () => current));
+    const seen: AgentCliReport[] = [];
+    const unsubscribe = session.onInfoChanged((info) => {
+      const cli = info.providers.find((p) => p.name === name)?.agentCli;
+      if (cli) seen.push(cli);
+    });
+    try {
+      for (current of [original, moved, managed, explained, { ...explained, checkedAt: 2 }, moved]) {
+        await session.agentClis.check();
+      }
+      expect(seen).toEqual([original, moved, managed, explained, moved]);
+    } finally {
+      unsubscribe();
+      await session.close();
+    }
+  });
+
   it('drops account models on sign-out and shows only the next account’s offerings', async () => {
     const session = new Session({ cwd: '/tmp', silent: true });
     let account: string | null = 'gemini-pro';

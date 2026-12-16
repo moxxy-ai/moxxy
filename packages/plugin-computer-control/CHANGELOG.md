@@ -1,5 +1,12 @@
 # @moxxy/plugin-computer-control
 
+## 0.53.1
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+- @moxxy/jev@0.2.25
+
 ## 0.53.0
 
 ### Patch Changes
