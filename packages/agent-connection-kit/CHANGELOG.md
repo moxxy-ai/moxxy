@@ -1,5 +1,11 @@
 # @moxxy/agent-connection-kit
 
+## 0.3.1
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+
 ## 0.3.0
 
 ### Minor Changes

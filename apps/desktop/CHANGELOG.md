@@ -1,5 +1,23 @@
 # @moxxy/desktop
 
+## 0.54.1
+
+### Patch Changes
+
+- fb9573d: Restore updates for native Claude Code on macOS and show consistent instructions when another app or package manager controls an agent update.
+- 2e8d331: Update semver to 5.7.3, 6.3.2 and 7.8.6 across the desktop updater and build tools to address GHSA-rfgr-cjwv-66j6.
+- Updated dependencies [fb9573d]
+  - @moxxy/cli@0.53.1
+  - @moxxy/sdk@0.53.1
+  - @moxxy/plugin-vault@0.53.1
+  - @moxxy/chat-model@0.5.21
+  - @moxxy/client-core@0.17.14
+  - @moxxy/client-platform-web@0.1.98
+  - @moxxy/desktop-host@0.18.13
+  - @moxxy/desktop-ipc-contract@0.18.13
+  - @moxxy/runner@0.2.83
+  - @moxxy/workflows-builder@0.1.79
+
 ## 0.54.0
 
 ### Minor Changes

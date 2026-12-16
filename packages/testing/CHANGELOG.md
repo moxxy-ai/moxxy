@@ -1,5 +1,12 @@
 # @moxxy/testing
 
+## 0.0.96
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+- @moxxy/core@0.53.1
+
 ## 0.0.95
 
 ### Patch Changes

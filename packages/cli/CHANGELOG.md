@@ -1,5 +1,12 @@
 # @moxxy/cli
 
+## 0.53.1
+
+### Patch Changes
+
+- fb9573d: Restore updates for native Claude Code on macOS and show consistent instructions when another app or package manager controls an agent update.
+  - @moxxy/sdk@0.53.1
+
 ## 0.53.0
 
 ### Minor Changes

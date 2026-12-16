@@ -1,5 +1,12 @@
 # @moxxy/plugin-tunnel-proxy
 
+## 0.53.1
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+- @moxxy/e2e@0.53.1
+
 ## 0.53.0
 
 ### Patch Changes

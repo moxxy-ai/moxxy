@@ -1,5 +1,13 @@
 # @moxxy/plugin-channel-web
 
+## 0.53.1
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+- @moxxy/plugin-tunnel-proxy@0.53.1
+- @moxxy/chat-model@0.5.21
+
 ## 0.53.0
 
 ### Patch Changes

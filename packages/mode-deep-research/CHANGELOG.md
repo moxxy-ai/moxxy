@@ -1,5 +1,12 @@
 # @moxxy/mode-deep-research
 
+## 0.53.1
+
+### Patch Changes
+
+- @moxxy/sdk@0.53.1
+- @moxxy/plugin-subagents@0.53.1
+
 ## 0.53.0
 
 ### Patch Changes
