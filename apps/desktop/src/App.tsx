@@ -25,6 +25,7 @@ import { ConnectionScreen, type UpdateCliResult } from './connection/ConnectionS
 import { Onboarding } from './onboarding/Onboarding';
 import { ChatSurface } from './chat/ChatSurface';
 import { WorkspaceSidebar } from './shell/WorkspaceSidebar';
+import { NoWorkspaceScreen } from './shell/NoWorkspaceScreen';
 import { ShellNavProvider } from './shell/navigation/ShellNav';
 import { useShellNavigation } from './shell/navigation/useShellNavigation';
 import { ShellPalette } from './shell/navigation/ShellPalette';
@@ -118,7 +119,8 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
   // Prime the authoritative desk overview independently of runner startup. Its
   // shared store also points connectionStore at the persisted active session,
   // letting the shell + disk-backed transcript render before a pool snapshot.
-  const { desks, setActiveSession } = useDesks();
+  const desksStore = useDesks();
+  const { desks, setActiveSession } = desksStore;
   const activeWorkspaceId = useActiveWorkspaceId();
   const { snapshot, hasEverConnected, retry } = useConnection(activeWorkspaceId);
   const phase = snapshot?.phase;
@@ -305,6 +307,20 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
   // the full-screen Splash there is exactly the flicker the user saw. Keep
   // the shell mounted instead and fall back to `lastConnected` for the
   // chrome phase (see `shellPhase` below).
+  //
+  // Exception: when the desk list is empty (the user removed the last
+  // workspace, or skipped workspace creation during onboarding) there is
+  // nothing to wait for — show the "create a workspace" screen instead of
+  // a splash that never resolves.
+  if (activeWorkspaceId === null && desksStore.desks.length === 0 && !desksStore.loading) {
+    return (
+      <>
+        <ConnectionBridge />
+        <ChatStoreBridge />
+        <NoWorkspaceScreen />
+      </>
+    );
+  }
   if (shell.needsInitialSplash || activeWorkspaceId === null) {
     return (
       <>

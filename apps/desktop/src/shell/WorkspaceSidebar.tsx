@@ -230,7 +230,7 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
       {pendingRemove && (
         <ConfirmModal
           title="Remove workspace?"
-          message={`The workspace "${pendingRemove.name}" will disappear from the sidebar. Files in ${pendingRemove.cwd} are not touched.`}
+          message={`Removing "${pendingRemove.name}" will permanently delete all conversations in this workspace. Files in ${pendingRemove.cwd} will be kept.`}
           confirmLabel="Remove"
           destructive
           onCancel={() => setPendingRemove(null)}

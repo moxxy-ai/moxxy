@@ -188,6 +188,13 @@ class DesksStore {
     try {
       await api().invoke('desks.remove', { id });
       await this.refresh();
+      // MOXXY-42: when the last workspace is removed the desk list is empty
+      // and no runner stays alive. Clear the connection store's active id so
+      // the shell stops routing to the deleted session and can show the
+      // "create a workspace" state instead of a dead chat.
+      if (this.state.desks.length === 0) {
+        connectionStore.setActive(null);
+      }
     } catch (e) {
       this.set({ error: toErrorMessage(e) });
     }
