@@ -4801,6 +4801,8 @@ button.toast__open { cursor: pointer; }
  * an action and progress. A failure may run long; it opens in place. */
 .agent-update {
   position: relative;
+  background: var(--color-card-bg);
+  backdrop-filter: none;
   align-items: center;
   gap: var(--space-12);
   padding: var(--space-12) var(--space-32) var(--space-12) var(--space-16);
@@ -4835,7 +4837,7 @@ button.toast__open { cursor: pointer; }
   color: var(--color-text-muted);
 }
 .agent-update__detail[data-expanded='true'] { display: block; }
-.agent-update[data-failed='true'] .agent-update__detail { color: var(--color-red-text); }
+.agent-update[data-failed='true'] .toast__title { color: var(--color-red-text); }
 .agent-update__more {
   align-self: flex-start;
   padding: 0;
@@ -4851,19 +4853,11 @@ button.toast__open { cursor: pointer; }
 .agent-update__fix {
   flex-shrink: 0;
   padding: var(--space-6) var(--space-12);
-  border: 1px solid color-mix(in srgb, var(--color-text) 12%, transparent);
   border-radius: var(--radius-block);
-  background: transparent;
-  color: var(--color-text);
   font: inherit;
   font-size: var(--type-meta);
   font-weight: 600;
   cursor: pointer;
-  transition: transform 120ms var(--ease-out), background-color 120ms ease;
-}
-.agent-update__fix:active { transform: scale(0.97); }
-@media (hover: hover) and (pointer: fine) {
-  .agent-update__fix:hover { background: color-mix(in srgb, var(--color-text) 8%, transparent); }
 }
 .agent-update__close { position: absolute; top: var(--space-6); right: var(--space-6); }
 .agent-update__progress {
@@ -4872,7 +4866,11 @@ button.toast__open { cursor: pointer; }
   gap: var(--space-8);
   margin-top: var(--space-6);
 }
-.agent-update__progress .setup-progress { flex: 1; }
+.agent-update__progress .setup-progress {
+  flex: 1;
+  background: var(--color-card-border-strong);
+}
+.agent-update__progress .setup-progress__fill { background: var(--color-accent); }
 .agent-update__percent {
   font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;

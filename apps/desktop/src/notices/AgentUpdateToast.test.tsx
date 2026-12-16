@@ -91,7 +91,9 @@ describe('the agent CLI toast', () => {
     const bar = await screen.findByTestId('agent-update-toast');
     expect(bar).toHaveTextContent('Update available: Codex');
     expect(screen.getByText('v0.155.1 → v0.162.1')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Update Codex' }));
+    const update = screen.getByRole('button', { name: 'Update Codex' });
+    expect(update).toHaveClass('btn-primary');
+    fireEvent.click(update);
     await waitFor(() => expect(calls).toContainEqual(['agents.run', { provider: 'codex-agent', action: 'update' }]));
   });
 
