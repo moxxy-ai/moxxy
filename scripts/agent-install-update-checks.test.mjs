@@ -11,6 +11,9 @@ import {
   parseInstallUpdateArgs,
   pinnedInstall,
   previousVersion,
+  firstOnPath,
+  installFailureTail,
+  windowsSystemFirst,
   withoutAgentDirs,
 } from './agent-install-update-checks.mjs';
 
@@ -208,4 +211,29 @@ test("Claude's macOS app bundle is judged only after an install and update that 
 test('a vendor outage while installing Claude is not checked, never red', () => {
   assert.equal(isVendorOutage('Failed to get latest version: 503 Service Unavailable'), true);
   assert.equal(isVendorOutage('curl: (28) Operation timed out after 30000 milliseconds'), true);
+});
+
+test("on Windows the system's own programs come first on PATH, as on a person's computer", () => {
+  // Git for Windows puts its own tar first in CI; Codex's installer needs the system's.
+  assert.equal(
+    windowsSystemFirst('C:\\Program Files\\Git\\usr\\bin;C:\\Windows\\system32;C:\\x', 'C:\\Windows'),
+    'C:\\Windows\\System32;C:\\Program Files\\Git\\usr\\bin;C:\\x',
+  );
+  assert.equal(windowsSystemFirst('C:\\x', 'C:\\Windows'), 'C:\\Windows\\System32;C:\\x');
+});
+
+test('a failed install is reported by the lines of its error, not its progress', () => {
+  const ran = { code: 1, stdout: '==> Resolved version: 0.177.4\n==> Downloading Codex CLI\n', stderr: 'install failed: could not unpack the archive\nAt line 1103\n' };
+  assert.equal(installFailureTail(ran), 'install failed: could not unpack the archive · At line 1103');
+  assert.equal(installFailureTail({ code: 1, stdout: 'a\nb\nc\nd\n', stderr: '' }), 'b · c · d');
+});
+
+test('names the program a command runs first on PATH, to show which tar an installer gets', () => {
+  const files = new Set(['C:\\Program Files\\Git\\usr\\bin\\tar.exe', 'C:\\Windows\\System32\\tar.exe']);
+  const exists = (file) => files.has(file);
+  const pathValue = 'C:\\x;C:\\Program Files\\Git\\usr\\bin;C:\\Windows\\System32';
+  assert.equal(firstOnPath('tar', pathValue, 'win32', exists), 'C:\\Program Files\\Git\\usr\\bin\\tar.exe');
+  assert.equal(firstOnPath('tar', 'C:\\Windows\\System32;C:\\Program Files\\Git\\usr\\bin', 'win32', exists), 'C:\\Windows\\System32\\tar.exe');
+  assert.equal(firstOnPath('tar', 'C:\\x', 'win32', exists), null);
+  assert.equal(firstOnPath('tar', '/usr/bin:/bin', 'linux', (file) => file === '/bin/tar'), '/bin/tar');
 });

@@ -121,6 +121,35 @@ export function withoutAgentDirs(pathValue, platform, hasAgent) {
   return pathValue.split(delimiter).filter((dir) => dir && !hasAgent(dir)).join(delimiter);
 }
 
+/**
+ * `pathValue` with Windows' own System32 first, as on a person's computer. CI
+ * shells put Git's Unix tools first, whose tar cannot read the `C:\\` paths
+ * Codex's installer hands it.
+ */
+export function windowsSystemFirst(pathValue, systemRoot) {
+  const system = path.win32.join(systemRoot, 'System32');
+  const rest = pathValue.split(';').filter((dir) => dir && dir.toLowerCase() !== system.toLowerCase());
+  return [system, ...rest].join(';');
+}
+
+/** The file `name` runs as, first on `pathValue` (`name.exe` on Windows); null when none is there. */
+export function firstOnPath(name, pathValue, platform, exists) {
+  const windows = platform === 'win32';
+  const paths = windows ? path.win32 : path.posix;
+  for (const dir of pathValue.split(windows ? ';' : ':').filter(Boolean)) {
+    const file = paths.join(dir, windows ? `${name}.exe` : name);
+    if (exists(file)) return file;
+  }
+  return null;
+}
+
+/** The last lines a failed install printed on stderr, else on stdout: where its error is, not its progress. */
+export function installFailureTail(ran) {
+  const lines = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const errors = lines(ran.stderr);
+  return (errors.length > 0 ? errors : lines(ran.stdout)).slice(-3).join(' · ');
+}
+
 const OUTAGE = /curl: \((?:5|6|7|28|35|52|56)\)|\b(?:500|502|503|504)\b|service unavailable|bad gateway|gateway time-?out|\bENOTFOUND\b|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNRESET\b|\bECONNREFUSED\b|could not resolve host|unable to connect to the remote server|the operation has timed out|socket hang up|rate limit/i;
 
 /** Whether an install failed on the vendor's servers or the network rather than on anything Moxxy decides. */

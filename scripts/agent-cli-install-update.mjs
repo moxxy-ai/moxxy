@@ -32,6 +32,8 @@ import { renderReport, summarize } from './agent-checks.mjs';
 import {
   expectedOrigin,
   installUpdateEnv,
+  firstOnPath,
+  installFailureTail,
   isVendorOutage,
   judgeAfter,
   judgeAppBundle,
@@ -40,6 +42,7 @@ import {
   parseInstallUpdateArgs,
   pinnedInstall,
   previousVersion,
+  windowsSystemFirst,
   withoutAgentDirs,
 } from './agent-install-update-checks.mjs';
 import { collect, gitState, removeWorkDir } from './agent-cli-env.mjs';
@@ -87,7 +90,8 @@ function holdsAgent(dir) {
 }
 
 /** The developer's PATH with their own agent copies left out, read once before any home is swapped in. */
-const cleanPath = withoutAgentDirs(developerEnv[pathKey] ?? '', platform, holdsAgent);
+const withoutCopies = withoutAgentDirs(developerEnv[pathKey] ?? '', platform, holdsAgent);
+const cleanPath = platform === 'win32' ? windowsSystemFirst(withoutCopies, developerEnv.SystemRoot ?? 'C:\\Windows') : withoutCopies;
 
 /** Points this process, and so every installer, updater and CLI it starts, at `home`. */
 function enterHome(home) {
@@ -172,8 +176,8 @@ async function installOld(agent, desc, start, home, search) {
     if (last.code === 0) return true;
   }
   const printed = `${last.stderr}\n${last.stdout}`.trim();
-  const tail = printed.split(/\r?\n/).filter(Boolean).slice(-3).join(' · ');
-  record(agent, 'old version installed', isVendorOutage(printed) ? 'skip' : 'fail', `${desc.name} ${start.version}: exit ${last.code} — ${tail}`);
+  record(agent, 'old version installed', isVendorOutage(printed) ? 'skip' : 'fail', `${desc.name} ${start.version}: exit ${last.code} — ${installFailureTail(last)}`);
+  console.log(`--- ${desc.name} installer output ---\n${printed}\n---`);
   return false;
 }
 
@@ -246,6 +250,11 @@ async function main() {
   const startedAt = new Date().toISOString();
   const system = `${platform} ${process.arch}`;
   console.log(`Agent CLI install & update — ${agents.join(', ')} on ${system}, from the ${from} release`);
+  if (platform === 'win32') {
+    // Which tar an installer gets: Codex's unpacks with it, and Git's cannot read `C:\` paths.
+    const tar = (value) => firstOnPath('tar', value, platform, existsSync) ?? 'none';
+    console.log(`tar first on PATH: ${tar(developerEnv[pathKey] ?? '')} as started, ${tar(cleanPath)} for the installers`);
+  }
   for (const agent of agents) {
     try {
       await checkAgent(agent, from);
