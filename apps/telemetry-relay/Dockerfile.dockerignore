@@ -4,6 +4,7 @@
 !pnpm-workspace.yaml
 !pnpm-lock.yaml
 !.npmrc
+!patches/*.patch
 !apps/telemetry-relay/package.json
 !apps/telemetry-relay/*.mjs
 !packages/sdk/package.json
