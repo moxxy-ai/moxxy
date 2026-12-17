@@ -17,6 +17,10 @@
       "types": "./dist/validation.d.ts",
       "import": "./dist/validation.js"
     },
+    "./telemetry": {
+      "types": "./dist/telemetry.d.ts",
+      "import": "./dist/telemetry.js"
+    },
     "./bus": {
       "types": "./dist/bus.d.ts",
       "import": "./dist/bus.js"

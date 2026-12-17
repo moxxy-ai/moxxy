@@ -60,6 +60,7 @@ export type IconName =
   | 'maximize'
   | 'minimize'
   | 'clock'
+  | 'chart'
   | 'alert'
   | 'log-out';
 
@@ -95,6 +96,12 @@ const paths: Record<IconName, JSX.Element> = {
       <path d="M9.5 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3.5" />
       <path d="M15 16.5 19.5 12 15 7.5" />
       <path d="M19.5 12H9.5" />
+    </>
+  ),
+  chart: (
+    <>
+      <path d="M4 20h16" />
+      <path d="M7 16v-4M12 16V8M17 16v-6" />
     </>
   ),
   clock: (

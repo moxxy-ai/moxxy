@@ -111,6 +111,18 @@ export const SETTINGS_SECTIONS = [
     finds: [{ label: 'Env Share', keywords: ['environment variables', 'store credential'] }],
   },
   {
+    id: 'analytics',
+    label: 'Analytics',
+    icon: 'chart',
+    group: 'Analytics',
+    view: 'settings',
+    keywords: ['privacy', 'telemetry', 'tracking', 'crash reports', 'bugs', 'error reports', 'data', 'opt out', 'consent'],
+    finds: [
+      { label: 'Basic data and error reports', keywords: ['essential', 'basic analytics', 'usage statistics', 'turn off analytics'] },
+      { label: 'Feature usage', keywords: ['optional', 'additional data', 'feature analytics'] },
+    ],
+  },
+  {
     id: 'preferences',
     label: 'Preferences',
     icon: 'sliders',

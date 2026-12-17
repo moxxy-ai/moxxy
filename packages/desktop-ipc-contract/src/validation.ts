@@ -616,6 +616,12 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
       dismissedAgentUpdates: z.record(providerName, z.string().min(1).max(64)).optional(),
     })
     .strict(),
+  // The analytics choices are host-owned (not in prefs.update): the host keeps
+  // feature usage behind basic analytics and clears local data on opt-out.
+  'privacy.update': z
+    .object({ basicAnalytics: z.boolean().optional(), featureUsage: z.boolean().optional() })
+    .strict(),
+  'privacy.answerNotice': z.object({ basicAnalytics: z.boolean() }).strict(),
   // `before` is a session-log `seq` cursor; the page is RAW events. Both the
   // connected runner and host-side startup reader cap at the runner's
   // MAX_HISTORY_PAGE_LIMIT (2000), so bind the renderer to that ceiling.

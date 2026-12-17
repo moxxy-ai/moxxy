@@ -22,6 +22,8 @@ import type { RunnerPool } from '../runner-pool';
 import { authorizeAttachments, rememberPickedAttachment } from '../attachment-authz';
 import { attachmentProblem, persistFileBlob, persistImageBlob, previewImageAttachment } from '../attachments.js';
 import { broadcastHostEvent } from '../event-bus.js';
+import { recordFeatureUsed } from '../telemetry/analytics.js';
+import type { IpcCommands } from '@moxxy/desktop-ipc-contract';
 import { assertDefined } from '@moxxy/sdk';
 import {
   getSessionModel,
@@ -253,7 +255,11 @@ export function registerSessionHandlers(
       return false;
     }
   });
-  handle('session.transcribe', async ({ workspaceId, audioBase64, mimeType }) => {
+  const transcribe = async ({
+    workspaceId,
+    audioBase64,
+    mimeType,
+  }: Parameters<IpcCommands['session.transcribe']>[0]): Promise<string> => {
     if (typeof audioBase64 !== 'string' || !BASE64_RE.test(audioBase64)) {
       throw new IpcError('invalid-payload', 'audioBase64 is not valid base64');
     }
@@ -280,6 +286,12 @@ export function registerSessionHandlers(
     const { transcriber } = getInProcessPlugins();
     const result = await transcriber.transcribe(audio, opts);
     return result.text;
+  };
+  handle('session.transcribe', async (args) => {
+    const text = await transcribe(args);
+    // Speech the person turned into text: the voice feature was used.
+    await recordFeatureUsed('voice');
+    return text;
   });
   handle('session.readAloudPlan', async (args) => {
     const synth = resolveSupervisor(pool, args?.workspaceId)?.remote()?.synthesizers.tryGetActive();

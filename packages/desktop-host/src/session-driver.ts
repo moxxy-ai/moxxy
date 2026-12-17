@@ -33,6 +33,7 @@ import { openAsk, cancelAsksFor } from './ask-broker.js';
 import { buildAttachments } from './attachments.js';
 import { sendEvent } from './send-event.js';
 import { withComputerApprovalFocus } from './computer-approval-focus.js';
+import { recordFeatureUsed, recordTaskCompleted } from './telemetry/analytics.js';
 
 interface ActiveTurn {
   controller: AbortController;
@@ -264,6 +265,8 @@ export class SessionDriver {
 
     const pump = Promise.resolve().then(async () => {
       let error: string | null = null;
+      /** The runner reported an error or a stop inside the turn. */
+      let unfinished = false;
       try {
         const promptAttachments: UserPromptAttachment[] = [];
         if (attachments && attachments.length > 0) {
@@ -275,6 +278,7 @@ export class SessionDriver {
         if (inlineAttachments && inlineAttachments.length > 0) {
           promptAttachments.push(...inlineAttachments);
         }
+        if (visibility === 'foreground' && promptAttachments.length > 0) void recordFeatureUsed('attachment');
         const opts: RunTurnOptions = {
           signal: controller.signal,
           // Run the turn under the id we just returned to the renderer
@@ -291,10 +295,10 @@ export class SessionDriver {
         // to the runner's RunTurnParams, where each becomes a
         // UserPromptAttachment on the resulting user_prompt event.
         for await (const event of this.session.runTurn(prompt, opts)) {
-          // Events also arrive through log.subscribe; this loop just
-          // drains so we know when the turn finishes (the AsyncIterable
-          // throws on error and returns on clean end).
-          void event;
+          // Events also arrive through log.subscribe; this loop drains so we
+          // know when the turn finishes (the AsyncIterable throws on error
+          // and returns on clean end) and whether it ended in an error.
+          if (event.type === 'error' || event.type === 'abort') unfinished = true;
         }
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
@@ -305,6 +309,11 @@ export class SessionDriver {
           turnId: id,
           error,
         });
+        // A task the person started that finished: not a failure, a stop or
+        // the app's own background work.
+        if (visibility === 'foreground' && error === null && !unfinished && !controller.signal.aborted) {
+          void recordTaskCompleted();
+        }
       }
     });
 

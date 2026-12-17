@@ -46,5 +46,14 @@ export interface DesktopPrefs {
   /** The agent update the person closed the notice of, by connection name
    *  (`codex-agent` → `0.162.1`): it shows again for a newer version. */
   dismissedAgentUpdates: Readonly<Record<string, string>>;
+  /** Essential analytics (first launch, active days, completed tasks and
+   *  automatic crash reports). Off until
+   *  the person turns it on. Host-owned — changed through `privacy.update`. */
+  analyticsBasic: boolean;
+  /** Feature-usage analytics; only ever on together with `analyticsBasic`.
+   *  Host-owned — changed through `privacy.update`. */
+  analyticsFeatures: boolean;
+  /** The analytics notice version the person answered; null when never. */
+  privacyNoticeVersion: number | null;
   version: 1;
 }

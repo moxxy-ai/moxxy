@@ -10,6 +10,7 @@ const firstRun: OnboardingCtx = {
   nodeInstalled: true,
   nodeProbed: true,
   cliMissing: false,
+  analyticsAnswered: true,
 };
 
 const ids = (ctx: OnboardingCtx, mode: 'linear' | 'auto'): ReadonlyArray<string> =>
@@ -41,6 +42,15 @@ describe('the onboarding flow', () => {
   it('repairs a missing moxxy before anything else once the app runs', () => {
     const recovery = { ...firstRun, full: false, cliInstalled: false, cliMissing: true };
     expect(resolveFlow(ONBOARDING_STEPS, recovery, 'auto', 0).currentId).toBe('cli');
+  });
+
+  it('asks about analytics after the model, on a first run that has not answered it', () => {
+    expect(ids({ ...firstRun, analyticsAnswered: false }, 'linear')).toEqual(['start', 'analytics']);
+  });
+
+  it('never asks about analytics in the recovery gate', () => {
+    const recovery = { ...firstRun, full: false, analyticsAnswered: false };
+    expect(ids(recovery, 'auto')).toEqual(['start']);
   });
 
   it('closes the recovery gate once a provider is active', () => {

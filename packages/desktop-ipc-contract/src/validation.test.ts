@@ -233,6 +233,25 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('prefs.update', { evil: 'x' })).toThrow();
   });
 
+  it('keeps the analytics choices out of prefs.update: only the host changes them', () => {
+    expect(() => validateIpcInput('prefs.update', { analyticsBasic: true })).toThrow();
+    expect(() => validateIpcInput('prefs.update', { analyticsFeatures: true })).toThrow();
+    expect(() => validateIpcInput('prefs.update', { privacyNoticeVersion: 1 })).toThrow();
+  });
+
+  it('accepts only the two analytics switches in privacy.update', () => {
+    expect(() => validateIpcInput('privacy.update', { basicAnalytics: true })).not.toThrow();
+    expect(() => validateIpcInput('privacy.update', { featureUsage: false })).not.toThrow();
+    expect(() => validateIpcInput('privacy.update', { basicAnalytics: 'yes' })).toThrow();
+    expect(() => validateIpcInput('privacy.update', { installId: 'x' })).toThrow();
+  });
+
+  it('takes one yes-or-no answer in privacy.answerNotice', () => {
+    expect(() => validateIpcInput('privacy.answerNotice', { basicAnalytics: false })).not.toThrow();
+    expect(() => validateIpcInput('privacy.answerNotice', {})).toThrow();
+    expect(() => validateIpcInput('privacy.answerNotice', { basicAnalytics: true, featureUsage: true })).toThrow();
+  });
+
   it('pins settings.setReasoning effort to the known enum', () => {
     for (const effort of ['off', 'low', 'medium', 'high', 'xhigh'] as const) {
       expect(() => validateIpcInput('settings.setReasoning', { effort })).not.toThrow();

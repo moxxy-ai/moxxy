@@ -28,6 +28,9 @@ const DEFAULTS: DesktopPrefs = {
   focusMiniTextSize: null,
   channelRunModes: {},
   dismissedAgentUpdates: {},
+  analyticsBasic: false,
+  analyticsFeatures: false,
+  privacyNoticeVersion: null,
   version: 1,
 };
 

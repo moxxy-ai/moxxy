@@ -66,6 +66,10 @@ export type { OnboardingStatus, NodeProbe } from './onboarding.js';
 // ---------- Desktop preferences (first-run + auth state) -------------------
 export type { ThemePreference, VoiceEnginePreference, DesktopPrefs } from './prefs.js';
 
+// ---------- Privacy: analytics choices -------------------------------------
+export { PRIVACY_NOTICE_VERSION } from './privacy.js';
+export type { PrivacyChange, PrivacyChoices, PrivacyNoticeAnswer } from './privacy.js';
+
 // ---------- Which of the app's windows has the keyboard --------------------
 export type { AppPresence } from './presence.js';
 

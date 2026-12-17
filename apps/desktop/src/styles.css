@@ -4860,6 +4860,7 @@ button.toast__open { cursor: pointer; }
   cursor: pointer;
 }
 .agent-update__close { position: absolute; top: var(--space-6); right: var(--space-6); }
+.analytics-notice__actions { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-8); }
 .agent-update__progress {
   display: flex;
   align-items: center;
@@ -5293,6 +5294,17 @@ button.toast__open { cursor: pointer; }
   gap: var(--space-12);
 }
 .onboard-start__foot .onboard-link { align-self: center; }
+.onboard-analytics__list {
+  margin: 0;
+  padding-left: var(--space-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  font-size: var(--type-ui);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.onboard-analytics__list strong { color: var(--color-text); font-weight: 600; }
 
 .onboard-choices {
   display: flex;

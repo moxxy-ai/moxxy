@@ -29,6 +29,14 @@ describe('places', () => {
     }
   });
 
+  it('takes "analytics", "telemetry" or "privacy" to Settings → Analytics', () => {
+    for (const words of ['Basic data and error reports', 'Feature usage']) {
+      expect(STATIC_PLACES.find((place) => place.label === words)?.target).toEqual({ destination: 'settings', section: 'analytics' });
+    }
+    const analytics = STATIC_PLACES.find((place) => place.id === 'settings/analytics');
+    expect(analytics?.keywords).toEqual(expect.arrayContaining(['privacy', 'telemetry', 'crash reports', 'bugs']));
+  });
+
   it('has one for every kind of automation', () => {
     for (const section of ['workflows', 'schedules', 'webhooks']) {
       expect(targets).toContainEqual({ destination: 'automations', section });

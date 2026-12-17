@@ -365,3 +365,27 @@ export function EmptyState({
     </div>
   );
 }
+
+/** A titled card with its control on the right: one switch and what it does. */
+export function SettingRow({ title, detail, children }: { title: string; detail: string; children: React.ReactNode }): JSX.Element {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 14,
+        padding: '13px 16px',
+        background: 'var(--color-card-bg)',
+        border: '1px solid var(--color-card-border)',
+        borderRadius: 'var(--radius-card)',
+      }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 'var(--type-ui)', fontWeight: 600 }}>{title}</div>
+        <div style={{ fontSize: 'var(--type-meta)', color: 'var(--color-text-muted)' }}>{detail}</div>
+      </div>
+      {children}
+    </div>
+  );
+}

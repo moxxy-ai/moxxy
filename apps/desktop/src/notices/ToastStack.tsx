@@ -4,24 +4,29 @@
  * (`useToasts`).
  */
 
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { Icon } from '@moxxy/desktop-ui';
 import type { AgentCliNoticeView } from '../chat/useAgentCliNotice';
 import { getAgentUpdateCards, subscribeAgentUpdateCards } from './agent-update-card';
 import { AgentUpdateToast } from './AgentUpdateToast';
+import { AnalyticsNoticeHost } from '../analytics/AnalyticsNoticeHost';
 import { dismissToast, getToasts, subscribeToasts, type Toast } from './toast-store';
 
 export function ToastStack({
   toasts,
   agentUpdates = [],
+  lead,
   onDismiss,
 }: {
   readonly toasts: ReadonlyArray<Toast>;
+  /** A card that asks the person something, shown above the rest. */
+  readonly lead?: ReactNode;
   readonly agentUpdates?: ReadonlyArray<AgentCliNoticeView>;
   readonly onDismiss: (id: string) => void;
 }): JSX.Element {
   return (
     <div role="status" aria-live="polite" className="toast-stack">
+      {lead}
       {agentUpdates.map((update) => (
         <AgentUpdateToast key={update.notice.provider} notice={update} />
       ))}
@@ -67,5 +72,7 @@ export function useToasts(): ReadonlyArray<Toast> {
 /** The app's toast stack, wired to the store. */
 export function Toasts(): JSX.Element {
   const agentUpdates = useSyncExternalStore(subscribeAgentUpdateCards, getAgentUpdateCards);
-  return <ToastStack toasts={useToasts()} agentUpdates={agentUpdates} onDismiss={dismissToast} />;
+  return (
+    <ToastStack toasts={useToasts()} agentUpdates={agentUpdates} lead={<AnalyticsNoticeHost />} onDismiss={dismissToast} />
+  );
 }

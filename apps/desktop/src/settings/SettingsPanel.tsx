@@ -10,6 +10,7 @@ import { VaultTab } from './VaultTab';
 import { PreferencesTab } from './PreferencesTab';
 import { VoiceTab } from './VoiceTab';
 import { JevTab } from './JevTab';
+import { AnalyticsTab } from '@/analytics/AnalyticsTab';
 import { SearchBox } from './settings-primitives';
 import { InstrumentBar } from '../shell/InstrumentBar';
 import { IndexColumn, IndexGroup, IndexRow } from '../shell/IndexColumn';
@@ -83,6 +84,7 @@ const TAB_VIEWS: Readonly<Record<SettingsTab, TabView>> = {
   preferences: { standalone: true, render: () => <PreferencesTab /> },
   voice: { standalone: true, render: () => <VoiceTab /> },
   jev: { standalone: true, render: () => <JevTab /> },
+  analytics: { standalone: true, render: () => <AnalyticsTab /> },
 };
 
 type Group = { readonly label: string; readonly sections: ReadonlyArray<ReturnType<typeof sectionsIn>[number]> };

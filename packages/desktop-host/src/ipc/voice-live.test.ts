@@ -10,7 +10,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
@@ -42,6 +42,8 @@ import type { RunnerPool } from '../runner-pool';
 import { setActiveBus } from './shared';
 import { registerSessionHandlers } from './session';
 import { registerVoiceHandlers } from './voice';
+import { configureAnalytics } from '../telemetry/analytics';
+import { updatePrivacy } from '../telemetry/privacy';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
 type Handler = (...args: unknown[]) => Promise<unknown>;
@@ -183,6 +185,30 @@ describe('GPT-Live voice handlers', () => {
     // form the agent uses too.
     expect(instructions).toContain(SELF_REFERENCE_NOTE);
     expect(instructions).toMatch(/cannot check live facts.*never state them as current/i);
+  });
+
+  it('counts a started call as the voice feature when feature usage is on', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'gpt-live-analytics-'));
+    const originalHome = process.env.MOXXY_HOME;
+    process.env.MOXXY_HOME = home;
+    cleanups.push(async () => {
+      configureAnalytics(null);
+      if (originalHome === undefined) delete process.env.MOXXY_HOME;
+      else process.env.MOXXY_HOME = originalHome;
+      await removeDir(home);
+    });
+    configureAnalytics({ endpoint: 'http://127.0.0.1:9/v1/events', appVersion: '0.54.1', platform: 'darwin', arch: 'arm64', autoFlush: false });
+    await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+    const { remote } = await startRunner();
+    const backend = await startBackend();
+    const handlers = registerHandlers(remote, await makeVault(true), backend.baseUrl);
+
+    await handlers.get('voice.live.start')?.({ workspaceId: 'workspace-1', sdp: OFFER });
+
+    const state = JSON.parse(await readFile(path.join(home, 'desktop', 'analytics.json'), 'utf8')) as {
+      queue: Array<{ feature?: string }>;
+    };
+    expect(state.queue.filter((event) => event.feature === 'voice')).toHaveLength(1);
   });
 
   it('records a spoken exchange into the workspace session as one ordinary turn', async () => {

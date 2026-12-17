@@ -3,37 +3,13 @@
  * written through its shared store (`attention/`, `notices/`), the one the
  * window's chime, toasts and system notifications read.
  */
-import type { ReactNode } from 'react';
 import { setReplySoundPreference, useReplySoundPreference } from '@/attention/useReplySoundPreference';
 import {
   setSystemNotificationsPreference,
   useSystemNotificationsPreference,
 } from '@/attention/useSystemNotificationsPreference';
 import { setInAppToastsPreference, useInAppToastsPreference } from '@/notices/useInAppToastsPreference';
-import { Section, Switch } from './settings-primitives';
-
-function Row({ title, detail, children }: { title: string; detail: string; children: ReactNode }): JSX.Element {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 14,
-        padding: '13px 16px',
-        background: 'var(--color-card-bg)',
-        border: '1px solid var(--color-card-border)',
-        borderRadius: 'var(--radius-card)',
-      }}
-    >
-      <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 'var(--type-ui)', fontWeight: 600 }}>{title}</div>
-        <div style={{ fontSize: 'var(--type-meta)', color: 'var(--color-text-muted)' }}>{detail}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+import { Section, SettingRow as Row, Switch } from './settings-primitives';
 
 export function NotificationsSection(): JSX.Element {
   const sound = useReplySoundPreference();

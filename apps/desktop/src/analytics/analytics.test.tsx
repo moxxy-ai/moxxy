@@ -1,0 +1,142 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { __setApiOverride } from '@moxxy/client-core';
+import type { PrivacyChoices } from '@moxxy/desktop-ipc-contract';
+import { __resetPrivacyChoicesForTests } from './usePrivacyChoices';
+import { AnalyticsTab } from './AnalyticsTab';
+import { AnalyticsNoticeHost } from './AnalyticsNoticeHost';
+import { AnalyticsStep } from '../onboarding/steps/AnalyticsStep';
+
+const OFF_UNANSWERED: PrivacyChoices = { basicAnalytics: false, featureUsage: false, noticeAnswered: false };
+const ESSENTIAL = 'Basic data and error reports';
+const OPTIONAL = 'Feature usage';
+
+/** Desktop IPC to the main process is the one boundary stood in here; the
+ *  host answers each call with the choices it stored. */
+function installHost(initial: PrivacyChoices, answers: Partial<Record<string, PrivacyChoices>> = {}): Array<[string, unknown]> {
+  const calls: Array<[string, unknown]> = [];
+  __setApiOverride({
+    invoke: async (name: string, args: unknown) => {
+      calls.push([name, args]);
+      if (name === 'privacy.read') return initial;
+      return answers[name] ?? initial;
+    },
+    subscribe: () => () => undefined,
+  } as never);
+  return calls;
+}
+
+afterEach(() => {
+  cleanup();
+  __resetPrivacyChoicesForTests();
+  __setApiOverride(null);
+});
+
+describe('Settings → Analytics', () => {
+  it('lists the essential data first and the optional data below it, both off', async () => {
+    installHost({ ...OFF_UNANSWERED, noticeAnswered: true });
+    render(<AnalyticsTab />);
+
+    const essential = await screen.findByRole('switch', { name: ESSENTIAL });
+    const optional = screen.getByRole('switch', { name: OPTIONAL });
+    await waitFor(() => expect(essential).toHaveAttribute('aria-checked', 'false'));
+    expect(optional).toHaveAttribute('aria-checked', 'false');
+    expect(optional).toBeDisabled();
+    const headings = screen.getAllByRole('heading').map((heading) => heading.textContent);
+    expect(headings.indexOf('Essential')).toBeGreaterThanOrEqual(0);
+    expect(headings.indexOf('Essential')).toBeLessThan(headings.indexOf('Optional'));
+  });
+
+  it('asks the host to turn the essential data on and shows what it stored', async () => {
+    const calls = installHost(
+      { ...OFF_UNANSWERED, noticeAnswered: true },
+      { 'privacy.update': { basicAnalytics: true, featureUsage: false, noticeAnswered: true } },
+    );
+    render(<AnalyticsTab />);
+    const essential = await screen.findByRole('switch', { name: ESSENTIAL });
+
+    fireEvent.click(essential);
+
+    await waitFor(() => expect(essential).toHaveAttribute('aria-checked', 'true'));
+    expect(calls).toContainEqual(['privacy.update', { basicAnalytics: true }]);
+    expect(screen.getByRole('switch', { name: OPTIONAL })).not.toBeDisabled();
+  });
+});
+
+describe('the analytics notice after an update', () => {
+  it('is shown until it is answered, and turning it on answers it', async () => {
+    const calls = installHost(OFF_UNANSWERED, {
+      'privacy.answerNotice': { basicAnalytics: true, featureUsage: false, noticeAnswered: true },
+    });
+    render(<AnalyticsNoticeHost />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }));
+
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Analytics' })).not.toBeInTheDocument());
+    expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: true }]);
+  });
+
+  it('closing it leaves analytics off', async () => {
+    const calls = installHost(OFF_UNANSWERED, {
+      'privacy.answerNotice': { ...OFF_UNANSWERED, noticeAnswered: true },
+    });
+    render(<AnalyticsNoticeHost />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Analytics' })).not.toBeInTheDocument());
+    expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false }]);
+  });
+
+  it('offers to continue without analytics', async () => {
+    const calls = installHost(OFF_UNANSWERED, {
+      'privacy.answerNotice': { ...OFF_UNANSWERED, noticeAnswered: true },
+    });
+    render(<AnalyticsNoticeHost />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue without' }));
+
+    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false }]));
+  });
+
+  it('is not shown once answered', async () => {
+    installHost({ ...OFF_UNANSWERED, noticeAnswered: true });
+    render(<AnalyticsNoticeHost />);
+    await act(async () => undefined);
+
+    expect(screen.queryByRole('region', { name: 'Analytics' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the analytics step of onboarding', () => {
+  it('turns the essential data on and enters the app', async () => {
+    const calls = installHost(OFF_UNANSWERED);
+    const onDone = vi.fn();
+    render(<AnalyticsStep onDone={onDone} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on and continue' }));
+
+    expect(onDone).toHaveBeenCalledOnce();
+    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: true }]));
+  });
+
+  it('continues without analytics, which stays off', async () => {
+    const calls = installHost(OFF_UNANSWERED);
+    const onDone = vi.fn();
+    render(<AnalyticsStep onDone={onDone} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without analytics' }));
+
+    expect(onDone).toHaveBeenCalledOnce();
+    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false }]));
+  });
+
+  it('says what is sent and what never is', () => {
+    installHost(OFF_UNANSWERED);
+    render(<AnalyticsStep onDone={vi.fn()} />);
+
+    const list = screen.getByRole('list');
+    expect(list).toHaveTextContent(/error reports/i);
+    expect(list).toHaveTextContent(/never your chats/i);
+  });
+});

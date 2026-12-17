@@ -30,6 +30,8 @@ import { useSetupNotice } from './useSetupNotice';
 import { useFinishOnboarding } from './useFinishOnboarding';
 import { CliStep } from './steps/CliStep';
 import { StartStep } from './steps/StartStep';
+import { AnalyticsStep } from './steps/AnalyticsStep';
+import { usePrivacyChoices } from '@/analytics/usePrivacyChoices';
 
 interface Props {
   readonly phase?: ConnectionPhase;
@@ -48,6 +50,7 @@ export function Onboarding({ phase, notice, onComplete }: Props): JSX.Element {
   useRuntimeAutoInstall(ob);
   const setupStatus = useSetupNotice();
   const finish = useFinishOnboarding(update, onComplete);
+  const privacy = usePrivacyChoices();
 
   const ctx: OnboardingCtx = {
     full: !(prefs?.onboardingComplete ?? false),
@@ -57,6 +60,8 @@ export function Onboarding({ phase, notice, onComplete }: Props): JSX.Element {
     nodeInstalled: ob.node?.installed ?? false,
     nodeProbed: ob.node !== null,
     cliMissing: phase?.phase === 'cli-missing',
+    // Until the host answers, do not ask: the app's own notice asks later.
+    analyticsAnswered: privacy?.noticeAnswered ?? true,
   };
   // First run = a linear walk; a recovery gate auto-resolves to the
   // unmet prerequisite and closes itself once satisfied.
@@ -64,6 +69,10 @@ export function Onboarding({ phase, notice, onComplete }: Props): JSX.Element {
     mode: ctx.full ? 'linear' : 'auto',
     onComplete,
   });
+  // A first run ends by remembering it is done; the recovery gate just closes.
+  const leave = ctx.full ? finish : onComplete;
+  // The model chosen, a first run still asks about analytics before the app.
+  const afterStart = flow.steps.some((step) => step.id === 'analytics') ? flow.next : leave;
 
   return (
     <Shell steps={flow.steps} currentIndex={flow.index} status={setupStatus}>
@@ -72,8 +81,8 @@ export function Onboarding({ phase, notice, onComplete }: Props): JSX.Element {
         flow.currentId,
         flow.next,
         flow.isFirst ? null : flow.back,
-        // A first run ends by remembering it is done; the recovery gate just closes.
-        ctx.full ? finish : onComplete,
+        leave,
+        afterStart,
         ob,
         notice,
       )}
@@ -87,6 +96,7 @@ function renderStep(
   next: () => void,
   back: (() => void) | null,
   leave: () => void,
+  afterStart: () => void,
   ob: UseOnboarding,
   notice?: string | null,
 ): JSX.Element {
@@ -102,7 +112,9 @@ function renderStep(
     case 'start':
       // Connected or skipped, the person leaves onboarding either way: a
       // recovery gate resolves from backend state and ignores the cursor.
-      return <StartStep notice={notice} onDone={leave} onSkip={leave} />;
+      return <StartStep notice={notice} onDone={afterStart} onSkip={afterStart} />;
+    case 'analytics':
+      return <AnalyticsStep onDone={leave} />;
     default:
       return <></>;
   }

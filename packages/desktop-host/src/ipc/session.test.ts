@@ -23,7 +23,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -55,6 +55,8 @@ import type { CommandBus } from '@moxxy/desktop-ipc-contract/bus';
 import type { IpcCommandName, IpcEvents, SessionInfo } from '@moxxy/desktop-ipc-contract';
 import { drivers, publishDriver, setActiveBus, unpublishDriver } from './shared';
 import { registerSessionHandlers } from './session';
+import { configureAnalytics } from '../telemetry/analytics';
+import { updatePrivacy } from '../telemetry/privacy';
 import type { RunnerPool } from '../runner-pool';
 import type { RunnerSupervisor } from '../runner-supervisor';
 import type { SessionDriver } from '../session-driver';
@@ -553,6 +555,59 @@ describe('session.transcribe / hasTranscriber fallback chain', () => {
     ).rejects.toThrow('whisper model missing');
     // A broken local model must NOT quietly fall through to the cloud path.
     expect(codexTranscribe).not.toHaveBeenCalled();
+  });
+
+  describe('as feature usage', () => {
+    let home: string;
+    let originalHome: string | undefined;
+
+    beforeEach(async () => {
+      home = await mkdtemp(path.join(os.tmpdir(), 'transcribe-analytics-'));
+      originalHome = process.env.MOXXY_HOME;
+      process.env.MOXXY_HOME = home;
+      configureAnalytics({ endpoint: 'http://127.0.0.1:9/v1/events', appVersion: '0.54.1', platform: 'darwin', arch: 'arm64', autoFlush: false });
+      await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+    });
+
+    afterEach(async () => {
+      configureAnalytics(null);
+      if (originalHome === undefined) delete process.env.MOXXY_HOME;
+      else process.env.MOXXY_HOME = originalHome;
+      await removeDir(home);
+    });
+
+    const voiceEvents = async (): Promise<number> => {
+      const state = JSON.parse(await readFile(path.join(home, 'desktop', 'analytics.json'), 'utf8')) as {
+        queue: Array<{ name: string; feature?: string }>;
+      };
+      return state.queue.filter((event) => event.feature === 'voice').length;
+    };
+
+    it('counts voice when speech was turned into text', async () => {
+      const remote = {
+        getInfo: () => ({ ...sessionInfo(WS), activeTranscriber: 'stt-local' }),
+        transcribers: { tryGetActive: () => ({ name: 'stt-local', transcribe: async () => ({ text: 'hi' }) }) },
+      };
+      const transcribe = register(makePool(remote)).get('session.transcribe');
+      assertDefined(transcribe, 'session.transcribe handler');
+
+      await transcribe({ workspaceId: WS, audioBase64: AUDIO, mimeType: MIME });
+
+      expect(await voiceEvents()).toBe(1);
+    });
+
+    it('does not count a transcription that failed', async () => {
+      const remote = {
+        getInfo: () => ({ ...sessionInfo(WS), activeTranscriber: 'stt-local' }),
+        transcribers: { tryGetActive: () => ({ name: 'stt-local', transcribe: async () => { throw new Error('no model'); } }) },
+      };
+      const transcribe = register(makePool(remote)).get('session.transcribe');
+      assertDefined(transcribe, 'session.transcribe handler');
+
+      await expect(transcribe({ workspaceId: WS, audioBase64: AUDIO })).rejects.toThrow('no model');
+
+      expect(await voiceEvents()).toBe(0);
+    });
   });
 
   it('rejects a malformed base64 payload at the handler boundary', async () => {

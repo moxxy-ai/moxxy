@@ -68,6 +68,7 @@ import {
   sendEvent,
   readPrefs,
   autostartConfiguredChannels,
+  startAnalytics,
   type LoopbackServer,
   type SelfSignedCert,
   routeGuestPopups,
@@ -150,6 +151,8 @@ const isDev = !!process.env['ELECTRON_RENDERER_URL'];
 // domain, which the static dev/test hosts don't cover. '' when unset.
 declare const __CLERK_PUBLISHABLE_KEY__: string;
 declare const __ACCOUNT_SYNC_URL__: string;
+/** The telemetry relay's `/v1/events` URL; '' when this build sends no analytics. */
+declare const __TELEMETRY_URL__: string;
 /** `@moxxy/cli`'s version at build time (electron.vite.config.ts). */
 declare const __MOXXY_COMPONENTS_VERSION__: string;
 const CLERK_PUBLISHABLE_KEY =
@@ -915,6 +918,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('deepLink:drain', (): DeepLinkPayload[] => deepLinks.drain());
 
   await createWindow();
+  // Counts nothing and sends nothing unless the person turned analytics on.
+  startAnalytics({
+    endpoint: __TELEMETRY_URL__ || null,
+    appVersion: process.env.MOXXY_APP_BUNDLE_VERSION ?? app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+  });
   if (mainWindow) {
     armBootProbe(mainWindow, {
       version: process.env.MOXXY_APP_BUNDLE_VERSION,

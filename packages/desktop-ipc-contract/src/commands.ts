@@ -17,6 +17,7 @@ import type { AskResponse } from './ask.js';
 import type { ConnectionSnapshot } from './connection.js';
 import type { OnboardingStatus, NodeProbe } from './onboarding.js';
 import type { DesktopPrefs } from './prefs.js';
+import type { PrivacyChange, PrivacyChoices, PrivacyNoticeAnswer } from './privacy.js';
 import type { AppPresence } from './presence.js';
 import type {
   WorkflowSummary,
@@ -785,6 +786,12 @@ export interface IpcCommands {
   // Desktop preferences (separate from runner preferences).
   'prefs.read': () => Promise<DesktopPrefs>;
   'prefs.update': (patch: Partial<DesktopPrefs>) => Promise<DesktopPrefs>;
+  /** The person's analytics choices (Settings → Analytics). Host-owned: the
+   *  host applies the rules between them and clears local analytics data. */
+  'privacy.read': () => Promise<PrivacyChoices>;
+  'privacy.update': (change: PrivacyChange) => Promise<PrivacyChoices>;
+  /** Answer the first-run analytics notice; it is not shown again. */
+  'privacy.answerNotice': (answer: PrivacyNoticeAnswer) => Promise<PrivacyChoices>;
 
   // Focus-mode window control (from the floating widget back to main).
   // Returned by focus-window geometry calls so the renderer can keep any

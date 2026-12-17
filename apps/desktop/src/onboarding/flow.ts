@@ -23,6 +23,9 @@ export interface OnboardingCtx {
   readonly nodeInstalled: boolean;
   readonly nodeProbed: boolean;
   readonly cliMissing: boolean;
+  /** The analytics question has been answered (here or in the app), or the
+   *  answer is not known yet: either way onboarding does not ask it. */
+  readonly analyticsAnswered: boolean;
 }
 
 /**
@@ -50,5 +53,13 @@ export const ONBOARDING_STEPS: ReadonlyArray<FlowStep<OnboardingCtx>> = [
     label: 'Get started',
     applies: (c) => c.full || !c.hasProvider,
     satisfied: (c) => c.hasProvider,
+  },
+  {
+    // After the model, so the first question is how to start; a first run
+    // only — the recovery gate never asks it.
+    id: 'analytics',
+    label: 'Analytics',
+    applies: (c) => c.full && !c.analyticsAnswered,
+    satisfied: (c) => c.analyticsAnswered,
   },
 ];

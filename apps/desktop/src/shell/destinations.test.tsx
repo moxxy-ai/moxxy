@@ -85,7 +85,7 @@ describe('SettingsIndex', () => {
 
   it('groups the sections by what they are about', () => {
     const { container } = render(<SettingsIndex tab="providers" onPick={vi.fn()} />);
-    expect(captions(container)).toEqual(['Agent', 'Voice', 'Computer use', 'Trust', 'App', 'Extend']);
+    expect(captions(container)).toEqual(['Agent', 'Voice', 'Computer use', 'Trust', 'Analytics', 'App', 'Extend']);
     // A flat row gave "Vault" and "Skills" the same standing, when one is a
     // secret store and the other a capability.
     expect(screen.getByTestId('settings-tab-vault')).toBeTruthy();
@@ -121,6 +121,7 @@ describe('SettingsIndex', () => {
       'settings-tab-voice',
       'settings-tab-jev',
       'settings-tab-vault',
+      'settings-tab-analytics',
       'settings-tab-preferences',
     ]);
     // A row says its own name and nothing else: one row with a note beside
@@ -133,7 +134,7 @@ describe('SettingsIndex', () => {
 
   it('gives every section an icon, so a row never looks like a caption', () => {
     const { container } = render(<SettingsIndex tab="providers" onPick={vi.fn()} />);
-    expect(rows(container)).toHaveLength(7);
+    expect(rows(container)).toHaveLength(8);
     for (const row of rows(container)) {
       expect(row.querySelector('svg.index-row__icon'), row.dataset.testid).not.toBeNull();
     }

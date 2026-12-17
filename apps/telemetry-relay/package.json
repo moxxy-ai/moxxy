@@ -1,0 +1,16 @@
+{
+  "name": "@moxxy/telemetry-relay",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "@moxxy/desktop-ipc-contract": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "catalog:"
+  }
+}

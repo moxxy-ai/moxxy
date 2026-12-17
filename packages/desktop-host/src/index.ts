@@ -40,6 +40,7 @@ export {
   type WorkspaceSessionSource,
 } from './desks.js';
 export { readPrefs, updatePrefs } from './prefs.js';
+export { startAnalytics } from './telemetry/analytics.js';
 export { sweepStaleSockets } from './sweep-sockets.js';
 export { watchSessionsForChanges } from './sessions-watcher.js';
 export {

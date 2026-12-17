@@ -214,17 +214,26 @@ export default defineConfig(({ mode }) => {
   // only exposes VITE_ vars to the renderer, so bake the key into the main
   // bundle explicitly as a `define` global (read in electron/main/index.ts).
   const env = loadEnv(mode, process.cwd(), 'VITE_');
-  const syncUrl = env.VITE_ACCOUNT_SYNC_URL?.trim() ?? '';
-  if (syncUrl) {
-    const url = new URL(syncUrl);
+  // A server address baked into the main bundle: HTTPS on its one path, with
+  // no credentials, query or fragment (plain http on 127.0.0.1 only in dev).
+  const endpointFromEnv = (name: string, pathname: string): string => {
+    const value = env[name]?.trim() ?? '';
+    if (!value) return '';
+    const url = new URL(value);
     if (url.username || url.password || url.search || url.hash ||
-        url.pathname !== '/v1/device-sync' ||
+        url.pathname !== pathname ||
         (url.protocol !== 'https:' && !(mode === 'development' && url.protocol === 'http:' && url.hostname === '127.0.0.1'))) {
-      throw new Error('VITE_ACCOUNT_SYNC_URL must be an HTTPS /v1/device-sync endpoint.');
+      throw new Error(`${name} must be an HTTPS ${pathname} endpoint.`);
     }
-  }
+    return value;
+  };
+  const syncUrl = endpointFromEnv('VITE_ACCOUNT_SYNC_URL', '/v1/device-sync');
+  // The telemetry relay (apps/telemetry-relay). Empty ⇒ this build sends no
+  // analytics at all, whatever the person chose.
+  const telemetryUrl = endpointFromEnv('VITE_TELEMETRY_URL', '/v1/events');
   const clerkDefine = {
     __ACCOUNT_SYNC_URL__: JSON.stringify(syncUrl),
+    __TELEMETRY_URL__: JSON.stringify(telemetryUrl),
     __CLERK_PUBLISHABLE_KEY__: JSON.stringify(env.VITE_CLERK_PUBLISHABLE_KEY ?? ''),
   };
   // The runner version this app is built with. The launch after an update
