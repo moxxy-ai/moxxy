@@ -16,6 +16,11 @@
 # from Moxxy's minimum supported version, a pinned download checked against its
 # published checksum, placed where the installer puts it.
 #
+# On Windows the agents go into the runner's own home, which is thrown away
+# with the job: Codex and Claude ask Windows for the home and ignore a
+# throwaway one given through variables. Run locally, every system uses a
+# throwaway home and never touches the developer's agents.
+#
 # It needs no account, key or secret, and calls no model, so it cannot see
 # what a vendor changes only for signed-in installs in other ways; real
 # conversations are the local `pnpm test:agents:live`.

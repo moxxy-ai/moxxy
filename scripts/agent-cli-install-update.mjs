@@ -25,7 +25,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { renderReport, summarize } from './agent-checks.mjs';
@@ -93,11 +93,21 @@ function holdsAgent(dir) {
 const withoutCopies = withoutAgentDirs(developerEnv[pathKey] ?? '', platform, holdsAgent);
 const cleanPath = platform === 'win32' ? windowsSystemFirst(withoutCopies, developerEnv.SystemRoot ?? 'C:\\Windows') : withoutCopies;
 
+/**
+ * On a Windows CI machine, which is thrown away after the job, the agents go
+ * into the machine's own home: Codex and Claude ask Windows for the home and
+ * would miss a throwaway one given through variables. Everywhere else, and on
+ * a developer's computer always, each agent gets a throwaway home.
+ */
+const ownHome = platform === 'win32' && developerEnv.GITHUB_ACTIONS === 'true';
+const systemHome = homedir();
+
 /** Points this process, and so every installer, updater and CLI it starts, at `home`. */
 function enterHome(home) {
-  const env = installUpdateEnv({ ...developerEnv, [pathKey]: cleanPath }, home, platform);
+  const env = installUpdateEnv({ ...developerEnv, [pathKey]: cleanPath }, home, platform, { ownHome });
   for (const name of Object.keys(process.env)) if (!(name in env)) delete process.env[name];
   Object.assign(process.env, env);
+  if (ownHome) return;
   for (const dir of Object.values(env).filter((value) => typeof value === 'string' && value.startsWith(home))) mkdirSync(dir, { recursive: true });
 }
 
@@ -148,7 +158,7 @@ async function placeGoogleRelease(download, home) {
     writeFileSync(path.join(dir, 'agy.exe'), bytes);
     return;
   }
-  const staging = path.join(home, 'tmp', 'agy');
+  const staging = path.join(root, 'agy-staging');
   mkdirSync(staging, { recursive: true });
   writeFileSync(path.join(staging, 'cli.tar.gz'), bytes);
   const unpacked = await collect(spawn('tar', ['-xzf', path.join(staging, 'cli.tar.gz'), '-C', staging, 'antigravity'], { stdio: ['ignore', 'pipe', 'pipe'] }));
@@ -183,17 +193,17 @@ async function installOld(agent, desc, start, home, search) {
 
 async function checkAgent(agent, from) {
   const desc = AGENTS[agent];
-  const home = path.join(root, `${agent}-home`);
+  const home = ownHome ? systemHome : path.join(root, `${agent}-home`);
   mkdirSync(home, { recursive: true });
   enterHome(home);
   if (agent === 'claude-app') process.env.CLAUDE_CODE_NATIVE_APP_BUNDLE = '1';
-  const npmPrefix = agent === 'opencode' && platform === 'win32' ? path.join(home, 'npm') : undefined;
+  const npmPrefix = agent === 'opencode' && platform === 'win32' ? path.join(root, `${agent}-npm`) : undefined;
   const search = {
     home,
     platform,
     pathEnv: npmPrefix ? `${npmPrefix};${cleanPath}` : cleanPath,
     fallbackPathEnv: '',
-    cacheFile: path.join(home, 'moxxy-cache', 'agent-cli-latest.json'),
+    cacheFile: path.join(root, `${agent}-moxxy-cache`, 'agent-cli-latest.json'),
     ...(npmPrefix ? { npmPrefix } : {}),
   };
   const origin = expectedOrigin(vendorOf(agent), platform);

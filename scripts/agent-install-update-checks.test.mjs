@@ -237,3 +237,12 @@ test('names the program a command runs first on PATH, to show which tar an insta
   assert.equal(firstOnPath('tar', 'C:\\x', 'win32', exists), null);
   assert.equal(firstOnPath('tar', '/usr/bin:/bin', 'linux', (file) => file === '/bin/tar'), '/bin/tar');
 });
+
+test("on a throwaway CI machine the system's own home is kept, credentials and overrides still dropped", () => {
+  const base = { Path: 'C:\\Windows', USERPROFILE: 'C:\\Users\\runneradmin', LOCALAPPDATA: 'C:\\Users\\runneradmin\\AppData\\Local', TEMP: 'C:\\T', CODEX_HOME: 'C:\\x', OPENAI_API_KEY: 'k', MOXXY_HOME: 'C:\\m' };
+  const env = installUpdateEnv(base, 'C:\\Users\\runneradmin', 'win32', { ownHome: true });
+  assert.equal(env.USERPROFILE, 'C:\\Users\\runneradmin');
+  assert.equal(env.LOCALAPPDATA, 'C:\\Users\\runneradmin\\AppData\\Local');
+  assert.equal(env.TEMP, 'C:\\T');
+  for (const name of ['CODEX_HOME', 'OPENAI_API_KEY', 'MOXXY_HOME']) assert.equal(name in env, false, name);
+});

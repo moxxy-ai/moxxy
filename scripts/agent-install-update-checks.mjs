@@ -92,13 +92,16 @@ const DROPPED_ENV = [
  * `base` with every home-like folder in `home`, laid out as the system lays
  * out a real one, so installers and Moxxy put and look for the CLIs where they
  * would for a person, and nothing of the developer's is read or changed.
+ * With `ownHome`, on a throwaway CI machine, the system's own home stays:
+ * Windows programs can ask the system for it and ignore the variables.
  */
-export function installUpdateEnv(base, home, platform) {
+export function installUpdateEnv(base, home, platform, { ownHome = false } = {}) {
   const env = {};
   for (const [name, value] of Object.entries(base)) {
     if (value === undefined || DROPPED_ENV.includes(name) || name.startsWith('MOXXY_')) continue;
     env[name] = value;
   }
+  if (ownHome) return env;
   if (platform === 'win32') {
     const at = (...parts) => path.win32.join(home, ...parts);
     return { ...env, HOME: home, USERPROFILE: home, LOCALAPPDATA: at('AppData', 'Local'), APPDATA: at('AppData', 'Roaming'), TEMP: at('tmp'), TMP: at('tmp') };
