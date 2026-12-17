@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="https://moxxy.ai"><strong>Download the desktop app</strong></a> ·
+  <a href="#see-it-in-action">Demo</a> ·
   <a href="#use-it-in-the-terminal">Terminal</a> ·
   <a href="#extend-it">Extend</a> ·
   <a href="#for-teams">For teams</a> ·
@@ -42,6 +43,37 @@ It runs on your own computer in two forms that share one runtime:
 
 Organizations can put the same assistant under company policy. See
 [For teams](#for-teams).
+
+## See it in action
+
+### Desktop app
+
+Multi-project workspaces with explicit approval sheets before editing files or
+running commands.
+
+![Moxxy Desktop demo showing multi-workspace sidebar, explicit Edit and Bash approval sheets, and verified test completion](assets/desktop-demo.gif)
+
+### Built-in browser use
+
+Moxxy asks before accessing a site, opens a live split-screen browser pane you
+can watch and take over at any time, inspects the page, and summarizes what it
+found.
+
+![Moxxy Desktop browser use demo showing site permission approval, live split-screen Chromium view on Hacker News, and structured summary](assets/desktop-browser-demo.gif)
+
+### Visual workflows and automations
+
+Build multi-step parallel DAG workflows visually (with skills, tools, bridges,
+conditions, loops, and schedules) or generate a workflow from a plain prompt.
+
+![Moxxy Desktop workflows and automations demo showing visual DAG builder, step dependency inspector, and AI workflow generator](assets/desktop-workflows-demo.gif)
+
+### Terminal (CLI)
+
+The same local runtime in the terminal: automatic read-only inspection,
+consequence-first approvals, inline diffs, and verified test runs.
+
+![Moxxy CLI demo showing workspace launch, explicit file edit and command approvals, diff view, and passing tests](assets/tui-demo.gif)
 
 ## Get the desktop app
 
