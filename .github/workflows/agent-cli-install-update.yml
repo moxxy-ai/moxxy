@@ -1,0 +1,123 @@
+# Does Moxxy still find, judge and update Claude Code, Codex, OpenCode and
+# Antigravity the way their vendors install them today? On fresh macOS, Linux
+# and Windows machines, for each agent: the vendor's own installer puts the
+# release before the newest where it puts it for a person, Moxxy's check must
+# find it there as an install it updates itself and offer the newest, Moxxy's
+# update (the Update button, `moxxy agents update`) must bring it, and the
+# check afterwards must offer nothing more.
+#
+# On macOS Claude Code runs twice: in the plain layout, and with its update
+# laid out inside a `claude.app` bundle (CLAUDE_CODE_NATIVE_APP_BUNDLE=1, the
+# layout seen with Claude 2.1.351), which Moxxy once took for part of an app
+# and refused to update. If Claude installs and updates but leaves no bundle,
+# that run is red: the check no longer covers the layout and needs updating.
+#
+# Antigravity's installer only brings the newest release, so Antigravity starts
+# from Moxxy's minimum supported version, a pinned download checked against its
+# published checksum, placed where the installer puts it.
+#
+# On Windows the agents go into the runner's own home, which is thrown away
+# with the job: Codex and Claude ask Windows for the home and ignore a
+# throwaway one given through variables. Run locally, every system uses a
+# throwaway home and never touches the developer's agents.
+#
+# It needs no account, key or secret, and calls no model, so it cannot see
+# what a vendor changes only for signed-in installs in other ways; real
+# conversations are the local `pnpm test:agents:live`.
+#
+# Red means Moxxy, or the claude.app check above, has to change: read the job
+# summary, then fix the detection or the update, hold the version back
+# (AGENTS.md, "Holding back a broken agent version"), or update that check.
+# A check that could not run (a vendor download down, nothing newer to update
+# to) is a warning, not red: the summary says NOT CHECKED.
+#
+# Not a required check: a red run never blocks merging. Notifications for the
+# daily run go to whoever last changed the cron line below (GitHub's rule).
+#
+#   gh workflow run agent-cli-install-update.yml --ref development
+#   gh workflow run agent-cli-install-update.yml --ref development -f from=minimum -f agent=claude
+#   gh run list --workflow=agent-cli-install-update.yml
+name: Agent CLI install & update
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Version each agent starts from
+        type: choice
+        options: [previous, minimum]
+        default: previous
+      agent:
+        description: Agent to check
+        type: choice
+        options: [all, claude, claude-app, codex, opencode, agy]
+        default: all
+  pull_request:
+    branches: [development]
+    paths:
+      - 'packages/agent-connection-kit/src/agent-cli.ts'
+      - 'packages/agent-connection-kit/src/cli-version.ts'
+      - 'packages/agent-connection-kit/src/agent-versions-blocked.*'
+      - 'scripts/agent-cli-install-update.mjs'
+      - 'scripts/agent-install-update-checks.mjs'
+      - 'scripts/agent-cli-env.mjs'
+      - 'scripts/agent-checks.mjs'
+      - '.github/workflows/agent-cli-install-update.yml'
+
+concurrency:
+  group: agent-cli-install-update-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  install-update:
+    name: Install & update (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 10.30.0
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the agent connection kit
+        run: pnpm turbo run build --filter=@moxxy/agent-connection-kit...
+
+      - name: Install the older CLIs and update them with Moxxy
+        shell: bash
+        env:
+          FROM: ${{ inputs.from || 'previous' }}
+          AGENT: ${{ inputs.agent || 'all' }}
+        run: |
+          args=(--from "$FROM")
+          # claude-app (Claude's macOS app bundle) runs on macOS only.
+          if [ "$AGENT" = claude-app ] && [ "$RUNNER_OS" != macOS ]; then echo "claude-app runs on macOS only"; exit 0; fi
+          if [ "$AGENT" != all ]; then args+=(--agent "$AGENT"); fi
+          set +e
+          node scripts/agent-cli-install-update.mjs "${args[@]}"
+          code=$?
+          if [ "$code" -eq 2 ]; then
+            echo "::warning title=Agent CLI install & update::Some checks could not run on ${{ matrix.os }}. Read the job summary."
+            exit 0
+          fi
+          exit "$code"
