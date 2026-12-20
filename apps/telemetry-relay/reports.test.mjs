@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 test('each report is scoped to one project and excludes legacy activity and open dates', () => {
   const sql = readFileSync(new URL('./reports.sql', import.meta.url), 'utf8');
@@ -68,4 +68,11 @@ test('counts every tool call an aggregated event stands for, also in the OpenPan
   const setup = dashboards.find(d => d.name === 'Acquisition & Activation').reports
     .find(r => r.name === 'Automatic runtime and CLI setup');
   assert.deepEqual(setup.breakdowns.map(b => b.name), ['properties.step', 'properties.outcome']);
+});
+
+// Inside the image build the ignore file itself is left out: there the SQL tests above show it.
+const dockerignore = new URL('./Dockerfile.dockerignore', import.meta.url);
+test('sends the report queries into the image build, where the tests read them', { skip: !existsSync(dockerignore) }, () => {
+  const ignore = readFileSync(dockerignore, 'utf8').split('\n').map(l => l.trim());
+  assert.ok(ignore.includes('!apps/telemetry-relay/reports.sql'));
 });
