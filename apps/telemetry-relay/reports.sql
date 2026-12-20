@@ -89,6 +89,9 @@ WITH {day:Date} AS cutoff, sample_events AS (
     AND profile_id != '' AND d BETWEEN cutoff - 29 AND cutoff
 )
 SELECT p['provider'] AS provider, p['family'] AS family, p['model'] AS model, p['effort'] AS effort,
+       if(empty(p['harness']), 'unknown', p['harness']) AS harness,
+       if(empty(p['connection']), 'unknown', p['connection']) AS connection,
+       if(empty(p['authKind']), 'unknown', p['authKind']) AS authKind,
        count() AS attempts, uniqExact(profile_id) AS installations,
        countIf(p['outcome'] = 'success') AS successes,
        countIf(p['outcome'] IN ('failure','timeout')) AS failures,
@@ -101,7 +104,7 @@ SELECT p['provider'] AS provider, p['family'] AS family, p['model'] AS model, p[
        if(first_token_ms_samples = 0, NULL, quantileExactIf(0.5)(toUInt64OrNull(p['firstTokenMs']), toUInt64OrNull(p['firstTokenMs']) IS NOT NULL AND p['outcome'] = 'success')) AS first_token_ms_median,
        if(first_token_ms_samples = 0, NULL, quantileExactIf(0.95)(toUInt64OrNull(p['firstTokenMs']), toUInt64OrNull(p['firstTokenMs']) IS NOT NULL AND p['outcome'] = 'success')) AS first_token_ms_p95
 FROM sample_events WHERE name = 'desktop_model'
-GROUP BY provider, family, model, effort ORDER BY attempts DESC;
+GROUP BY provider, family, model, effort, harness, connection, authKind ORDER BY attempts DESC;
 
 -- Moxxy tools
 WITH {day:Date} AS cutoff, sample_events AS (

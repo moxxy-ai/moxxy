@@ -48,6 +48,14 @@ Event ids already forwarded are remembered in memory for eight days, longer than
 
 ## Reports
 
+[dashboards.mjs](./dashboards.mjs) exports eight OpenPanel dashboards with 26 project-independent charts. Print the definitions from the repository root with this command.
+
+```sh
+node --input-type=module -e "import {dashboards} from './apps/telemetry-relay/dashboards.mjs'; console.log(JSON.stringify(dashboards, null, 2))"
+```
+
+Each report specifies the chart, event series, breakdowns, filters and time window. Bind the definitions to the intended project when configuring a dashboard. Generating them does not connect to a server. They use the OpenPanel 2.3 report format. Check each report through the local Insights API after saving it. A native chart uses the dashboard's reporting window and timezone. Use the UTC queries below for exact rolling windows, percentiles, inactivity and failures per thousand. Do not sum daily unique counts to get weekly or monthly activity.
+
 [reports.sql](./reports.sql) contains eight read-only queries for the OpenPanel ClickHouse events table. Run with a read-only account against the correct database, binding `project` to the project ID and `day` to the last complete UTC date. For example, with the read-only profile already configured locally, run
 
 ```sh
@@ -62,7 +70,7 @@ The 30-day window includes that day. Retention uses up to 90 days. Empty groups 
 | Acquisition & Activation | Count starts, optional setup steps, first message and subsequent reply, and first successful task by cohort. Prerequisites can be skipped. Compare installer download counts from GitHub Releases separately, excluding update assets. |
 | Retention | D1/D7/D30 are exact day returns among sufficiently old cohorts. Inactivity means no observed activity for at least 7, 14 or 30 days among previously active IDs in scope. Withdrawal and uninstall are indistinguishable. |
 | Feature Adoption | Count distinct installations, occurrences, repeats and attachment totals by event and outcome. Keep views, configuration starts, attempts and results separate. Legacy feature counters overlap with richer events. |
-| AI Models | Provider, family, model and effort, outcomes, successful task and first-token median and P95. Unknown labels are grouped as custom. |
+| AI Models | Provider, family, model, configured effort, harness, connection, authentication category, outcomes, successful task and first-token median and P95. An agent manages its own credentials. Older records with missing connection fields stay unknown. Unknown labels are grouped as custom. |
 | Moxxy Tools | Browser, visible terminal, Bash and Computer Use by operation. Count terminal and Bash separately. Approved calls time execution from approval. Denials measure decision time. |
 | Performance | Median and P95 by version and OS. Samples cover renderer startup, runner preparation, opening a chat, first token, tasks, transcription, long UI tasks and successful tool calls. Missing samples have null percentiles. |
 | Release Quality | Successes and failures including timeouts form the denominator for failures per 1,000 tasks. Show cancellations and denials separately. Never join GlitchTip reports to installation IDs. |

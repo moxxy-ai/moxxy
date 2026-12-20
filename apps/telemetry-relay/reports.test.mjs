@@ -13,3 +13,37 @@ test('each report is scoped to one project and excludes legacy activity and open
     assert.doesNotMatch(statement, /\b(INSERT|DROP|TRUNCATE|UPDATE|ALTER|DELETE|CREATE|INTO)\b/i);
   }
 });
+
+test('keeps API, agent, and sign-in categories separate for the same model', () => {
+  const sql = readFileSync(new URL('./reports.sql', import.meta.url), 'utf8');
+  const models = sql.split('-- AI models')[1].split('-- Moxxy tools')[0];
+  const grouping = models.split('GROUP BY')[1];
+  for (const field of ['harness', 'connection', 'authKind']) {
+    assert.ok(models.includes("p['" + field + "']"));
+    assert.ok(grouping.includes(field));
+  }
+});
+
+test('eight dashboard definitions cover all event names and filter each series to v2', async () => {
+  const { dashboards } = await import('./dashboards.mjs');
+  const { ANALYTICS_EVENT_NAMES, measurements } = await import('@moxxy/desktop-ipc-contract/telemetry');
+  assert.equal(new Set(dashboards.map(d => d.name)).size, 8);
+  const names = new Set();
+  for (const dashboard of dashboards) {
+    assert.ok(dashboard.reports.length >= 2);
+    assert.equal(new Set(dashboard.reports.map(r => r.name)).size, dashboard.reports.length);
+    for (const report of dashboard.reports) {
+      assert.ok(report.series.length);
+      for (const event of report.series) {
+        assert.ok(event.filters.some(f => f.name === 'properties.version' && f.operator === 'is' && f.value[0] === '2'));
+        names.add(event.name);
+      }
+    }
+  }
+  assert.deepEqual(names, new Set([...ANALYTICS_EVENT_NAMES, ...Object.keys(measurements)]));
+  const models = dashboards.find(d => d.name === 'AI Models');
+  const fields = models.reports.flatMap(r => r.breakdowns.map(b => b.name));
+  for (const key of ['model', 'provider', 'effort', 'harness', 'authKind', 'connection']) {
+    assert.ok(fields.includes('properties.' + key));
+  }
+});
