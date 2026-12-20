@@ -130,6 +130,7 @@ async function* runAgentStepRounds(ctx: ModeContext, opts: ReactLoopOptions, end
     });
     yield await ctx.emit({
       type: 'provider_request',
+      harness: 'external_agent',
       sessionId: ctx.sessionId,
       turnId: ctx.turnId,
       source: 'system',

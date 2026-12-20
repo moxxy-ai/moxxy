@@ -97,3 +97,22 @@ it('rejects unknown code and exception fields in contextual reports and masks pa
     expect(maskNote(note)).not.toContain('private');
   }
 });
+
+it('enforces the same closed type and code rules for older reports without diagnostic context', () => {
+  expect(parseErrorReport({ ...base, errorType: 'PrivateWorkspace' }).ok).toBe(false);
+  expect(parseErrorReport({ ...base, errorCode: 'private_workspace' }).ok).toBe(false);
+  expect(parseErrorReport({ ...base, errorType: 'TypeError', errorCode: 'E_CHAT' }).ok).toBe(true);
+});
+
+it('masks common contact details and labeled credentials before a manual review', async () => {
+  const { maskNote } = await import('./diagnostic.js');
+  for (const note of ['Local host 192.0.2.24', 'Phone +48 000 111 222', 'hasło: example-private',
+    'client_secret = example-private', 'api key: example-private', 'Authorization: Basic ZXhhbXBsZQ==']) {
+    const safe = maskNote(note);
+    expect(safe).toContain('[redacted]');
+    expect(safe).not.toMatch(/192\.0|000 111|example-private|ZXhh/);
+    expect(maskNote(safe)).toBe(safe);
+  }
+  expect(maskNote('The app stopped after 3 tries')).toBe('The app stopped after 3 tries');
+  expect(maskNote('Basic analytics is off')).toBe('Basic analytics is off');
+});

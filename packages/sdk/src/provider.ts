@@ -199,6 +199,8 @@ export interface ModelDescriptor {
 }
 
 export interface LLMProvider {
+  /** Direct clients may declare the selected credential category, never its value. */
+  readonly requestAuthKind?: 'api-key' | 'oauth';
   readonly name: string;
   readonly models: ReadonlyArray<ModelDescriptor>;
   /**

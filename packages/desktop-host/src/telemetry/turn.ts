@@ -7,7 +7,7 @@ import { action, elapsedMs, observe, reportFailure, timing } from './observe';
 type Tool = Extract<Measurement, {name: 'desktop_tool'}>['data'];
 type Operation = Tool['operation'];
 type Model = Extract<Measurement, {name: 'desktop_model'}>['data'];
-type Info = Pick<SessionInfo, 'activeProvider' | 'defaultModel' | 'reasoningEffort'>;
+type Info = Pick<SessionInfo, 'activeProvider' | 'defaultModel' | 'reasoningEffort'> & Partial<Pick<SessionInfo, 'providers'>>;
 
 const browser = new Map<string, Operation>([
   ['browser_navigate','navigate'], ['browser_history','navigate'], ['browser_snapshot','read'], ['browser_find','read'],
@@ -34,19 +34,41 @@ function approved(name: string): Pick<Tool,'tool'|'operation'> | undefined {
   return undefined;
 }
 
-function modelDetails(info: Info, override?: string): Omit<Model, 'outcome'> {
-  const provider = providers.find(p => p === info.activeProvider) ?? 'custom';
-  const model = provider === 'custom' ? 'custom' : models.find(m => m === (override ?? info.defaultModel)) ?? 'custom';
-  const effort = efforts.find(e => e === info.reasoningEffort) ?? 'default';
+const agentConnections: Partial<Record<Model['provider'], Model['connection']>> = {
+  'claude-code': 'agent_sdk', 'codex-agent': 'app_server', opencode: 'acp', antigravity: 'acp',
+};
+
+function modelDetails(info: Info, override?: string, request?: Signal): Omit<Model, 'outcome'> {
+  const name = request ? request.provider : info.activeProvider;
+  const provider = providers.find(p => p === name) ?? 'custom';
+  const selected = request ? request.model : override ?? info.defaultModel;
+  const model = provider === 'custom' ? 'custom' : models.find(m => m === selected) ?? 'custom';
+  const effort = info.reasoningEffort === null ? 'off' : efforts.find(e => e === info.reasoningEffort) ?? 'unknown';
+  const definition = request && info.providers?.find(p => p.name === name);
+  const engine = request?.harness;
+  const harness = engine === 'moxxy' || engine === 'external_agent' ? engine
+    : !definition ? 'unknown' : definition.agentName ? 'external_agent' : 'moxxy';
+  const connection = harness === 'external_agent' ? agentConnections[provider] ?? 'unknown'
+    : harness === 'unknown' ? 'unknown' : provider === 'local' ? 'local' : 'api';
+  // An external agent can use a different credential than its plugin's sign-in screen suggests.
+  const direct = request?.requestAuthKind;
+  const authKind = harness === 'external_agent' ? 'agent-managed'
+    : !definition || provider === 'custom' || provider === 'local' ? 'unknown'
+    : direct === 'api-key' || direct === 'oauth' ? direct
+    : provider === 'anthropic' ? 'unknown' : definition.authKind;
   const family = model.startsWith('gpt-') ? 'gpt' : model.startsWith('claude-') ? 'claude'
-    : model.startsWith('gemini-') ? 'gemini' : 'custom';
-  return { provider, model, effort, family };
+    : model.startsWith('gemini-') ? 'gemini' : model.startsWith('grok-') ? 'grok' : 'custom';
+  return { provider, model, effort, family, harness, connection, authKind };
 }
 
 interface Signal {
   type: string;
   turnId: string;
   callId?: string;
+  provider?: unknown;
+  harness?: unknown;
+  requestAuthKind?: unknown;
+  model?: unknown;
   executedBy?: unknown;
   name?: unknown;
   input?: unknown;
@@ -59,7 +81,8 @@ export function trackTurn(id: string, info: Info, override?: string) {
   const start = performance.now();
   const grant = consentAtStart();
   const memory = new Map<string, 'memory_use' | 'memory_enable'>();
-  const details = modelDetails(info, override);
+  let details = modelDetails(info, override);
+  let requested = false;
   const seen = new Set<string>();
   const calls = new Map<string, Pick<Tool, 'tool' | 'operation'> & { start: number }>();
   let firstTokenMs: number | undefined;
@@ -78,6 +101,10 @@ export function trackTurn(id: string, info: Info, override?: string) {
 
   function event(signal: Signal) {
     if (signal.turnId !== id || signal.executedBy === 'provider') return;
+    if (!requested && signal.type === 'provider_request') {
+      details = modelDetails(info, override, signal);
+      requested = true;
+    }
     if (firstTokenMs === undefined && signal.type === 'assistant_chunk') {
       firstTokenMs = elapsedMs(start);
       if (grant.features()) timing('first_token', firstTokenMs);

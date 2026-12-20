@@ -307,6 +307,8 @@ export interface ElisionEvent extends EventBase {
 
 export interface ProviderRequestEvent extends EventBase {
   readonly type: 'provider_request';
+  readonly harness?: 'moxxy' | 'external_agent';
+  readonly requestAuthKind?: 'api-key' | 'oauth';
   readonly provider: string;
   readonly model: string;
   readonly inputTokens?: number;

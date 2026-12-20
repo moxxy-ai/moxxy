@@ -18,13 +18,17 @@ export const actions = [
 export type Action = typeof actions[number];
 export const outcomes = ['started', 'success', 'failure', 'timeout', 'cancelled', 'denied', 'unknown'] as const;
 export type Outcome = typeof outcomes[number];
-export const providers = ['openai', 'anthropic', 'codex-agent', 'claude-code', 'opencode', 'agy', 'gemini', 'grok', 'custom'] as const;
+export const providers = ['openai', 'anthropic', 'codex-agent', 'claude-code', 'opencode', 'agy', 'gemini', 'grok', 'antigravity', 'google', 'xai', 'zai', 'zai-coding-plan', 'local', 'custom'] as const;
 export const models = [
-  'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-5.6-terra',
+  'gpt-5.6-luna', 'gpt-5.6-sol', 'gpt-6-astra', 'gpt-6-luna', 'gpt-6-sol',
+  'claude-haiku-4-5', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5',
+  'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro',
+  'grok-3', 'grok-3-mini', 'grok-4', 'grok-4-fast', 'grok-4.3', 'grok-code-fast-1',
+  'gpt-4.1', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-5.6-terra',
   'gpt-5.5', 'gpt-5.4', 'claude-haiku-5-5', 'claude-sonnet-4-6', 'claude-opus-4-6',
   'claude-opus-4-7', 'claude-opus-4-8', 'gemini-3-pro', 'gemini-3-flash', 'custom',
 ] as const;
-export const efforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'default'] as const;
+export const efforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'default', 'off', 'unknown'] as const;
 export const setupSteps = ['begin', 'node', 'cli', 'start', 'provider', 'model', 'complete', 'skip', 'message', 'reply'] as const;
 export const metrics = ['startup', 'runner', 'first_token', 'task', 'transcription', 'chat_open', 'long_task'] as const;
 const ms = z.number().int().min(0).max(86_400_000);
@@ -32,6 +36,10 @@ const view = z.enum(views);
 const outcome = z.enum(outcomes);
 const category = z.enum(['command', 'place']).optional();
 const model = {
+  // Early v2 clients did not yet distinguish execution from sign-in.
+  harness: z.enum(['moxxy', 'external_agent', 'unknown']).optional(),
+  connection: z.enum(['api', 'agent_sdk', 'app_server', 'acp', 'local', 'unknown']).optional(),
+  authKind: z.enum(['api-key', 'oauth', 'agent-managed', 'unknown']).optional(),
   provider: z.enum(providers), model: z.enum(models), effort: z.enum(efforts),
   family: z.enum(['gpt', 'claude', 'gemini', 'grok', 'custom']),
 };

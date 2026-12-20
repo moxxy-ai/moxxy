@@ -162,3 +162,10 @@ describe('AnthropicProvider OAuth mode', () => {
     expect(sys.map((b) => b.text)).toEqual(['PREAMBLE', 'REAL SYSTEM', 'NUDGE']);
   });
 });
+
+it('identifies the active authentication mode without exposing a credential', () => {
+  const oauth = new AnthropicProvider({ oauthToken: 'test-only' });
+  const api = new AnthropicProvider({ apiKey: 'test-only' });
+  expect(oauth.requestAuthKind).toBe('oauth');
+  expect(api.requestAuthKind).toBe('api-key');
+});

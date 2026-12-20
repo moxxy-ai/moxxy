@@ -43,6 +43,7 @@ describe('Settings → Analytics', () => {
     await waitFor(() => expect(essential).toHaveAttribute('aria-checked', 'false'));
     expect(optional).toHaveAttribute('aria-checked', 'false');
     expect(optional).toBeDisabled();
+    expect(screen.getByText(/connection and sign-in types/i)).toBeInTheDocument();
     const diagnostics = screen.getByRole('switch', { name: 'Error diagnostics' });
     expect(diagnostics).toBeEnabled();
     expect(diagnostics).toHaveAttribute('aria-checked', 'false');
@@ -72,6 +73,7 @@ describe('the analytics notice after an update', () => {
     render(<AnalyticsNoticeHost />);
 
     expect(await screen.findByRole('region', { name: 'Analytics' })).toHaveTextContent(/automatic error reports/i);
+    expect(screen.getByText(/connection and sign-in types/i)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('checkbox', { name: ESSENTIAL }));
     fireEvent.click(screen.getByRole('button', { name: 'Save choices' }));
 

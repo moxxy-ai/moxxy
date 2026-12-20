@@ -15,7 +15,7 @@ export function AnalyticsSection(props: AnalyticsSectionProps): JSX.Element {
       <SettingRow title="Basic analytics" detail="A random ID links launches, active time and task counts. Turning this off clears the ID and queued analytics.">
         <Switch on={props.basicAnalytics} onClick={() => props.onBasicAnalyticsChange(!props.basicAnalytics)} label="Basic analytics" />
       </SettingRow>
-      <SettingRow title="Feature usage" detail="Share which views, features, tools and models you use and how well they work. Requires basic analytics.">
+      <SettingRow title="Feature usage" detail="Share which views, tools and models you use, their performance, and connection and sign-in types. Requires basic analytics.">
         <Switch on={props.featureUsage} disabled={!props.basicAnalytics} onClick={() => props.onFeatureUsageChange(!props.featureUsage)} label="Feature usage" />
       </SettingRow>
       <SettingRow title="Error diagnostics" detail="Send errors and crashes automatically with app state and up to 50 actions from the last 5 minutes. Reports never include the analytics ID. You can still review and send a report manually when this is off.">

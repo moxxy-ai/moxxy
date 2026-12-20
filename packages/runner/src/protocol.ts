@@ -218,7 +218,8 @@ import type {
  * a line as one without a picture. This bump sends every older desktop through
  * the installer, so the app it falls back to reads those files too.
  */
-export const RUNNER_PROTOCOL_VERSION = 38;
+/* v39: provider_request optionally identifies the execution path and direct authentication category. */
+export const RUNNER_PROTOCOL_VERSION = 39;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is

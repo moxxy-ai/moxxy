@@ -96,7 +96,7 @@ const reportSchema = z
     frames: z.array(frameSchema).max(MAX_ERROR_REPORT_FRAMES),
   })
   .strict()
-  .refine(r => !r.diagnostic || (knownErrorType(r.errorType) && (!r.errorCode || knownErrorCode(r.errorCode))))
+  .refine(r => knownErrorType(r.errorType) && (!r.errorCode || knownErrorCode(r.errorCode)))
   .refine((r) => (r.kind === 'manual') === Boolean(r.feedback));
 
 export type ParsedErrorReport =

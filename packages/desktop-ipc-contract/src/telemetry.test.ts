@@ -75,3 +75,14 @@ it('accepts timing for approved models and only closed palette categories', () =
   expect(valid('desktop_action',{action:'palette_select',category:'command',outcome:'success'})).toBe(true);
   expect(valid('desktop_action',{action:'palette_select',category:'private',outcome:'success'})).toBe(false);
 });
+
+it('accepts only closed execution and connection labels and still reads older model events', () => {
+  const valid = (data: object) => parseAnalyticsBatch({ events: [{...base, name: 'desktop_model', version: 2, data}] }).ok;
+  const old = { provider: 'openai', model: 'gpt-5.5', family: 'gpt', effort: 'default', outcome: 'success', durationMs: 1 };
+  expect(valid(old)).toBe(true);
+  const api = { ...old, model: 'gpt-4.1', harness: 'moxxy', connection: 'api', authKind: 'api-key', effort: 'off' };
+  expect(valid(api)).toBe(true);
+  for (const key of ['authKind', 'connection', 'harness', 'effort', 'provider', 'model', 'account', 'token']) {
+    expect(valid({ ...api, [key]: 'private input' })).toBe(false);
+  }
+});

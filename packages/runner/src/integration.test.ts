@@ -231,6 +231,7 @@ describe('runner end-to-end', () => {
     const remote = await attach(socketPath);
     const types: string[] = [];
     for await (const event of remote.runTurn('say hi')) types.push(event.type);
+    expect(remote.log.ofType('provider_request')[0]).toMatchObject({ harness: 'moxxy' });
     expect(types).toContain('user_prompt');
     expect(types).toContain('assistant_message');
     const msg = remote.log.ofType('assistant_message')[0] as AssistantMessageEvent | undefined;

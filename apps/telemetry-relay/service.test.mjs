@@ -150,3 +150,13 @@ test('flattens approved v2 properties only after checking the entire batch', asy
     __timestamp: row.occurredAt, __ip: '127.0.0.1',
   });
 });
+
+test('requires a JSON media type and accepts a charset parameter', async (t) => {
+  const panel = await startOpenPanel(t);
+  const relay = await startRelay(t, panel);
+  for (const type of ['application/jsonp', 'application/json-extra']) {
+    assert.equal((await relay.post({ events: [event()] }, { 'content-type': type })).status, 415);
+  }
+  assert.equal(panel.calls.length, 0);
+  assert.equal((await relay.post({ events: [event()] }, { 'content-type': 'Application/JSON; charset=utf-8' })).status, 202);
+});

@@ -26,6 +26,8 @@ export async function runSingleShotTurn(
 
   await ctx.emit({
     type: 'provider_request',
+    harness: 'moxxy',
+    ...(ctx.provider.requestAuthKind ? { requestAuthKind: ctx.provider.requestAuthKind } : {}),
     sessionId: ctx.sessionId,
     turnId: ctx.turnId,
     source: 'system',

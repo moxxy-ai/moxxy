@@ -705,7 +705,7 @@ seconds, an error after ten. `notices/ToastStack.tsx` draws them.
 
 Setup and the upgrade notice use the same three unchecked choices before
 provider setup. Settings → Analytics repeats them as aligned switch rows.
-Feature usage depends on basic analytics. Error diagnostics works independently.
+Feature usage names model connection and sign-in types and depends on basic analytics. Error diagnostics works independently.
 Closing the notice leaves sharing off. Only analytics uses the installation ID.
 
 When a message cannot start a turn, the top-right toast stack shows

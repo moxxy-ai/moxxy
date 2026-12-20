@@ -461,3 +461,75 @@ it('keeps the original feature counters in the same grant as their operations', 
   expect(sent().filter(event => event.feature).map(event => event.feature)).toEqual(['voice','workflow_run']);
   expect(names()).not.toContain('desktop_attachment');
 });
+
+it('reports the requested model, separating the harness, connection and declared login type', async () => {
+  await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+  const { trackTurn } = await import('./turn');
+  const cases = [
+    ['openai', 'gpt-4.1', 'api-key', 'moxxy', 'api', null],
+    ['anthropic', 'claude-haiku-5-5', 'api-key', 'moxxy', 'api', 'high'],
+    ['claude-code', 'claude-haiku-5-5', 'oauth', 'external_agent', 'agent_sdk', 'medium'],
+    ['codex-agent', 'gpt-6.1-terra', 'oauth', 'external_agent', 'app_server', 'high'],
+    ['opencode', 'private', 'oauth', 'external_agent', 'acp', 'default'],
+    ['antigravity', 'private', 'oauth', 'external_agent', 'acp', 'low'],
+  ] as const;
+  for (const [name, model, authKind, harness, , effort] of cases) {
+    const turn = trackTurn('turn', {
+      activeProvider: name, defaultModel: 'private', reasoningEffort: effort,
+      providers: [{ name, authKind, models: [], supportsLiveModelDiscovery: false,
+        ...(harness === 'external_agent' ? { agentName: 'private agent' } : {}) }],
+    });
+    turn.event({ type: 'provider_request', turnId: 'other', provider: 'private', model: 'private' });
+    turn.event({ type: 'provider_request', turnId: 'turn', provider: name, model, harness,
+      ...(harness === 'moxxy' ? { requestAuthKind: authKind } : {}) });
+    turn.finish('success');
+  }
+  trackTurn('failed', { activeProvider: 'openai' }).finish('failure');
+  await recordMeasurement({ name: 'desktop_launch', data: {} });
+  await flushAnalytics();
+  const rows = sent().filter(e => e.name === 'desktop_model').map(e => e.data);
+  expect(rows).toHaveLength(cases.length + 1);
+  cases.forEach(([provider, model, authKind, harness, connection, effort], i) => {
+    expect(rows[i]).toMatchObject({ provider, model: model === 'private' ? 'custom' : model,
+      authKind: harness === 'external_agent' ? 'agent-managed' : authKind, harness, connection, effort: effort ?? 'off' });
+  });
+  expect(rows.at(-1)).toMatchObject({ harness: 'unknown', connection: 'unknown', authKind: 'unknown', effort: 'unknown' });
+  expect(JSON.stringify(sent())).not.toContain('private');
+});
+
+it('uses the live runtime over the plugin default and keeps unknown models anonymous', async () => {
+  await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+  const { trackTurn } = await import('./turn');
+  for (const [provider, model] of [['anthropic', 'claude-sonnet-5-5'], ['openai', 'gpt-5.6-luna'], ['google', 'gemini-2.5-flash'], ['xai', 'grok-4'], ['private', 'private']] as const) {
+    const turn = trackTurn('turn', {
+      activeProvider: provider, reasoningEffort: 'high',
+      providers: [{ name: provider, authKind: 'api-key', models: [], supportsLiveModelDiscovery: false }],
+    });
+    turn.event({ type: 'provider_request', turnId: 'turn', provider, model, harness: 'moxxy',
+      requestAuthKind: provider === 'anthropic' ? 'oauth' : 'api-key' });
+    turn.finish('success');
+  }
+  await recordMeasurement({ name: 'desktop_launch', data: {} });
+  await flushAnalytics();
+  expect(sent().filter(e => e.name === 'desktop_model').map(e => e.data)).toMatchObject([
+    { provider: 'anthropic', model: 'claude-sonnet-5-5', authKind: 'oauth', connection: 'api', harness: 'moxxy' },
+    { provider: 'openai', model: 'gpt-5.6-luna', family: 'gpt' },
+    { provider: 'google', model: 'gemini-2.5-flash', family: 'gemini' },
+    { provider: 'xai', model: 'grok-4', family: 'grok' },
+    { provider: 'custom', model: 'custom', authKind: 'unknown' },
+  ]);
+  expect(JSON.stringify(sent())).not.toContain('private');
+});
+
+it('does not assume the credential a separate agent used or infer OAuth from its login screen', async () => {
+  await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+  const { trackTurn } = await import('./turn');
+  const turn = trackTurn('turn', {activeProvider: 'claude-code', providers: [
+    { name: 'claude-code', authKind: 'oauth', models: [], agentName: 'Claude', supportsLiveModelDiscovery: false },
+  ]});
+  turn.event({ type: 'provider_request', turnId: 'turn', provider: 'claude-code', model: 'claude-haiku-5-5' });
+  turn.finish('success');
+  await recordMeasurement({ name: 'desktop_launch', data: {} });
+  await flushAnalytics();
+  expect(sent().find(e => e.name === 'desktop_model')?.data).toMatchObject({ authKind: 'agent-managed' });
+});

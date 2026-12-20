@@ -134,7 +134,8 @@ export function createRelay({
     if (req.method !== 'POST') return end(405);
     const retryAfter = limited(clientAddress(req));
     if (retryAfter) return end(429, undefined, { 'retry-after': String(retryAfter) });
-    if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return end(415);
+    const [mediaType] = String(req.headers['content-type'] ?? '').split(';', 1);
+    if (mediaType.trim().toLowerCase() !== 'application/json') return end(415);
     const { input, status } = await readJson(req);
     if (status) return end(status);
 

@@ -13,7 +13,9 @@ export const feedbackInput = input;
 export function maskNote(text: string): string {
   return text.replace(/(?:https?:\/\/|file:\/\/|[a-z]:[\\/]|(?<![^\s("\x27])(?:[.~]{0,2}\/|\\\\))[^\n]*/gi, '[redacted]')
     .replace(/[^\s@]+@[^\s@]+/g, '[redacted]')
-    .replace(/(?:bearer\s+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*|sk-|gh[pousr]_|github_pat_|xox[bpa]-)\S+/gi, '[redacted]')
+    .replace(/(?:\b(?:bearer|authorization\s*:\s*basic)\s+|(?:password|hasło|token|secret|api[ _-]?key)\s*[:=]\s*|sk-|gh[pousr]_|github_pat_|xox[bpa]-)\S+/gi, '[redacted]')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[redacted]')
+    .replace(/(?:\+\d{1,3}[ -]?)?(?:\d[ ()-]?){8,14}\d\b/g, '[redacted]')
     .replace(/[\w/+_-]{32,}={0,2}/g, '[redacted]').trim();
 }
 

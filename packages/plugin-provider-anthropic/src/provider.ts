@@ -85,6 +85,7 @@ export const anthropicModels: ReadonlyArray<ModelDescriptor> = [
 ];
 
 export class AnthropicProvider implements LLMProvider {
+  readonly requestAuthKind: 'api-key' | 'oauth';
   readonly name: string;
   readonly models: ReadonlyArray<ModelDescriptor>;
   // Mutable so OAuth-mode refresh can swap in a client carrying the new
@@ -108,6 +109,7 @@ export class AnthropicProvider implements LLMProvider {
 
   constructor(config: AnthropicProviderConfig = {}) {
     this.name = config.name ?? 'anthropic';
+    this.requestAuthKind = config.oauthToken ? 'oauth' : 'api-key';
     this.models = config.models ?? anthropicModels;
     this.defaultModel = config.defaultModel ?? 'claude-sonnet-5-5';
     if (config.baseURL) this.baseURL = config.baseURL;

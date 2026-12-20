@@ -59,6 +59,7 @@ describe('an agent connection turn', () => {
 
     const events = await collectTurn(session, 'What is in a.ts?');
 
+    expect(events.find(e => e.type === 'provider_request')).toMatchObject({ harness: 'external_agent' });
     expect(provider.received).toHaveLength(0);
     const [step] = provider.steps;
     expect(step?.prompt).toEqual([{ type: 'text', text: 'What is in a.ts?' }]);
