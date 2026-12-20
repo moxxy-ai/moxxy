@@ -59,6 +59,11 @@ const lock = createMutex();
 // Serialize sends separately so an opt-out can still clear the file during a slow POST.
 const delivery = createMutex();
 
+/** Wait for already queued recorder writes without posting events or adding a measurement. */
+export function waitForAnalyticsWrites(): Promise<void> {
+  return lock.run(() => undefined);
+}
+
 const now = (): Date => config?.now?.() ?? new Date();
 const essentialOn = (): boolean => readPrefs().analyticsBasic === true;
 const featuresOn = (): boolean => readPrefs().analyticsFeatures === true;
