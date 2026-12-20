@@ -13,7 +13,7 @@
  * clear callbacks in, so this hook stays a thin orchestration layer over
  * `onSend` + the IPC.
  */
-import { useCallback } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { api, chatStore } from '@moxxy/client-core';
 import { SESSION_INFO_REFRESH_EVENT } from '../agent-picker/types';
 import type { ComposerAttachment } from './useComposerAttachments';
@@ -27,7 +27,7 @@ export interface UseComposerSubmitArgs {
   readonly onSend: (
     prompt: string,
     attachments?: ReadonlyArray<ComposerAttachment>,
-  ) => void;
+  ) => void | Promise<boolean>;
   /** Clear the draft after a successful send. */
   readonly clearDraft: () => void;
   /** Drop the staged attachments after a successful send. */
@@ -37,6 +37,7 @@ export interface UseComposerSubmitArgs {
 }
 
 export interface ComposerSubmit {
+  readonly pending: boolean;
   readonly submit: () => void;
   readonly setAutoApprove: (enabled: boolean) => void;
   /** Switch to `mode`, then send `prompt` in it. */
@@ -66,12 +67,32 @@ export function useComposerSubmit({
   clearAttachments,
   closeGoal,
 }: UseComposerSubmitArgs): ComposerSubmit {
+  const [pending, setPending] = useState(false);
+  const latest = useRef({ draft, attachments });
+  latest.current = { draft, attachments };
+
+  const deliver = useCallback(async (prompt: string, mode?: string) => {
+    if (pending) return;
+    setPending(true);
+    try {
+      if (mode) {
+        await applyMode(workspaceId, mode);
+        window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT));
+      }
+      const accepted = onSend(prompt, attachments.length > 0 ? attachments : undefined);
+      if (accepted && !(await accepted)) return;
+      // The person can keep editing while the host accepts the message.
+      if (latest.current.draft === draft) clearDraft();
+      if (latest.current.attachments === attachments) clearAttachments();
+      if (mode) closeGoal();
+    } finally {
+      setPending(false);
+    }
+  }, [pending, workspaceId, draft, attachments, onSend, clearDraft, clearAttachments, closeGoal]);
+
   const submit = useCallback(() => {
-    if (!canSubmit) return;
-    onSend(draft, attachments.length > 0 ? attachments : undefined);
-    clearDraft();
-    clearAttachments();
-  }, [canSubmit, draft, attachments, onSend, clearDraft, clearAttachments]);
+    if (canSubmit) void deliver(draft);
+  }, [canSubmit, deliver, draft]);
 
   const setAutoApprove = useCallback(
     (enabled: boolean): void => {
@@ -93,22 +114,14 @@ export function useComposerSubmit({
       if (!ready) return;
       const trimmed = prompt.trim();
       if (!trimmed) return;
-      // Clear the composer up front (the input is consumed).
-      clearDraft();
-      clearAttachments();
-      closeGoal();
-      void applyMode(workspaceId, mode).then(() => {
-        // Refresh the Mode chip so it reflects the switch.
-        window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT));
-        onSend(trimmed, attachments.length > 0 ? attachments : undefined);
-      });
+      void deliver(trimmed, mode);
     },
-    [ready, attachments, workspaceId, onSend, clearDraft, clearAttachments, closeGoal],
+    [ready, deliver],
   );
 
   // Tool approval needs no flip here — goal mode auto-approves internally
   // for the duration of the run only.
   const startGoal = useCallback((objective: string): void => startIn('goal', objective), [startIn]);
 
-  return { submit, setAutoApprove, startIn, startGoal };
+  return { pending, submit, setAutoApprove, startIn, startGoal };
 }

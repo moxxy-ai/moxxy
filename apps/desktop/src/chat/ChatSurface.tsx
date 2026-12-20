@@ -357,7 +357,7 @@ export function ChatSurface({
           turnSteps={turnSteps}
           workspaceId={workspaceId}
           onOpenVoiceCall={voiceCall.open}
-          onSend={(p, atts) => void chat.send(p, atts)}
+          onSend={chat.trySend}
           onAbort={() => void chat.abort()}
           onPreviewImage={imagePreview.open}
         />

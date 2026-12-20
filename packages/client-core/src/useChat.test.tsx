@@ -249,3 +249,19 @@ describe('useChat history backfill on runner connect', () => {
     ]);
   });
 });
+
+describe('draft acceptance', () => {
+  it('distinguishes rejection without a host from acceptance into the local queue', async () => {
+    const id = ws();
+    const { result } = renderHook(() => useChat(id));
+    await act(async () => {
+      expect(await result.current.trySend('keep this')).toBe(false);
+    });
+    expect(result.current.error).toBeTruthy();
+    act(() => chatStore.dispatch(id, { type: 'send_started', turnId: 'running' }));
+    await act(async () => {
+      expect(await result.current.trySend('queue this')).toBe(true);
+    });
+    expect(chatStore.getQueue(id)).toMatchObject([{ prompt: 'queue this' }]);
+  });
+});

@@ -35,6 +35,8 @@ export interface UseChat {
     attachments?: ReadonlyArray<{ path: string; name: string }>,
     inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
   ) => Promise<void>;
+  /** True when the host accepted the message or the local queue took it. */
+  readonly trySend: (...args: Parameters<UseChat['send']>) => Promise<boolean>;
   readonly abort: () => Promise<void>;
   readonly clear: () => void;
   /** More history exists on disk; call {@link loadOlder} to page it in. */
@@ -55,7 +57,7 @@ async function sendImmediate(
   prompt: string,
   attachments?: ReadonlyArray<{ path: string; name: string }>,
   inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
-): Promise<void> {
+): Promise<boolean> {
   const model = chatStore.getModel(workspaceId);
   try {
     const { turnId } = await api().invoke('session.runTurn', {
@@ -66,6 +68,7 @@ async function sendImmediate(
       ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
     });
     chatStore.dispatch(workspaceId, { type: 'send_started', turnId });
+    return true;
   } catch (e) {
     chatStore.dispatch(workspaceId, {
       type: 'send_failed',
@@ -75,6 +78,7 @@ async function sendImmediate(
     // fire — keep the queue moving by sending the next item now. Otherwise every
     // remaining queued message strands behind the failure with no retry.
     drainNext(workspaceId);
+    return false;
   }
 }
 
@@ -257,32 +261,36 @@ export function useChat(workspaceId: string | null): UseChat {
     if (workspaceId) void chatStore.loadOlder(workspaceId);
   }, [workspaceId]);
 
-  const send = useCallback(
+  const trySend = useCallback(
     async (
       prompt: string,
       attachments?: ReadonlyArray<{ path: string; name: string }>,
       inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
-    ): Promise<void> => {
-      if (!workspaceId) return;
+    ): Promise<boolean> => {
+      if (!workspaceId) return false;
       const trimmed = prompt.trim();
       if (
         !trimmed &&
         (!attachments || attachments.length === 0) &&
         (!inlineAttachments || inlineAttachments.length === 0)
       ) {
-        return;
+        return false;
       }
       const cur = chatStore.getChat(workspaceId);
       // Locked while the runner is compacting — don't send or even queue.
-      if (cur.compacting) return;
+      if (cur.compacting) return false;
       if (cur.activeTurnId !== null || cur.sending) {
         chatStore.enqueue(workspaceId, trimmed, attachments, inlineAttachments);
-        return;
+        return true;
       }
-      await sendImmediate(workspaceId, trimmed, attachments, inlineAttachments);
+      return sendImmediate(workspaceId, trimmed, attachments, inlineAttachments);
     },
     [workspaceId],
   );
+
+  const send = useCallback<UseChat['send']>(async (...args) => {
+    await trySend(...args);
+  }, [trySend]);
 
   const abort = useCallback(async (): Promise<void> => {
     if (!workspaceId || !snap.activeTurnId) return;
@@ -311,6 +319,7 @@ export function useChat(workspaceId: string | null): UseChat {
     loading: snap.loading,
     compacting: snap.compacting,
     send,
+    trySend,
     abort,
     clear,
     hasOlder: snap.hasOlder,

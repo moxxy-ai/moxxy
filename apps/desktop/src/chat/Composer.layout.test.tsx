@@ -222,3 +222,27 @@ describe('Composer in a mode', () => {
     expect(screen.queryByRole('menuitemradio', { name: 'plan' })).toBeNull();
   });
 });
+
+it('does not resubmit a pending message or erase later edits on acceptance', async () => {
+  let accept: () => void = () => { throw new Error('Pending send was not initialized'); };
+  const pending = new Promise<boolean>((resolve) => { accept = () => resolve(true); });
+  let attempts = 0;
+  const { input } = renderComposer({
+    workspaceId: 'draft-in-flight',
+    onSend: () => { attempts += 1; return pending; },
+  });
+  const button = screen.getByTestId('composer-send');
+  fireEvent.change(input, { target: { value: 'first message' } });
+  fireEvent.click(button);
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  fireEvent.change(input, { target: { value: 'later edits' } });
+  fireEvent.click(button);
+  expect(attempts).toBe(1);
+  await act(async () => accept());
+  expect(input).toHaveValue('later edits');
+  fireEvent.click(button);
+  await act(async () => { await pending; });
+  expect(attempts).toBe(2);
+  expect(input).toHaveValue('');
+});

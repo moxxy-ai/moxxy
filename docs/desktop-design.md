@@ -718,6 +718,9 @@ the explanation and Dismiss.
 
 Messages rejected before the host can process them, such as oversized
 messages, use a standard error toast with a recovery step.
+The main composer keeps the draft and staged files until the host or local
+queue accepts them. Send is disabled during that handoff. Edits made while
+waiting stay in the composer.
 
 Report a bug opens a short form in Settings or from the command palette.
 A view and a symptom come before a single optional note. The fields

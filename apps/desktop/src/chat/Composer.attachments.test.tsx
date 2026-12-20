@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { __setApiOverride } from '@moxxy/client-core';
+import { __setApiOverride, useChat } from '@moxxy/client-core';
 import { ATTACHMENT_LIMITS } from '@moxxy/desktop-ipc-contract';
 import { Composer } from './Composer';
 import { emitDroppedFiles } from './composer/dropped-files';
@@ -35,7 +35,7 @@ afterEach(() => {
   __setApiOverride(null);
 });
 
-function renderComposer(): void {
+function renderComposer(onSend: Parameters<typeof Composer>[0]['onSend'] = () => {}): void {
   render(
     <Composer
       agent={agent}
@@ -45,7 +45,7 @@ function renderComposer(): void {
       activeTurnId={null}
       workspaceId={WORKSPACE}
       onOpenVoiceCall={() => {}}
-      onSend={() => {}}
+      onSend={onSend}
       onAbort={() => {}}
     />,
   );
@@ -86,4 +86,17 @@ describe('Composer with a dropped file', () => {
 
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
+});
+
+it('keeps the original message and its file when the send is rejected', async () => {
+  const { result } = renderHook(() => useChat(WORKSPACE));
+  renderComposer(result.current.trySend);
+  act(() => emitDroppedFiles({ files: [new File(['a,b'], 'keep.csv', { type: 'text/csv' })], folders: [] }));
+  await screen.findByText('@keep.csv');
+  const input = screen.getByTestId('composer-input');
+  fireEvent.change(input, { target: { value: '  keep this draft  ' } });
+  await act(async () => { fireEvent.click(screen.getByTestId('composer-send')); });
+  expect(input).toHaveValue('  keep this draft  ');
+  expect(screen.getByText('@keep.csv')).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: '' } });
 });

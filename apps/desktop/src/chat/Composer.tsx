@@ -36,11 +36,8 @@ import { useComposerMentions } from './composer/useComposerMentions';
 import { useAutoGrow } from './composer/useAutoGrow';
 import { getSessionDraft, setSessionDraft } from './composer/sessionDrafts';
 import { useDictation } from './composer/useDictation';
-import {
-  useComposerAttachments,
-  type ComposerAttachment,
-} from './composer/useComposerAttachments';
-import { useComposerSubmit } from './composer/useComposerSubmit';
+import { useComposerAttachments } from './composer/useComposerAttachments';
+import { useComposerSubmit, type UseComposerSubmitArgs } from './composer/useComposerSubmit';
 import { useAttachmentImagePreviews } from './image-preview/useAttachmentImagePreviews';
 import type { ImagePreviewItem } from './image-preview/types';
 import { DEFAULT_MODE, modeMeta } from './modes/mode-meta';
@@ -72,10 +69,7 @@ interface ComposerProps {
    *  second conversation. Typing, attachments and Send stay. */
   readonly voiceModeActive?: boolean;
   readonly onOpenVoiceCall: () => void;
-  readonly onSend: (
-    prompt: string,
-    attachments?: ReadonlyArray<ComposerAttachment>,
-  ) => void;
+  readonly onSend: UseComposerSubmitArgs['onSend'];
   readonly onAbort: () => void;
   readonly onPreviewImage?: (image: ImagePreviewItem) => void;
 }
@@ -184,7 +178,7 @@ export function Composer({
 
   // Send orchestration (submit / auto-approve / one-click goal) lives in its
   // own hook; the composer still owns the draft + attachment state.
-  const { submit, setAutoApprove, startIn, startGoal } = useComposerSubmit({
+  const { pending, submit, setAutoApprove, startIn, startGoal } = useComposerSubmit({
     ready,
     canSubmit,
     draft,
@@ -277,6 +271,7 @@ export function Composer({
    *  the draft. Both consume the same draft, which is the point of arming rather
    *  than opening a dialog. */
   const send = (): void => {
+    if (pending) return;
     if (goalArmed) {
       const objective = draft.trim();
       if (objective.length === 0) return;
@@ -448,7 +443,7 @@ export function Composer({
             <SendButton
               running={inFlight}
               action={sendAction}
-              disabled={!canSubmit}
+              disabled={!canSubmit || pending}
               onStop={onAbort}
             />
           </div>
