@@ -11,6 +11,7 @@ import type { ChannelRuntimeStatus } from './channels.js';
 import type { RunTurnVisibility } from './chat.js';
 import type { BrowserControlState, BrowserCursor, BrowserTabInfo } from './browser.js';
 import type { AgentCliProgress, TranscriptionSettings } from './settings.js';
+import type { ErrorReport } from './error-report.js';
 import type { AppNotice } from './notices.js';
 
 // ---------- Events the renderer subscribes to ------------------------------
@@ -21,6 +22,11 @@ import type { AppNotice } from './notices.js';
  * map).
  */
 export interface IpcEvents {
+  /** A foreground message rejected before the turn started. Only manual reports are offered. */
+  'chat.sendFailed': {
+    reason: 'workspace' | 'disconnected' | 'auth' | 'timeout' | 'network' | 'denied' | 'other';
+    report: ErrorReport | null;
+  };
   /** Phase of the supervisor for `workspaceId`. The renderer's
    *  ConnectionStore keeps one phase per workspace; the foreground UI
    *  reads only the active workspace's. */

@@ -12,6 +12,7 @@ import { configurePlatform } from '@moxxy/client-core/platform';
 import { webPlatform } from '@moxxy/client-platform-web';
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
 
+import { withSendRejectionNotice } from '../notices/send-rejection';
 import { withAccountKeySync } from './keySyncTransport';
 
 export function bootClient(): void {
@@ -20,7 +21,7 @@ export function bootClient(): void {
   // transport, exactly as the old `api()` threw lazily on first use.
   if (moxxy) {
     const sync = import.meta.env.VITE_ACCOUNT_SYNC_URL?.trim() && import.meta.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
-    configureTransport(sync ? withAccountKeySync(moxxy) : moxxy);
+    configureTransport(withSendRejectionNotice(sync ? withAccountKeySync(moxxy) : moxxy));
   }
   configurePlatform(webPlatform);
 }

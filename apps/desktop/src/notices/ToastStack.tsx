@@ -10,6 +10,7 @@ import type { AgentCliNoticeView } from '../chat/useAgentCliNotice';
 import { getAgentUpdateCards, subscribeAgentUpdateCards } from './agent-update-card';
 import { AgentUpdateToast } from './AgentUpdateToast';
 import { AnalyticsNoticeHost } from '../analytics/AnalyticsNoticeHost';
+import { SendFailureNoticeHost } from '../error-reports/SendFailureNotice';
 import { CrashReportNoticeHost } from '../error-reports/CrashReportNoticeHost';
 import { dismissToast, getToasts, subscribeToasts, type Toast } from './toast-store';
 
@@ -76,6 +77,7 @@ export function Toasts(): JSX.Element {
   return (
     <ToastStack toasts={useToasts()} agentUpdates={agentUpdates} lead={
         <>
+          <SendFailureNoticeHost />
           <CrashReportNoticeHost />
           <AnalyticsNoticeHost />
         </>

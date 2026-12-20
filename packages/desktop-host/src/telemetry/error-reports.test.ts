@@ -325,3 +325,49 @@ it('keeps the most recent contextual error code in the reviewed reproduction onl
   setRecording(false);
   expect(previewFeedback(input)?.errorCode).toBeUndefined();
 });
+
+describe('chat send failure notice', () => {
+  async function sendFailure(visibility = 'foreground') {
+    const { desktopEventBus } = await import('../event-bus');
+    const { instrument } = await import('./observe');
+    const { IpcError } = await import('@moxxy/desktop-ipc-contract/dispatch');
+    const notices: unknown[] = [];
+    const detach = desktopEventBus.addSink({
+      broadcast(channel, payload) {
+        if (channel === 'chat.sendFailed') notices.push(payload);
+      },
+    });
+    try {
+      const problem = new IpcError('not-connected', 'private workspace');
+      problem.stack = stack;
+      await expect(instrument('session.runTurn', { visibility, prompt: 'private chat' }, async () => {
+        throw problem;
+      })).rejects.toBe(problem);
+      return notices;
+    } finally {
+      detach();
+    }
+  }
+
+  it('offers the sanitized report for exactly this failure without sending it', async () => {
+    const notices = await sendFailure();
+    expect(notices).toMatchObject([{
+      reason: 'disconnected',
+      report: { errorCode: 'RUNNER_NOT_CONNECTED', process: 'main', frames: [{ function: 'ChatView', line: 12 }] },
+    }]);
+    expect(JSON.stringify(notices)).not.toMatch(/private|secret|not connected to a runner/);
+    expect(events).toHaveLength(0);
+  });
+
+  it('does not request a second send when diagnostics is automatic', async () => {
+    await updatePrivacy({ errorDiagnostics: true });
+    expect(await sendFailure()).toEqual([{ reason: 'disconnected', report: null }]);
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+  });
+
+  it('still explains the failure without a relay and ignores background sends', async () => {
+    configure(false);
+    expect(await sendFailure()).toEqual([{ reason: 'disconnected', report: null }]);
+    expect(await sendFailure('background')).toEqual([]);
+  });
+});

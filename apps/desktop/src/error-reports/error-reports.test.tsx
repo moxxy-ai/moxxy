@@ -1,7 +1,11 @@
+import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { __setApiOverride } from '@moxxy/client-core';
 import type { CapturedError, ErrorReport, ErrorReportSendResult } from '@moxxy/desktop-ipc-contract';
+import { ToastStack } from '../notices/ToastStack';
+import { dismissToast, getToasts } from '../notices/toast-store';
+import { SendFailureNotice } from './SendFailureNotice';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { CrashReportNotice } from './CrashReportNotice';
 import { useReportSending } from './useReportSending';
@@ -191,4 +195,54 @@ it('identifies a stopped agent without saying the entire app closed', () => {
   }
   render(<Review />);
   expect(screen.getByRole('region', { name: 'Crash report' })).toHaveTextContent('The agent stopped unexpectedly');
+});
+
+describe('failed chat send in the toast stack', () => {
+  afterEach(() => dismissToast('chat-report-sent'));
+
+  function showFailure(report: ErrorReport | null) {
+    function Stack() {
+      const [visible, setVisible] = useState(true);
+      const lead = visible && (
+        <SendFailureNotice notice={{ reason: 'disconnected', report }} onDismiss={() => setVisible(false)} />
+      );
+      return <ToastStack lead={lead} toasts={[]} onDismiss={() => setVisible(false)} />;
+    }
+    render(<Stack />);
+  }
+
+  it('shows plain language in the standard corner and dismisses without sending', () => {
+    const calls = installHost({});
+    showFailure(REPORT);
+    const alert = screen.getByRole('alert');
+    expect(alert.closest('.toast-stack')).toBeTruthy();
+    expect(alert).toHaveClass('toast');
+    expect(alert).toHaveTextContent('Message not sent');
+    expect(alert).toHaveTextContent('Send an error report to Moxxy?');
+    expect(alert).not.toHaveTextContent(/runner|Report a bug|TypeError/);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('opens the actual report for review, allows Back, and retries the same report', async () => {
+    const calls = installHost({ sends: ['failed', 'sent'] });
+    showFailure(REPORT);
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    expect(JSON.parse(screen.getByLabelText('Report contents').textContent ?? '')).toEqual(REPORT);
+    fireEvent.click(screen.getByText('Back'));
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByText('Send report'));
+    fireEvent.click(screen.getByText('Send'));
+    fireEvent.click(await screen.findByText('Try again'));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(getToasts()).toMatchObject([{ tone: 'success', title: 'Error report sent' }]);
+    expect(calls).toEqual([['errorReport.send', { report: REPORT }], ['errorReport.send', { report: REPORT }]]);
+  });
+
+  it('does not offer an unavailable or automatic report', () => {
+    showFailure(null);
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+    expect(screen.queryByText(/report/i)).toBeNull();
+  });
 });

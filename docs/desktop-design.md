@@ -708,8 +708,19 @@ provider setup. Settings → Analytics repeats them as aligned switch rows.
 Feature usage depends on basic analytics. Error diagnostics works independently.
 Closing the notice leaves sharing off. Only analytics uses the installation ID.
 
-Report a bug opens a short form in Settings, from the command palette or by
-an error. A view and a symptom come before a single optional note. The fields
+When a message cannot start a turn, the top-right toast stack shows
+“Message not sent” with a red dot and a recovery step. The card stays clear of
+the composer and uses the same surface as the other interactive notices.
+Dismiss closes it locally. When a manual report is available, Send report
+opens the preview for that specific attempt. Only Send confirms it.
+Automatic diagnostics and builds without a reporting endpoint show just
+the explanation and Dismiss.
+
+Messages rejected before the host can process them, such as oversized
+messages, use a standard error toast with a recovery step.
+
+Report a bug opens a short form in Settings or from the command palette.
+A view and a symptom come before a single optional note. The fields
 share both edges. A one-time recording can follow approved actions while the
 person leaves Settings and returns. Review shows the exact outgoing fields
 with Back and Send. A failed send keeps the same preview for retry.

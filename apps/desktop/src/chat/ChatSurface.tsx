@@ -16,7 +16,6 @@ import { useAgentSession, type ModelOwner } from './agent-picker/useAgentSession
 import type { RunState } from '../shell/InstrumentBar';
 import { ChatLoading } from './chat-surface/ChatLoading';
 import { EmptyState } from './chat-surface/EmptyState';
-import { ErrorToast } from './chat-surface/ErrorToast';
 import { RenameWorkspaceModal } from './chat-surface/RenameWorkspaceModal';
 import { useChatDock } from './chat-surface/useChatDock';
 import { ChatHideButton, ChatLauncher } from './chat-surface/ChatDockControls';
@@ -363,7 +362,6 @@ export function ChatSurface({
           onPreviewImage={imagePreview.open}
         />
       </div>
-      {chat.error && <ErrorToast text={chat.error} />}
       {/* Floating over a pane, the composer takes the drop without a veil over the pane. */}
       {drop.over && !docked && <DropVeil />}
       <ImagePreviewModal image={imagePreview.image} onClose={imagePreview.close} />

@@ -4861,6 +4861,15 @@ button.toast__open { cursor: pointer; }
 }
 .agent-update__close { position: absolute; top: var(--space-6); right: var(--space-6); }
 .analytics-notice__actions { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-8); }
+.toast.send-failure {
+  align-items: flex-start;
+  padding: var(--space-12) var(--space-16);
+  max-height: calc(100vh - var(--frame-bar, 44px) - var(--space-32));
+  overflow: auto;
+  font-size: var(--type-ui);
+  line-height: 1.45;
+}
+.send-failure__question { margin-top: var(--space-6); }
 .agent-update__progress {
   display: flex;
   align-items: center;

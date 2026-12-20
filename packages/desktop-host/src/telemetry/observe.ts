@@ -1,3 +1,4 @@
+import { broadcastHostEvent } from '../event-bus';
 import type { IpcCommandName } from '@moxxy/desktop-ipc-contract';
 import type { Action, Observation, Outcome, metrics } from '@moxxy/desktop-ipc-contract/telemetry';
 import { consentAtStart, recordFeatureUsed, recordActivity, recordIdle, recordMeasurement } from './analytics';
@@ -77,6 +78,10 @@ export function classify(error: unknown): Outcome {
 }
 
 export function reportFailure(operation: Action, outcome: Outcome, error?: unknown, runner = false): void {
+  const rejectedSend = operation === 'send' && !runner;
+  if (rejectedSend && outcome === 'denied') {
+    broadcastHostEvent('chat.sendFailed', { reason: 'denied', report: null });
+  }
   if (outcome !== 'failure' && outcome !== 'timeout') return;
   const code = error instanceof Error && 'code' in error ? error.code : null;
   const message = error instanceof Error ? error.message : '';
@@ -87,8 +92,14 @@ export function reportFailure(operation: Action, outcome: Outcome, error?: unkno
     : operation === 'send' && !offline ? 'provider' : 'application';
   const stable = offline ? 'RUNNER_NOT_CONNECTED' : auth ? 'PROVIDER_AUTH_FAILED'
     : operation === 'send' && outcome === 'timeout' ? 'MODEL_RESPONSE_TIMEOUT' : failures[operation] ?? 'IPC_COMMAND_FAILED';
-  void captureError({ name: 'OperationError', code: stable, stack: error instanceof Error ? error.stack : undefined },
-    runner ? 'runner' : 'main', category);
+  const reason = code === 'no-workspace' ? 'workspace' : offline ? 'disconnected' : auth ? 'auth'
+    : outcome === 'timeout' ? 'timeout' : network ? 'network' : 'other';
+  void captureError(
+    { name: 'OperationError', code: stable, stack: error instanceof Error ? error.stack : undefined },
+    runner ? 'runner' : 'main',
+    category,
+    rejectedSend ? (report) => broadcastHostEvent('chat.sendFailed', { reason, report }) : undefined,
+  );
 }
 
 function resultOf(operation: Action, value: unknown): Outcome {

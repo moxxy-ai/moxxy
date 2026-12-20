@@ -20,13 +20,6 @@ it('opens an editable report without submitting or requiring a note', () => {
   expect(screen.getByText('Try to reproduce the problem')).toBeTruthy();
 });
 
-it('offers a manual form beside a handled chat failure', async () => {
-  const { ErrorToast } = await import('../chat/chat-surface/ErrorToast');
-  render(<ErrorToast text="private" />);
-  fireEvent.click(screen.getByText('Report a bug'));
-  expect(screen.getByRole('textbox')).toHaveValue('');
-});
-
 it('opens directly from a palette request with the previous view selected', async () => {
   const { requestBugReport } = await import('./useBugReport');
   requestBugReport('automations');

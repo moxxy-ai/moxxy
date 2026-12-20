@@ -186,13 +186,24 @@ async function automaticSend(report: ErrorReport): Promise<boolean> {
 }
 
 /** An error the window caught: the report to show, sent already when diagnostics is on. */
-export async function captureError(error: RawError, process: ErrorReportProcess, category: Diagnostic['category'] = 'application'): Promise<CapturedError> {
+export async function captureError(
+  error: RawError,
+  process: ErrorReportProcess,
+  category: Diagnostic['category'] = 'application',
+  onPrepared?: (manual: ErrorReport | null) => void,
+): Promise<CapturedError> {
+  let report: ErrorReport | null = null;
   try {
     const raw = config ? buildErrorReport(error ?? {}, process, config) : null;
     if (recordedUntil > Date.now() && raw) reproduced = raw;
     const diagnostic = context(category);
     if (raw?.errorCode === 'RUNNER_NOT_CONNECTED') diagnostic.state.targetConnected = false;
-    const report = raw ? { ...raw, diagnostic } : null;
+    if (raw) report = { ...raw, diagnostic };
+  } catch {
+    // The failure still needs to be visible even when no report can be built.
+  }
+  try {
+    onPrepared?.(report && canSend() && !diagnosticsOn() ? report : null);
     if (!report) return { report: null, autoSent: false, canSend: false };
     const autoSent = await automaticSend(report);
     return { report, autoSent, canSend: canSend() };
