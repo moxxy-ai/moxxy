@@ -371,3 +371,85 @@ describe('chat send failure notice', () => {
     expect(await sendFailure('background')).toEqual([]);
   });
 });
+
+it('separates missing workspaces and dropped connections at the same send site', async () => {
+  const { instrument } = await import('./observe');
+  const { IpcError } = await import('@moxxy/desktop-ipc-contract/dispatch');
+  await updatePrivacy({ errorDiagnostics: true });
+  for (const code of ['no-workspace', 'not-connected', 'no-workspace']) {
+    await expect(instrument('session.runTurn', {}, async () => {
+      throw new IpcError(code, 'private');
+    })).rejects.toThrow('private');
+  }
+  await vi.waitFor(() => expect(events).toHaveLength(2));
+  expect(events).toEqual(expect.arrayContaining(['no_workspace', 'not_connected'].map(cause =>
+    expect.objectContaining({ diagnostic: expect.objectContaining({ failure: { source: 'connection', cause } }) }))));
+});
+
+it('carries only safe tool validation details into a recorded reproduction', async () => {
+  const { trackTurn } = await import('./turn');
+  setRecording(true);
+  const turn = trackTurn('turn', { activeProvider: 'custom' });
+  const call = { turnId: 'turn', callId: 'private' };
+  const validation = { stage: 'input', field: 'command', rule: 'type', expected: 'string', received: 'number' };
+  turn.event({ ...call, type: 'tool_call_requested', name: 'terminal', input: { command: 12345 } });
+  turn.event({ ...call, type: 'tool_result', ok: false, error: { kind: 'threw', message: 'private', validation } });
+  const preview = previewFeedback({ area: 'terminal', symptom: 'error' });
+  expect(preview?.diagnostic?.failure).toEqual({ source: 'tool', cause: 'invalid_input', operation: 'run',
+    field: 'command', rule: 'type', expected: 'string', received: 'number' });
+  expect(JSON.stringify(preview)).not.toMatch(/12345|private/);
+  expect(events).toHaveLength(0);
+  setRecording(false);
+  expect(previewFeedback({ area: 'terminal', symptom: 'error' })?.diagnostic?.failure).toBeUndefined();
+});
+
+it('reports a timeout and a validation error independently and drops unrecognized tool fields', async () => {
+  const { trackTurn } = await import('./turn');
+  await updatePrivacy({ errorDiagnostics: true });
+  const turn = trackTurn('turn', { activeProvider: 'custom' });
+  const issues = [{ kind: 'timeout' }, { kind: 'threw', validation: { stage: 'output', field: 'private',
+    rule: 'schema', received: 'private', raw: 'private' } }, { kind: 'denied' }, { kind: 'aborted' }];
+  for (const error of issues) {
+    const call = { turnId: 'turn', callId: error.kind };
+    turn.event({ ...call, type: 'tool_call_requested', name: 'browser_click' });
+    turn.event({ ...call, type: 'tool_result', ok: false, error });
+  }
+  await vi.waitFor(() => expect(events).toHaveLength(2));
+  expect(events).toContainEqual(expect.objectContaining({ diagnostic: expect.objectContaining({
+    failure: { source: 'tool', operation: 'click', cause: 'invalid_output', rule: 'schema' },
+  }) }));
+  expect(JSON.stringify(events)).not.toContain('private');
+});
+
+it('retains the renderer exit code and its last known responsiveness over a restart', async () => {
+  const { recordRendererExit } = await import('./error-reports');
+  recordRendererExit({ reason: 'crashed', exitCode: -1073741819 }, 'unresponsive');
+  configure();
+  expect(pendingCrashForReview()).toMatchObject({
+    errorCode: 'crashed', frames: [], diagnostic: {
+      failure: { source: 'renderer', cause: 'crashed', exitCode: -1073741819, phase: 'unresponsive' },
+    },
+  });
+  await dismissPendingCrash();
+  recordRendererExit({ reason: 'clean-exit', exitCode: 0 }, 'ready');
+  expect(pendingCrashForReview()).toBeNull();
+});
+
+it('freezes the failing state and action timeline before returning to Settings to review', async () => {
+  const { instrument } = await import('./observe');
+  const { IpcError } = await import('@moxxy/desktop-ipc-contract/dispatch');
+  setRecording(true);
+  updateDiagnosticState({ view: 'chat', workspaceCount: 0 });
+  await expect(instrument('session.runTurn', {}, async () => {
+    throw new IpcError('no-workspace', 'no active workspace');
+  })).rejects.toThrow();
+  updateDiagnosticState({ view: 'settings', workspaceCount: 1 });
+  recordDiagnosticStep('view', undefined, 'settings');
+  const report = previewFeedback({ area: 'chat', symptom: 'error' });
+  expect(report?.diagnostic).toMatchObject({
+    state: { view: 'chat', workspaceCount: 0, targetConnected: false, lastAction: 'send' },
+    steps: [{ action: 'send', outcome: 'failure' }],
+    failure: { source: 'connection', cause: 'no_workspace' },
+  });
+  expect(events).toHaveLength(0);
+});

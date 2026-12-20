@@ -1,3 +1,4 @@
+import { ToolValidationError } from './tool-validation.js';
 import { asToolCallId } from './ids.js';
 import type { EmittedEvent, MoxxyEvent } from './events.js';
 import type { ModeContext } from './mode.js';
@@ -137,7 +138,10 @@ export async function* dispatchToolCall(
         source: 'tool',
         callId: asToolCallId(t.id),
         ok: false,
-        error: { kind, message },
+        error: {
+          kind, message,
+          ...(kind === 'threw' && err instanceof ToolValidationError ? { validation: err.validation } : {}),
+        },
       });
     }
   } catch (err) {

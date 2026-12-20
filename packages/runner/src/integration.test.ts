@@ -2368,3 +2368,39 @@ function assertQuestions(remote: RemoteSession) {
   if (!questions) throw new Error('RemoteSession has no questions slice');
   return questions;
 }
+
+it('delivers the validation stage and type mismatch through the runner without the argument value', async () => {
+  const { dispatchToolCall } = await import('@moxxy/sdk');
+  const models = [{ id: 'offline', contextWindow: 8192, supportsTools: true, supportsStreaming: false }];
+  const session = new Session({ cwd: process.cwd(), logger: silentLogger, permissionResolver: autoAllowResolver });
+  session.pluginHost.registerStatic(definePlugin({
+    name: 'validation-test',
+    providers: [defineProvider({
+      name: 'offline', models,
+      createClient: () => ({ name: 'offline', models, stream() { throw new Error('No model calls in this mode'); } }),
+    })],
+    tools: [defineTool({
+      name: 'echo', description: 'Echo a string',
+      inputSchema: z.object({ command: z.string() }), handler: input => input.command,
+    })],
+    modes: [defineMode({
+      name: 'validate',
+      run: async function* (ctx) {
+        yield* dispatchToolCall(ctx, { id: 'mismatch', name: 'echo', input: { command: 12345 } }, 0);
+      },
+    })],
+  }));
+  session.providers.setActive('offline');
+  session.modes.setActive('validate');
+  const socketPath = tmpSocket();
+  servers.push(await startRunnerServer(session, { socketPath }));
+  const remote = await attach(socketPath);
+  const errors = [];
+  for await (const event of remote.runTurn('validate')) {
+    if (event.type === 'tool_result') errors.push(event.error);
+  }
+  expect(errors).toMatchObject([{ kind: 'threw', validation: {
+    stage: 'input', field: 'command', rule: 'type', expected: 'string', received: 'number',
+  } }]);
+  expect(JSON.stringify(errors)).not.toContain('12345');
+});

@@ -70,7 +70,7 @@ import {
   autostartConfiguredChannels,
   startAnalytics,
   startErrorReports,
-  recordCrash,
+  recordRendererExit,
   recordUncaughtError,
   type LoopbackServer,
   type SelfSignedCert,
@@ -360,10 +360,19 @@ async function createWindow(): Promise<void> {
       webviewTag: true,
     },
   });
-  // A renderer that dies (out of memory, killed, crashed) leaves only a short
-  // summary on disk — reason and time, never the page — for the next start.
+  // The host can still describe a dead renderer even when it left no JS stack.
+  let rendererReady = false;
+  let unresponsive = false;
+  mainWindow.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) rendererReady = false;
+  });
+  mainWindow.webContents.on('dom-ready', () => { rendererReady = true; });
+  mainWindow.webContents.on('unresponsive', () => { unresponsive = true; });
+  mainWindow.webContents.on('responsive', () => { unresponsive = false; });
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
-    if (details.reason !== 'clean-exit') recordCrash({ errorType: 'RendererGone', reason: details.reason }, 'renderer');
+    recordRendererExit(details, unresponsive ? 'unresponsive' : rendererReady ? 'ready' : 'loading');
+    rendererReady = false;
+    unresponsive = false;
   });
   // Publish the bridge before any runner spawns, so the first one already
   // inherits its address. Failure is not fatal: the plugin simply falls back to
@@ -930,8 +939,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('deepLink:drain', (): DeepLinkPayload[] => deepLinks.drain());
 
   // Before the window exists, so a crash of its very first page is caught too.
-  // Sends a crash left by the last run only if the person turned basic data
-  // on; otherwise it waits for them to look at it.
+  // A pending crash requires diagnostics consent at capture and delivery
+  // or explicit confirmation after review.
   startErrorReports({
     endpoint: __ERROR_REPORTS_URL__,
     appVersion: process.env.MOXXY_APP_BUNDLE_VERSION ?? app.getVersion(),

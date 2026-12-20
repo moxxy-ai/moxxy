@@ -1,3 +1,4 @@
+import { failureKey } from '@moxxy/desktop-ipc-contract/error-report';
 import { createEventEnvelope, getEnvelopeEndpointWithUrlEncodedAuth, makeDsn, serializeEnvelope } from '@sentry/core';
 
 // Only the envelope helpers of `@sentry/core`: no Sentry client, nothing
@@ -25,6 +26,7 @@ export function toSentryEvent(report) {
   }
   const crash = report.kind === 'crash';
   const { diagnostic, feedback } = report;
+  const failure = diagnostic?.failure;
   const time = Date.parse(report.occurredAt) / 1000;
   const location = report.frames[0];
   return {
@@ -36,15 +38,21 @@ export function toSentryEvent(report) {
     ...(report.buildId ? { dist: report.buildId } : {}),
     ...(images.size ? { debug_meta: { images: [...images.values()] } } : {}),
     environment: report.environment,
-    tags: { process: report.process, kind: report.kind, ...(diagnostic ? { category: diagnostic.category } : {}) },
+    tags: {
+      process: report.process, kind: report.kind,
+      ...(diagnostic ? { category: diagnostic.category } : {}),
+      ...(failure ? { cause: failure.cause } : {}),
+    },
     contexts: {
       os: { name: osNames[report.platform] }, device: { arch: report.arch },
       ...(diagnostic ? { desktop: diagnostic.state } : {}),
+      ...(failure ? { failure } : {}),
       ...(feedback ? { feedback } : {}),
     },
     ...(diagnostic ? {
       fingerprint: [report.process, report.errorCode ?? report.errorType,
-        location?.function ?? location?.file ?? diagnostic.state.view, feedback?.symptom ?? ''],
+        location?.function ?? location?.file ?? diagnostic.state.view, feedback?.symptom ?? '',
+        ...(failure ? [failureKey(failure)] : [])],
       breadcrumbs: diagnostic.steps.map(({ action, ageMs, ...data }) => ({
         category: 'desktop', message: action, timestamp: time - ageMs / 1000, data,
       })),

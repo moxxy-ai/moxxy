@@ -32,13 +32,25 @@ Answers: `202` when every event was forwarded or had already been forwarded, `50
 ```
 
 - The optional `diagnostic` field includes typed state, category and up to 50 recent actions. The optional `feedback` field is required for `manual` and forbidden on automatic reports. The relay rejects notes that still match the local redaction rules.
+- Deploy the relay before updating Desktop. The optional `diagnostic.failure` object requires this version of the strict schema. Older reports still work. Tool validation details require runner protocol 40 or later.
 - There is no exception message field. `frames` holds at most 40 locations inside the app bundle (`app:///dist/…` or `app:///dist-electron/…`).
 - New builds can include `buildId` and a `debugId` on each frame. Both must be UUIDs. The relay maps them to `dist` and `debug_meta.images`. Deploy this contract before releasing a desktop that includes those fields.
 - Any other field or value is a `400`. The other answers are the same as for events, plus `503` when the relay has no `GLITCHTIP_DSN`.
 
 ## What it sends to GlitchTip
 
-The relay sends one Sentry envelope to the DSN's project with the report's fields as an event (`release` is `moxxy-desktop@<appVersion>`, `environment` is the report's), with no user, request or server name. Diagnostic state goes in `contexts.desktop`, actions in breadcrumbs and reviewed feedback in `contexts.feedback`. Fingerprints use process, code or type, location and symptom. Configure new-issue alerts for production only. GlitchTip receives requests from the relay without the desktop's headers. The same in-memory retry protection applies to both routes.
+The relay sends one Sentry envelope to the DSN's project with the report's fields as an event (`release` is `moxxy-desktop@<appVersion>`, `environment` is the report's), with no user, request or server name. Diagnostic state goes in `contexts.desktop`, actions in breadcrumbs and reviewed feedback in `contexts.feedback`. Fingerprints use process, code or type, location, symptom and the bounded failure key. Configure new-issue alerts for production only. GlitchTip receives requests from the relay without the desktop's headers. The same in-memory retry protection applies to both routes.
+
+### Reading failure details
+
+Filter by the `cause` tag and inspect `contexts.failure`. A breadcrumb describes an observed action. It need not have caused the failure.
+
+| Source | Interpretation |
+|---|---|
+| `tool` | `invalid_input` happens before execution. `invalid_output` can follow a side effect. Compare the approved field and type labels to the schema. `timeout` and `failed` carry no raw output. |
+| `connection` | `no_workspace` indicates a missing target workspace. `not_connected` indicates a missing runner connection. `link_closed` indicates a lost session. The foreground connection can differ from the affected target. |
+| `runner` | The supervisor supplies its last phase and a process exit code or signal. A lost session can precede the exit notification. The signal cannot establish the sender. |
+| `renderer` | The window supplies its loading, ready or unresponsive state along with the observed exit reason and code. Native process exits can have no JS frames to resolve. |
 
 ## What it sends to OpenPanel
 

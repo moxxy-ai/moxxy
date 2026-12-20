@@ -169,3 +169,21 @@ test('delivers only the reviewed manual fields and groups diagnostics without th
   assert.equal(JSON.stringify(event.fingerprint).includes(feedback.note), false);
   assert.equal((await relay.post(report({ feedback }))).status, 400);
 });
+
+test('keeps bounded causes searchable and groups distinct tool failures separately', async (t) => {
+  const gt = await startGlitchTip(t);
+  const relay = await startRelay(t, { glitchtipDsn: gt.dsn });
+  const post = failure => relay.post(report({ errorType: 'OperationError', process: 'runner',
+    errorCode: 'TERMINAL_EXECUTION_FAILED', frames: [], diagnostic: {
+      version: 2, state: { view: 'terminal' }, category: 'application', steps: [], failure,
+    } }));
+  const invalid = { source: 'tool', cause: 'invalid_input', operation: 'run', field: 'command',
+    rule: 'type', expected: 'string', received: 'number' };
+  assert.equal((await post(invalid)).status, 202);
+  assert.equal((await post({ source: 'tool', cause: 'timeout', operation: 'run' })).status, 202);
+  assert.equal((await post({ ...invalid, value: 'private' })).status, 400);
+  const [input, timeout] = gt.calls.map(c => c.lines[2]);
+  assert.deepEqual(input.contexts.failure, invalid);
+  assert.equal(input.tags.cause, 'invalid_input');
+  assert.notDeepEqual(input.fingerprint, timeout.fingerprint);
+});

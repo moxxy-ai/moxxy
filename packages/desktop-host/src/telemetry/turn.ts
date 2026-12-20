@@ -1,3 +1,4 @@
+import { validationField, validationType, validationRule, type Failure } from '@moxxy/desktop-ipc-contract/error-report';
 import { efforts, models, providers, type Measurement, type Outcome } from '@moxxy/desktop-ipc-contract/telemetry';
 import type { SessionInfo, UserPromptAttachment } from '@moxxy/sdk';
 import { consentAtStart, recordFeatureUsed, recordMeasurement, recordTaskCompleted } from './analytics';
@@ -32,6 +33,27 @@ function approved(name: string): Pick<Tool,'tool'|'operation'> | undefined {
   const native = computer.get(name);
   if (native) return { tool: 'computer', operation: native };
   return undefined;
+}
+
+// Tool results may come from older runners and third-party plugins. Never copy
+// the validation object or infer a cause from a tool's free-form message.
+function toolFailure(operation: Operation, outcome: Outcome, error: unknown): Failure {
+  const base = { source: 'tool', operation } as const;
+  if (outcome === 'timeout') return { ...base, cause: 'timeout' };
+  const issue = error && typeof error === 'object' && 'validation' in error ? error.validation : null;
+  if (!issue || typeof issue !== 'object' || !('stage' in issue)
+    || (issue.stage !== 'input' && issue.stage !== 'output')) return { ...base, cause: 'failed' };
+  const field = validationField.safeParse('field' in issue ? issue.field : undefined);
+  const rule = validationRule.safeParse('rule' in issue ? issue.rule : undefined);
+  const expected = validationType.safeParse('expected' in issue ? issue.expected : undefined);
+  const received = validationType.safeParse('received' in issue ? issue.received : undefined);
+  return {
+    ...base, cause: issue.stage === 'input' ? 'invalid_input' : 'invalid_output',
+    ...(field.success ? { field: field.data } : {}),
+    ...(rule.success ? { rule: rule.data } : {}),
+    ...(expected.success ? { expected: expected.data } : {}),
+    ...(received.success ? { received: received.data } : {}),
+  };
 }
 
 const agentConnections: Partial<Record<Model['provider'], Model['connection']>> = {
@@ -89,14 +111,16 @@ export function trackTurn(id: string, info: Info, override?: string) {
   action('send', 'started');
   void observe({ kind:'setup', step:'message' });
 
-  function complete(callId: string, outcome: Outcome) {
+  function complete(callId: string, outcome: Outcome, error?: unknown) {
     const call = calls.get(callId);
     if (!call) return;
     calls.delete(callId);
     const { tool, operation } = call;
     recordDiagnosticStep(tool, outcome);
     if (grant.features()) void recordMeasurement({ name:'desktop_tool', data: { tool, operation, outcome, durationMs: elapsedMs(call.start) } });
-    reportFailure(tool, outcome, undefined, true);
+    if (outcome === 'timeout' || outcome === 'failure') {
+      reportFailure(tool, outcome, { process: 'runner', failure: toolFailure(operation, outcome, error) });
+    }
   }
 
   function event(signal: Signal) {
@@ -141,7 +165,7 @@ export function trackTurn(id: string, info: Info, override?: string) {
     if (signal.type === 'tool_result') {
       const error = signal.error;
       const kind = error && typeof error === 'object' && 'kind' in error ? error.kind : undefined;
-      complete(key, signal.ok ? 'success' : kind === 'denied' || kind === 'timeout' ? kind : kind === 'aborted' ? 'cancelled' : 'failure');
+      complete(key, signal.ok ? 'success' : kind === 'denied' || kind === 'timeout' ? kind : kind === 'aborted' ? 'cancelled' : 'failure', error);
     }
   }
 
@@ -162,7 +186,7 @@ export function trackTurn(id: string, info: Info, override?: string) {
       void recordMeasurement({ name:'desktop_model', data: { ...details, outcome, durationMs, firstTokenMs } });
       timing('task', durationMs);
     } else recordDiagnosticStep('send', outcome);
-    reportFailure('send', outcome, error, true);
+    reportFailure('send', outcome, { process: 'runner', error });
     if (!grant.basic()) return;
     void recordMeasurement({ name:'desktop_task', data: { outcome } });
     if (outcome === 'success') {

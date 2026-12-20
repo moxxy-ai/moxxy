@@ -1,4 +1,5 @@
 import { broadcastHostEvent } from '../event-bus';
+import type { Failure } from '@moxxy/desktop-ipc-contract/error-report';
 import type { IpcCommandName } from '@moxxy/desktop-ipc-contract';
 import type { Action, Observation, Outcome, metrics } from '@moxxy/desktop-ipc-contract/telemetry';
 import { consentAtStart, recordFeatureUsed, recordActivity, recordIdle, recordMeasurement } from './analytics';
@@ -77,8 +78,13 @@ export function classify(error: unknown): Outcome {
   return 'failure';
 }
 
-export function reportFailure(operation: Action, outcome: Outcome, error?: unknown, runner = false): void {
-  const rejectedSend = operation === 'send' && !runner;
+export function reportFailure(
+  operation: Action,
+  outcome: Outcome,
+  options: { error?: unknown; process?: 'main' | 'runner'; failure?: Failure } = {},
+): void {
+  const { error, process = 'main' } = options;
+  const rejectedSend = operation === 'send' && process === 'main';
   if (rejectedSend && outcome === 'denied') {
     broadcastHostEvent('chat.sendFailed', { reason: 'denied', report: null });
   }
@@ -94,11 +100,21 @@ export function reportFailure(operation: Action, outcome: Outcome, error?: unkno
     : operation === 'send' && outcome === 'timeout' ? 'MODEL_RESPONSE_TIMEOUT' : failures[operation] ?? 'IPC_COMMAND_FAILED';
   const reason = code === 'no-workspace' ? 'workspace' : offline ? 'disconnected' : auth ? 'auth'
     : outcome === 'timeout' ? 'timeout' : network ? 'network' : 'other';
+  let failure = options.failure;
+  if (offline || operation === 'runner_disconnected') {
+    failure = {
+      source: 'connection',
+      cause: operation === 'runner_disconnected' ? 'link_closed'
+        : code === 'no-workspace' ? 'no_workspace' : 'not_connected',
+    };
+  }
   void captureError(
     { name: 'OperationError', code: stable, stack: error instanceof Error ? error.stack : undefined },
-    runner ? 'runner' : 'main',
-    category,
-    rejectedSend ? (report) => broadcastHostEvent('chat.sendFailed', { reason, report }) : undefined,
+    process,
+    {
+      category, failure,
+      onPrepared: rejectedSend ? (report) => broadcastHostEvent('chat.sendFailed', { reason, report }) : undefined,
+    },
   );
 }
 
@@ -149,7 +165,7 @@ export async function instrument<T>(channel: IpcCommandName, input: unknown, run
     const outcome = classify(error);
     if (grant.features()) action(operation, outcome, elapsedMs(start));
     else recordDiagnosticStep(operation, outcome);
-    reportFailure(operation, outcome, error);
+    reportFailure(operation, outcome, { error });
     if (operation === 'send' && grant.basic()) void recordMeasurement({ name: 'desktop_task', data: { outcome } });
     throw error;
   }

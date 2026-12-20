@@ -35,6 +35,10 @@ it.each([23, 0, 'stop'])('records only unexpected runner exits (%s)', async (exi
     if (exit === 23) {
       expect(pendingCrashForReview()).toMatchObject({
         process: 'runner', kind: 'crash', errorType: 'RunnerGone', errorCode: '23', frames: [],
+        diagnostic: {
+          state: { targetConnected: false },
+          failure: { source: 'runner', cause: 'exit', phase: 'spawning', exitCode: 23 },
+        },
       });
     } else {
       expect(pendingCrashForReview()).toBeNull();

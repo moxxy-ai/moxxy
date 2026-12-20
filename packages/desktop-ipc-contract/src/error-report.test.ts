@@ -116,3 +116,20 @@ it('masks common contact details and labeled credentials before a manual review'
   expect(maskNote('The app stopped after 3 tries')).toBe('The app stopped after 3 tries');
   expect(maskNote('Basic analytics is off')).toBe('Basic analytics is off');
 });
+
+it('accepts bounded failure details and excludes arguments, paths and log lines', () => {
+  const accepts = (failure: unknown) => parseErrorReport({
+    ...base, diagnostic: { version: 2, category: 'application', state: { view: 'chat' }, steps: [], failure },
+  }).ok;
+  const tool = { source: 'tool', cause: 'invalid_input', operation: 'run', rule: 'type',
+    field: 'command', expected: 'string', received: 'number' };
+  const crash = { source: 'renderer', cause: 'crashed', exitCode: -1073741819, phase: 'ready' };
+  for (const valid of [tool, crash, { ...crash, exitCode: 3221225477 },
+    { source: 'runner', cause: 'signal', signal: 'SIGKILL', phase: 'connected' },
+    { source: 'connection', cause: 'no_workspace' }]) expect(accepts(valid)).toBe(true);
+  for (const invalid of [{ ...tool, command: 'secret' }, { ...tool, field: 'private' },
+    { ...tool, received: 'private' }, { ...crash, exitCode: 4294967296 },
+    { ...crash, exitCode: 1.5 }, { ...crash, stderr: 'private' },
+    { source: 'runner', cause: 'signal', signal: 'private', phase: 'connected' },
+    { source: 'connection', cause: 'private' }]) expect(accepts(invalid)).toBe(false);
+});

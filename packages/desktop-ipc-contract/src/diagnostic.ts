@@ -1,5 +1,5 @@
 import { z } from 'zod/v3';
-import { actions, views, outcomes } from './measurements.js';
+import { actions, views, outcomes, measurements } from './measurements.js';
 
 export const symptoms = ['unresponsive', 'broken', 'error', 'slow', 'missing', 'other'] as const;
 const input = z.object({
@@ -20,8 +20,57 @@ export function maskNote(text: string): string {
 }
 
 export const feedbackSchema = input.refine((value) => !value.note || maskNote(value.note) === value.note);
+const exitCode = z.number().int().min(-2147483648).max(4294967295);
+export const runnerSignal = z.enum([
+  'SIGKILL', 'SIGSEGV', 'SIGABRT', 'SIGTERM', 'SIGINT', 'SIGILL', 'SIGBUS', 'SIGTRAP',
+  'SIGFPE', 'SIGHUP', 'SIGQUIT', 'SIGPIPE', 'SIGXCPU', 'SIGXFSZ', 'SIGSYS', 'other',
+]);
+export const rendererReason = z.enum([
+  'oom', 'killed', 'crashed', 'abnormal-exit', 'launch-failed', 'integrity-failure', 'memory-eviction',
+]);
+export const validationField = z.enum(['command', 'timeoutMs', 'url', 'text', 'key', 'action', 'uid']);
+export const validationType = z.enum(['string', 'number', 'boolean', 'object', 'array', 'null', 'undefined', 'integer']);
+export const validationRule = z.enum(['type', 'required', 'range', 'schema']);
+const runnerPhase = z.enum(['spawning', 'adopting', 'attaching', 'connected', 'reconnecting', 'other']);
+const failureSchema = z.union([
+  z.object({
+    source: z.literal('runner'), cause: z.literal('signal'), signal: runnerSignal, phase: runnerPhase,
+  }).strict(),
+  z.object({
+    source: z.literal('runner'), cause: z.literal('exit'), exitCode, phase: runnerPhase,
+  }).strict(),
+  z.object({
+    source: z.literal('renderer'), cause: rendererReason, exitCode,
+    phase: z.enum(['loading', 'ready', 'unresponsive']),
+  }).strict(),
+  z.object({
+    source: z.literal('connection'), cause: z.enum(['no_workspace', 'not_connected', 'link_closed']),
+  }).strict(),
+  z.object({
+    source: z.literal('tool'), cause: z.enum(['invalid_input', 'invalid_output', 'timeout', 'failed']),
+    operation: measurements.desktop_tool.shape.operation, rule: validationRule.optional(),
+    field: validationField.optional(), expected: validationType.optional(), received: validationType.optional(),
+  }).strict(),
+]);
+export type Failure = z.infer<typeof failureSchema>;
+
+/** Shared by local suppression and remote grouping. No free text or timestamps. */
+export function failureKey(failure: Failure): string {
+  switch (failure.source) {
+    case 'tool':
+      return [failure.cause, failure.operation, failure.field, failure.rule, failure.expected, failure.received].join('/');
+    case 'runner':
+      return [failure.cause, failure.cause === 'exit' ? failure.exitCode : failure.signal].join('/');
+    case 'renderer':
+      return [failure.cause, failure.exitCode].join('/');
+    case 'connection':
+      return failure.cause;
+  }
+}
+
 export const diagnosticSchema = z.object({
   version: z.literal(2),
+  failure: failureSchema.optional(),
   category: z.enum(['application', 'configuration', 'provider', 'network', 'manual']),
   state: z.object({
     view: z.enum(views), workspaceCount: z.number().int().min(0).max(10000).optional(),

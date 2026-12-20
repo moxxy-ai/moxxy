@@ -1,4 +1,5 @@
 import type { EventId, PluginId, SessionId, SkillId, ToolCallId, TurnId } from './ids.js';
+import type { ToolValidation } from './tool-validation.js';
 import type { Principal } from './principal.js';
 
 export type EventSource = 'user' | 'model' | 'tool' | 'plugin' | 'system' | 'compactor';
@@ -181,7 +182,11 @@ export interface ToolResultEvent extends EventBase {
   readonly callId: ToolCallId;
   readonly ok: boolean;
   readonly output?: unknown;
-  readonly error?: { message: string; kind: 'aborted' | 'threw' | 'denied' | 'timeout' };
+  readonly error?: {
+    message: string;
+    kind: 'aborted' | 'threw' | 'denied' | 'timeout';
+    validation?: ToolValidation;
+  };
 }
 
 export interface SkillInvokedEvent extends EventBase {

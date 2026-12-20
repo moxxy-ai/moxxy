@@ -17,6 +17,9 @@ import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
   parseErrorReport,
+  failureKey,
+  rendererReason,
+  type Failure,
   maskNote,
   type Diagnostic,
   type Feedback,
@@ -127,9 +130,14 @@ export function previewFeedback(input: Feedback): ErrorReport | null {
   const report = buildErrorReport({ name: 'UserFeedback' }, sample?.process ?? 'renderer', config);
   if (!report) return null;
   const note = maskNote(input.note ?? '');
+  // Keep the failure's timestamp and breadcrumbs together. Opening the form
+  // can change the active view and the connection before review.
+  const diagnostic: Diagnostic = sample?.diagnostic
+    ? { ...sample.diagnostic, category: 'manual' }
+    : context('manual', true);
   return {
-    ...report, kind: 'manual', diagnostic: context('manual', true),
-    ...(sample ? { frames: sample.frames, errorType: sample.errorType } : {}),
+    ...report, kind: 'manual', diagnostic,
+    ...(sample ? { occurredAt: sample.occurredAt, frames: sample.frames, errorType: sample.errorType } : {}),
     ...(sample?.errorCode ? { errorCode: sample.errorCode } : {}),
     feedback: { area: input.area, symptom: input.symptom, ...(note ? { note } : {}) },
   };
@@ -146,11 +154,14 @@ function readPendingCrash(automatic = false): ErrorReport | null {
   }
 }
 
-function writePendingCrash(report: ErrorReport | null): void {
+function writePendingCrash(report: ErrorReport | null, failure?: Failure): void {
   try {
     if (!report) return;
     // Synchronous: the process may be about to end.
-    const payload = { ...report, diagnostic: context('application'), automaticAtCapture: diagnosticsOn() };
+    const diagnostic = context('application');
+    if (failure) diagnostic.failure = failure;
+    if (report.process === 'runner') diagnostic.state.targetConnected = false;
+    const payload = { ...report, diagnostic, automaticAtCapture: diagnosticsOn() };
     writeFileAtomicSync(crashReportPath(), JSON.stringify(payload), { mode: 0o600 });
   } catch {
     /* reporting never breaks the app */
@@ -169,7 +180,9 @@ export async function sendReport(report: ErrorReport): Promise<ErrorReportSendRe
 async function automaticSend(report: ErrorReport): Promise<boolean> {
   if (!config?.endpoint || !diagnosticsOn() || report.kind === 'manual') return false;
   const first = report.frames[0];
-  const key = [report.process, report.errorType, report.errorCode, first?.file, first?.line, first?.column].join('|');
+  const failure = report.diagnostic?.failure;
+  const key = [report.process, report.errorType, report.errorCode, failure && failureKey(failure),
+    first?.file, first?.line, first?.column].join('|');
   const now = Date.now();
   for (const [k, at] of recent) if (now - at >= fiveMinutes) recent.delete(k);
   if (recent.has(key) || recent.size >= 500) return false;
@@ -189,16 +202,26 @@ async function automaticSend(report: ErrorReport): Promise<boolean> {
 export async function captureError(
   error: RawError,
   process: ErrorReportProcess,
-  category: Diagnostic['category'] = 'application',
-  onPrepared?: (manual: ErrorReport | null) => void,
+  options: {
+    category?: Diagnostic['category'];
+    failure?: Failure | undefined;
+    onPrepared?: ((manual: ErrorReport | null) => void) | undefined;
+  } = {},
 ): Promise<CapturedError> {
+  const { category = 'application', failure, onPrepared } = options;
   let report: ErrorReport | null = null;
   try {
     const raw = config ? buildErrorReport(error ?? {}, process, config) : null;
-    if (recordedUntil > Date.now() && raw) reproduced = raw;
-    const diagnostic = context(category);
-    if (raw?.errorCode === 'RUNNER_NOT_CONNECTED') diagnostic.state.targetConnected = false;
-    if (raw) report = { ...raw, diagnostic };
+    if (raw) {
+      const snapshot = (manual: boolean): ErrorReport => {
+        const diagnostic = context(category, manual);
+        if (failure) diagnostic.failure = failure;
+        if (raw.errorCode === 'RUNNER_NOT_CONNECTED') diagnostic.state.targetConnected = false;
+        return { ...raw, diagnostic };
+      };
+      report = snapshot(false);
+      if (recordedUntil > Date.now()) reproduced = snapshot(true);
+    }
   } catch {
     // The failure still needs to be visible even when no report can be built.
   }
@@ -213,8 +236,22 @@ export async function captureError(
 }
 
 /** A process ended unexpectedly: keep its short report for the next start. */
-export function recordCrash(crash: { readonly errorType: string; readonly reason?: string }, process: ErrorReportProcess): void {
-  if (config) writePendingCrash(buildCrashReport(crash, process, config));
+export function recordCrash(
+  crash: { readonly errorType: string; readonly reason?: string },
+  process: ErrorReportProcess,
+  failure?: Failure,
+): void {
+  if (config) writePendingCrash(buildCrashReport(crash, process, config), failure);
+}
+
+export function recordRendererExit(
+  details: { reason: string; exitCode: number },
+  phase: Extract<Failure, { source: 'renderer' }>['phase'],
+): void {
+  if (details.reason === 'clean-exit') return;
+  const reason = rendererReason.safeParse(details.reason);
+  recordCrash({ errorType: 'RendererGone', reason: details.reason }, 'renderer',
+    reason.success ? { source: 'renderer', cause: reason.data, exitCode: details.exitCode, phase } : undefined);
 }
 
 /** An error nothing caught: keep its report for the next start. */

@@ -219,7 +219,8 @@ import type {
  * the installer, so the app it falls back to reads those files too.
  */
 /* v39: provider_request optionally identifies the execution path and direct authentication category. */
-export const RUNNER_PROTOCOL_VERSION = 39;
+/* v40: a failed tool_result may include structured input or output validation details. */
+export const RUNNER_PROTOCOL_VERSION = 40;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is

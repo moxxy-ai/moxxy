@@ -41,6 +41,7 @@ import type {
 } from '@moxxy/desktop-ipc-contract';
 import { augmentedPaths, resolveMoxxyCli, spawnCli, type CliInvocation } from './cli-resolver';
 import { redactSecrets } from './security';
+import { runnerSignal } from '@moxxy/desktop-ipc-contract/error-report';
 import { recordCrash, recordDiagnosticStep } from './telemetry/error-reports';
 import { runnerExtraEnv } from './runner-env';
 
@@ -430,7 +431,19 @@ export class RunnerSupervisor extends EventEmitter {
       child.once('exit', (code, signal) => {
         // A restart, workspace switch or shutdown terminates the child on purpose.
         if (!this.stopped && !child.killed && this.child === child && (signal || (code !== null && code !== 0))) {
-          recordCrash({ errorType: 'RunnerGone', reason: signal ?? String(code) }, 'runner');
+          const state = this.currentPhase.phase;
+          const phase = state === 'spawning' || state === 'attaching' || state === 'connected'
+            || state === 'adopting' || state === 'reconnecting' ? state : 'other';
+          if (signal) {
+            const known = runnerSignal.safeParse(signal);
+            recordCrash({ errorType: 'RunnerGone', reason: signal }, 'runner', {
+              source: 'runner', cause: 'signal', signal: known.success ? known.data : 'other', phase,
+            });
+          } else if (code !== null) {
+            recordCrash({ errorType: 'RunnerGone', reason: String(code) }, 'runner', {
+              source: 'runner', cause: 'exit', exitCode: code, phase,
+            });
+          }
         }
         this.pushLog('stderr', `child exited code=${code} signal=${signal}`);
       });
@@ -538,7 +551,7 @@ export class RunnerSupervisor extends EventEmitter {
 
     if (!this.stopped) {
       recordDiagnosticStep('runner_disconnected', 'failure');
-      reportFailure('runner_disconnected', 'failure', undefined, true);
+      reportFailure('runner_disconnected', 'failure', { process: 'runner' });
     }
     this.attemptWasStable = Date.now() - connectedAt >= STABLE_CONNECTION_MS;
     this.attempts += 1;

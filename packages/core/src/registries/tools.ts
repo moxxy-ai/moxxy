@@ -1,6 +1,6 @@
 import type { EventLogReader, QuestionAsker, SubagentSpawner, ToolContext, ToolDef } from '@moxxy/sdk';
 import type { Logger } from '../logger.js';
-import { asToolCallId, asSessionId, asTurnId } from '@moxxy/sdk';
+import { asToolCallId, asSessionId, asTurnId, ToolValidationError } from '@moxxy/sdk';
 
 export interface ToolRegistry {
   list(): ReadonlyArray<ToolDef>;
@@ -90,7 +90,9 @@ export class ToolRegistryImpl implements ToolRegistry {
     // the model exactly which fields are off and why, so it can retry.
     const parseResult = tool.inputSchema.safeParse(input);
     if (!parseResult.success) {
-      throw new Error(`Invalid input for ${name}: ${formatZodIssues(parseResult.error)}`);
+      throw new ToolValidationError(
+        `Invalid input for ${name}: ${formatZodIssues(parseResult.error)}`, 'input', parseResult.error.issues[0],
+      );
     }
     const parsed = parseResult.data;
 
@@ -114,8 +116,8 @@ export class ToolRegistryImpl implements ToolRegistry {
       // ZodError surface, and name the offending tool + fields.
       const outResult = tool.outputSchema.safeParse(result);
       if (!outResult.success) {
-        throw new Error(
-          `Tool ${name} produced invalid output: ${formatZodIssues(outResult.error)}`,
+        throw new ToolValidationError(
+          `Tool ${name} produced invalid output: ${formatZodIssues(outResult.error)}`, 'output', outResult.error.issues[0],
         );
       }
       return outResult.data;

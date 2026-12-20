@@ -61,6 +61,7 @@ export { samePrincipal, formatPrincipal } from './principal.js';
 
 export { verifyEd25519 } from './signature.js';
 
+export { ToolValidationError, type ToolValidation } from './tool-validation.js';
 export { TOOL_ICONS, isToolIcon, type ToolIcon } from './tool-icon.js';
 
 export type {
