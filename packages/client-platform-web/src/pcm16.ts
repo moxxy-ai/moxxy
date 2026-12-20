@@ -27,8 +27,46 @@ export function getAudioContextCtor(): typeof AudioContext | undefined {
   );
 }
 
+const EBML_MAGIC = [0x1a, 0x45, 0xdf, 0xa3] as const;
+const WEBM_CLUSTER = [0x1f, 0x43, 0xb6, 0x75] as const;
+const FTYP = [0x66, 0x74, 0x79, 0x70] as const; // 'ftyp'
+const MDAT = [0x6d, 0x64, 0x61, 0x74] as const; // 'mdat'
+
+function startsWithBytes(bytes: Uint8Array, prefix: ReadonlyArray<number>): boolean {
+  if (bytes.length < prefix.length) return false;
+  for (let i = 0; i < prefix.length; i++) if (bytes[i] !== prefix[i]) return false;
+  return true;
+}
+
+function containsBytes(bytes: Uint8Array, needle: ReadonlyArray<number>): boolean {
+  outer: for (let i = 0; i <= bytes.length - needle.length; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (bytes[i + j] !== needle[j]) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a recorded container carries no media frames at all. MediaRecorder
+ * stopped before the first audio packet (a very short press, or an input device
+ * that delivers no frames) emits a header-only WebM (~110 bytes, with no
+ * Cluster element) or MP4 (no `mdat`). Chromium's `decodeAudioData` rejects
+ * those with `EncodingError: Unable to decode audio data`; treat them like an
+ * empty capture so the UI can say "No speech detected" instead.
+ */
+export function isEmptyRecordingContainer(bytes: Uint8Array): boolean {
+  if (bytes.length === 0) return true;
+  if (startsWithBytes(bytes, EBML_MAGIC)) return !containsBytes(bytes, WEBM_CLUSTER);
+  if (containsBytes(bytes, FTYP)) return !containsBytes(bytes, MDAT);
+  return false;
+}
+
 export async function audioToPcm16(blob: Blob): Promise<Uint8Array> {
   const arrayBuffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+  if (isEmptyRecordingContainer(bytes)) return new Uint8Array(0);
   const Ctor = getAudioContextCtor();
   if (!Ctor) throw new Error('AudioContext is not available');
 
@@ -38,6 +76,10 @@ export async function audioToPcm16(blob: Blob): Promise<Uint8Array> {
   let decoded: AudioBuffer;
   try {
     decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+  } catch {
+    // Chromium's raw DOMException ("Unable to decode audio data") means nothing
+    // to the person holding the mic; surface an actionable message instead.
+    throw new Error('Couldn’t process the recording — check the microphone and try again.');
   } finally {
     void decodeCtx.close();
   }

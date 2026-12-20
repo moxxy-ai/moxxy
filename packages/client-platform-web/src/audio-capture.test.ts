@@ -236,6 +236,33 @@ describe('webAudioCapture.start', () => {
     expect(stop).toHaveBeenCalledTimes(1);
   });
 
+  it('a header-only WebM (stopped before the first audio frame) completes as an empty capture, not a decode error', async () => {
+    const stop = vi.fn();
+    const stream = fakeStream([stop]);
+    const rec = new FakeRecorder();
+
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: vi.fn(async () => stream) } });
+    vi.stubGlobal('window', {});
+    installRecorder(rec);
+
+    const onResult = vi.fn();
+    const onError = vi.fn();
+    const handle = await webAudioCapture.start({ onResult, onError });
+
+    // EBML magic + nothing else: what MediaRecorder emits for a sub-100 ms clip.
+    const header = new Uint8Array(110);
+    header.set([0x1a, 0x45, 0xdf, 0xa3], 0);
+    rec.dispatch('dataavailable', { data: new Blob([header], { type: 'audio/webm' }) });
+
+    handle.stop();
+    rec.dispatch('stop', {});
+
+    await vi.waitFor(() => expect(onResult).toHaveBeenCalledTimes(1));
+    expect(onError).not.toHaveBeenCalled();
+    expect(onResult.mock.calls[0]?.[0]).toMatchObject({ pcm16Base64: '', sampleCount: 0, peak: 0 });
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
   it('cancel releases the microphone and analyser without finalizing audio', async () => {
     const stop = vi.fn();
     const close = vi.fn(async () => undefined);

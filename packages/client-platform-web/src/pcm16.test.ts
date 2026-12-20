@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { pcm16Peak, uint8ArrayToBase64 } from './pcm16.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { audioToPcm16, isEmptyRecordingContainer, pcm16Peak, uint8ArrayToBase64 } from './pcm16.js';
 
 /** Build a PCM16 LE byte buffer from signed 16-bit samples. */
 function pcm(samples: number[]): Uint8Array {
@@ -66,5 +66,87 @@ describe('uint8ArrayToBase64', () => {
     const backing = new Uint8Array([9, 9, 1, 2, 3, 9, 9]);
     const view = backing.subarray(2, 5); // [1,2,3]
     expect(fromBase64(uint8ArrayToBase64(view))).toEqual(new Uint8Array([1, 2, 3]));
+  });
+});
+
+/** The ~110-byte WebM MediaRecorder emits when stopped before the first audio
+ *  packet: EBML header + Segment/Info/Tracks, no Cluster element. */
+function headerOnlyWebm(): Uint8Array {
+  const bytes = new Uint8Array(110);
+  bytes.set([0x1a, 0x45, 0xdf, 0xa3], 0);
+  bytes.set([0x77, 0x65, 0x62, 0x6d], 20); // 'webm'
+  return bytes;
+}
+
+function webmWithCluster(): Uint8Array {
+  const bytes = headerOnlyWebm();
+  bytes.set([0x1f, 0x43, 0xb6, 0x75], 100); // Cluster element id
+  return bytes;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('isEmptyRecordingContainer', () => {
+  it('treats an empty buffer as an empty recording', () => {
+    expect(isEmptyRecordingContainer(new Uint8Array(0))).toBe(true);
+  });
+
+  it('treats a header-only WebM (no Cluster) as empty', () => {
+    expect(isEmptyRecordingContainer(headerOnlyWebm())).toBe(true);
+  });
+
+  it('does not treat a WebM with a Cluster as empty', () => {
+    expect(isEmptyRecordingContainer(webmWithCluster())).toBe(false);
+  });
+
+  it('treats an MP4 with only an ftyp box (no mdat) as empty', () => {
+    const bytes = Uint8Array.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0, 0, 0, 0]);
+    expect(isEmptyRecordingContainer(bytes)).toBe(true);
+  });
+
+  it('does not treat an MP4 carrying an mdat box as empty', () => {
+    const bytes = Uint8Array.from([
+      0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0, 0, 0, 0, 0x6d, 0x64, 0x61, 0x74,
+    ]);
+    expect(isEmptyRecordingContainer(bytes)).toBe(false);
+  });
+
+  it('leaves other containers (e.g. WAV) to the decoder', () => {
+    const wav = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
+    expect(isEmptyRecordingContainer(wav)).toBe(false);
+  });
+});
+
+describe('audioToPcm16', () => {
+  it('returns an empty capture for a header-only recording without touching AudioContext', async () => {
+    const decodeAudioData = vi.fn();
+    const AudioContextCtor = vi.fn(function () {
+      return { decodeAudioData, close: vi.fn() };
+    });
+    vi.stubGlobal('window', { AudioContext: AudioContextCtor });
+
+    const pcm16 = await audioToPcm16(new Blob([headerOnlyWebm()], { type: 'audio/webm' }));
+
+    expect(pcm16.byteLength).toBe(0);
+    expect(AudioContextCtor).not.toHaveBeenCalled();
+    expect(decodeAudioData).not.toHaveBeenCalled();
+  });
+
+  it('replaces Chromium’s EncodingError with an actionable message and closes the context', async () => {
+    const close = vi.fn();
+    const decodeAudioData = vi.fn(async () => {
+      throw new DOMException('Unable to decode audio data', 'EncodingError');
+    });
+    const AudioContextCtor = vi.fn(function () {
+      return { decodeAudioData, close };
+    });
+    vi.stubGlobal('window', { AudioContext: AudioContextCtor });
+
+    await expect(
+      audioToPcm16(new Blob([webmWithCluster()], { type: 'audio/webm' })),
+    ).rejects.toThrow('Couldn’t process the recording — check the microphone and try again.');
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });
