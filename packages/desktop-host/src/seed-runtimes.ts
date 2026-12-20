@@ -181,6 +181,8 @@ export interface PrepareRuntimesOptions extends SeedRuntimesOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** The PATH the person's terminal has; defaults to asking their login shell. */
   readonly loginShellPath?: () => Promise<string | null>;
+  /** How unpacking went, when this launch unpacked a runtime or failed to. */
+  readonly onUnpacked?: (result: { outcome: 'success' | 'failure'; durationMs: number; error?: unknown }) => void;
 }
 
 /**
@@ -194,9 +196,20 @@ export function prepareBundledRuntimes(opts: PrepareRuntimesOptions): Promise<vo
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
   const terminalPath = (opts.loginShellPath ?? (() => readLoginShellPath({ env, platform, ...(opts.log ? { log: opts.log } : {}) })))().catch(() => null);
-  const seeded = seedRuntimesFromResources(opts).catch((error: unknown) => {
+  const started = Date.now();
+  const unpacked = (outcome: 'success' | 'failure', error?: unknown): void => {
+    try {
+      opts.onUnpacked?.({ outcome, durationMs: Date.now() - started, ...(error === undefined ? {} : { error }) });
+    } catch {
+      /* a listener never stops the start */
+    }
+  };
+  const seeded = seedRuntimesFromResources(opts).then((result) => {
+    if (result.copied.length > 0) unpacked('success');
+  }, (error: unknown) => {
     const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : '';
     opts.log?.(`runtimes-seed: ${error instanceof Error ? error.message : String(error)}${cause}`);
+    unpacked('failure', error);
   });
   ready = Promise.all([terminalPath, seeded]).then(([loginShellPath]) => {
     if (loginShellPath) env.PATH = withLoginShellPath(env.PATH, loginShellPath, platform === 'win32' ? ';' : ':');

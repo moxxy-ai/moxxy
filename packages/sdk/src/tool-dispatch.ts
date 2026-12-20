@@ -141,6 +141,7 @@ export async function* dispatchToolCall(
         error: {
           kind, message,
           ...(kind === 'threw' && err instanceof ToolValidationError ? { validation: err.validation } : {}),
+          ...(kind === 'threw' && machineCode(err) ? { code: machineCode(err) } : {}),
         },
       });
     }
@@ -163,6 +164,12 @@ export async function* dispatchToolCall(
       error: { kind: 'threw', message: `${prefix}: ${message}` },
     });
   }
+}
+
+/** A tool's short machine code (`app_not_allowed`, `EISDIR`), never free text. */
+function machineCode(err: unknown): string | undefined {
+  const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined;
+  return typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(code) ? code : undefined;
 }
 
 function hookDeny(verdict: ToolCallVerdict): string | null {

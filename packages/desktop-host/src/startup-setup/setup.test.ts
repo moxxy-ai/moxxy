@@ -87,4 +87,21 @@ describe('StartupSetup', () => {
 
     expect(setup.snapshot()).toMatchObject({ phase: 'done', steps: [{ status: 'done' }, { status: 'done' }] });
   });
+
+  it('tells how each listed step went and how long it took, and nothing about unlisted work', async () => {
+    const results: Array<[string, string, number]> = [];
+    const setup = new StartupSetup({ onStepResult: (id, outcome, durationMs) => results.push([id, outcome, durationMs]) });
+    setup.begin('install', ['extensions', 'components']);
+
+    await setup.step('extensions', async () => 'seeded');
+    await setup.step('components', async () => {
+      throw new Error('npm is offline');
+    });
+    await setup.step('connections', async () => undefined);
+
+    expect(results).toEqual([
+      ['extensions', 'success', expect.any(Number)],
+      ['components', 'failure', expect.any(Number)],
+    ]);
+  });
 });

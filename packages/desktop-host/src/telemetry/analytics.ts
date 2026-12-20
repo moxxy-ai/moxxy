@@ -101,6 +101,18 @@ const basic = new Set<AnalyticsEventName>([
   'desktop_active_time', 'desktop_activation', 'desktop_launch', 'desktop_task', 'desktop_setup',
 ]);
 
+/**
+ * Keep at most {@link MAX_QUEUED_EVENTS}. Optional measurements go first, oldest
+ * first, so a long offline stretch or a busy task never pushes out the start of
+ * measurement, the active days or the finished tasks.
+ */
+function bounded(queue: AnalyticsEvent[]): AnalyticsEvent[] {
+  let excess = queue.length - MAX_QUEUED_EVENTS;
+  if (excess <= 0) return queue;
+  const kept = queue.filter((event) => basic.has(event.name) || excess-- <= 0);
+  return kept.slice(-MAX_QUEUED_EVENTS);
+}
+
 function eligible(queue: ReadonlyArray<AnalyticsEvent>): AnalyticsEvent[] {
   const oldest = now().getTime() - MAX_EVENT_AGE_MS;
   const features = featuresOn();
@@ -160,7 +172,7 @@ async function record(extra: (state: AnalyticsState) => ReadonlyArray<AnalyticsE
         ...extra(state),
         activate && !state.activated ? measured(state, { name: 'desktop_activation', data: {} }) : null,
       ].filter((event): event is AnalyticsEvent => event !== null && parseAnalyticsBatch({ events: [event] }).ok);
-      const queue = eligible([...state.queue, ...added]).slice(-MAX_QUEUED_EVENTS);
+      const queue = bounded(eligible([...state.queue, ...added]));
       await writeAnalyticsState({
         ...state, firstLaunchRecorded: true, activated: !!state.activated || activate,
         ...(activity ? { lastInteraction: time, lastActiveDay: today } : {}), queue,
@@ -203,6 +215,30 @@ export async function recordFeatureUsed(feature: AnalyticsFeature): Promise<void
   return record((state) => (featuresOn() ? [eventFor(state, 'desktop_feature_used', feature)] : []));
 }
 
+type SetupResult = Extract<Measurement, { name: 'desktop_setup' }>['data'];
+/** What this launch installed before the person could answer: kept in memory only. */
+let setupResults: SetupResult[] = [];
+
+/**
+ * The runtime or the CLI this launch prepared, and how it went. A first launch
+ * prepares them while the person is still reading the analytics question, so the
+ * result waits in memory and is counted only if they agree; it is forgotten when
+ * they decline or Moxxy quits first.
+ */
+export function recordSetupResult(step: 'node' | 'cli', outcome: 'success' | 'failure', durationMs: number): Promise<void> {
+  const data: SetupResult = { step, outcome, durationMs: Math.min(86_400_000, Math.max(0, Math.round(durationMs))) };
+  if (config?.endpoint && essentialOn()) return recordMeasurement({ name: 'desktop_setup', data });
+  if (setupResults.length < 10) setupResults.push(data);
+  return Promise.resolve();
+}
+
+function recordSetupResults(): Promise<void> {
+  if (setupResults.length === 0 || !config?.endpoint || !essentialOn()) return Promise.resolve();
+  const results = setupResults;
+  setupResults = [];
+  return record((state) => results.map((data) => measured(state, { name: 'desktop_setup', data })));
+}
+
 /** Start a new measurement period with a new id, counting its start. */
 export async function startAnalyticsPeriod(): Promise<void> {
   period++;
@@ -211,11 +247,13 @@ export async function startAnalyticsPeriod(): Promise<void> {
     await writeAnalyticsState(newAnalyticsState(now()));
   });
   await record();
+  await recordSetupResults();
 }
 
 /** End the period: cancel a send in flight and remove the id and the queue. */
 export async function endAnalyticsPeriod(): Promise<void> {
   period++;
+  setupResults = [];
   resetActivity();
   inflight?.abort();
   if (timer) clearTimeout(timer);
@@ -337,5 +375,8 @@ function schedule(delayMs: number): void {
  */
 export function startAnalytics(next: Omit<AnalyticsConfig, 'autoFlush' | 'now'>): void {
   configureAnalytics({ ...next, autoFlush: true });
-  void recordMeasurement({ name: 'desktop_launch', data: {} }).then(() => flushAnalytics()).catch(() => undefined);
+  void recordMeasurement({ name: 'desktop_launch', data: {} })
+    .then(() => recordSetupResults())
+    .then(() => flushAnalytics())
+    .catch(() => undefined);
 }

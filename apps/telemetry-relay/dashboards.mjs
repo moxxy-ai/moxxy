@@ -17,6 +17,15 @@ function report(name, events, by = [], options = {}) {
 const daily = { chartType: 'linear', segment: 'user' };
 const success = [filter('outcome', 'success')];
 const meanTime = { segment: 'property_average', property: 'durationMs', unit: 'ms' };
+const calls = { segment: 'property_sum', property: 'count' };
+const installSteps = { name: 'properties.step', operator: 'is', type: 'string', value: ['node', 'cli'] };
+
+// Total successful time (A) over successful calls (B), per tool.
+function meanPerCall(name) {
+  const time = report(name, ['tool'], ['tool'], { segment: 'property_sum', property: 'durationMs', filters: success });
+  const count = report(name, ['tool'], [], { ...calls, filters: success }).series[0];
+  return { ...time, unit: 'ms', formula: 'A/B', series: [...time.series, { ...count, id: 'B' }] };
+}
 
 export const dashboards = [
   { name: 'Overview', reports: [
@@ -27,6 +36,7 @@ export const dashboards = [
   { name: 'Acquisition & Activation', reports: [
     report('First measurement and first success', ['first_launch', 'activation'], [], daily),
     report('Setup steps reached', ['setup'], ['step'], { segment: 'user' }),
+    report('Automatic runtime and CLI setup', ['setup'], ['step', 'outcome'], { filters: [installSteps] }),
     report('Completed tasks', ['task_completed']),
   ] },
   { name: 'Retention', reports: [
@@ -48,9 +58,10 @@ export const dashboards = [
     report('Model outcomes', ['model'], ['model', 'outcome']),
   ] },
   { name: 'Moxxy Tools', reports: [
-    report('Operations by tool', ['tool'], ['tool', 'operation']),
-    report('Tool outcomes', ['tool'], ['tool', 'outcome']),
-    report('Mean successful execution time', ['tool'], ['tool'], { ...meanTime, filters: success }),
+    // One event stands for `count` calls of one kind in a task, so the charts add up `count`.
+    report('Operations by tool', ['tool'], ['tool', 'operation'], calls),
+    report('Tool outcomes', ['tool'], ['tool', 'outcome'], calls),
+    meanPerCall('Mean time per successful call'),
   ] },
   { name: 'Performance', reports: [
     report('Mean duration by metric', ['performance'], ['metric'], meanTime),

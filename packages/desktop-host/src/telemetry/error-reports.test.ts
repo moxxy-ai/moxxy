@@ -453,3 +453,48 @@ it('freezes the failing state and action timeline before returning to Settings t
   });
   expect(events).toHaveLength(0);
 });
+
+it('names the system code behind a failed setup, also when the error wraps it', async () => {
+  const { instrument } = await import('./observe');
+  await updatePrivacy({ errorDiagnostics: true });
+  const cause = Object.assign(new Error("EISDIR: illegal operation on a directory, open '/Users/private/.moxxy/vault'"),
+    { code: 'EISDIR', syscall: 'open', path: '/Users/private/.moxxy/vault' });
+  await expect(instrument('onboarding.saveProviderKey', { provider: 'openai', secret: 'private' }, async () => {
+    throw new Error('vault: could not save the key', { cause });
+  })).rejects.toThrow();
+  await vi.waitFor(() => expect(events).toHaveLength(1));
+  expect(events[0]).toMatchObject({
+    errorCode: 'PROVIDER_SETUP_FAILED',
+    diagnostic: { category: 'configuration', failure: { source: 'system', cause: 'EISDIR', syscall: 'open' } },
+  });
+  expect(JSON.stringify(events)).not.toContain('private');
+});
+
+it('reports the machine code of a failed Computer Use step and nothing for a step a grant blocked', async () => {
+  const { trackTurn } = await import('./turn');
+  await updatePrivacy({ errorDiagnostics: true });
+  const turn = trackTurn('turn', { activeProvider: 'custom' });
+  for (const [callId, code] of [['a', 'app_not_allowed'], ['b', 'hit_test_mismatch'], ['c', 'private_code']] as const) {
+    turn.event({ type: 'tool_call_requested', turnId: 'turn', callId, name: 'computer_click' });
+    turn.event({ type: 'tool_result', turnId: 'turn', callId, ok: false, error: { kind: 'threw', code, message: 'private' } });
+  }
+  await vi.waitFor(() => expect(events).toHaveLength(2));
+  expect(events.map((event) => (event.diagnostic as { failure: unknown }).failure)).toEqual([
+    { source: 'tool', operation: 'click', cause: 'failed', code: 'hit_test_mismatch' },
+    { source: 'tool', operation: 'click', cause: 'failed' },
+  ]);
+  expect(JSON.stringify(events)).not.toContain('private');
+});
+
+it('reports a runtime the launch could not prepare, with its system code', async () => {
+  const { recordInstallResult } = await import('./observe');
+  await updatePrivacy({ errorDiagnostics: true });
+  recordInstallResult('node', 'success', 10);
+  recordInstallResult('cli', 'failure', 20, Object.assign(new Error('private'), { code: 'ENOSPC', syscall: 'write' }));
+  await vi.waitFor(() => expect(events).toHaveLength(1));
+  expect(events[0]).toMatchObject({
+    errorCode: 'CLI_INSTALL_FAILED',
+    diagnostic: { failure: { source: 'system', cause: 'ENOSPC', syscall: 'write' } },
+  });
+  expect(JSON.stringify(events)).not.toContain('private');
+});

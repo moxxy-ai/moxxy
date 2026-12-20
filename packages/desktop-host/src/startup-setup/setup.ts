@@ -12,6 +12,8 @@ import type { AppSetupState, AppSetupStep, AppSetupStepId } from '@moxxy/desktop
 export interface StartupSetupDeps {
   readonly onChange?: (state: AppSetupState) => void;
   readonly log?: (message: string) => void;
+  /** How a step this launch listed ended, and how long it took. */
+  readonly onStepResult?: (id: AppSetupStepId, outcome: 'success' | 'failure', durationMs: number, error?: unknown) => void;
 }
 
 export class StartupSetup {
@@ -32,17 +34,28 @@ export class StartupSetup {
    *  goes on with what it has, and `undefined` comes back. */
   async step<T>(id: AppSetupStepId, work: () => Promise<T>): Promise<T | undefined> {
     const started = Date.now();
+    const listed = this.state.steps.some((step) => step.id === id);
     this.mark(id, { id, status: 'running' });
     try {
       const result = await work();
       this.mark(id, { id, status: 'done' });
       this.deps.log?.(`setup ${id}: done in ${Date.now() - started} ms`);
+      if (listed) this.result(id, 'success', started);
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.mark(id, { id, status: 'failed', error: message });
       this.deps.log?.(`setup ${id}: failed after ${Date.now() - started} ms: ${message}`);
+      if (listed) this.result(id, 'failure', started, error);
       return undefined;
+    }
+  }
+
+  private result(id: AppSetupStepId, outcome: 'success' | 'failure', started: number, error?: unknown): void {
+    try {
+      this.deps.onStepResult?.(id, outcome, Date.now() - started, error);
+    } catch {
+      /* a listener never fails the setup */
     }
   }
 

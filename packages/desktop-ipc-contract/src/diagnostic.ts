@@ -31,13 +31,32 @@ export const rendererReason = z.enum([
 export const validationField = z.enum(['command', 'timeoutMs', 'url', 'text', 'key', 'action', 'uid']);
 export const validationType = z.enum(['string', 'number', 'boolean', 'object', 'array', 'null', 'undefined', 'integer']);
 export const validationRule = z.enum(['type', 'required', 'range', 'schema']);
+/** Machine codes a failed Computer Use step names; the ones a grant blocks never reach a report. */
+export const toolErrorCode = z.enum([
+  'app_not_found', 'ambiguous_app', 'not_frontmost', 'target_blocked', 'hit_test_mismatch', 'point_outside_frame',
+  'screen_changed', 'stale_state', 'no_state', 'unsupported_action', 'canvas', 'would_replace_content',
+  'no_progress', 'invalid_key', 'timeout', 'helper_failed', 'page_loading',
+]);
+/** System error codes worth telling apart; anything else is `other`. */
+export const systemErrorCode = z.enum([
+  'EISDIR', 'ENOTDIR', 'ENOENT', 'EACCES', 'EPERM', 'EEXIST', 'ENOSPC', 'EROFS', 'EBUSY', 'EMFILE', 'ENOTEMPTY',
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'other',
+]);
+/** The system call that failed, when the error names one. */
+export const systemCall = z.enum([
+  'open', 'read', 'write', 'mkdir', 'rename', 'unlink', 'rmdir', 'stat', 'lstat', 'readdir', 'copyfile',
+  'chmod', 'spawn', 'connect', 'getaddrinfo', 'other',
+]);
 const runnerPhase = z.enum(['spawning', 'adopting', 'attaching', 'connected', 'reconnecting', 'other']);
 const failureSchema = z.union([
+  // `uptimeMs`: how long the runner had run. A kill moments after start and one after hours differ.
   z.object({
     source: z.literal('runner'), cause: z.literal('signal'), signal: runnerSignal, phase: runnerPhase,
+    uptimeMs: z.number().int().min(0).max(86_400_000).optional(),
   }).strict(),
   z.object({
     source: z.literal('runner'), cause: z.literal('exit'), exitCode, phase: runnerPhase,
+    uptimeMs: z.number().int().min(0).max(86_400_000).optional(),
   }).strict(),
   z.object({
     source: z.literal('renderer'), cause: rendererReason, exitCode,
@@ -50,6 +69,11 @@ const failureSchema = z.union([
     source: z.literal('tool'), cause: z.enum(['invalid_input', 'invalid_output', 'timeout', 'failed']),
     operation: measurements.desktop_tool.shape.operation, rule: validationRule.optional(),
     field: validationField.optional(), expected: validationType.optional(), received: validationType.optional(),
+    code: toolErrorCode.optional(),
+  }).strict(),
+  // An operation the operating system refused, such as writing to a folder (`EISDIR`).
+  z.object({
+    source: z.literal('system'), cause: systemErrorCode, syscall: systemCall.optional(),
   }).strict(),
 ]);
 export type Failure = z.infer<typeof failureSchema>;
@@ -58,13 +82,15 @@ export type Failure = z.infer<typeof failureSchema>;
 export function failureKey(failure: Failure): string {
   switch (failure.source) {
     case 'tool':
-      return [failure.cause, failure.operation, failure.field, failure.rule, failure.expected, failure.received].join('/');
+      return [failure.cause, failure.operation, failure.field, failure.rule, failure.expected, failure.received, failure.code].join('/');
     case 'runner':
       return [failure.cause, failure.cause === 'exit' ? failure.exitCode : failure.signal].join('/');
     case 'renderer':
       return [failure.cause, failure.exitCode].join('/');
     case 'connection':
       return failure.cause;
+    case 'system':
+      return [failure.cause, failure.syscall].join('/');
   }
 }
 
@@ -93,7 +119,7 @@ const codes = new Set([
   'PROVIDER_SETUP_FAILED','MODEL_RESPONSE_TIMEOUT','MODEL_RESPONSE_FAILED','BROWSER_NAVIGATION_FAILED',
   'TERMINAL_EXECUTION_FAILED','COMPUTER_ACTION_FAILED','VOICE_TRANSCRIPTION_FAILED','VOICE_CALL_FAILED',
   'VOICE_SYNTHESIS_FAILED','WORKFLOW_EXECUTION_FAILED','UPDATE_INSTALL_FAILED','IPC_COMMAND_FAILED',
-  'RENDERER_UNHANDLED','ENOENT','E_CHAT','EACCES','ECONNRESET','ETIMEDOUT','ENOSPC','EPERM',
+  'RENDERER_UNHANDLED','RUNTIME_INSTALL_FAILED','CLI_INSTALL_FAILED','ENOENT','E_CHAT','EACCES','ECONNRESET','ETIMEDOUT','ENOSPC','EPERM',
   'oom','killed','crashed','abnormal-exit','launch-failed','integrity-failure','memory-eviction',
   'SIGKILL','SIGSEGV','SIGABRT','SIGTERM',
 ]);

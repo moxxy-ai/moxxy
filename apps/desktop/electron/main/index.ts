@@ -72,6 +72,8 @@ import {
   startErrorReports,
   recordRendererExit,
   recordUncaughtError,
+  recordInstallResult,
+  noteAppQuitting,
   type LoopbackServer,
   type SelfSignedCert,
   routeGuestPopups,
@@ -115,7 +117,7 @@ if (app.isPackaged && !process.env.MOXXY_CLI_ENTRY) {
   const entry = preferredCliEntry(app.getPath('userData'), process.resourcesPath);
   if (entry) process.env.MOXXY_CLI_ENTRY = entry;
 }
-import { ipcMain, Tray, Menu, nativeImage, nativeTheme, globalShortcut, session, shell, systemPreferences, webContents } from 'electron';
+import { ipcMain, Tray, Menu, nativeImage, nativeTheme, globalShortcut, powerMonitor, session, shell, systemPreferences, webContents } from 'electron';
 import type { NativeImage } from 'electron';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -234,6 +236,8 @@ const startupSetup = new StartupSetup({
     if (mainWindow && !mainWindow.isDestroyed()) sendEvent(mainWindow, 'app.setup.changed', state);
   },
   log: (message) => console.log(`[moxxy] ${message}`),
+  // The installer's extensions, connections and runner: the CLI side of a first launch.
+  onStepResult: (_id, outcome, durationMs, error) => recordInstallResult('cli', outcome, durationMs, error),
 });
 
 /** Offline voice works on the first launch: the installer's voice lands in the
@@ -878,6 +882,7 @@ app.whenReady().then(async () => {
       resourcesPath: process.resourcesPath,
       moxxyHome,
       log: (msg) => console.log(`[moxxy] ${msg}`),
+      onUnpacked: ({ outcome, durationMs, error }) => recordInstallResult('node', outcome, durationMs, error),
     });
   }
 
@@ -951,6 +956,8 @@ app.whenReady().then(async () => {
   });
   // A monitor only watches: Electron still handles the exception as before.
   process.on('uncaughtExceptionMonitor', (err) => recordUncaughtError(err, 'main'));
+  // A shutdown or log-out stops the runner before Moxxy hears it should quit.
+  powerMonitor.on('shutdown', () => noteAppQuitting());
   await createWindow();
   // Counts nothing and sends nothing unless the person turned analytics on.
   startAnalytics({
@@ -1013,6 +1020,8 @@ app.on('before-quit', (event) => {
   // quit, run cleanup, then fire app.exit() explicitly.
   if (isQuitting) return;
   isQuitting = true;
+  // From here a runner that ends is one Moxxy is closing, not a crash.
+  noteAppQuitting();
   event.preventDefault();
   void shutdown().finally(() => {
     // A full app update on macOS moves the new app in here, once nothing of

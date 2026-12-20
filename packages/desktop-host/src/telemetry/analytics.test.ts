@@ -533,3 +533,111 @@ it('does not assume the credential a separate agent used or infer OAuth from its
   await flushAnalytics();
   expect(sent().find(e => e.name === 'desktop_model')?.data).toMatchObject({ authKind: 'agent-managed' });
 });
+
+describe('many tool calls in one task', () => {
+  it('adds up repeated operations into one event per kind, sent when the turn ends', async () => {
+    await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+    const { trackTurn } = await import('./turn');
+    const turn = trackTurn('turn', { activeProvider: 'openai' });
+    const call = (callId: string, name: string, ok: boolean): void => {
+      turn.event({ type: 'tool_call_requested', turnId: 'turn', callId, name });
+      turn.event({ type: 'tool_result', turnId: 'turn', callId, ok, ...(ok ? {} : { error: { kind: 'threw' } }) });
+    };
+    for (let i = 0; i < 120; i += 1) call(`scroll-${i}`, 'browser_scroll', true);
+    call('scroll-failed', 'browser_scroll', false);
+    call('open-1', 'browser_navigate', true);
+    call('open-2', 'browser_navigate', true);
+    await flushAnalytics();
+    expect(names()).not.toContain('desktop_tool');
+
+    turn.finish('success');
+    await recordMeasurement({ name: 'desktop_launch', data: {} });
+    await flushAnalytics();
+    const tools = sent().filter((e) => e.name === 'desktop_tool').map((e) => e.data);
+    expect(tools).toEqual([
+      expect.objectContaining({ tool: 'browser', operation: 'scroll', outcome: 'success', count: 120 }),
+      expect.objectContaining({ tool: 'browser', operation: 'scroll', outcome: 'failure', count: 1 }),
+      expect.objectContaining({ tool: 'browser', operation: 'navigate', outcome: 'success', count: 2 }),
+    ]);
+  });
+
+  it('counts a Computer Use step the permissions blocked as denied, not as a failure', async () => {
+    await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+    const { trackTurn } = await import('./turn');
+    const turn = trackTurn('turn', { activeProvider: 'openai' });
+    for (const [callId, code] of [['a', 'app_not_allowed'], ['b', 'permissions_not_granted'], ['c', 'hit_test_mismatch']] as const) {
+      turn.event({ type: 'tool_call_requested', turnId: 'turn', callId, name: 'computer_click' });
+      turn.event({ type: 'tool_result', turnId: 'turn', callId, ok: false, error: { kind: 'threw', code, message: 'private' } });
+    }
+    turn.finish('success');
+    await recordMeasurement({ name: 'desktop_launch', data: {} });
+    await flushAnalytics();
+    expect(sent().filter((e) => e.name === 'desktop_tool').map((e) => e.data)).toEqual([
+      expect.objectContaining({ tool: 'computer', outcome: 'denied', count: 2 }),
+      expect.objectContaining({ tool: 'computer', outcome: 'failure', count: 1 }),
+    ]);
+    expect(JSON.stringify(sent())).not.toContain('private');
+  });
+});
+
+describe('a full queue', () => {
+  it('gives up optional measurements before the start of measurement and other essential events', async () => {
+    await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+    for (let i = 0; i < MAX_QUEUED_EVENTS + 100; i += 1) {
+      await recordMeasurement({ name: 'desktop_view', data: { view: 'chat' } });
+    }
+    await recordTaskCompleted();
+    const queue = (JSON.parse(readFileSync(analyticsFile(), 'utf8')) as { queue: AnalyticsEvent[] }).queue;
+    expect(queue).toHaveLength(MAX_QUEUED_EVENTS);
+    expect(queue.map((event) => event.name)).toEqual(expect.arrayContaining([
+      'desktop_first_launch', 'desktop_task_completed', 'desktop_activation',
+    ]));
+  });
+});
+
+describe('setting up Moxxy', () => {
+  it('records the runtime and CLI preparation of this launch once the person agrees, never before', async () => {
+    const { recordSetupResult } = await import('./analytics');
+    await recordSetupResult('node', 'success', 1234);
+    await recordSetupResult('cli', 'failure', 99);
+    expect(existsSync(analyticsFile())).toBe(false);
+
+    await updatePrivacy({ basicAnalytics: true });
+    await flushAnalytics();
+    expect(sent().filter((e) => e.name === 'desktop_setup').map((e) => e.data)).toEqual([
+      { step: 'node', outcome: 'success', durationMs: 1234 },
+      { step: 'cli', outcome: 'failure', durationMs: 99 },
+    ]);
+  });
+
+  it('forgets the preparation result when the person declines', async () => {
+    const { recordSetupResult } = await import('./analytics');
+    await recordSetupResult('node', 'success', 10);
+    await updatePrivacy({ basicAnalytics: false });
+    await updatePrivacy({ basicAnalytics: true });
+    await flushAnalytics();
+    expect(names()).not.toContain('desktop_setup');
+  });
+
+  it('counts a connected provider once although its key is saved first', async () => {
+    await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+    const { instrument } = await import('./observe');
+    await instrument('onboarding.saveProviderKey', { provider: 'openai', secret: 'private' }, async () => undefined);
+    await instrument('onboarding.provisionProvider', { provider: 'openai' }, async () => undefined);
+    await flushAnalytics();
+    expect(sent().filter((e) => e.name === 'desktop_setup').map((e) => e.data)).toEqual([{ step: 'provider' }]);
+    expect(JSON.stringify(sent())).not.toContain('private');
+  });
+
+  it('records a runtime installed from the setup screen, with its result', async () => {
+    await updatePrivacy({ basicAnalytics: true });
+    const { instrument } = await import('./observe');
+    await instrument('onboarding.installNode', undefined, async () => ({ ok: false, version: null }));
+    await instrument('onboarding.installMoxxyCli', undefined, async () => 0);
+    await flushAnalytics();
+    expect(sent().filter((e) => e.name === 'desktop_setup').map((e) => e.data)).toEqual([
+      expect.objectContaining({ step: 'node', outcome: 'failure' }),
+      expect.objectContaining({ step: 'cli', outcome: 'success' }),
+    ]);
+  });
+});

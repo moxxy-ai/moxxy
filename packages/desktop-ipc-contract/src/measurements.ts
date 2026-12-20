@@ -14,6 +14,7 @@ export const actions = [
   'dictate', 'call', 'read_aloud', 'channel_setup', 'channel_use', 'palette_open', 'palette_select',
   'update_check', 'update_available', 'update_install', 'chat_open', 'model_change', 'runner_connected', 'runner_disconnected',
   'browser', 'terminal', 'bash', 'computer', 'view', 'ipc', 'launch', 'attach', 'setup',
+  'node_install', 'cli_install',
 ] as const;
 export type Action = typeof actions[number];
 export const outcomes = ['started', 'success', 'failure', 'timeout', 'cancelled', 'denied', 'unknown'] as const;
@@ -50,7 +51,10 @@ export const measurements = {
   desktop_active_time: z.object({ durationMs: ms.max(60000) }).strict(),
   desktop_activation: empty,
   desktop_task: z.object({ outcome }).strict(),
-  desktop_setup: z.object({ step: z.enum(setupSteps) }).strict(),
+  // `outcome` and `durationMs` come with the steps that install something (node, cli).
+  desktop_setup: z.object({
+    step: z.enum(setupSteps), outcome: z.enum(['success', 'failure']).optional(), durationMs: ms.optional(),
+  }).strict(),
   desktop_view: z.object({ view }).strict(),
   desktop_action: z.object({ action: z.enum(actions), outcome, category, durationMs: ms.optional() }).strict(),
   desktop_model: z.object({ ...model, outcome, durationMs: ms.optional(), firstTokenMs: ms.optional() }).strict(),
@@ -59,7 +63,9 @@ export const measurements = {
   desktop_tool: z.object({
     tool: z.enum(['browser', 'terminal', 'bash', 'computer']),
     operation: z.enum(['run', 'navigate', 'click', 'type', 'read', 'capture', 'scroll', 'key', 'other']),
-    outcome, durationMs: ms,
+    // One event per tool, operation and outcome in a task: `count` calls taking `durationMs` together.
+    // Early v2 clients sent one event per call, without `count`.
+    outcome, durationMs: ms, count: z.number().int().min(1).max(100_000).optional(),
   }).strict(),
 };
 export type MeasurementName = keyof typeof measurements;

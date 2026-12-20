@@ -47,3 +47,25 @@ test('eight dashboard definitions cover all event names and filter each series t
     assert.ok(fields.includes('properties.' + key));
   }
 });
+
+test('counts every tool call an aggregated event stands for, also in the OpenPanel charts', async () => {
+  const sql = readFileSync(new URL('./reports.sql', import.meta.url), 'utf8');
+  const tools = sql.split('-- Moxxy tools')[1].split('-- Performance')[0];
+  assert.match(tools, /ifNull\(toUInt64OrNull\(p\['count'\]\), 1\)/);
+  assert.doesNotMatch(tools, /\bcount\(\) AS attempts/);
+  const performance = sql.split('-- Performance')[1].split('-- Release quality')[0];
+  assert.doesNotMatch(performance, /desktop_tool/);
+
+  const { dashboards } = await import('./dashboards.mjs');
+  const charts = dashboards.find(d => d.name === 'Moxxy Tools').reports;
+  for (const name of ['Operations by tool', 'Tool outcomes']) {
+    const chart = charts.find(r => r.name === name);
+    assert.deepEqual(chart.series.map(s => [s.segment, s.property]), [['property_sum', 'properties.count']]);
+  }
+  const time = charts.find(r => r.name === 'Mean time per successful call');
+  assert.deepEqual(time.series.map(s => s.property), ['properties.durationMs', 'properties.count']);
+  assert.equal(time.formula, 'A/B');
+  const setup = dashboards.find(d => d.name === 'Acquisition & Activation').reports
+    .find(r => r.name === 'Automatic runtime and CLI setup');
+  assert.deepEqual(setup.breakdowns.map(b => b.name), ['properties.step', 'properties.outcome']);
+});

@@ -253,4 +253,29 @@ describe('prepareBundledRuntimes', () => {
 
     expect(logged.join('\n')).toMatch(/bundled python runtime/);
   });
+
+  it('tells how unpacking went only when this launch unpacked something', async () => {
+    const node = await makeArchive('darwin-arm64', 'node', { 'bin/node': 'node binary' });
+    await writeManifest('darwin-arm64', [{ name: 'node', id: 'v1-aaa', archive: node }]);
+    const results: Array<{ outcome: string; durationMs: number }> = [];
+    const run = () => prepareBundledRuntimes({ resourcesPath: resources, moxxyHome: home, platform: 'darwin', arch: 'arm64',
+      env: {}, loginShellPath: async () => null, onUnpacked: (result) => results.push(result) });
+
+    await run();
+    await run();
+
+    expect(results).toEqual([{ outcome: 'success', durationMs: expect.any(Number) }]);
+  });
+
+  it('tells a runtime that could not be unpacked as a failure', async () => {
+    await fs.mkdir(seedDir(), { recursive: true });
+    await fs.writeFile(path.join(seedDir(), 'node.tar.gz'), 'not an archive');
+    await writeManifest('darwin-arm64', [{ name: 'node', id: 'v1-bbb', archive: 'node.tar.gz' }]);
+    const results: Array<{ outcome: string }> = [];
+
+    await prepareBundledRuntimes({ resourcesPath: resources, moxxyHome: home, platform: 'darwin', arch: 'arm64',
+      env: {}, loginShellPath: async () => null, onUnpacked: (result) => results.push(result) });
+
+    expect(results).toEqual([{ outcome: 'failure', durationMs: expect.any(Number), error: expect.any(Error) }]);
+  });
 });

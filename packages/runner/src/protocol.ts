@@ -219,7 +219,7 @@ import type {
  * the installer, so the app it falls back to reads those files too.
  */
 /* v39: provider_request optionally identifies the execution path and direct authentication category. */
-/* v40: a failed tool_result may include structured input or output validation details. */
+/* v40: a failed tool_result may include structured input or output validation details and the tool's short machine code. */
 export const RUNNER_PROTOCOL_VERSION = 40;
 
 /**

@@ -235,12 +235,19 @@ export async function captureError(
   }
 }
 
+let quitting = false;
+/** Moxxy is quitting (or the computer is shutting down): the runner ending now is no crash. */
+export function noteAppQuitting(value = true): void {
+  quitting = value;
+}
+
 /** A process ended unexpectedly: keep its short report for the next start. */
 export function recordCrash(
   crash: { readonly errorType: string; readonly reason?: string },
   process: ErrorReportProcess,
   failure?: Failure,
 ): void {
+  if (process === 'runner' && quitting) return;
   if (config) writePendingCrash(buildCrashReport(crash, process, config), failure);
 }
 

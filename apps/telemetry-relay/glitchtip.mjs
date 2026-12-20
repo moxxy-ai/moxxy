@@ -42,6 +42,8 @@ export function toSentryEvent(report) {
       process: report.process, kind: report.kind,
       ...(diagnostic ? { category: diagnostic.category } : {}),
       ...(failure ? { cause: failure.cause } : {}),
+      ...(failure?.syscall ? { syscall: failure.syscall } : {}),
+      ...(failure?.code ? { code: failure.code } : {}),
     },
     contexts: {
       os: { name: osNames[report.platform] }, device: { arch: report.arch },

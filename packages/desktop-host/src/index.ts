@@ -41,7 +41,8 @@ export {
 } from './desks.js';
 export { readPrefs, updatePrefs } from './prefs.js';
 export { startAnalytics } from './telemetry/analytics.js';
-export { recordCrash, recordRendererExit, recordUncaughtError, startErrorReports } from './telemetry/error-reports.js';
+export { recordInstallResult } from './telemetry/observe.js';
+export { noteAppQuitting, recordCrash, recordRendererExit, recordUncaughtError, startErrorReports } from './telemetry/error-reports.js';
 export { sweepStaleSockets } from './sweep-sockets.js';
 export { watchSessionsForChanges } from './sessions-watcher.js';
 export {

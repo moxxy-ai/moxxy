@@ -113,14 +113,15 @@ WITH {day:Date} AS cutoff, sample_events AS (
   WHERE project_id = {project:String} AND properties['version'] = '2'
     AND profile_id != '' AND d BETWEEN cutoff - 29 AND cutoff
 )
-SELECT p['tool'] AS tool, p['operation'] AS operation, count() AS attempts, uniqExact(profile_id) AS installations,
-       countIf(p['outcome'] = 'success') AS successes,
-       countIf(p['outcome'] IN ('failure','timeout')) AS failures,
-       countIf(p['outcome'] = 'timeout') AS timeouts, countIf(p['outcome'] = 'cancelled') AS cancelled,
-       countIf(p['outcome'] = 'denied') AS denied, successes / nullIf(successes + failures, 0) AS success_rate,
-       countIf(toUInt64OrNull(p['durationMs']) IS NOT NULL AND p['outcome'] = 'success') AS duration_ms_samples,
-       if(duration_ms_samples = 0, NULL, quantileExactIf(0.5)(toUInt64OrNull(p['durationMs']), toUInt64OrNull(p['durationMs']) IS NOT NULL AND p['outcome'] = 'success')) AS duration_ms_median,
-       if(duration_ms_samples = 0, NULL, quantileExactIf(0.95)(toUInt64OrNull(p['durationMs']), toUInt64OrNull(p['durationMs']) IS NOT NULL AND p['outcome'] = 'success')) AS duration_ms_p95
+SELECT p['tool'] AS tool, p['operation'] AS operation,
+       -- One event stands for `count` calls of one kind in a task. Early v2 events are one call each.
+       ifNull(toUInt64OrNull(p['count']), 1) AS calls,
+       sum(calls) AS attempts, uniqExact(profile_id) AS installations,
+       sumIf(calls, p['outcome'] = 'success') AS successes,
+       sumIf(calls, p['outcome'] IN ('failure','timeout')) AS failures,
+       sumIf(calls, p['outcome'] = 'timeout') AS timeouts, sumIf(calls, p['outcome'] = 'cancelled') AS cancelled,
+       sumIf(calls, p['outcome'] = 'denied') AS denied, successes / nullIf(successes + failures, 0) AS success_rate,
+       sumIf(toUInt64OrZero(p['durationMs']), p['outcome'] = 'success') / nullIf(successes, 0) AS mean_success_ms
 FROM sample_events WHERE name = 'desktop_tool'
 GROUP BY tool, operation ORDER BY attempts DESC;
 
@@ -131,12 +132,12 @@ WITH {day:Date} AS cutoff, sample_events AS (
   WHERE project_id = {project:String} AND properties['version'] = '2'
     AND profile_id != '' AND d BETWEEN cutoff - 29 AND cutoff
 )
-SELECT p['platform'] AS os, p['appVersion'] AS version,
-       if(name = 'desktop_tool', p['tool'], p['metric']) AS metric,
-       countIf(toUInt64OrNull(p['durationMs']) IS NOT NULL AND (name != 'desktop_tool' OR p['outcome'] = 'success')) AS latency_ms_samples,
-       if(latency_ms_samples = 0, NULL, quantileExactIf(0.5)(toUInt64OrNull(p['durationMs']), toUInt64OrNull(p['durationMs']) IS NOT NULL AND (name != 'desktop_tool' OR p['outcome'] = 'success'))) AS latency_ms_median,
-       if(latency_ms_samples = 0, NULL, quantileExactIf(0.95)(toUInt64OrNull(p['durationMs']), toUInt64OrNull(p['durationMs']) IS NOT NULL AND (name != 'desktop_tool' OR p['outcome'] = 'success'))) AS latency_ms_p95
-FROM sample_events WHERE name IN ('desktop_performance', 'desktop_tool')
+-- Tool timings are totals per task now. The tools report gives their mean per call.
+SELECT p['platform'] AS os, p['appVersion'] AS version, p['metric'] AS metric,
+       countIf(toUInt64OrNull(p['durationMs']) IS NOT NULL) AS latency_ms_samples,
+       if(latency_ms_samples = 0, NULL, quantileExactIf(0.5)(toUInt64OrNull(p['durationMs']), toUInt64OrNull(p['durationMs']) IS NOT NULL)) AS latency_ms_median,
+       if(latency_ms_samples = 0, NULL, quantileExactIf(0.95)(toUInt64OrNull(p['durationMs']), toUInt64OrNull(p['durationMs']) IS NOT NULL)) AS latency_ms_p95
+FROM sample_events WHERE name = 'desktop_performance'
 GROUP BY os, version, metric ORDER BY os, version, metric;
 
 -- Release quality

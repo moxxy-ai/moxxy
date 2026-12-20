@@ -1,4 +1,4 @@
-import { validationField, validationType, validationRule, type Failure } from '@moxxy/desktop-ipc-contract/error-report';
+import { toolErrorCode, validationField, validationType, validationRule, type Failure } from '@moxxy/desktop-ipc-contract/error-report';
 import { efforts, models, providers, type Measurement, type Outcome } from '@moxxy/desktop-ipc-contract/telemetry';
 import type { SessionInfo, UserPromptAttachment } from '@moxxy/sdk';
 import { consentAtStart, recordFeatureUsed, recordMeasurement, recordTaskCompleted } from './analytics';
@@ -25,6 +25,27 @@ const computer = new Map<string, Operation>([
   ['computer_request_access','other'], ['computer_status','read'], ['computer_access','read'],
 ]);
 
+// Computer Use steps the person's grants or the system stopped: Computer Use did its job.
+const blocked = new Set([
+  'app_not_allowed', 'tier_insufficient', 'permissions_not_granted', 'permissions_pending', 'screen_locked',
+  'system_key_combo', 'clipboard_not_granted', 'own_window', 'protected_path',
+]);
+const stoppedByPerson = new Set(['user_stopped', 'user_intervened']);
+
+/** How a failed tool call ended, from its result's kind and, for Computer Use, its machine code. */
+function failedOutcome(tool: Tool['tool'], error: unknown): Outcome {
+  const kind = error && typeof error === 'object' && 'kind' in error ? error.kind : undefined;
+  if (kind === 'denied' || kind === 'timeout') return kind;
+  if (kind === 'aborted') return 'cancelled';
+  const code = errorCode(error);
+  if (tool === 'computer' && code && blocked.has(code)) return 'denied';
+  if (tool === 'computer' && code && stoppedByPerson.has(code)) return 'cancelled';
+  return 'failure';
+}
+
+const errorCode = (error: unknown): string | undefined =>
+  error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+
 function approved(name: string): Pick<Tool,'tool'|'operation'> | undefined {
   if (name === 'Bash') return { tool: 'bash', operation: 'run' };
   if (name === 'terminal') return { tool: 'terminal', operation: 'run' };
@@ -42,7 +63,10 @@ function toolFailure(operation: Operation, outcome: Outcome, error: unknown): Fa
   if (outcome === 'timeout') return { ...base, cause: 'timeout' };
   const issue = error && typeof error === 'object' && 'validation' in error ? error.validation : null;
   if (!issue || typeof issue !== 'object' || !('stage' in issue)
-    || (issue.stage !== 'input' && issue.stage !== 'output')) return { ...base, cause: 'failed' };
+    || (issue.stage !== 'input' && issue.stage !== 'output')) {
+    const code = toolErrorCode.safeParse(errorCode(error));
+    return { ...base, cause: 'failed', ...(code.success ? { code: code.data } : {}) };
+  }
   const field = validationField.safeParse('field' in issue ? issue.field : undefined);
   const rule = validationRule.safeParse('rule' in issue ? issue.rule : undefined);
   const expected = validationType.safeParse('expected' in issue ? issue.expected : undefined);
@@ -107,6 +131,8 @@ export function trackTurn(id: string, info: Info, override?: string) {
   let requested = false;
   const seen = new Set<string>();
   const calls = new Map<string, Pick<Tool, 'tool' | 'operation'> & { start: number }>();
+  // One entry per tool, operation and outcome; sent as one event each when the turn ends.
+  const totals = new Map<string, Tool & { count: number }>();
   let firstTokenMs: number | undefined;
   action('send', 'started');
   void observe({ kind:'setup', step:'message' });
@@ -117,7 +143,9 @@ export function trackTurn(id: string, info: Info, override?: string) {
     calls.delete(callId);
     const { tool, operation } = call;
     recordDiagnosticStep(tool, outcome);
-    if (grant.features()) void recordMeasurement({ name:'desktop_tool', data: { tool, operation, outcome, durationMs: elapsedMs(call.start) } });
+    const key = `${tool}/${operation}/${outcome}`;
+    const total = totals.get(key) ?? { tool, operation, outcome, durationMs: 0, count: 0 };
+    totals.set(key, { ...total, count: total.count + 1, durationMs: Math.min(86_400_000, total.durationMs + elapsedMs(call.start)) });
     if (outcome === 'timeout' || outcome === 'failure') {
       reportFailure(tool, outcome, { process: 'runner', failure: toolFailure(operation, outcome, error) });
     }
@@ -162,11 +190,7 @@ export function trackTurn(id: string, info: Info, override?: string) {
     if (!pending) return;
     if (signal.type === 'tool_call_approved') pending.start = performance.now();
     if (signal.type === 'tool_call_denied') complete(key, 'denied');
-    if (signal.type === 'tool_result') {
-      const error = signal.error;
-      const kind = error && typeof error === 'object' && 'kind' in error ? error.kind : undefined;
-      complete(key, signal.ok ? 'success' : kind === 'denied' || kind === 'timeout' ? kind : kind === 'aborted' ? 'cancelled' : 'failure', error);
-    }
+    if (signal.type === 'tool_result') complete(key, signal.ok ? 'success' : failedOutcome(pending.tool, signal.error), signal.error);
   }
 
   function attachments(items: ReadonlyArray<UserPromptAttachment>) {
@@ -180,6 +204,8 @@ export function trackTurn(id: string, info: Info, override?: string) {
 
   function finish(outcome: Outcome, error?: unknown) {
     for (const key of calls.keys()) complete(key, outcome === 'cancelled' ? 'cancelled' : 'unknown');
+    if (grant.features()) for (const data of totals.values()) void recordMeasurement({ name: 'desktop_tool', data });
+    totals.clear();
     const durationMs = elapsedMs(start);
     if (grant.features()) {
       action('send', outcome, durationMs);

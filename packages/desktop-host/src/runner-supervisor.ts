@@ -428,20 +428,24 @@ export class RunnerSupervisor extends EventEmitter {
         socket: this.socketPath,
         ...(typeof pid === 'number' ? { pid } : {}),
       });
+      const spawnedAt = performance.now();
       child.once('exit', (code, signal) => {
-        // A restart, workspace switch or shutdown terminates the child on purpose.
-        if (!this.stopped && !child.killed && this.child === child && (signal || (code !== null && code !== 0))) {
+        // A restart, workspace switch or shutdown terminates the child on purpose,
+        // and a polite stop signal from outside (a log-out, a person's `kill`) is a stop, not a crash.
+        const askedToStop = signal === 'SIGTERM' || signal === 'SIGINT' || signal === 'SIGHUP';
+        if (!this.stopped && !child.killed && !askedToStop && this.child === child && (signal || (code !== null && code !== 0))) {
           const state = this.currentPhase.phase;
           const phase = state === 'spawning' || state === 'attaching' || state === 'connected'
             || state === 'adopting' || state === 'reconnecting' ? state : 'other';
+          const uptimeMs = Math.min(86_400_000, Math.round(performance.now() - spawnedAt));
           if (signal) {
             const known = runnerSignal.safeParse(signal);
             recordCrash({ errorType: 'RunnerGone', reason: signal }, 'runner', {
-              source: 'runner', cause: 'signal', signal: known.success ? known.data : 'other', phase,
+              source: 'runner', cause: 'signal', signal: known.success ? known.data : 'other', phase, uptimeMs,
             });
           } else if (code !== null) {
             recordCrash({ errorType: 'RunnerGone', reason: String(code) }, 'runner', {
-              source: 'runner', cause: 'exit', exitCode: code, phase,
+              source: 'runner', cause: 'exit', exitCode: code, phase, uptimeMs,
             });
           }
         }

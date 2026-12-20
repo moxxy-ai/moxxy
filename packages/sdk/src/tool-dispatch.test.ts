@@ -303,3 +303,25 @@ describe('how an approval was reached', () => {
     expect(await approvedBy({ mode: 'allow' })).not.toHaveProperty('decidedNow');
   });
 });
+
+describe('dispatchToolCall — failure codes', () => {
+  const failWith = (code: unknown) => () => {
+    throw Object.assign(new Error('"Private App" is not granted'), { code });
+  };
+  const errorOf = (events: MoxxyEvent[]): Record<string, unknown> | undefined =>
+    (events.find((e) => e.type === 'tool_result') as { error?: Record<string, unknown> } | undefined)?.error;
+
+  it('keeps the short machine code a tool threw, so a blocked step can be told from a broken one', async () => {
+    const { ctx, events } = makeCtx({ execute: failWith('app_not_allowed') });
+    await drain(dispatchToolCall(ctx, tool, 0));
+    expect(errorOf(events)).toMatchObject({ kind: 'threw', code: 'app_not_allowed' });
+  });
+
+  it('leaves out a code that is free text or not a string', async () => {
+    for (const code of ['Not a code', 'x'.repeat(41), 42, 'EISDIR /private']) {
+      const { ctx, events } = makeCtx({ execute: failWith(code) });
+      await drain(dispatchToolCall(ctx, tool, 0));
+      expect(errorOf(events)).not.toHaveProperty('code');
+    }
+  });
+});

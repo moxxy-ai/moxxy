@@ -187,3 +187,17 @@ test('keeps bounded causes searchable and groups distinct tool failures separate
   assert.equal(input.tags.cause, 'invalid_input');
   assert.notDeepEqual(input.fingerprint, timeout.fingerprint);
 });
+
+test('tags the system code and a tool machine code, so GlitchTip can filter by them', async (t) => {
+  const gt = await startGlitchTip(t);
+  const relay = await startRelay(t, { glitchtipDsn: gt.dsn });
+  const post = (errorCode, failure) => relay.post(report({ errorType: 'OperationError', process: 'main', errorCode,
+    frames: [], diagnostic: { version: 2, state: { view: 'onboarding' }, category: 'configuration', steps: [], failure } }));
+  assert.equal((await post('PROVIDER_SETUP_FAILED', { source: 'system', cause: 'EISDIR', syscall: 'open' })).status, 202);
+  assert.equal((await post('COMPUTER_ACTION_FAILED',
+    { source: 'tool', cause: 'failed', operation: 'click', code: 'hit_test_mismatch' })).status, 202);
+  const [system, tool] = gt.calls.map(c => c.lines[2]);
+  assert.deepEqual(system.tags, { process: 'main', kind: 'error', category: 'configuration', cause: 'EISDIR', syscall: 'open' });
+  assert.equal(tool.tags.code, 'hit_test_mismatch');
+  assert.notDeepEqual(system.fingerprint, tool.fingerprint);
+});

@@ -60,7 +60,7 @@ Event ids already forwarded are remembered in memory for eight days, longer than
 
 ## Reports
 
-[dashboards.mjs](./dashboards.mjs) exports eight OpenPanel dashboards with 26 project-independent charts. Print the definitions from the repository root with this command.
+[dashboards.mjs](./dashboards.mjs) exports eight OpenPanel dashboards with 27 project-independent charts. Print the definitions from the repository root with this command.
 
 ```sh
 node --input-type=module -e "import {dashboards} from './apps/telemetry-relay/dashboards.mjs'; console.log(JSON.stringify(dashboards, null, 2))"
@@ -79,12 +79,12 @@ The 30-day window includes that day. Retention uses up to 90 days. Empty groups 
 | Report | Interpretation |
 |---|---|
 | Overview | DAU, WAU and MAU count distinct consenting installation IDs with an intentional interaction. New and returning use the start of measurement. An absent start within the window stays unknown. |
-| Acquisition & Activation | Count starts, optional setup steps, first message and subsequent reply, and first successful task by cohort. Prerequisites can be skipped. Compare installer download counts from GitHub Releases separately, excluding update assets. |
+| Acquisition & Activation | Count starts, optional setup steps, first message and subsequent reply, and first successful task by cohort. Prerequisites can be skipped. The `node` and `cli` steps also carry an outcome and duration when a launch installed the runtime or the CLI by itself. That result waits in memory until the person agrees and is dropped if they decline. Compare installer download counts from GitHub Releases separately, excluding update assets. |
 | Retention | D1/D7/D30 are exact day returns among sufficiently old cohorts. Inactivity means no observed activity for at least 7, 14 or 30 days among previously active IDs in scope. Withdrawal and uninstall are indistinguishable. |
 | Feature Adoption | Count distinct installations, occurrences, repeats and attachment totals by event and outcome. Keep views, configuration starts, attempts and results separate. Legacy feature counters overlap with richer events. |
 | AI Models | Provider, family, model, configured effort, harness, connection, authentication category, outcomes, successful task and first-token median and P95. An agent manages its own credentials. Older records with missing connection fields stay unknown. Unknown labels are grouped as custom. |
-| Moxxy Tools | Browser, visible terminal, Bash and Computer Use by operation. Count terminal and Bash separately. Approved calls time execution from approval. Denials measure decision time. |
-| Performance | Median and P95 by version and OS. Samples cover renderer startup, runner preparation, opening a chat, first token, tasks, transcription, long UI tasks and successful tool calls. Missing samples have null percentiles. |
+| Moxxy Tools | Browser, visible terminal, Bash and Computer Use by operation. One event stands for `count` calls of the same tool, operation and outcome in a task, with their total `durationMs`, so sum `count` for calls. Older events without `count` are one call. Count terminal and Bash separately. Approved calls time execution from approval. Denials measure decision time. A Computer Use step that a grant or a system permission blocked counts as denied, not failed. |
+| Performance | Median and P95 by version and OS. Samples cover renderer startup, runner preparation, opening a chat, first token, tasks, transcription and long UI tasks. The tools report gives the mean time per successful call. Missing samples have null percentiles. |
 | Release Quality | Successes and failures including timeouts form the denominator for failures per 1,000 tasks. Show cancellations and denials separately. Never join GlitchTip reports to installation IDs. |
 
 Use the same window and schema across releases. Operational targets apply to raw events. Source maps, profile records, aggregates and backups require separate checks. Test the queries with two projects and a legacy event before enabling a chart.

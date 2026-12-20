@@ -186,6 +186,8 @@ export interface ToolResultEvent extends EventBase {
     message: string;
     kind: 'aborted' | 'threw' | 'denied' | 'timeout';
     validation?: ToolValidation;
+    /** The short machine code the tool threw (`app_not_allowed`, `EISDIR`), when it had one. */
+    code?: string;
   };
 }
 
