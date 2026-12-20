@@ -72,8 +72,10 @@ describe('Onboarding first run', () => {
     prefsState.onboardingComplete = true;
   });
 
-  it('opens on the start question, with no welcome screen before it', () => {
+  it('asks for consent before showing the provider question', () => {
     render(<Onboarding onComplete={vi.fn()} />);
+    expect(screen.queryByRole('button', { name:'Connected' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name:'Continue without analytics' }));
 
     expect(screen.getByRole('button', { name: 'Connected' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Let’s go/ })).toBeNull();
@@ -82,6 +84,7 @@ describe('Onboarding first run', () => {
   it('goes straight into the app once connected, and remembers setup is done', () => {
     const onComplete = vi.fn();
     render(<Onboarding onComplete={onComplete} />);
+    fireEvent.click(screen.getByRole('button', { name:'Continue without analytics' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Connected' }));
 
@@ -92,6 +95,7 @@ describe('Onboarding first run', () => {
   it('lets a first run be finished later without asking for a folder', () => {
     const onComplete = vi.fn();
     render(<Onboarding onComplete={onComplete} />);
+    fireEvent.click(screen.getByRole('button', { name:'Continue without analytics' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
 

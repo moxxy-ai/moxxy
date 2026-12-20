@@ -44,8 +44,8 @@ describe('the onboarding flow', () => {
     expect(resolveFlow(ONBOARDING_STEPS, recovery, 'auto', 0).currentId).toBe('cli');
   });
 
-  it('asks about analytics after the model, on a first run that has not answered it', () => {
-    expect(ids({ ...firstRun, analyticsAnswered: false }, 'linear')).toEqual(['start', 'analytics']);
+  it('asks about analytics before the model, on a first run that has not answered it', () => {
+    expect(ids({ ...firstRun, analyticsAnswered: false }, 'linear')).toEqual(['analytics', 'start']);
   });
 
   it('never asks about analytics in the recovery gate', () => {

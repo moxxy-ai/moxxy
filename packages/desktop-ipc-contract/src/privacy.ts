@@ -5,12 +5,11 @@
  * shown again to everyone who answered an older one. 1 is the notice the
  * analytics shipped with.
  */
-export const PRIVACY_NOTICE_VERSION = 1;
+export const PRIVACY_NOTICE_VERSION = 2;
 
-/** What the person chose about analytics. Both are off until they turn them on. */
+/** What the person chose about analytics. All are off until they turn them on. */
 export interface PrivacyChoices {
-  /** The essential data: first launch, active days, completed tasks and
-   *  automatic crash reports. */
+  readonly errorDiagnostics: boolean;
   readonly basicAnalytics: boolean;
   /** Optional: which approved features are used. Needs `basicAnalytics`. */
   readonly featureUsage: boolean;
@@ -22,9 +21,10 @@ export interface PrivacyChoices {
 export interface PrivacyChange {
   readonly basicAnalytics?: boolean;
   readonly featureUsage?: boolean;
+  readonly errorDiagnostics?: boolean;
 }
 
-/** The answer to the analytics question: turn the essential data on, or continue without. */
-export interface PrivacyNoticeAnswer {
+/** The choices submitted at setup or after a notice change. */
+export interface PrivacyNoticeAnswer extends PrivacyChange {
   readonly basicAnalytics: boolean;
 }

@@ -8,8 +8,8 @@ import { AnalyticsTab } from './AnalyticsTab';
 import { AnalyticsNoticeHost } from './AnalyticsNoticeHost';
 import { AnalyticsStep } from '../onboarding/steps/AnalyticsStep';
 
-const OFF_UNANSWERED: PrivacyChoices = { basicAnalytics: false, featureUsage: false, noticeAnswered: false };
-const ESSENTIAL = 'Basic data and error reports';
+const OFF_UNANSWERED: PrivacyChoices = { basicAnalytics: false, featureUsage: false, errorDiagnostics: false, noticeAnswered: false };
+const ESSENTIAL = 'Basic analytics';
 const OPTIONAL = 'Feature usage';
 
 /** Desktop IPC to the main process is the one boundary stood in here; the
@@ -43,15 +43,15 @@ describe('Settings → Analytics', () => {
     await waitFor(() => expect(essential).toHaveAttribute('aria-checked', 'false'));
     expect(optional).toHaveAttribute('aria-checked', 'false');
     expect(optional).toBeDisabled();
-    const headings = screen.getAllByRole('heading').map((heading) => heading.textContent);
-    expect(headings.indexOf('Essential')).toBeGreaterThanOrEqual(0);
-    expect(headings.indexOf('Essential')).toBeLessThan(headings.indexOf('Optional'));
+    const diagnostics = screen.getByRole('switch', { name: 'Error diagnostics' });
+    expect(diagnostics).toBeEnabled();
+    expect(diagnostics).toHaveAttribute('aria-checked', 'false');
   });
 
   it('asks the host to turn the essential data on and shows what it stored', async () => {
     const calls = installHost(
       { ...OFF_UNANSWERED, noticeAnswered: true },
-      { 'privacy.update': { basicAnalytics: true, featureUsage: false, noticeAnswered: true } },
+      { 'privacy.update': { basicAnalytics: true, featureUsage: false, errorDiagnostics: false, noticeAnswered: true } },
     );
     render(<AnalyticsTab />);
     const essential = await screen.findByRole('switch', { name: ESSENTIAL });
@@ -67,15 +67,16 @@ describe('Settings → Analytics', () => {
 describe('the analytics notice after an update', () => {
   it('is shown until it is answered, and turning it on answers it', async () => {
     const calls = installHost(OFF_UNANSWERED, {
-      'privacy.answerNotice': { basicAnalytics: true, featureUsage: false, noticeAnswered: true },
+      'privacy.answerNotice': { basicAnalytics: true, featureUsage: false, errorDiagnostics: false, noticeAnswered: true },
     });
     render(<AnalyticsNoticeHost />);
 
     expect(await screen.findByRole('region', { name: 'Analytics' })).toHaveTextContent(/automatic error reports/i);
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: ESSENTIAL }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save choices' }));
 
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Analytics' })).not.toBeInTheDocument());
-    expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: true }]);
+    expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: true, featureUsage: false, errorDiagnostics: false }]);
   });
 
   it('closing it leaves analytics off', async () => {
@@ -87,7 +88,7 @@ describe('the analytics notice after an update', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
 
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Analytics' })).not.toBeInTheDocument());
-    expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false }]);
+    expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false, featureUsage: false, errorDiagnostics: false }]);
   });
 
   it('offers to continue without analytics', async () => {
@@ -98,7 +99,7 @@ describe('the analytics notice after an update', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Continue without' }));
 
-    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false }]));
+    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false, featureUsage: false, errorDiagnostics: false }]));
   });
 
   it('is not shown once answered', async () => {
@@ -116,10 +117,11 @@ describe('the analytics step of onboarding', () => {
     const onDone = vi.fn();
     render(<AnalyticsStep onDone={onDone} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on and continue' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: ESSENTIAL }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
 
     expect(onDone).toHaveBeenCalledOnce();
-    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: true }]));
+    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: true, featureUsage: false, errorDiagnostics: false }]));
   });
 
   it('continues without analytics, which stays off', async () => {
@@ -130,7 +132,7 @@ describe('the analytics step of onboarding', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue without analytics' }));
 
     expect(onDone).toHaveBeenCalledOnce();
-    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false }]));
+    await waitFor(() => expect(calls).toContainEqual(['privacy.answerNotice', { basicAnalytics: false, featureUsage: false, errorDiagnostics: false }]));
   });
 
   it('says what is sent and what never is', () => {
@@ -148,6 +150,8 @@ it('explains which data carries the analytics ID and what can still be sent manu
     <AnalyticsSection
       basicAnalytics={false}
       featureUsage={false}
+      errorDiagnostics={false}
+      onDiagnosticsChange={(errorDiagnostics) => changePrivacy({ errorDiagnostics })}
       onBasicAnalyticsChange={(basicAnalytics) => changePrivacy({ basicAnalytics })}
       onFeatureUsageChange={(featureUsage) => changePrivacy({ featureUsage })}
     />,

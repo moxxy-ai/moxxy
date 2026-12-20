@@ -239,17 +239,19 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('prefs.update', { privacyNoticeVersion: 1 })).toThrow();
   });
 
-  it('accepts only the two analytics switches in privacy.update', () => {
+  it('accepts the three independent privacy inputs in privacy.update', () => {
     expect(() => validateIpcInput('privacy.update', { basicAnalytics: true })).not.toThrow();
     expect(() => validateIpcInput('privacy.update', { featureUsage: false })).not.toThrow();
     expect(() => validateIpcInput('privacy.update', { basicAnalytics: 'yes' })).toThrow();
     expect(() => validateIpcInput('privacy.update', { installId: 'x' })).toThrow();
   });
 
-  it('takes one yes-or-no answer in privacy.answerNotice', () => {
+  it('accepts explicit diagnostics consent only in privacy commands', () => {
     expect(() => validateIpcInput('privacy.answerNotice', { basicAnalytics: false })).not.toThrow();
     expect(() => validateIpcInput('privacy.answerNotice', {})).toThrow();
-    expect(() => validateIpcInput('privacy.answerNotice', { basicAnalytics: true, featureUsage: true })).toThrow();
+    expect(() => validateIpcInput('privacy.answerNotice', { basicAnalytics: true, featureUsage: true, errorDiagnostics: true })).not.toThrow();
+    expect(() => validateIpcInput('prefs.update', { errorDiagnostics: true })).toThrow();
+    expect(() => validateIpcInput('privacy.update', { errorDiagnostics: true })).not.toThrow();
   });
 
   it('lets the window report only its own errors, with the raw parts the host cleans', () => {
@@ -835,4 +837,32 @@ describe('IPC payload validation', () => {
       validateIpcInput('browser.control' as IpcCommandName, { command: 'resume', driver: 'agent' }),
     ).toThrow();
   });
+});
+
+it('limits bug report inputs and window observations to known values', () => {
+  expect(() => validateIpcInput('errorReport.preview', { area: 'chat', symptom: 'other', note: 'a'.repeat(501) })).toThrow();
+  expect(() => validateIpcInput('errorReport.preview', { area: 'chat', symptom: 'other', logs: 'private' })).toThrow();
+  expect(() => validateIpcInput('telemetry.observe', { kind: 'view', view: 'my project' })).toThrow();
+  expect(() => validateIpcInput('telemetry.observe', { kind: 'activity', text: 'secret' })).toThrow();
+});
+
+it('accepts bounded shell signals and no text or pasted file information', () => {
+  for (const signal of [{kind:'composer',hasAttachments:true},{kind:'stream',streaming:false},{kind:'startup',durationMs:50}]) {
+    expect(() => validateIpcInput('telemetry.observe',signal)).not.toThrow();
+    expect(() => validateIpcInput('telemetry.observe',{...signal, content:'secret'})).toThrow();
+  }
+});
+
+it('accepts a request for the default workspace without a supplied path', () => {
+  expect(ipcInputSchemas['desks.createDefault']).toBeDefined();
+  expect(() => validateIpcInput('desks.createDefault', undefined)).not.toThrow();
+  expect(() => validateIpcInput('desks.createDefault', { cwd:'/tmp' })).toThrow();
+});
+
+it('accepts opening a builder without recording its name', () => {
+  for (const action of ['workflow_configure','schedule_configure']) {
+    const signal = {kind:'action',action,outcome:'started'};
+    expect(() => validateIpcInput('telemetry.observe',signal)).not.toThrow();
+    expect(() => validateIpcInput('telemetry.observe',{...signal,name:'private'})).toThrow();
+  }
 });

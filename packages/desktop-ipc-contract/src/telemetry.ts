@@ -5,16 +5,17 @@
  * account id can ride along, because any other field fails the check.
  */
 
+import { measurements, type MeasurementName, type Measurement } from './measurements.js';
 import { z } from 'zod/v3';
 
-/** The essential events, plus the one optional feature event. */
+/** Original event names supported alongside version 2 measurements. */
 export const ANALYTICS_EVENT_NAMES = [
   'desktop_first_launch',
   'desktop_active_day',
   'desktop_task_completed',
   'desktop_feature_used',
 ] as const;
-export type AnalyticsEventName = (typeof ANALYTICS_EVENT_NAMES)[number];
+export type AnalyticsEventName = (typeof ANALYTICS_EVENT_NAMES)[number] | MeasurementName;
 
 /** The approved features `desktop_feature_used` may name. */
 export const ANALYTICS_FEATURES = ['voice', 'attachment', 'workflow_run'] as const;
@@ -27,6 +28,8 @@ export interface AnalyticsEvent {
   /** Random per event; a retry sends the same id, so it is counted once. */
   readonly id: string;
   readonly name: AnalyticsEventName;
+  readonly version?: 2;
+  readonly data?: Measurement['data'];
   /** Random, made when analytics was turned on. */
   readonly installId: string;
   /** ISO 8601 time the event happened. */
@@ -46,7 +49,9 @@ export const APP_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z.-]{1,40})?$/;
 const eventSchema = z
   .object({
     id: z.string().regex(UUID),
-    name: z.enum(ANALYTICS_EVENT_NAMES),
+    name: z.enum([...ANALYTICS_EVENT_NAMES, ...Object.keys(measurements)]),
+    version: z.literal(2).optional(),
+    data: z.record(z.unknown()).optional(),
     installId: z.string().regex(UUID),
     occurredAt: z.string().datetime(),
     appVersion: z.string().regex(APP_VERSION),
@@ -55,7 +60,12 @@ const eventSchema = z
     feature: z.enum(ANALYTICS_FEATURES).optional(),
   })
   .strict()
-  .refine((event) => (event.name === 'desktop_feature_used') === (event.feature !== undefined), {
+  .refine((event) => {
+    if (Object.hasOwn(measurements, event.name)) {
+      return event.version === 2 && !event.feature && measurements[event.name as MeasurementName].safeParse(event.data).success;
+    }
+    return event.data === undefined && (event.name === 'desktop_feature_used') === (event.feature !== undefined);
+  }, {
     message: 'a feature goes with desktop_feature_used and nothing else',
   });
 
@@ -71,3 +81,5 @@ export function parseAnalyticsBatch(input: unknown): ParsedAnalyticsBatch {
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'invalid batch' };
   return { ok: true, events: parsed.data.events as ReadonlyArray<AnalyticsEvent> };
 }
+
+export * from './measurements.js';

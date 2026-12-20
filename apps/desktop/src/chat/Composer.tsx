@@ -1,3 +1,4 @@
+import { useChatSignal } from '@/analytics/observe';
 import {
   useCallback,
   useEffect,
@@ -156,6 +157,7 @@ export function Composer({
     onAttach,
     onPaste,
   } = useComposerAttachments(focusInput);
+  useChatSignal('composer', attachments.length > 0);
   const attachmentPreviews = useAttachmentImagePreviews(workspaceId, attachments);
 
   const setDraftEmpty = useCallback(() => setDraft(''), [setDraft]);

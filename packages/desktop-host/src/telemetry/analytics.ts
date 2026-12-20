@@ -17,6 +17,7 @@ import {
   type AnalyticsEvent,
   type AnalyticsEventName,
   type AnalyticsFeature,
+  type Measurement,
 } from '@moxxy/desktop-ipc-contract/telemetry';
 import { createMutex } from '@moxxy/sdk';
 import { readPrefs } from '../prefs';
@@ -63,6 +64,8 @@ const essentialOn = (): boolean => readPrefs().analyticsBasic === true;
 const featuresOn = (): boolean => readPrefs().analyticsFeatures === true;
 
 export function configureAnalytics(next: AnalyticsConfig | null): void {
+  period++;
+  resetActivity();
   config = next;
   if (timer) clearTimeout(timer);
   timer = null;
@@ -78,6 +81,7 @@ function eventFor(state: AnalyticsState, name: AnalyticsEventName, feature?: Ana
   return {
     id: randomUUID(),
     name,
+    version: 2,
     installId: state.installId,
     occurredAt: now().toISOString(),
     appVersion,
@@ -87,28 +91,75 @@ function eventFor(state: AnalyticsState, name: AnalyticsEventName, feature?: Ana
   };
 }
 
+const basic = new Set<AnalyticsEventName>([
+  'desktop_first_launch', 'desktop_active_day', 'desktop_task_completed', 'desktop_session',
+  'desktop_active_time', 'desktop_activation', 'desktop_launch', 'desktop_task', 'desktop_setup',
+]);
+
 function eligible(queue: ReadonlyArray<AnalyticsEvent>): AnalyticsEvent[] {
   const oldest = now().getTime() - MAX_EVENT_AGE_MS;
   const features = featuresOn();
   return queue.filter((event) =>
-    event && Date.parse(event.occurredAt) >= oldest && (features || event.name !== 'desktop_feature_used'),
+    event && Date.parse(event.occurredAt) >= oldest && (features || basic.has(event.name)),
   );
 }
 
-/** Add what this moment counts: the first launch of the period, today as an active day, and `extra`. */
-async function record(extra: (state: AnalyticsState) => ReadonlyArray<AnalyticsEvent | null> = () => []): Promise<void> {
+let period = 0;
+let optionalPeriod = 0;
+
+/** Long operations cannot straddle two grants, even after an off/on cycle. */
+export function consentAtStart() {
+  const grant = period;
+  const optionalGrant = optionalPeriod;
+  const enabled = !!config?.endpoint && essentialOn();
+  const optional = enabled && featuresOn();
+  return {
+    basic: () => enabled && grant === period,
+    features: () => optional && grant === period && optionalGrant === optionalPeriod,
+  };
+}
+
+let since: number | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+function resetActivity(): void {
+  clearTimeout(idleTimer);
+  since = undefined;
+}
+
+function measured(state: AnalyticsState, measurement: Measurement): AnalyticsEvent | null {
+  const event = eventFor(state, measurement.name);
+  return event ? { ...event, data: measurement.data } : null;
+}
+
+export function recordMeasurement(measurement: Measurement): Promise<void> {
+  if (!basic.has(measurement.name) && (!config?.endpoint || !featuresOn())) return Promise.resolve();
+  return record(state => [measured(state, measurement)]);
+}
+
+async function record(extra: (state: AnalyticsState) => ReadonlyArray<AnalyticsEvent | null> = () => [],
+  activity = false, activate = false): Promise<void> {
+  const grant = period;
+  if (!config?.endpoint || !essentialOn()) return;
   try {
     await lock.run(async () => {
-      if (!config?.endpoint || !essentialOn()) return;
+      if (grant !== period || !config?.endpoint || !essentialOn()) return;
       const state = readAnalyticsState() ?? newAnalyticsState(now());
-      const today = now().toISOString().slice(0, 10);
+      const instant = now();
+      const today = instant.toISOString().slice(0, 10);
+      const time = instant.getTime();
+      const newSession = activity && (state.lastInteraction === undefined || time - state.lastInteraction >= 1_800_000);
       const added = [
         state.firstLaunchRecorded ? null : eventFor(state, 'desktop_first_launch'),
-        state.lastActiveDay === today ? null : eventFor(state, 'desktop_active_day'),
+        activity && state.lastActiveDay !== today ? eventFor(state, 'desktop_active_day') : null,
+        newSession ? measured(state, { name: 'desktop_session', data: {} }) : null,
         ...extra(state),
-      ].filter((event): event is AnalyticsEvent => event !== null);
-      const queue = [...eligible(state.queue), ...added].slice(-MAX_QUEUED_EVENTS);
-      await writeAnalyticsState({ ...state, firstLaunchRecorded: true, lastActiveDay: today, queue });
+        activate && !state.activated ? measured(state, { name: 'desktop_activation', data: {} }) : null,
+      ].filter((event): event is AnalyticsEvent => event !== null && parseAnalyticsBatch({ events: [event] }).ok);
+      const queue = eligible([...state.queue, ...added]).slice(-MAX_QUEUED_EVENTS);
+      await writeAnalyticsState({
+        ...state, firstLaunchRecorded: true, activated: !!state.activated || activate,
+        ...(activity ? { lastInteraction: time, lastActiveDay: today } : {}), queue,
+      });
     });
     schedule(FLUSH_DELAY_MS);
   } catch {
@@ -116,14 +167,29 @@ async function record(extra: (state: AnalyticsState) => ReadonlyArray<AnalyticsE
   }
 }
 
-/** Moxxy is in use: counts the first launch of the period and the day. */
+function elapsed(): number {
+  return since === undefined ? 0 : Math.min(60_000, Math.max(0, now().getTime() - since));
+}
+
+export function recordIdle(): Promise<void> {
+  const durationMs = elapsed();
+  resetActivity();
+  return durationMs ? recordMeasurement({ name: 'desktop_active_time', data: { durationMs } }) : Promise.resolve();
+}
+
 export function recordActivity(): Promise<void> {
-  return record();
+  if (!config?.endpoint || !essentialOn()) return Promise.resolve();
+  const durationMs = elapsed();
+  resetActivity();
+  since = now().getTime();
+  idleTimer = setTimeout(() => void recordIdle(), 60_000);
+  idleTimer.unref?.();
+  return record(state => durationMs ? [measured(state, { name: 'desktop_active_time', data: { durationMs } })] : [], true);
 }
 
 /** A turn the person started finished without an error. */
 export function recordTaskCompleted(): Promise<void> {
-  return record((state) => [eventFor(state, 'desktop_task_completed')]);
+  return record((state) => [eventFor(state, 'desktop_task_completed')], false, true);
 }
 
 /** The person used an approved feature; counted only with feature usage on. */
@@ -134,15 +200,18 @@ export async function recordFeatureUsed(feature: AnalyticsFeature): Promise<void
 
 /** Start a new measurement period with a new id, counting its start. */
 export async function startAnalyticsPeriod(): Promise<void> {
+  period++;
   await lock.run(async () => {
     clearAnalyticsState();
     await writeAnalyticsState(newAnalyticsState(now()));
   });
-  await recordActivity();
+  await record();
 }
 
 /** End the period: cancel a send in flight and remove the id and the queue. */
 export async function endAnalyticsPeriod(): Promise<void> {
+  period++;
+  resetActivity();
   inflight?.abort();
   if (timer) clearTimeout(timer);
   timer = null;
@@ -151,6 +220,7 @@ export async function endAnalyticsPeriod(): Promise<void> {
 
 /** Remove optional events now, even if the person turns them back on before the next retry. */
 export async function stopFeatureUsage(): Promise<void> {
+  optionalPeriod++;
   inflight?.abort();
   await lock.run(async () => {
     const state = readAnalyticsState();
@@ -183,7 +253,9 @@ async function nextBatch(): Promise<Batch | 'off' | 'nothing'> {
     );
     if (queue.length !== state.queue.length) await writeAnalyticsState({ ...state, queue });
     if (queue.length === 0) return 'nothing';
-    return { installId: state.installId, events: queue.slice(0, MAX_ANALYTICS_BATCH) };
+    const events = queue.slice(0, MAX_ANALYTICS_BATCH);
+    while (events.length && Buffer.byteLength(JSON.stringify({ events })) > 32 * 1024) events.pop();
+    return events.length ? { installId: state.installId, events } : 'nothing';
   });
 }
 
@@ -199,7 +271,7 @@ async function sendQueued(): Promise<FlushResult> {
     if (batch === 'off') return 'off';
     if (batch === 'nothing') return sentAny ? 'sent' : 'nothing';
     if (!essentialOn()) return 'off';
-    if (!featuresOn() && batch.events.some((event) => event.name === 'desktop_feature_used')) continue;
+    if (!featuresOn() && batch.events.some((event) => !basic.has(event.name))) continue;
     const endpoint = config?.endpoint;
     if (!endpoint) return 'nothing';
 
@@ -210,6 +282,7 @@ async function sendQueued(): Promise<FlushResult> {
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ events: batch.events }),
         signal: controller.signal,
@@ -254,10 +327,10 @@ function schedule(delayMs: number): void {
 }
 
 /**
- * Start analytics for this launch: count Moxxy as in use (only when the
+ * Start analytics for this launch: record a launch separately from activity (only when the
  * essential data is on) and send what an earlier launch left queued.
  */
 export function startAnalytics(next: Omit<AnalyticsConfig, 'autoFlush' | 'now'>): void {
   configureAnalytics({ ...next, autoFlush: true });
-  void recordActivity().then(() => flushAnalytics()).catch(() => undefined);
+  void recordMeasurement({ name: 'desktop_launch', data: {} }).then(() => flushAnalytics()).catch(() => undefined);
 }

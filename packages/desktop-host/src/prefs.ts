@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createMutex } from '@moxxy/sdk';
 import { moxxyHome, writeFileAtomic } from '@moxxy/sdk/server';
-import type { DesktopPrefs } from '@moxxy/desktop-ipc-contract';
+import { PRIVACY_NOTICE_VERSION, type DesktopPrefs } from '@moxxy/desktop-ipc-contract';
 
 const DEFAULTS: DesktopPrefs = {
   onboardingComplete: false,
@@ -29,6 +29,7 @@ const DEFAULTS: DesktopPrefs = {
   channelRunModes: {},
   dismissedAgentUpdates: {},
   analyticsBasic: false,
+  errorDiagnostics: false,
   analyticsFeatures: false,
   privacyNoticeVersion: null,
   version: 1,
@@ -51,7 +52,13 @@ export function readPrefs(): DesktopPrefs {
     const body = readFileSync(prefsPath(), 'utf8');
     const parsed = JSON.parse(body) as Partial<DesktopPrefs>;
     if (parsed && typeof parsed === 'object') {
-      return { ...DEFAULTS, ...parsed, version: 1 };
+      const current = parsed.privacyNoticeVersion === PRIVACY_NOTICE_VERSION;
+      return {
+        ...DEFAULTS, ...parsed, version: 1,
+        analyticsBasic: current && parsed.analyticsBasic === true,
+        analyticsFeatures: current && parsed.analyticsBasic === true && parsed.analyticsFeatures === true,
+        errorDiagnostics: current && parsed.errorDiagnostics === true,
+      };
     }
   } catch {
     /* missing or malformed → defaults */

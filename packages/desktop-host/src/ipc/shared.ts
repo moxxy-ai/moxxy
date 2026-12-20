@@ -27,6 +27,7 @@ import type {
   IpcCommandName,
   IpcCommands,
 } from '@moxxy/desktop-ipc-contract';
+import { instrument } from '../telemetry/observe';
 import type { CommandBus } from '@moxxy/desktop-ipc-contract/bus';
 import { IpcError } from '@moxxy/desktop-ipc-contract/dispatch';
 import type { SessionLike } from '@moxxy/sdk';
@@ -157,7 +158,7 @@ export function handle<K extends IpcCommandName>(
   if (!activeBus) {
     throw new Error('no active CommandBus — setActiveBus() must run before registering handlers');
   }
-  activeBus.handle(channel, fn);
+  activeBus.handle(channel, (...args) => instrument(channel, args[0], () => fn(...args)));
 }
 
 export function resolveSupervisor(

@@ -1,3 +1,4 @@
+import { observe, useSetupTelemetry } from '@/analytics/observe';
 /**
  * Unified onboarding. One declarative, per-step-gated flow (see
  * ONBOARDING_STEPS in ./flow) drives both cases over the shared step-flow
@@ -60,8 +61,7 @@ export function Onboarding({ phase, notice, onComplete }: Props): JSX.Element {
     nodeInstalled: ob.node?.installed ?? false,
     nodeProbed: ob.node !== null,
     cliMissing: phase?.phase === 'cli-missing',
-    // Until the host answers, do not ask: the app's own notice asks later.
-    analyticsAnswered: privacy?.noticeAnswered ?? true,
+    analyticsAnswered: privacy?.noticeAnswered ?? false,
   };
   // First run = a linear walk; a recovery gate auto-resolves to the
   // unmet prerequisite and closes itself once satisfied.
@@ -70,9 +70,12 @@ export function Onboarding({ phase, notice, onComplete }: Props): JSX.Element {
     onComplete,
   });
   // A first run ends by remembering it is done; the recovery gate just closes.
-  const leave = ctx.full ? finish : onComplete;
-  // The model chosen, a first run still asks about analytics before the app.
-  const afterStart = flow.steps.some((step) => step.id === 'analytics') ? flow.next : leave;
+  useSetupTelemetry(flow.currentId, ctx.full && privacy?.basicAnalytics === true);
+  function leave(skipped = false) {
+    if (ctx.full) observe({ kind:'setup', step: skipped ? 'skip' : 'complete' });
+    if (ctx.full) finish();
+    else onComplete();
+  }
 
   return (
     <Shell steps={flow.steps} currentIndex={flow.index} status={setupStatus}>
@@ -82,7 +85,6 @@ export function Onboarding({ phase, notice, onComplete }: Props): JSX.Element {
         flow.next,
         flow.isFirst ? null : flow.back,
         leave,
-        afterStart,
         ob,
         notice,
       )}
@@ -95,8 +97,7 @@ function renderStep(
   id: string | null,
   next: () => void,
   back: (() => void) | null,
-  leave: () => void,
-  afterStart: () => void,
+  leave: (skipped?: boolean) => void,
   ob: UseOnboarding,
   notice?: string | null,
 ): JSX.Element {
@@ -112,9 +113,9 @@ function renderStep(
     case 'start':
       // Connected or skipped, the person leaves onboarding either way: a
       // recovery gate resolves from backend state and ignores the cursor.
-      return <StartStep notice={notice} onDone={afterStart} onSkip={afterStart} />;
+      return <StartStep notice={notice} onDone={() => leave()} onSkip={() => leave(true)} />;
     case 'analytics':
-      return <AnalyticsStep onDone={leave} />;
+      return <AnalyticsStep onDone={next} />;
     default:
       return <></>;
   }

@@ -48,3 +48,29 @@ describe('initialRunnerTarget', () => {
     expect(await initialRunnerTarget(desks)).toEqual({ id: project.activeSessionId, cwd });
   });
 });
+
+it('recovers after the last workspace disappears with a fresh, selectable chat', async () => {
+  const desks = new WorkspaceRegistry();
+  const project = await desks.create({ name: 'Temporary', cwd:home });
+  await desks.remove(project.id);
+  const { targetAfterRemoval } = await import('./initial-runner');
+  await desks.ensureMoxxyWorkspace();
+  const target = await targetAfterRemoval(desks);
+  if (!target) throw new Error('missing target');
+  expect(target.id).not.toBe(project.activeSessionId);
+  expect(target.id).not.toBe(UNBOUND_ID);
+  const active = await desks.getActive();
+  expect(active).toMatchObject({id:MOXXY_WORKSPACE_ID, activeSessionId:target.id});
+  expect(active?.sessions.map(s => s.id)).toEqual([target.id]);
+  expect(target.cwd).toBe(path.join(home,'Moxxy'));
+  expect(await targetAfterRemoval(desks)).toEqual(target);
+});
+
+it('waits for a user choice after removal and opens the default workspace only on request', async () => {
+  const desks = new WorkspaceRegistry();
+  const project = await desks.create({ name: 'Temporary', cwd:home });
+  await desks.remove(project.id);
+  const { targetAfterRemoval } = await import('./initial-runner');
+  expect(await targetAfterRemoval(desks)).toBeNull();
+  expect(await desks.list()).toEqual([]);
+});

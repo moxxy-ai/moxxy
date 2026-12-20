@@ -118,7 +118,9 @@ export const SETTINGS_SECTIONS = [
     view: 'settings',
     keywords: ['privacy', 'telemetry', 'tracking', 'crash reports', 'bugs', 'error reports', 'data', 'opt out', 'consent'],
     finds: [
-      { label: 'Basic data and error reports', keywords: ['essential', 'basic analytics', 'usage statistics', 'turn off analytics'] },
+      { label: 'Error diagnostics', keywords: ['automatic error reports', 'crashes'] },
+      { label: 'Report a bug', keywords: ['report a problem', 'send feedback'] },
+      { label: 'Basic analytics', keywords: ['essential', 'basic analytics', 'usage statistics', 'turn off analytics'] },
       { label: 'Feature usage', keywords: ['optional', 'additional data', 'feature analytics'] },
     ],
   },

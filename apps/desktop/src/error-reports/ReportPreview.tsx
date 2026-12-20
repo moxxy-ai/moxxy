@@ -18,7 +18,7 @@ export function ReportPreview({ report, status, onSend, onBack }: ReportPreviewP
   const failed = status === 'failed';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <span>This is everything the report holds. No chats, files or account details are in it.</span>
+      <span>{report.feedback ? 'Check your note and all the details below before sending.' : 'This is everything the report holds. No chats, files or account details are in it.'}</span>
       <pre
         aria-label="Report contents"
         style={{

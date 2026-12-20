@@ -1,3 +1,4 @@
+import { useDesktopActivity, useShellTelemetry } from '@/analytics/observe';
 import { ProviderMigrationToast } from './onboarding/ProviderMigrationToast';
 import { useProviderMigrationNotice } from './onboarding/useProviderMigrationNotice';
 import { useCallback, useEffect, useState } from 'react';
@@ -24,6 +25,7 @@ import { useAppHotkeys } from './hotkeys/useAppHotkeys';
 import { ConnectionScreen, type UpdateCliResult } from './connection/ConnectionScreen';
 import { Onboarding } from './onboarding/Onboarding';
 import { ChatSurface } from './chat/ChatSurface';
+import { WorkspaceSetup } from './shell/WorkspaceSetup';
 import { WorkspaceSidebar } from './shell/WorkspaceSidebar';
 import { ShellNavProvider } from './shell/navigation/ShellNav';
 import { useShellNavigation } from './shell/navigation/useShellNavigation';
@@ -70,6 +72,7 @@ import { useAppNotices } from './notices/useAppNotices';
  *      command palette (see `shell/navigation`).
  */
 export function App(): JSX.Element {
+  useDesktopActivity();
   // What decides whether the first-run sign-in is behind the person lives
   // here, above the gates, because the installer screen needs it too and must
   // stay mounted in one place while the gates below swap.
@@ -118,7 +121,8 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
   // Prime the authoritative desk overview independently of runner startup. Its
   // shared store also points connectionStore at the persisted active session,
   // letting the shell + disk-backed transcript render before a pool snapshot.
-  const { desks, setActiveSession } = useDesks();
+  const { desks, loading: desksLoading, setActiveSession } = useDesks();
+  const needsWorkspace = !desksLoading && desks.length === 0;
   const activeWorkspaceId = useActiveWorkspaceId();
   const { snapshot, hasEverConnected, retry } = useConnection(activeWorkspaceId);
   const phase = snapshot?.phase;
@@ -236,6 +240,9 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
     onPane: bench.setTab,
   });
   const { view, go, open } = nav;
+  useShellTelemetry(view, view === 'settings' ? settingsTab : view === 'extensions' ? extensionsTab
+    : view === 'automations' ? automationsKind : view === 'chat' ? bench.tab : null,
+    desks.length, !needsWorkspace && activeWorkspaceId !== null, !needsWorkspace && phase?.phase === 'connected');
   useAppNotices({
     onOpen: useCallback(
       (target: SectionTarget) => {
@@ -296,6 +303,10 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
         <Onboarding onComplete={onFinishedOnboarding} />
       </>
     );
+  }
+
+  if (needsWorkspace) {
+    return <><ConnectionBridge /><ChatStoreBridge /><WorkspaceSetup /></>;
   }
 
   // Hold the splash until we have a connection snapshot for some

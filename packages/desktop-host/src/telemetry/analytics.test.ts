@@ -16,6 +16,8 @@ import {
   configureAnalytics,
   flushAnalytics,
   recordActivity,
+  recordIdle,
+  recordMeasurement,
   recordFeatureUsed,
   recordTaskCompleted,
   startAnalytics,
@@ -115,15 +117,15 @@ describe('a choice made in Settings', () => {
 });
 
 describe('with the essential data on', () => {
-  it('marks the start of measurement and the active day when turned on', async () => {
+  it('marks the start of measurement without crediting a day', async () => {
     await updatePrivacy({ basicAnalytics: true });
 
     expect(await flushAnalytics()).toBe('sent');
 
-    expect(names()).toEqual(['desktop_first_launch', 'desktop_active_day']);
+    expect(names()).toEqual(['desktop_first_launch']);
     const installId = (JSON.parse(readFileSync(analyticsFile(), 'utf8')) as { installId: string }).installId;
     expect(sent()[0]).toMatchObject({ installId, appVersion: '0.54.1', platform: 'darwin', arch: 'arm64', occurredAt: now.toISOString() });
-    expect(Object.keys(sent()[0] ?? {}).sort()).toEqual(['appVersion', 'arch', 'id', 'installId', 'name', 'occurredAt', 'platform']);
+    expect(Object.keys(sent()[0] ?? {}).sort()).toEqual(['appVersion', 'arch', 'id', 'installId', 'name', 'occurredAt', 'platform', 'version']);
   });
 
   it('counts one active day per UTC day, however often Moxxy starts', async () => {
@@ -136,7 +138,7 @@ describe('with the essential data on', () => {
     await recordActivity();
     await flushAnalytics();
 
-    expect(names()).toEqual(['desktop_first_launch', 'desktop_active_day', 'desktop_active_day']);
+    expect(names()).toEqual(['desktop_first_launch', 'desktop_active_day', 'desktop_session', 'desktop_session', 'desktop_active_time', 'desktop_active_day', 'desktop_active_time']);
   });
 
   it('sends one event per completed task', async () => {
@@ -181,7 +183,7 @@ describe('with the essential data on', () => {
     expect(await flushAnalytics()).toBe('failed');
     receiver.status = 202;
     expect(await flushAnalytics()).toBe('sent');
-    expect(names()).toEqual(['desktop_first_launch', 'desktop_active_day']);
+    expect(names()).toEqual(['desktop_first_launch']);
   });
 
   it('drops a batch the relay refuses as invalid, so it cannot block the queue', async () => {
@@ -202,7 +204,6 @@ describe('with the essential data on', () => {
     now = new Date('2026-12-25T10:00:01.000Z');
     await recordTaskCompleted();
     expect(queue().map((event) => [event.name, event.occurredAt])).toEqual([
-      ['desktop_active_day', now.toISOString()],
       ['desktop_task_completed', now.toISOString()],
     ]);
   });
@@ -251,15 +252,15 @@ async function waitFor(check: () => boolean): Promise<void> {
 }
 
 describe('at app launch', () => {
-  it('counts the new day and sends it, with no other call', async () => {
+  it('counts a launch without activity and sends it, with no other call', async () => {
     now = new Date('2026-12-16T10:00:00.000Z');
     await updatePrivacy({ basicAnalytics: true });
     expect(await flushAnalytics()).toBe('sent');
 
     startAnalytics({ endpoint: receiver.url, appVersion: '0.54.2', platform: 'darwin', arch: 'arm64' });
 
-    await vi.waitFor(() => expect(names()).toEqual(['desktop_first_launch', 'desktop_active_day', 'desktop_active_day']));
-    expect(sent()[2]).toMatchObject({ appVersion: '0.54.2' });
+    await vi.waitFor(() => expect(names()).toEqual(['desktop_first_launch', 'desktop_launch']));
+    expect(sent()[1]).toMatchObject({ appVersion: '0.54.2' });
   });
 
   it('sends nothing when the person has not turned analytics on', async () => {
@@ -280,7 +281,7 @@ it('removes queued feature usage on opt-out even if re-enabled before the next r
   await recordFeatureUsed('attachment');
   expect(await flushAnalytics()).toBe('sent');
   expect(sent().map((event) => event.feature ?? event.name)).toEqual([
-    'desktop_first_launch', 'desktop_active_day', 'desktop_task_completed', 'attachment',
+    'desktop_first_launch', 'desktop_task_completed', 'desktop_activation', 'attachment',
   ]);
 });
 
@@ -289,11 +290,12 @@ it('checks the current optional choice again before sending an older queue', asy
   await recordFeatureUsed('workflow_run');
   await updatePrefs({ analyticsFeatures: false });
   expect(await flushAnalytics()).toBe('sent');
-  expect(sent().map((event) => event.name)).toEqual(['desktop_first_launch', 'desktop_active_day']);
+  expect(sent().map((event) => event.name)).toEqual(['desktop_first_launch']);
 });
 
 it('drops unapproved fields and events from a different period before the queue leaves the computer', async () => {
   await updatePrivacy({ basicAnalytics: true });
+  await recordActivity();
   const state = JSON.parse(readFileSync(analyticsFile(), 'utf8'));
   const [first, day] = state.queue;
   state.queue = [{ ...first, prompt: 'private' }, { ...first, installId: first.id }, day];
@@ -307,5 +309,155 @@ it('keeps one cancellable delivery when the startup flush overlaps the next flus
   await recordFeatureUsed('voice');
   await Promise.all([flushAnalytics(), flushAnalytics()]);
   expect(receiver.batches).toHaveLength(1);
-  expect(names()).toEqual(['desktop_first_launch', 'desktop_active_day', 'desktop_feature_used']);
+  expect(names()).toEqual(['desktop_first_launch', 'desktop_feature_used']);
+});
+
+it('only starts sessions for interactions and caps idle time at one minute', async () => {
+  await updatePrivacy({ basicAnalytics: true });
+  await recordMeasurement({ name: 'desktop_view', data: { view: 'settings' } });
+  await recordActivity();
+  now = new Date(now.getTime() + 120000);
+  await recordIdle();
+  await recordActivity();
+  now = new Date(now.getTime() + 100);
+  await recordIdle();
+  now = new Date(now.getTime() + 1800000);
+  await recordActivity();
+  await recordTaskCompleted();
+  await recordTaskCompleted();
+  await flushAnalytics();
+  expect(names().filter(n => n === 'desktop_session')).toHaveLength(2);
+  expect(names()).not.toContain('desktop_view');
+  expect(sent().filter(e => e.name === 'desktop_active_time').map(e => e.data)).toEqual([{durationMs:60000},{durationMs:100}]);
+  expect(names().filter(n => n === 'desktop_activation')).toHaveLength(1);
+});
+
+it('forgets optional measurements on revocation without losing basic outcomes', async () => {
+  await updatePrivacy({basicAnalytics:true, featureUsage:true});
+  await recordMeasurement({ name:'desktop_view', data:{view:'analytics'} });
+  await recordMeasurement({ name:'desktop_task', data:{outcome:'cancelled'} });
+  await updatePrivacy({featureUsage:false});
+  await updatePrivacy({featureUsage:true});
+  await flushAnalytics();
+  expect(names()).toEqual(['desktop_first_launch','desktop_task']);
+});
+
+it('tracks only approved tools once per turn, excludes provider calls and preserves no identifiers', async () => {
+  await updatePrivacy({basicAnalytics:true, featureUsage:true});
+  const { trackTurn } = await import('./turn');
+  const turn = trackTurn('turn', {activeProvider:'private',defaultModel:'private'});
+  for (const [i, name] of ['Bash','terminal','computer_click','browser_navigate','browser_private','mcp_private','terminal'].entries()) {
+    const callId = 'private-' + i;
+    const event = {turnId:'turn',callId};
+    turn.event({ ...event, type:'tool_call_requested', name, ...(i===6 ? {executedBy:'provider'} : {}) });
+    turn.event({ ...event, type:'tool_call_approved' });
+    turn.event({ ...event, turnId:'other',type:'tool_call_denied' });
+    if (i===1) turn.event({...event,type:'tool_call_denied'});
+    turn.event({ ...event, type:'tool_result',ok:i!==2,error:i===2 ? {kind:'timeout'} : undefined });
+    turn.event({ ...event, type:'tool_result',ok:true });
+  }
+  turn.finish('success');
+  await recordMeasurement({name:'desktop_launch',data:{}});
+  await flushAnalytics();
+  expect(sent().filter(e=>e.name==='desktop_tool').map(e=>e.data)).toEqual([
+    expect.objectContaining({tool:'bash',outcome:'success'}),
+    expect.objectContaining({tool:'terminal',outcome:'denied'}),
+    expect.objectContaining({tool:'computer',outcome:'timeout'}),
+    expect.objectContaining({tool:'browser',operation:'navigate',outcome:'success'}),
+  ]);
+  expect(sent().find(e=>e.name==='desktop_model')?.data).toMatchObject({model:'custom',provider:'custom'});
+  expect(JSON.stringify(sent())).not.toContain('private');
+});
+
+it('counts navigation but never credits background events with an active day', async () => {
+  await updatePrivacy({basicAnalytics:true,featureUsage:true});
+  const { observe, instrument } = await import('./observe');
+  await observe({kind:'view',view:'workflows'});
+  await instrument('workflows.run', {}, async () => ({status:'failed'}));
+  await recordMeasurement({name:'desktop_launch',data:{}});
+  await flushAnalytics();
+  expect(names()).not.toContain('desktop_active_day');
+  expect(sent().filter(e=>e.name==='desktop_action').map(e=>e.data)).toContainEqual(
+    expect.objectContaining({action:'workflow_run',outcome:'failure'}));
+  expect(names()).toContain('desktop_view');
+});
+
+it('records outcomes for memory and setup and marks an available update separately', async () => {
+  await updatePrivacy({basicAnalytics:true,featureUsage:true});
+  const { trackTurn } = await import('./turn');
+  const { instrument } = await import('./observe');
+  const turn = trackTurn('turn', {activeProvider:'openai',defaultModel:'gpt-5.5'});
+  for (const name of ['enable_plugin','memory_save']) {
+    turn.event({type:'tool_call_requested',turnId:'turn',callId:name,name,input:{packageName:'@moxxy/plugin-memory',body:'private'}});
+    turn.event({type:'tool_result',turnId:'turn',callId:name,ok:true});
+  }
+  turn.finish('success');
+  await instrument('onboarding.provisionProvider',{model:'private'},async () => undefined);
+  await instrument('app.checkUpdate', {},async () => ({available:true}));
+  await recordMeasurement({name:'desktop_launch',data:{}});
+  await flushAnalytics();
+  for (const action of ['memory_enable','memory_use','update_available']) {
+    expect(sent().map(e => e.data)).toContainEqual(expect.objectContaining({action,outcome:'success'}));
+  }
+  expect(sent().map(e => e.data)).toContainEqual({step:'model'});
+  expect(JSON.stringify(sent())).not.toContain('private');
+});
+
+it('does not credit turns begun before consent or in a revoked period', async () => {
+  const { trackTurn } = await import('./turn');
+  const first = trackTurn('1', {activeProvider:'openai'});
+  await updatePrivacy({ basicAnalytics:true,featureUsage:true });
+  const second = trackTurn('2', {activeProvider:'openai'});
+  await updatePrivacy({basicAnalytics:false});
+  await updatePrivacy({ basicAnalytics:true,featureUsage:true });
+  first.finish('success');
+  second.finish('success');
+  await flushAnalytics();
+  expect(names()).toEqual(['desktop_first_launch']);
+});
+
+it('never saves a measurement outside the contract, even locally', async () => {
+  await updatePrivacy({basicAnalytics:true,featureUsage:true});
+  const data = {view:'settings' as const, privateText:'not allowed'};
+  await recordMeasurement({name:'desktop_view',data});
+  expect(readFileSync(analyticsFile(),'utf8')).not.toContain('not allowed');
+});
+
+it('separates failed checks, empty dictation and cancelled workflows from successes', async () => {
+  await updatePrivacy({basicAnalytics:true,featureUsage:true});
+  const { instrument } = await import('./observe');
+  await instrument('app.checkUpdate',undefined,async () => ({available:false,error:'private'}));
+  await instrument('session.transcribe',{},async () => '');
+  await instrument('workflows.run',{},async () => ({status:'cancelled'}));
+  await recordMeasurement({name:'desktop_launch',data:{}});
+  await flushAnalytics();
+  expect(sent().map(e => e.data)).toEqual(expect.arrayContaining([
+    expect.objectContaining({action:'update_check',outcome:'failure'}),
+    expect.objectContaining({action:'dictate',outcome:'unknown'}),
+    expect.objectContaining({action:'workflow_run',outcome:'cancelled'}),
+  ]));
+  expect(JSON.stringify(sent())).not.toContain('private');
+});
+
+it('keeps the original feature counters in the same grant as their operations', async () => {
+  const { instrument } = await import('./observe');
+  const { trackTurn } = await import('./turn');
+  await updatePrivacy({ basicAnalytics:true });
+  await instrument('session.transcribe', {}, async () => {
+    await updatePrivacy({ featureUsage:true });
+    return 'sample';
+  });
+  const turn = trackTurn('turn', {activeProvider:'custom'});
+  await instrument('workflows.run', {}, async () => {
+    await updatePrivacy({featureUsage:false});
+    await updatePrivacy({featureUsage:true});
+    return { status:'completed' };
+  });
+  turn.attachments([{kind:'file',content:'private'}]);
+  await instrument('voice.live.start', {}, async () => 'ok');
+  await instrument('workflows.run', {}, async () => ({status:'completed'}));
+  await recordMeasurement({name:'desktop_launch',data:{}});
+  await flushAnalytics();
+  expect(sent().filter(event => event.feature).map(event => event.feature)).toEqual(['voice','workflow_run']);
+  expect(names()).not.toContain('desktop_attachment');
 });

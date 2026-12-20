@@ -30,7 +30,7 @@ describe('places', () => {
   });
 
   it('takes "analytics", "telemetry" or "privacy" to Settings → Analytics', () => {
-    for (const words of ['Basic data and error reports', 'Feature usage']) {
+    for (const words of ['Basic analytics', 'Feature usage', 'Error diagnostics', 'Report a bug']) {
       expect(STATIC_PLACES.find((place) => place.label === words)?.target).toEqual({ destination: 'settings', section: 'analytics' });
     }
     const analytics = STATIC_PLACES.find((place) => place.id === 'settings/analytics');

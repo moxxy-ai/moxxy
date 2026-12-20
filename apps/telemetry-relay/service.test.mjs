@@ -136,3 +136,17 @@ test('limits how often one address may post', async (t) => {
   assert.equal((await relay.post({ events: [event()] }, { 'x-forwarded-for': '198.51.100.2' })).status, 202);
   assert.equal(openPanel.calls.length, 3);
 });
+
+test('flattens approved v2 properties only after checking the entire batch', async (t) => {
+  const panel = await startOpenPanel(t);
+  const relay = await startRelay(t, panel);
+  const data = { tool: 'terminal', operation: 'run', outcome: 'success', durationMs: 25 };
+  const row = event({ name: 'desktop_tool', version: 2, data });
+  assert.equal((await relay.post({ events: [row, { ...row, data: { ...data, text: 'secret' } }] })).status, 400);
+  assert.equal(panel.calls.length, 0);
+  assert.equal((await relay.post({ events: [row] })).status, 202);
+  assert.deepEqual(panel.calls[0].body.payload.properties, {
+    ...data, version: 2, appVersion: row.appVersion, arch: row.arch, platform: row.platform,
+    __timestamp: row.occurredAt, __ip: '127.0.0.1',
+  });
+});

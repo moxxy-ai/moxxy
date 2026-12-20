@@ -55,6 +55,7 @@ const trackBody = (event) => ({
     name: event.name,
     profileId: event.installId,
     properties: {
+      ...(event.version === 2 ? { version: 2, ...event.data } : {}),
       appVersion: event.appVersion,
       platform: event.platform,
       arch: event.arch,

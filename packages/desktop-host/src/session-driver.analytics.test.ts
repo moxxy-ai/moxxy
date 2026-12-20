@@ -98,6 +98,9 @@ describe('a completed task', () => {
     await finished(sent);
 
     expect(queued('desktop_task_completed')).toHaveLength(1);
+    expect(queued('desktop_task')[0]?.data).toEqual({ outcome: 'success' });
+    expect(queued('desktop_model')).toHaveLength(1);
+    expect(queued('desktop_performance').map(e => e.data)).toContainEqual(expect.objectContaining({ metric: 'task' }));
     driver.dispose();
   });
 
@@ -107,6 +110,7 @@ describe('a completed task', () => {
     await finished(sent);
 
     expect(queued('desktop_task_completed')).toHaveLength(0);
+    expect(queued('desktop_task')[0]?.data).toEqual({ outcome: 'failure' });
     driver.dispose();
   });
 
@@ -117,6 +121,7 @@ describe('a completed task', () => {
     await finished(sent);
 
     expect(queued('desktop_task_completed')).toHaveLength(0);
+    expect(queued('desktop_task')[0]?.data).toEqual({ outcome: 'cancelled' });
     driver.dispose();
   });
 

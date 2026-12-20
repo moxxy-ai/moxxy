@@ -1,58 +1,26 @@
 import { Section, SettingRow, Switch } from '@/settings/settings-primitives';
 
 export interface AnalyticsSectionProps {
+  readonly errorDiagnostics: boolean;
+  readonly onDiagnosticsChange: (on: boolean) => void;
   readonly basicAnalytics: boolean;
   readonly featureUsage: boolean;
   readonly onBasicAnalyticsChange: (on: boolean) => void;
   readonly onFeatureUsageChange: (on: boolean) => void;
 }
 
-function GroupHeading({ title, detail }: { readonly title: string; readonly detail: string }): JSX.Element {
+export function AnalyticsSection(props: AnalyticsSectionProps): JSX.Element {
   return (
-    <div style={{ marginTop: 'var(--space-8)' }}>
-      <h3 style={{ margin: 0, fontSize: 'var(--type-ui)', fontWeight: 600 }}>{title}</h3>
-      <div style={{ fontSize: 'var(--type-meta)', color: 'var(--color-text-muted)' }}>{detail}</div>
-    </div>
-  );
-}
-
-/** Settings → Analytics: the essential data first, the optional data below. Presentational. */
-export function AnalyticsSection({
-  basicAnalytics,
-  featureUsage,
-  onBasicAnalyticsChange,
-  onFeatureUsageChange,
-}: AnalyticsSectionProps): JSX.Element {
-  return (
-    <Section
-      title="Analytics"
-      description="Everything here is off until you turn it on. Moxxy never sends your chats, prompts, files, file names, paths, tool results, logs or account details."
-    >
-      <div style={{ display: 'grid', gap: 8 }}>
-        <GroupHeading title="Essential" detail="Recommended. What we need to keep Moxxy working well." />
-        <SettingRow
-          title="Basic data and error reports"
-          detail="A random analytics ID links your first launch, active days and completed tasks. Moxxy also sends error and crash reports automatically. Reports never include the analytics ID. Turning this off clears the ID and queued analytics. You can still review and send a report manually."
-        >
-          <Switch
-            on={basicAnalytics}
-            onClick={() => onBasicAnalyticsChange(!basicAnalytics)}
-            label="Basic data and error reports"
-          />
-        </SettingRow>
-        <GroupHeading title="Optional" detail="Not needed, but it shows us which features to improve." />
-        <SettingRow
-          title="Feature usage"
-          detail="Also counts when you use voice, attach a file or run a workflow yourself. Needs the essential data."
-        >
-          <Switch
-            on={featureUsage}
-            disabled={!basicAnalytics}
-            onClick={() => onFeatureUsageChange(!featureUsage)}
-            label="Feature usage"
-          />
-        </SettingRow>
-      </div>
+    <Section title="Analytics" description="Everything here is off until you turn it on. Chats, commands, files and account details stay private.">
+      <SettingRow title="Basic analytics" detail="A random ID links launches, active time and task counts. Turning this off clears the ID and queued analytics.">
+        <Switch on={props.basicAnalytics} onClick={() => props.onBasicAnalyticsChange(!props.basicAnalytics)} label="Basic analytics" />
+      </SettingRow>
+      <SettingRow title="Feature usage" detail="Share which views, features, tools and models you use and how well they work. Requires basic analytics.">
+        <Switch on={props.featureUsage} disabled={!props.basicAnalytics} onClick={() => props.onFeatureUsageChange(!props.featureUsage)} label="Feature usage" />
+      </SettingRow>
+      <SettingRow title="Error diagnostics" detail="Send errors and crashes automatically with app state and up to 50 actions from the last 5 minutes. Reports never include the analytics ID. You can still review and send a report manually when this is off.">
+        <Switch on={props.errorDiagnostics} onClick={() => props.onDiagnosticsChange(!props.errorDiagnostics)} label="Error diagnostics" />
+      </SettingRow>
     </Section>
   );
 }

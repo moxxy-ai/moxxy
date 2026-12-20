@@ -1,3 +1,4 @@
+import { requestBugReport } from '../../error-reports/useBugReport';
 import { useMemo } from 'react';
 import { useChannels } from '@moxxy/client-core';
 import { chordLabel } from '@/hotkeys/chordLabel';
@@ -34,5 +35,8 @@ export function usePalettePlaces(): {
       };
     });
   }, [nav, channels]);
-  return { places, onPlace: nav ? (place) => nav.open(place.target) : undefined };
+  return { places, onPlace: nav ? (place) => {
+    if (place.id === 'settings/analytics/Report a bug') requestBugReport(nav.view);
+    nav.open(place.target);
+  } : undefined };
 }

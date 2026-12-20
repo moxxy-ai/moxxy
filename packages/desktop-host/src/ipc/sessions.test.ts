@@ -162,6 +162,17 @@ describe('sessions.* handlers', () => {
     expect(calls).toContainEqual({ op: 'setActive', id: fresh.id });
   });
 
+  it('keeps the built-in workspace usable when its last chat is removed', async () => {
+    const builtIn = await desks.ensureMoxxyWorkspace();
+    const { session } = await desks.createSession(builtIn.id);
+    await invoke('sessions.remove', { id: session.id });
+    const after = await desks.getActive();
+    const fresh = after?.activeSessionId;
+    expect(fresh).toBeTruthy();
+    expect(fresh).not.toBe(session.id);
+    expect(calls).toContainEqual({ op:'setActive', id:fresh });
+  });
+
   it('rename round-trips through the store', async () => {
     const desk = await desks.create({ name: 'A', cwd: cwdA });
     const renamed = (await invoke('sessions.rename', { id: desk.id, name: 'Deep dive' })) as {

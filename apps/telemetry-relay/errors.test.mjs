@@ -153,3 +153,19 @@ test('associates each generated file with its own map only once', async (t) => {
   assert.equal(event.dist, buildId);
   assert.deepEqual(event.debug_meta.images, [{ type: 'sourcemap', code_file: frames[0].file, debug_id: debugId }]);
 });
+
+test('delivers only the reviewed manual fields and groups diagnostics without the note', async (t) => {
+  const gt = await startGlitchTip(t);
+  const relay = await startRelay(t, { glitchtipDsn: gt.dsn });
+  const feedback = { area: 'chat', symptom: 'unresponsive', note: 'Could not start' };
+  const diagnostic = { version: 2, state: { view: 'chat', connected: false }, category: 'application',
+    steps: [{ action: 'workspace_delete', ageMs: 300 }] };
+  const response = await relay.post(report({ kind: 'manual', feedback, diagnostic }));
+  assert.equal(response.status, 202);
+  const event = gt.calls[0].lines[2];
+  assert.deepEqual(event.contexts.feedback, feedback);
+  assert.equal(event.contexts.desktop.connected, false);
+  assert.equal(event.breadcrumbs[0].message, 'workspace_delete');
+  assert.equal(JSON.stringify(event.fingerprint).includes(feedback.note), false);
+  assert.equal((await relay.post(report({ feedback }))).status, 400);
+});

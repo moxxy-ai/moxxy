@@ -1,3 +1,4 @@
+import { targetAfterRemoval } from '../initial-runner';
 /**
  * Multi-session commands — multiple conversations per desk.
  *
@@ -59,10 +60,10 @@ export function registerSessionsHandlers(pool: RunnerPool, desks: DeskStore): vo
     // lands on a dead pool id — pool.remove promotes an arbitrary entry.
     const active = await desks.getActive();
     if (active && active.id === desk.id) {
-      if (desk.activeSessionId) {
-        await pool.getOrCreate(desk.activeSessionId, cwdForSession(desk, desk.activeSessionId));
-        pool.setActive(desk.activeSessionId);
-      }
+      const target = await targetAfterRemoval(desks);
+      if (!target) return broadcastDesksChanged(desks);
+      await pool.getOrCreate(target.id, target.cwd);
+      pool.setActive(target.id);
     }
     await broadcastDesksChanged(desks);
   });

@@ -88,3 +88,9 @@ describe('buildCrashReport', () => {
     expect(parseErrorReport(report).ok).toBe(true);
   });
 });
+
+it('never promotes an arbitrary plugin name or code to diagnostic metadata', () => {
+  const report = buildErrorReport({name:'PrivateName',code:'PrivateCode'},'main',ctx);
+  expect(report?.errorType).toBe('Error');
+  expect(report?.errorCode).toBeUndefined();
+});

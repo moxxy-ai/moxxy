@@ -4,21 +4,26 @@ Every outbound request moxxy makes, what triggers it, and what it carries. Writt
 
 ## Desktop analytics and error reports
 
-Both switches in **Settings → Analytics** start off. Find them with ⌘K or Ctrl+K by typing “privacy”. You can decline during setup or close the one-time notice after an update. These choices belong to this desktop installation.
+All three choices in **Settings → Analytics** start off. Setup asks before provider configuration. An upgrade from the earlier notice resets sharing until the person chooses again. Closing the notice keeps sharing off. Find these controls with ⌘K or Ctrl+K by typing “privacy”.
 
-| Destination | When | What leaves the app |
+| Destination | Trigger | Data |
 |---|---|---|
-| HTTPS relay `/v1/events` → OpenPanel | **Basic data and error reports** is on | First observed launch after opting in, an active day once per UTC date, and successful tasks you started manually. Each event carries a random event ID, a random installation ID for this opt-in period, UTC time, version, OS and CPU architecture. |
-| Same endpoint | **Feature usage** is also on | The same fields plus one of `voice`, `attachment` or `workflow_run` for a manual workflow run. |
-| HTTPS relay `/v1/errors` → GlitchTip | After you review and confirm a report, or automatically with **Basic data and error reports** on | Report ID, time, error type and optional code, process, error or crash, version, environment, OS, CPU architecture and up to 40 app stack frames. Release builds with source maps include a build ID and per-file debug IDs. |
+| HTTPS relay `/v1/events` → OpenPanel | **Basic analytics** | A fresh random ID per consent period, random event ID, UTC timestamp, schema version, app version, platform and architecture. Counts the start of measurement, launches, days with interaction, sessions, active time, setup milestones, outcomes of foreground tasks and first success. |
+| Same endpoint | **Feature usage** with Basic analytics | Approved views and actions, attachment categories and counts, built-in tool categories and operations, provider, model family, approved model and reasoning effort, outcomes and elapsed times. Names outside the model catalog become `custom`. |
+| HTTPS relay `/v1/errors` → GlitchTip | **Error diagnostics** or an explicit confirmation after preview | Independent report ID, time, error type, optional code, process, version, environment, OS, CPU architecture, up to 40 app frames and optional build and source map IDs. Context can include the view, workspace count, presence of an active workspace or attachments, connection and streaming state and the last action. |
+| Same error endpoint | **Report a bug** → **Review report** → **Send** | The reviewed report plus the selected area, symptom and optional note of up to 500 characters. Common credentials, links, addresses and paths are masked locally. Review the text because filtering cannot detect every private detail. |
 
-The two destinations come from the build’s `VITE_TELEMETRY_URL` and `VITE_ERROR_REPORTS_URL`. Each missing URL disables its own transmission. The relay checks the payload and uses the connecting address in memory for rate limiting. It forwards neither that address nor the desktop’s HTTP headers. The hosting network and reverse proxy see incoming requests. Reports exclude the analytics ID, exception message, chat content, tool inputs and outputs, user file paths, logs, attachments and memory dumps.
+The window signals trusted interaction only when visible and focused. It sends no key values or pointer positions. Each UTC day needs an interaction. A session starts after 30 minutes idle. Active time stops on blur, hide or at most a minute after interaction. The desktop samples interaction at most every five seconds. Automated work and history playback cannot start a session. Opening a channel or changing its configuration in Desktop can count as a feature. Standalone bots and CLI runs do not report product analytics.
 
-The desktop keeps at most 500 queued analytics events and drops events older than a week before sending. Disabling feature usage discards pending feature events. Disabling basic data turns off both switches, cancels analytics delivery and deletes the local queue and installation ID. Opting back in starts a new period. Changing settings cannot retract events already received.
+Automatic reports exclude the analytics ID, exception text, messages, file paths outside the app, tool arguments and results, user documents, screenshots, audio and memory dumps. The in-memory diagnostic history holds up to 50 approved actions from the last five minutes. With diagnostics off, a manual report can include current state. **Try to reproduce the problem** temporarily enables history and a sanitized failure sample for five minutes. It sends nothing automatically. Stopping, expiry or sending clears the one-time recording. Enabling automatic diagnostics starts with a fresh history.
 
-A separate local file, `~/.moxxy/desktop/crash-report.json`, holds the latest detected failure of the window, main process or a desktop-managed agent. At the next launch Moxxy uses the current choice for automatic delivery. Otherwise you can review and send the report or dismiss it. An early failure may leave no report.
+The two build URLs are `VITE_TELEMETRY_URL` and `VITE_ERROR_REPORTS_URL`. Each missing URL disables its transmission. The relay validates the payload and uses the connecting address in memory for rate limiting. It forwards neither that address nor the desktop’s HTTP headers. The hosting network and reverse proxy see incoming requests.
 
-The [operator guide](../apps/telemetry-relay/README.md) describes the retention targets and verification. GitHub counts installer downloads separately. One person can download multiple files, and only opted-in installations appear in analytics. Report totals measure reported errors, so they cannot establish a crash rate across all installations.
+The desktop queues up to 500 events for seven days and sends batches of up to 50 events and 32 KiB. Disabling features removes pending optional events. Disabling basic analytics also disables features, cancels analytics delivery and deletes the queue and installation ID. Opting back in starts a new period. Diagnostics can remain on independently. Turning diagnostics off cancels automatic sends and clears stored diagnostics. Changing settings cannot retract data already delivered.
+
+A separate local file, `~/.moxxy/desktop/crash-report.json`, holds the latest sanitized failure of the window, main process or desktop-managed runner. Automatic delivery at the next launch requires diagnostics at capture and delivery. Otherwise the person can review or dismiss it. An early failure may leave no report.
+
+See the [operator guide](../apps/telemetry-relay/README.md) for retention targets, reporting definitions and verification. GitHub counts downloads separately. One person can download multiple files and generate multiple installation IDs. Report counts describe submitted reports and cannot establish a crash rate across all installations.
 
 ## Unattended: happens without you asking
 

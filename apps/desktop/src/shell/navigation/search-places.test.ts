@@ -12,6 +12,8 @@ const PREFERENCES: PlaceTarget = { destination: 'settings', section: 'preference
 
 describe('searchPlaces', () => {
   it.each<[string, PlaceTarget]>([
+    ['error diagnostics', { destination: 'settings', section: 'analytics' }],
+    ['report a bug', { destination: 'settings', section: 'analytics' }],
     ['media', { destination: 'chat', pane: 'media' }],
     ['photos', { destination: 'chat', pane: 'media' }],
     ['shared links', { destination: 'chat', pane: 'media' }],

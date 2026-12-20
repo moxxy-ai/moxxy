@@ -37,6 +37,12 @@ export interface OnboardingCtx {
  */
 export const ONBOARDING_STEPS: ReadonlyArray<FlowStep<OnboardingCtx>> = [
   {
+    id: 'analytics',
+    label: 'Analytics',
+    applies: (c) => c.full && !c.analyticsAnswered,
+    satisfied: (c) => c.analyticsAnswered,
+  },
+  {
     id: 'node',
     label: 'Getting ready',
     applies: (c) => c.nodeProbed && !c.nodeInstalled,
@@ -53,13 +59,5 @@ export const ONBOARDING_STEPS: ReadonlyArray<FlowStep<OnboardingCtx>> = [
     label: 'Get started',
     applies: (c) => c.full || !c.hasProvider,
     satisfied: (c) => c.hasProvider,
-  },
-  {
-    // After the model, so the first question is how to start; a first run
-    // only — the recovery gate never asks it.
-    id: 'analytics',
-    label: 'Analytics',
-    applies: (c) => c.full && !c.analyticsAnswered,
-    satisfied: (c) => c.analyticsAnswered,
   },
 ];

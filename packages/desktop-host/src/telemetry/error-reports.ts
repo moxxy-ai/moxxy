@@ -3,10 +3,10 @@
  *
  * - A manual report is sent only when the person confirms it after seeing
  *   exactly what it holds, and works whether analytics is on or off.
- * - With the essential data on (it includes crash reports), a caught error is
+ * - With diagnostics on (it includes crash reports), a caught error is
  *   sent by itself, and so is a crash from the last run at the next start.
  * - A crash is kept on disk as one short report (`crash-report.json`) until it
- *   is sent or the person dismisses it; with the essential data off it waits
+ *   is sent or the person dismisses it; with diagnostics off it waits
  *   for the person to review it after a restart.
  *
  * Nothing here throws into the app: reporting that cannot work never stops
@@ -17,6 +17,9 @@ import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
   parseErrorReport,
+  maskNote,
+  type Diagnostic,
+  type Feedback,
   type CapturedError,
   type ErrorReport,
   type ErrorReportProcess,
@@ -53,16 +56,90 @@ function readDebugIds(root: string): Map<string, string> {
 }
 
 export function configureErrorReports(next: ErrorReportsConfig | null): void {
+  resetDiagnostics();
+  current = { view: 'chat' };
   config = next && { ...next, debugIds: readDebugIds(next.bundleRoot) };
 }
 
-const essentialOn = (): boolean => readPrefs().analyticsBasic === true;
+const diagnosticsOn = (): boolean => readPrefs().errorDiagnostics === true;
 const canSend = (): boolean => Boolean(config?.endpoint);
 const crashReportPath = (): string => path.join(moxxyHome(), 'desktop', 'crash-report.json');
 
-function readPendingCrash(): ErrorReport | null {
+const fiveMinutes = 300_000;
+type Step = Diagnostic['steps'][number];
+let current: Diagnostic['state'] = { view: 'chat' };
+let steps: Array<Omit<Step, 'ageMs'> & { time: number }> = [];
+let recordedUntil = 0;
+let reproduced: ErrorReport | null = null;
+let expiry: ReturnType<typeof setTimeout> | undefined;
+const recent = new Map<string, number>();
+const active = new Set<AbortController>();
+
+export function resetDiagnostics(): void {
+  for (const controller of active) controller.abort();
+  recent.clear();
+  setRecording(false);
+}
+
+export function setRecording(enabled: boolean): number | null {
+  if (enabled && diagnosticsOn()) return null;
+  clearTimeout(expiry);
+  reproduced = null;
+  steps = [];
+  delete current.lastAction;
+  recordedUntil = enabled ? Date.now() + fiveMinutes : 0;
+  if (enabled) {
+    expiry = setTimeout(() => setRecording(false), fiveMinutes);
+    expiry.unref?.();
+  }
+  return recordedUntil || null;
+}
+
+export function updateDiagnosticState(state: Partial<Diagnostic['state']>): void {
+  current = { ...current, ...state };
+}
+
+export function recordDiagnosticStep(action: Step['action'], outcome?: Step['outcome'], view?: Step['view']): void {
+  const time = Date.now();
+  if (time >= recordedUntil && !diagnosticsOn()) return;
+  current.lastAction = action;
+  steps = steps.filter((s) => time - s.time <= fiveMinutes).slice(-49);
+  steps.push({ action, time, ...(outcome ? { outcome } : {}), ...(view ? { view } : {}) });
+}
+
+function context(category: Diagnostic['category'], manual = false): Diagnostic {
+  const now = Date.now();
+  const include = diagnosticsOn() || (manual && recordedUntil > now);
+  const state = { ...current };
+  if (!include) delete state.lastAction;
+  return {
+    version: 2, category, state,
+    steps: include ? steps.flatMap(({ time, ...step }) => {
+      const ageMs = now - time;
+      return ageMs >= 0 && ageMs <= fiveMinutes ? [{ ...step, ageMs }] : [];
+    }) : [],
+  };
+}
+
+export function previewFeedback(input: Feedback): ErrorReport | null {
+  if (!config || !canSend()) return null;
+  const sample = recordedUntil > Date.now() ? reproduced : null;
+  const report = buildErrorReport({ name: 'UserFeedback' }, sample?.process ?? 'renderer', config);
+  if (!report) return null;
+  const note = maskNote(input.note ?? '');
+  return {
+    ...report, kind: 'manual', diagnostic: context('manual', true),
+    ...(sample ? { frames: sample.frames, errorType: sample.errorType } : {}),
+    ...(sample?.errorCode ? { errorCode: sample.errorCode } : {}),
+    feedback: { area: input.area, symptom: input.symptom, ...(note ? { note } : {}) },
+  };
+}
+
+function readPendingCrash(automatic = false): ErrorReport | null {
   try {
-    const parsed = parseErrorReport(JSON.parse(readFileSync(crashReportPath(), 'utf8')));
+    const { automaticAtCapture, ...body } = JSON.parse(readFileSync(crashReportPath(), 'utf8'));
+    if (automatic && automaticAtCapture !== true) return null;
+    const parsed = parseErrorReport(body);
     return parsed.ok ? parsed.report : null;
   } catch {
     return null;
@@ -73,7 +150,8 @@ function writePendingCrash(report: ErrorReport | null): void {
   try {
     if (!report) return;
     // Synchronous: the process may be about to end.
-    writeFileAtomicSync(crashReportPath(), JSON.stringify(report, null, 2), { mode: 0o600 });
+    const payload = { ...report, diagnostic: context('application'), automaticAtCapture: diagnosticsOn() };
+    writeFileAtomicSync(crashReportPath(), JSON.stringify(payload), { mode: 0o600 });
   } catch {
     /* reporting never breaks the app */
   }
@@ -83,16 +161,40 @@ function writePendingCrash(report: ErrorReport | null): void {
 export async function sendReport(report: ErrorReport): Promise<ErrorReportSendResult> {
   if (!config?.endpoint) return 'unavailable';
   const result = await sendErrorReport(report, { endpoint: config.endpoint });
+  if (result === 'sent' && report.kind === 'manual' && recordedUntil) setRecording(false);
   if (result === 'sent' && readPendingCrash()?.id === report.id) await dismissPendingCrash();
   return result;
 }
 
-/** An error the window caught: the report to show, sent already when the essential data is on. */
-export async function captureError(error: RawError, process: ErrorReportProcess): Promise<CapturedError> {
+async function automaticSend(report: ErrorReport): Promise<boolean> {
+  if (!config?.endpoint || !diagnosticsOn() || report.kind === 'manual') return false;
+  const first = report.frames[0];
+  const key = [report.process, report.errorType, report.errorCode, first?.file, first?.line, first?.column].join('|');
+  const now = Date.now();
+  for (const [k, at] of recent) if (now - at >= fiveMinutes) recent.delete(k);
+  if (recent.has(key) || recent.size >= 500) return false;
+  recent.set(key, now);
+  const controller = new AbortController();
+  active.add(controller);
   try {
-    const report = config ? buildErrorReport(error ?? {}, process, config) : null;
+    const sent = await sendErrorReport(report, { endpoint: config.endpoint, signal: controller.signal });
+    if (sent !== 'sent') recent.delete(key);
+    return sent === 'sent';
+  } finally {
+    active.delete(controller);
+  }
+}
+
+/** An error the window caught: the report to show, sent already when diagnostics is on. */
+export async function captureError(error: RawError, process: ErrorReportProcess, category: Diagnostic['category'] = 'application'): Promise<CapturedError> {
+  try {
+    const raw = config ? buildErrorReport(error ?? {}, process, config) : null;
+    if (recordedUntil > Date.now() && raw) reproduced = raw;
+    const diagnostic = context(category);
+    if (raw?.errorCode === 'RUNNER_NOT_CONNECTED') diagnostic.state.targetConnected = false;
+    const report = raw ? { ...raw, diagnostic } : null;
     if (!report) return { report: null, autoSent: false, canSend: false };
-    const autoSent = canSend() && essentialOn() && (await sendReport(report)) === 'sent';
+    const autoSent = await automaticSend(report);
     return { report, autoSent, canSend: canSend() };
   } catch {
     return { report: null, autoSent: false, canSend: false };
@@ -109,9 +211,9 @@ export function recordUncaughtError(error: RawError, process: ErrorReportProcess
   if (config) writePendingCrash(buildErrorReport(error ?? {}, process, config));
 }
 
-/** The crash from the last run, when it waits for the person (the essential data is off). */
+/** The crash from the last run, when it waits for the person (diagnostics is off). */
 export function pendingCrashForReview(): ErrorReport | null {
-  if (essentialOn() && canSend()) return null;
+  if (diagnosticsOn() && canSend() && readPendingCrash(true)) return null;
   return readPendingCrash();
 }
 
@@ -119,12 +221,12 @@ export async function dismissPendingCrash(): Promise<void> {
   rmSync(crashReportPath(), { force: true });
 }
 
-/** At start, with the essential data on: send the crash from the last run. It stays when that fails. */
+/** At start, with diagnostics on: send the crash from the last run. It stays when that fails. */
 export async function sendPendingCrash(): Promise<void> {
   try {
-    if (!essentialOn() || !canSend()) return;
-    const pending = readPendingCrash();
-    if (pending) await sendReport(pending);
+    if (!diagnosticsOn() || !canSend()) return;
+    const pending = readPendingCrash(true);
+    if (pending && await automaticSend(pending) && readPendingCrash()?.id === pending.id) await dismissPendingCrash();
   } catch {
     /* reporting never breaks the app */
   }

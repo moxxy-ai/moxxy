@@ -33,7 +33,8 @@ import { openAsk, cancelAsksFor } from './ask-broker.js';
 import { buildAttachments } from './attachments.js';
 import { sendEvent } from './send-event.js';
 import { withComputerApprovalFocus } from './computer-approval-focus.js';
-import { recordFeatureUsed, recordTaskCompleted } from './telemetry/analytics.js';
+import { trackTurn } from './telemetry/turn.js';
+import { classify, action } from './telemetry/observe.js';
 
 interface ActiveTurn {
   controller: AbortController;
@@ -82,6 +83,7 @@ export class SessionDriver {
 
     // Mirror every event the runner emits.
     const logUnsub = this.session.log.subscribe((event) => {
+      if (event.type === 'user_prompt' && event.origin?.kind === 'schedule') action('schedule_run', 'started');
       this.send('runner.event', { workspaceId, event });
     });
     this.disposes.push(logUnsub);
@@ -266,7 +268,9 @@ export class SessionDriver {
     const pump = Promise.resolve().then(async () => {
       let error: string | null = null;
       /** The runner reported an error or a stop inside the turn. */
-      let unfinished = false;
+      const tracking = visibility === 'foreground' ? trackTurn(id, this.session.getInfo(), model) : null;
+      let failure: unknown;
+      let aborted = false;
       try {
         const promptAttachments: UserPromptAttachment[] = [];
         if (attachments && attachments.length > 0) {
@@ -278,7 +282,7 @@ export class SessionDriver {
         if (inlineAttachments && inlineAttachments.length > 0) {
           promptAttachments.push(...inlineAttachments);
         }
-        if (visibility === 'foreground' && promptAttachments.length > 0) void recordFeatureUsed('attachment');
+        tracking?.attachments(promptAttachments);
         const opts: RunTurnOptions = {
           signal: controller.signal,
           // Run the turn under the id we just returned to the renderer
@@ -298,9 +302,13 @@ export class SessionDriver {
           // Events also arrive through log.subscribe; this loop drains so we
           // know when the turn finishes (the AsyncIterable throws on error
           // and returns on clean end) and whether it ended in an error.
-          if (event.type === 'error' || event.type === 'abort') unfinished = true;
+          if (event.turnId !== id) continue;
+          tracking?.event(event);
+          if (event.type === 'error' && event.kind !== 'retryable') failure = new Error(event.message);
+          if (event.type === 'abort') aborted = true;
         }
       } catch (e) {
+        failure = e;
         error = e instanceof Error ? e.message : String(e);
       } finally {
         this.turns.delete(id);
@@ -311,9 +319,8 @@ export class SessionDriver {
         });
         // A task the person started that finished: not a failure, a stop or
         // the app's own background work.
-        if (visibility === 'foreground' && error === null && !unfinished && !controller.signal.aborted) {
-          void recordTaskCompleted();
-        }
+        tracking?.finish(aborted || controller.signal.aborted ? 'cancelled'
+          : failure || error !== null ? classify(failure) : 'success', failure);
       }
     });
 

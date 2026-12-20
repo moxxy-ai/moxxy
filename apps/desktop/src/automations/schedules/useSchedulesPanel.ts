@@ -1,3 +1,4 @@
+import { useConfigurationStart } from '@/analytics/observe';
 /**
  * Everything the Schedules screen does, so the screen itself only draws: the
  * list (read again every 30 s, as often as the scheduler checks, and just
@@ -35,6 +36,7 @@ export function useSchedulesPanel(): SchedulesPanelState {
   const scheduler = useScheduler({ refreshEveryMs: REFRESH_EVERY_MS });
   const { desks, activeId } = useDesks();
   const [creating, setCreating] = useState(false);
+  useConfigurationStart('schedule_configure', creating);
   const [pendingDelete, setPendingDelete] = useState<ScheduleSummary | null>(null);
   const { deleteSchedule } = scheduler;
   useRefreshAfterNextRun(soonestFireAt(scheduler.list), scheduler.refresh);

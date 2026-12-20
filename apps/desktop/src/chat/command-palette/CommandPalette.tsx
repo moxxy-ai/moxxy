@@ -1,3 +1,4 @@
+import { usePaletteTelemetry } from '@/analytics/observe';
 /**
  * The command palette: every place in the app and every action of the current
  * run, behind one filter field.
@@ -54,6 +55,7 @@ export function CommandPalette({
   onPlace,
   command: picked,
 }: Props): JSX.Element {
+  const selected = usePaletteTelemetry();
   const [commands, setCommands] = useState<ReadonlyArray<CommandInfo>>([]);
   const [filter, setFilter] = useState('');
   const [active, setActive] = useState(0);
@@ -113,10 +115,12 @@ export function CommandPalette({
   const onSelect = (row: Row): void => {
     if (row.kind === 'place') {
       if (row.place.disabled) return;
+      selected('place');
       onPlace?.(row.place);
       onClose();
       return;
     }
+    selected('command');
     const steps = stepsForCommand(row.command.name);
     if (steps.length === 0) {
       void run(row.command, []);

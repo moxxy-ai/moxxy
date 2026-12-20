@@ -20,6 +20,8 @@ export interface AnalyticsState {
   /** `desktop_first_launch` has been counted in this period. */
   readonly firstLaunchRecorded: boolean;
   /** The last UTC day (`YYYY-MM-DD`) counted as active. */
+  readonly lastInteraction?: number;
+  readonly activated?: boolean;
   readonly lastActiveDay: string | null;
   /** Events not sent yet, oldest first. */
   readonly queue: ReadonlyArray<AnalyticsEvent>;
@@ -41,6 +43,8 @@ export function readAnalyticsState(): AnalyticsState | null {
       installId: parsed.installId,
       periodStartedAt: parsed.periodStartedAt,
       firstLaunchRecorded: parsed.firstLaunchRecorded === true,
+      activated: parsed.activated === true,
+      ...(typeof parsed.lastInteraction === 'number' ? { lastInteraction: parsed.lastInteraction } : {}),
       lastActiveDay: typeof parsed.lastActiveDay === 'string' ? parsed.lastActiveDay : null,
       queue: Array.isArray(parsed.queue) ? parsed.queue : [],
     };

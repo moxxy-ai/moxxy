@@ -1,3 +1,4 @@
+import { useChatSignal } from '@/analytics/observe';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useActionCatalog, useChat } from '@moxxy/client-core';
 import { useTurnSteps } from './useTurnSteps';
@@ -117,6 +118,7 @@ export function ChatSurface({
   workPanel,
 }: ChatSurfaceProps): JSX.Element {
   const chat = useChat(workspaceId);
+  useChatSignal('stream', chat.sending);
   const turnSteps = useTurnSteps(chat.events, chat.activeTurnId !== null);
   const actionCatalog = useActionCatalog(workspaceId);
   const desks = useDesks();

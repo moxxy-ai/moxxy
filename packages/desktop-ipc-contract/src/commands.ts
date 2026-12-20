@@ -250,6 +250,7 @@ export interface IpcCommands {
    *  resolves with `ok: false` and the CLI's message. */
   'provider.logout': (args: { provider: string }) => Promise<{ readonly ok: boolean; readonly message: string }>;
 
+  'desks.createDefault': () => Promise<void>;
   'desks.list': () => Promise<DesksOverview>;
   'desks.create': (args: { name: string; cwd: string }) => Promise<Desk>;
   'desks.remove': (args: { id: string }) => Promise<void>;
@@ -794,12 +795,16 @@ export interface IpcCommands {
   /** Answer the first-run analytics notice; it is not shown again. */
   'privacy.answerNotice': (answer: PrivacyNoticeAnswer) => Promise<PrivacyChoices>;
   /** The window caught an error: the host cleans it into a report (sent by
-   *  itself when the essential data is on) and returns what a report holds. */
+   *  itself when error diagnostics is on) and returns what a report holds. */
   'errorReport.capture': (args: {
     process: 'renderer';
     error: { name?: string; code?: string; stack?: string };
   }) => Promise<CapturedError>;
-  /** Send a report the person confirmed after seeing it. Works with analytics off. */
+  /** A closed renderer signal. The host checks consent for each destination. */
+  'telemetry.observe': (signal: import('./measurements.js').Observation) => Promise<void>;
+  'errorReport.preview': (input: import('./diagnostic.js').Feedback) => Promise<ErrorReport | null>;
+  'errorReport.record': (input: { enabled: boolean }) => Promise<number | null>;
+  /** Send a report confirmed after review, including when analytics is off. */
   'errorReport.send': (args: { report: ErrorReport }) => Promise<ErrorReportSendResult>;
   /** The crash from the last run that waits for the person to review it. */
   'errorReport.pendingCrash': () => Promise<ErrorReport | null>;

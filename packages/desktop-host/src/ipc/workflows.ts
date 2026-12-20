@@ -11,7 +11,6 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { RunnerPool } from '../runner-pool';
 import type { DeskStore } from '../desks';
 import { buildSessionNameResolver, handle, mustSession } from './shared';
-import { recordFeatureUsed } from '../telemetry/analytics';
 
 export function registerWorkflowsHandlers(pool: RunnerPool, desks?: DeskStore): void {
   const approvals = (workspaceId: string) => {
@@ -49,10 +48,7 @@ export function registerWorkflowsHandlers(pool: RunnerPool, desks?: DeskStore): 
   handle('workflows.run', async ({ name }) => {
     const session = mustSession(pool);
     if (!session.workflows) throw new Error('workflows plugin not loaded');
-    const result = await session.workflows.run(name);
-    // The person started this workflow by hand (menu, palette or button).
-    await recordFeatureUsed('workflow_run');
-    return result;
+    return session.workflows.run(name);
   });
 
   // ---- Visual builder (phase 2) -------------------------------------------

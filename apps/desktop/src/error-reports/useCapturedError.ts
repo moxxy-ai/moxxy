@@ -10,7 +10,7 @@ const MAX_STACK = 20_000;
 /**
  * Hands a render error to the main process, which turns it into a report
  * (never the message; only Moxxy's own code locations) and sends it by itself
- * when the person turned the basic data on. Once per error.
+ * when the person enabled error diagnostics. Once per error.
  */
 export function useCapturedError(error: Error): CapturedError | null {
   const [captured, setCaptured] = useState<CapturedError | null>(null);

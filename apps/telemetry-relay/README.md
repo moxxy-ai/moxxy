@@ -2,7 +2,9 @@
 
 Moxxy Desktop sends its product analytics and error reports here, never straight to OpenPanel or GlitchTip. The relay keeps the OpenPanel secret and the GlitchTip DSN on the server, checks every event and report against the shared contracts in `@moxxy/desktop-ipc-contract` (`/telemetry`, `/error-report`), limits how often one address may post and forwards each event and report once.
 
-Analytics events reach the relay only when the person turned on **Settings → Analytics → Basic data and error reports**; with that on, error reports are sent automatically too. With it off, an error report is sent only when the person chooses **Send report** after seeing exactly what it holds (on the error screen, or for a crash in the summary shown at the next start). Builds without `VITE_TELEMETRY_URL` send no analytics, and builds without `VITE_ERROR_REPORTS_URL` send no error reports.
+**Basic analytics**, **Feature usage** and **Error diagnostics** start off. Features require basic analytics. Automatic reporting is independent. A person can review and explicitly send a manual report with all three off. Each missing build URL disables its own transmission. See [the data flow](../../docs/data-flow.md) for fields and consent behavior.
+
+Deploy the compatible relay before distributing a v2 build. An older relay rejects new events and the desktop drops permanently invalid batches. Use separate OpenPanel projects and separate relay configurations for test and production.
 
 ## What it accepts
 
@@ -13,8 +15,9 @@ Analytics events reach the relay only when the person turned on **Settings → A
   "occurredAt": "2026-12-17T10:00:00.000Z", "appVersion": "1.2.3", "platform": "darwin", "arch": "arm64" }] }
 ```
 
-- `name` is one of `desktop_first_launch`, `desktop_active_day`, `desktop_task_completed`, `desktop_feature_used`.
+- Legacy `name` is one of `desktop_first_launch`, `desktop_active_day`, `desktop_task_completed`, `desktop_feature_used`.
 - `feature` is present only on `desktop_feature_used` and is one of `voice`, `attachment`, `workflow_run`.
+- Version 2 also accepts the [closed measurement schemas](../../packages/desktop-ipc-contract/src/measurements.ts) in `data`. The client marks active days only on interaction. Filter by `version = 2` to avoid mixing launch-based days from older builds.
 - Any other field, name or value makes the whole batch a `400`.
 
 Answers: `202` when every event was forwarded or had already been forwarded, `502` when OpenPanel did not take one (the desktop keeps the batch and retries), `429` with `retry-after` over the rate limit, `413` over the size cap, `415` for another content type. `GET /healthz` returns `{"status":"ok"}`.
@@ -28,19 +31,43 @@ Answers: `202` when every event was forwarded or had already been forwarded, `50
   "frames": [{ "file": "app:///dist/assets/index-abc.js", "function": "ChatView", "line": 12, "column": 40 }] }
 ```
 
-- There is no message field. `frames` holds at most 40 locations inside the app bundle (`app:///dist/…` or `app:///dist-electron/…`).
+- The optional `diagnostic` field includes typed state, category and up to 50 recent actions. The optional `feedback` field is required for `manual` and forbidden on automatic reports. The relay rejects notes that still match the local redaction rules.
+- There is no exception message field. `frames` holds at most 40 locations inside the app bundle (`app:///dist/…` or `app:///dist-electron/…`).
 - New builds can include `buildId` and a `debugId` on each frame. Both must be UUIDs. The relay maps them to `dist` and `debug_meta.images`. Deploy this contract before releasing a desktop that includes those fields.
 - Any other field or value is a `400`. The other answers are the same as for events, plus `503` when the relay has no `GLITCHTIP_DSN`.
 
 ## What it sends to GlitchTip
 
-The relay sends one Sentry envelope to the DSN's project with the report's fields as an event (`release` is `moxxy-desktop@<appVersion>`, `environment` is the report's), with no user, request, server name, breadcrumbs or extra data. GlitchTip receives requests from the relay without the desktop's headers. The same in-memory retry protection applies to both routes.
+The relay sends one Sentry envelope to the DSN's project with the report's fields as an event (`release` is `moxxy-desktop@<appVersion>`, `environment` is the report's), with no user, request or server name. Diagnostic state goes in `contexts.desktop`, actions in breadcrumbs and reviewed feedback in `contexts.feedback`. Fingerprints use process, code or type, location and symptom. Configure new-issue alerts for production only. GlitchTip receives requests from the relay without the desktop's headers. The same in-memory retry protection applies to both routes.
 
 ## What it sends to OpenPanel
 
-One `POST <OPENPANEL_URL>/track` per event: `type: "track"`, the event name, `profileId` set to the random install id, and the properties `appVersion`, `platform`, `arch`, `feature` (when present) and `__timestamp`. The relay does not forward the client IP address or the desktop's user agent. OpenPanel would otherwise place every event where the relay runs, so each event also carries `__ip: 127.0.0.1`: a private address has no location, and OpenPanel records none. The client address is used only in memory for the rate limit.
+One `POST <OPENPANEL_URL>/track` per event: `type: "track"`, the event name, `profileId` set to the random install id, and the approved measurement properties, `appVersion`, `platform`, `arch`, `feature` (when present) and `__timestamp`. The relay does not forward the client IP address or the desktop's user agent. OpenPanel would otherwise place every event where the relay runs, so each event also carries `__ip: 127.0.0.1`: a private address has no location, and OpenPanel records none. The client address is used only in memory for the rate limit.
 
 Event ids already forwarded are remembered in memory for eight days, longer than the desktop keeps an unsent event, so a retry is counted once. A restart forgets them; run one replica.
+
+## Reports
+
+[reports.sql](./reports.sql) contains eight read-only queries for the OpenPanel ClickHouse events table. Run with a read-only account against the correct database, binding `project` to the project ID and `day` to the last complete UTC date. For example, with the read-only profile already configured locally, run
+
+```sh
+clickhouse-client --readonly=1 --multiquery --param_project="$PROJECT_ID" --param_day="$UTC_DATE" < apps/telemetry-relay/reports.sql
+```
+
+The 30-day window includes that day. Retention uses up to 90 days. Empty groups may return no rows. The queries provide the following definitions for OpenPanel dashboards.
+
+| Report | Interpretation |
+|---|---|
+| Overview | DAU, WAU and MAU count distinct consenting installation IDs with an intentional interaction. New and returning use the start of measurement. An absent start within the window stays unknown. |
+| Acquisition & Activation | Count starts, optional setup steps, first message and subsequent reply, and first successful task by cohort. Prerequisites can be skipped. Compare installer download counts from GitHub Releases separately, excluding update assets. |
+| Retention | D1/D7/D30 are exact day returns among sufficiently old cohorts. Inactivity means no observed activity for at least 7, 14 or 30 days among previously active IDs in scope. Withdrawal and uninstall are indistinguishable. |
+| Feature Adoption | Count distinct installations, occurrences, repeats and attachment totals by event and outcome. Keep views, configuration starts, attempts and results separate. Legacy feature counters overlap with richer events. |
+| AI Models | Provider, family, model and effort, outcomes, successful task and first-token median and P95. Unknown labels are grouped as custom. |
+| Moxxy Tools | Browser, visible terminal, Bash and Computer Use by operation. Count terminal and Bash separately. Approved calls time execution from approval. Denials measure decision time. |
+| Performance | Median and P95 by version and OS. Samples cover renderer startup, runner preparation, opening a chat, first token, tasks, transcription, long UI tasks and successful tool calls. Missing samples have null percentiles. |
+| Release Quality | Successes and failures including timeouts form the denominator for failures per 1,000 tasks. Show cancellations and denials separately. Never join GlitchTip reports to installation IDs. |
+
+Use the same window and schema across releases. Operational targets apply to raw events. Source maps, profile records, aggregates and backups require separate checks. Test the queries with two projects and a legacy event before enabling a chart.
 
 ## Deploy
 

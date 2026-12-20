@@ -703,10 +703,21 @@ seconds, an error after ten. `notices/ToastStack.tsx` draws them.
 
 ### Analytics and crash notices
 
-Setup asks about basic data and automatic error reports after model selection.
-Existing installations get a one-time notice. Closing it leaves sharing off.
-Settings → Analytics groups the two switches under Essential and Optional.
-The feature switch requires basic data. Only analytics uses the installation ID.
+Setup and the upgrade notice use the same three unchecked choices before
+provider setup. Settings → Analytics repeats them as aligned switch rows.
+Feature usage depends on basic analytics. Error diagnostics works independently.
+Closing the notice leaves sharing off. Only analytics uses the installation ID.
+
+Report a bug opens a short form in Settings, from the command palette or by
+an error. A view and a symptom come before a single optional note. The fields
+share both edges. A one-time recording can follow approved actions while the
+person leaves Settings and returns. Review shows the exact outgoing fields
+with Back and Send. A failed send keeps the same preview for retry.
+
+Removing a workspace warns about deletion of its chats. With no workspace left,
+the onboarding card replaces the old conversation. Its two full-width actions
+offer a folder picker and the default Moxxy folder. Removing the last chat
+inside a workspace leaves a fresh conversation in that workspace.
 
 The error screen and the next-start crash notice share the same report preview
 and retry action. The notice identifies an agent that stopped separately from

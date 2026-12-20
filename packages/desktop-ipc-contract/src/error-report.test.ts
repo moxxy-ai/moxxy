@@ -69,3 +69,31 @@ it('accepts build and frame debug IDs only as UUIDs, including reports saved bef
   expect(parseErrorReport({ ...valid, buildId: 'private' }).ok).toBe(false);
   expect(parseErrorReport({ ...valid, frames: [{ ...base.frames[0], debugId: 'private' }] }).ok).toBe(false);
 });
+
+it('allows a short reviewed note only on a manual report and rejects private context', () => {
+  const state = { view: 'chat', workspaceCount: 0, connected: false };
+  const crumb = { action: 'workspace_delete', ageMs: 200 };
+  const diagnostic = { version: 2, state, steps: [crumb], category: 'application' };
+  const feedback = { area: 'chat', symptom: 'unresponsive', note: 'Nothing happened' };
+  const manual = { ...base, diagnostic, feedback, kind: 'manual' };
+  expect(parseErrorReport(manual).ok).toBe(true);
+  for (const extra of [
+    { kind: 'error' }, { feedback: { ...feedback, note: 'x'.repeat(501) } },
+    { feedback: { ...feedback, note: 'a@example.com' } },
+    { diagnostic: { ...diagnostic, state: { ...state, title: 'secret' } } },
+    { diagnostic: { ...diagnostic, steps: [{ ...crumb, action: 'user_tool' }] } },
+    { diagnostic: { ...diagnostic, steps: Array(51).fill(crumb) } },
+    { diagnostic: { ...diagnostic, steps: [{ ...crumb, ageMs: 300001 }] } },
+  ]) expect(parseErrorReport({ ...manual, ...extra }).ok).toBe(false);
+});
+
+it('rejects unknown code and exception fields in contextual reports and masks paths', async () => {
+  const { maskNote } = await import('./diagnostic.js');
+  const current = { ...base, diagnostic:{version:2,category:'application',state:{view:'chat'},steps:[]} };
+  expect(parseErrorReport({...current,errorType:'PrivateWorkspace'}).ok).toBe(false);
+  expect(parseErrorReport({...current,errorCode:'private_workspace'}).ok).toBe(false);
+  expect(parseErrorReport({...current,errorCode:'RUNNER_NOT_CONNECTED'}).ok).toBe(true);
+  for (const note of ['file /opt/private/app','~/private/notes','\\\\private\\share', 'open ./private/secret', 'token: private']) {
+    expect(maskNote(note)).not.toContain('private');
+  }
+});

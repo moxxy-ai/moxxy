@@ -1,3 +1,4 @@
+import { useConfigurationStart } from '@/analytics/observe';
 import { useState } from 'react';
 import { useWorkflows } from '@moxxy/client-core';
 import { Button, Icon, Skeleton } from '@moxxy/desktop-ui';
@@ -45,6 +46,7 @@ export function WorkflowsPanel(): JSX.Element {
   // `editing === undefined` → list; `null` → new workflow; string → edit by name.
   const [editing, setEditing] = useState<string | null | undefined>(undefined);
   const [generating, setGenerating] = useState(false);
+  useConfigurationStart('workflow_configure', editing !== undefined || generating);
 
   if (editing !== undefined) {
     return (

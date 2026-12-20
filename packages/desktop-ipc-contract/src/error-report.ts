@@ -1,11 +1,12 @@
 /**
  * The error report contract: everything a report to GlitchTip may hold. The
  * person sees exactly this before a manual report leaves, and the host checks
- * every report against it before sending. There is no field for the error's
- * message, a path, a user, an address or the analytics id, so none of them can
- * be sent: any other field fails the check.
+ * every report against it before sending. Only a manual report may carry a
+ * reviewed note. Automatic reports have no message or analytics ID.
  */
 
+import { diagnosticSchema, feedbackSchema, knownErrorType, knownErrorCode, type Diagnostic, type Feedback } from './diagnostic.js';
+export * from './diagnostic.js';
 import { z } from 'zod/v3';
 import { APP_VERSION, UUID } from './telemetry.js';
 
@@ -30,7 +31,9 @@ export interface ErrorReport {
   /** Random per report; a retry sends the same id, so GlitchTip keeps one. */
   readonly id: string;
   /** `error`: caught while Moxxy ran. `crash`: a process ended unexpectedly. */
-  readonly kind: 'error' | 'crash';
+  readonly kind: 'error' | 'crash' | 'manual';
+  readonly diagnostic?: Diagnostic;
+  readonly feedback?: Feedback;
   /** The error's class (`TypeError`) or the crash (`render-process-gone`). */
   readonly errorType: string;
   /** A short code such as `ENOENT` or the crash reason (`oom`). */
@@ -51,7 +54,7 @@ export interface ErrorReport {
 export interface CapturedError {
   /** Exactly what a report would send; null when this system cannot report. */
   readonly report: ErrorReport | null;
-  /** Sent already, because the essential data (with crash reports) is on. */
+  /** Sent already under the independent diagnostics choice. */
   readonly autoSent: boolean;
   /** This build can send reports at all (it has a GlitchTip address). */
   readonly canSend: boolean;
@@ -78,7 +81,9 @@ const frameSchema = z
 const reportSchema = z
   .object({
     id: z.string().regex(UUID),
-    kind: z.enum(['error', 'crash']),
+    kind: z.enum(['error', 'crash', 'manual']),
+    diagnostic: diagnosticSchema.optional(),
+    feedback: feedbackSchema.optional(),
     errorType: z.string().regex(ERROR_TYPE),
     errorCode: z.string().regex(ERROR_CODE).optional(),
     process: z.enum(ERROR_REPORT_PROCESSES),
@@ -90,7 +95,9 @@ const reportSchema = z
     occurredAt: z.string().datetime(),
     frames: z.array(frameSchema).max(MAX_ERROR_REPORT_FRAMES),
   })
-  .strict();
+  .strict()
+  .refine(r => !r.diagnostic || (knownErrorType(r.errorType) && (!r.errorCode || knownErrorCode(r.errorCode))))
+  .refine((r) => (r.kind === 'manual') === Boolean(r.feedback));
 
 export type ParsedErrorReport =
   | { readonly ok: true; readonly report: ErrorReport }

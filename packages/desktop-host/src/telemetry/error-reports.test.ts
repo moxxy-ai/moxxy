@@ -4,7 +4,7 @@
  * (the one external boundary).
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -14,6 +14,10 @@ import { removeDirSync } from '@moxxy/vitest-preset/fs';
 import { updatePrefs } from '../prefs';
 import {
   captureError,
+  previewFeedback,
+  recordDiagnosticStep,
+  updateDiagnosticState,
+  setRecording,
   configureErrorReports,
   dismissPendingCrash,
   pendingCrashForReview,
@@ -105,9 +109,9 @@ describe('with analytics off', () => {
   });
 });
 
-describe('with the essential data on', () => {
+describe('with independent diagnostics on', () => {
   beforeEach(async () => {
-    await updatePrivacy({ basicAnalytics: true });
+    await updatePrivacy({ errorDiagnostics: true });
   });
 
   it('sends a caught error by itself', async () => {
@@ -198,4 +202,126 @@ it('replaces a pending crash without truncating the previous file in place', () 
   recordCrash({ errorType: 'RunnerGone' }, 'runner');
   expect(JSON.parse(readFileSync(previous, 'utf8')).process).toBe('renderer');
   expect(pendingCrashForReview()?.process).toBe('runner');
+});
+
+it('does not send reports under old or analytics-only consent', async () => {
+  await updatePrefs({ privacyNoticeVersion: 1, analyticsBasic: true });
+  await captureError({ stack }, 'renderer');
+  await updatePrivacy({ basicAnalytics: true });
+  await captureError({ stack }, 'renderer');
+  expect(events).toEqual([]);
+});
+
+it('reconstructs the last workspace failure without the workspace name or chat', async () => {
+  await updatePrivacy({ errorDiagnostics: true });
+  recordDiagnosticStep('chat_delete');
+  recordDiagnosticStep('workspace_delete');
+  updateDiagnosticState({ view: 'chat', connected: false, workspaceCount: 0, hasWorkspace: false });
+  recordDiagnosticStep('send');
+  const error = { code: 'RUNNER_NOT_CONNECTED', message: 'private workspace name', stack };
+  await captureError(error, 'main');
+  await captureError(error, 'main');
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({
+    diagnostic: { state: { view: 'chat', connected: false, workspaceCount: 0 },
+      steps: [{ action: 'chat_delete' }, { action: 'workspace_delete' }, { action: 'send' }] },
+  });
+  expect(JSON.stringify(events)).not.toContain('private');
+  await updatePrivacy({ errorDiagnostics: false });
+  const after = previewFeedback({ area: 'chat', symptom: 'other' })?.diagnostic;
+  expect(after?.steps).toEqual([]);
+});
+
+it('bounds one-off recording, redacts the note, and never automatically sends feedback', async () => {
+  recordDiagnosticStep('workspace_switch');
+  const input = { area: 'chat', symptom: 'missing', note: 'Lost a file at /Users/test-user/example' } as const;
+  const history = () => previewFeedback(input)?.diagnostic;
+  expect(history()?.steps).toEqual([]);
+  setRecording(true);
+  for (let n = 0; n < 60; n++) recordDiagnosticStep('send');
+  const preview = previewFeedback(input);
+  const { diagnostic, feedback } = preview ?? {};
+  expect(diagnostic?.steps).toHaveLength(50);
+  expect(feedback?.note).toBe('Lost a file at [redacted]');
+  expect(events).toEqual([]);
+  if (!preview) throw new Error('preview missing');
+  expect(await sendReport(preview)).toBe('sent');
+  expect(events).toEqual([preview]);
+  expect(history()?.steps).toEqual([]);
+});
+
+it('revocation removes saved diagnostics and old reports cannot be uploaded under a new consent', async () => {
+  recordCrash({ errorType: 'RendererGone' }, 'renderer');
+  await updatePrivacy({ errorDiagnostics: true });
+  await sendPendingCrash();
+  expect(events).toEqual([]);
+  recordCrash({ errorType: 'RunnerGone' }, 'runner');
+  await updatePrivacy({ errorDiagnostics: false });
+  expect(existsSync(crashFile())).toBe(false);
+});
+
+it('reports handled IPC failures with state, never arguments or cancellations', async () => {
+  const { observe, instrument } = await import('./observe');
+  const { IpcError } = await import('@moxxy/desktop-ipc-contract/dispatch');
+  await updatePrivacy({errorDiagnostics:true});
+  await observe({kind:'state', connected:false,workspaceCount:0,hasWorkspace:false,streaming:false,hasAttachments:false});
+  for (const error of [new Error('cancelled'), new IpcError('not-connected','private')]) {
+    if (error.message==='cancelled') error.name='AbortError';
+    await expect(instrument('session.runTurn', {prompt:'private'}, async () => { throw error; })).rejects.toBe(error);
+  }
+  await vi.waitFor(() => expect(events).toHaveLength(1));
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({errorCode:'RUNNER_NOT_CONNECTED',diagnostic:{state:{lastAction:'send',workspaceCount:0}}});
+  expect(JSON.stringify(events)).not.toContain('private');
+});
+
+it('does not attach one-off history to an automatic error when enabling diagnostics', async () => {
+  setRecording(true);
+  recordDiagnosticStep('chat_delete');
+  await updatePrivacy({errorDiagnostics:true});
+  await captureError({name:'TypeError'},'renderer');
+  expect(events[0]).toMatchObject({diagnostic:{steps:[]}});
+});
+
+it('distinguishes a missing target runner from the connected foreground runner', async () => {
+  const { instrument } = await import('./observe');
+  const { IpcError } = await import('@moxxy/desktop-ipc-contract/dispatch');
+  await updatePrivacy({errorDiagnostics:true});
+  updateDiagnosticState({connected:true});
+  await expect(instrument('session.runTurn', {}, async () => {
+    throw new IpcError('not-connected','unavailable');
+  })).rejects.toThrow();
+  await vi.waitFor(() => expect(events[0]).toMatchObject({
+    diagnostic:{state:{connected:true,targetConnected:false}},
+  }));
+});
+
+it('does not let a one-time request erase automatic history', async () => {
+  await updatePrivacy({errorDiagnostics:true});
+  recordDiagnosticStep('workspace_switch');
+  expect(setRecording(true)).toBeNull();
+  const context = previewFeedback({area:'chat', symptom:'broken'})?.diagnostic;
+  expect(context?.steps).toHaveLength(1);
+});
+
+it('keeps state for manual reporting after revocation but forgets every prior action', async () => {
+  await updatePrivacy({errorDiagnostics:true});
+  updateDiagnosticState({view:'browser', connected:true});
+  recordDiagnosticStep('browser');
+  await updatePrivacy({errorDiagnostics:false});
+  const context = previewFeedback({area:'browser',symptom:'error'})?.diagnostic;
+  expect(context).toMatchObject({state:{view:'browser', connected:true},steps:[]});
+  expect(context?.state.lastAction).toBeUndefined();
+});
+
+it('keeps the most recent contextual error code in the reviewed reproduction only', async () => {
+  const input = {area:'chat', symptom:'broken'} as const;
+  setRecording(true);
+  await captureError({code:'RUNNER_NOT_CONNECTED',message:'private'},'main');
+  const preview = previewFeedback(input);
+  expect(preview).toMatchObject({kind:'manual',errorCode:'RUNNER_NOT_CONNECTED',process:'main'});
+  expect(JSON.stringify(preview)).not.toContain('private');
+  expect(events).toHaveLength(0);
+  setRecording(false);
+  expect(previewFeedback(input)?.errorCode).toBeUndefined();
 });

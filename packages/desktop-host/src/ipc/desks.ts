@@ -10,6 +10,7 @@
 
 import { dialog, BrowserWindow as BrowserWindowApi } from 'electron';
 
+import { targetAfterRemoval } from '../initial-runner';
 import type { RunnerPool } from '../runner-pool';
 import { cwdForSession, type DeskStore } from '../desks';
 import { broadcastHostEvent } from '../event-bus';
@@ -22,6 +23,18 @@ export function registerDesksHandlers(pool: RunnerPool, desks: DeskStore): void 
   // The registry derives the full session list (names, first prompts, …) from
   // the per-session files, so handlers return it as-is — no list-time title pass.
   handle('desks.list', async () => desks.overview());
+  async function activateRemaining(): Promise<void> {
+    const target = await targetAfterRemoval(desks);
+    if (target) {
+      await pool.getOrCreate(target.id, target.cwd);
+      pool.setActive(target.id);
+    }
+    await broadcastDesksChanged(desks);
+  }
+  handle('desks.createDefault', async () => {
+    await desks.ensureMoxxyWorkspace();
+    await activateRemaining();
+  });
   handle('desks.create', async ({ name, cwd }) => {
     const created = await desks.create({ name, cwd });
     await broadcastDesksChanged(desks);
@@ -40,11 +53,7 @@ export function registerDesksHandlers(pool: RunnerPool, desks: DeskStore): void 
     // pre-multi-session key; normally identical to the first session's id).
     await pool.remove(id);
     await desks.remove(id);
-    const active = await desks.getActive();
-    if (active?.activeSessionId) {
-      await pool.getOrCreate(active.activeSessionId, cwdForSession(active, active.activeSessionId));
-    }
-    await broadcastDesksChanged(desks);
+    await activateRemaining();
   });
   handle('desks.setActive', async ({ id }) => {
     await desks.setActive(id);

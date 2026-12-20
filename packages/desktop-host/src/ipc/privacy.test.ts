@@ -59,14 +59,14 @@ function installId(): string {
 
 describe('privacy.read', () => {
   it('keeps both kinds of analytics off on a fresh installation and asks the question', async () => {
-    expect(await invoke('privacy.read')).toEqual({ basicAnalytics: false, featureUsage: false, noticeAnswered: false });
+    expect(await invoke('privacy.read')).toEqual({ basicAnalytics: false, featureUsage: false, errorDiagnostics: false, noticeAnswered: false });
     expect(existsSync(analyticsFile())).toBe(false);
   });
 
   it('keeps analytics off after an update from a version without the choice, and asks the question', async () => {
     writePrefsFile({ version: 1, onboardingComplete: true, theme: 'dark' });
 
-    expect(await invoke('privacy.read')).toEqual({ basicAnalytics: false, featureUsage: false, noticeAnswered: false });
+    expect(await invoke('privacy.read')).toEqual({ basicAnalytics: false, featureUsage: false, errorDiagnostics: false, noticeAnswered: false });
   });
 
   it('asks again when the notice changed since it was answered', async () => {
@@ -131,7 +131,7 @@ describe('privacy.answerNotice', () => {
   it('records the answer once and keeps analytics off for "continue without"', async () => {
     const choices = await invoke('privacy.answerNotice', { basicAnalytics: false });
 
-    expect(choices).toEqual({ basicAnalytics: false, featureUsage: false, noticeAnswered: true });
+    expect(choices).toEqual({ basicAnalytics: false, featureUsage: false, errorDiagnostics: false, noticeAnswered: true });
     expect(readPrefs().privacyNoticeVersion).toBe(PRIVACY_NOTICE_VERSION);
     expect(existsSync(analyticsFile())).toBe(false);
   });
@@ -139,7 +139,18 @@ describe('privacy.answerNotice', () => {
   it('turns basic analytics on from the notice and records the answer', async () => {
     const choices = await invoke('privacy.answerNotice', { basicAnalytics: true });
 
-    expect(choices).toEqual({ basicAnalytics: true, featureUsage: false, noticeAnswered: true });
+    expect(choices).toEqual({ basicAnalytics: true, featureUsage: false, errorDiagnostics: false, noticeAnswered: true });
     expect(installId()).toMatch(/^[0-9a-f-]{36}$/);
   });
+});
+
+it.each([[false,false],[false,true],[true,false],[true,true]])('never carries an old consent into a broader notice, including a partial settings update (%s, %s)', async (analyticsBasic,analyticsFeatures) => {
+  writePrefsFile({ version: 1, analyticsBasic, analyticsFeatures, privacyNoticeVersion: 1 });
+  expect(await invoke('privacy.read')).toEqual({
+    basicAnalytics: false, featureUsage: false, errorDiagnostics: false, noticeAnswered: false,
+  });
+  expect(await invoke('privacy.update', { errorDiagnostics: true })).toEqual({
+    basicAnalytics: false, featureUsage: false, errorDiagnostics: true, noticeAnswered: true,
+  });
+  expect(await invoke('privacy.update', { basicAnalytics: false })).toMatchObject({ errorDiagnostics: true });
 });

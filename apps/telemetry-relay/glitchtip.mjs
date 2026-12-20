@@ -24,17 +24,31 @@ export function toSentryEvent(report) {
     if (debugId) images.set(file, { type: 'sourcemap', code_file: file, debug_id: debugId });
   }
   const crash = report.kind === 'crash';
+  const { diagnostic, feedback } = report;
+  const time = Date.parse(report.occurredAt) / 1000;
+  const location = report.frames[0];
   return {
     event_id: report.id.replace(/-/g, ''),
-    timestamp: Date.parse(report.occurredAt) / 1000,
+    timestamp: time,
     platform: 'javascript',
     level: crash ? 'fatal' : 'error',
     release: releaseName(report.appVersion),
     ...(report.buildId ? { dist: report.buildId } : {}),
     ...(images.size ? { debug_meta: { images: [...images.values()] } } : {}),
     environment: report.environment,
-    tags: { process: report.process, kind: report.kind },
-    contexts: { os: { name: osNames[report.platform] }, device: { arch: report.arch } },
+    tags: { process: report.process, kind: report.kind, ...(diagnostic ? { category: diagnostic.category } : {}) },
+    contexts: {
+      os: { name: osNames[report.platform] }, device: { arch: report.arch },
+      ...(diagnostic ? { desktop: diagnostic.state } : {}),
+      ...(feedback ? { feedback } : {}),
+    },
+    ...(diagnostic ? {
+      fingerprint: [report.process, report.errorCode ?? report.errorType,
+        location?.function ?? location?.file ?? diagnostic.state.view, feedback?.symptom ?? ''],
+      breadcrumbs: diagnostic.steps.map(({ action, ageMs, ...data }) => ({
+        category: 'desktop', message: action, timestamp: time - ageMs / 1000, data,
+      })),
+    } : {}),
     exception: {
       values: [{
         type: report.errorType,

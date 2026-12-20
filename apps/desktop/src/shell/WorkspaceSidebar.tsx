@@ -1,3 +1,4 @@
+import { useNewWorkspace } from './useNewWorkspace';
 import { useMemo, useState } from 'react';
 import { useDesks } from '@moxxy/client-core';
 import { useNow } from '@/lib/useNow';
@@ -48,11 +49,9 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
   // stable prop identity for WorkspaceTree.
   const unreadIds = useUnreadWorkspaces();
   const unread = useMemo(() => new Set(unreadIds), [unreadIds]);
-  const [busy, setBusy] = useState(false);
+  const { busy, pendingFolder, setPendingFolder, onStartNewWorkspace, onCreateWorkspace } = useNewWorkspace();
   /** Desk with a session-create in flight; null when idle. */
   const [sessionBusyDeskId, setSessionBusyDeskId] = useState<string | null>(null);
-  /** Folder the user picked; null when no naming flow is in progress. */
-  const [pendingFolder, setPendingFolder] = useState<string | null>(null);
   /** Workspace queued for removal; null when no confirm is open. */
   const [pendingRemove, setPendingRemove] = useState<Desk | null>(null);
   /** Workspace queued for rename; null when no rename modal is open. */
@@ -86,24 +85,6 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
   const activeDesk = desks.desks.find((d) => d.id === desks.activeId) ?? null;
   const filtering = query.trim().length > 0;
   const visibleDesks = filtering ? filterDesks(desks.desks, query) : desks.desks;
-
-  const onStartNewWorkspace = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      const folder = await desks.pickFolder();
-      if (folder) setPendingFolder(folder);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onCreateWorkspace = async (name: string): Promise<void> => {
-    if (!pendingFolder) return;
-    const folder = pendingFolder;
-    setPendingFolder(null);
-    const desk = await desks.create(name.trim(), folder);
-    if (desk) await desks.setActive(desk.id);
-  };
 
   const onNewSession = async (deskId: string): Promise<void> => {
     // ADD another conversation under that workspace (unlike `/new`, which
@@ -230,7 +211,7 @@ export function WorkspaceSidebar({ onOpenRun, onOpenChannel }: Props): JSX.Eleme
       {pendingRemove && (
         <ConfirmModal
           title="Remove workspace?"
-          message={`The workspace "${pendingRemove.name}" will disappear from the sidebar. Files in ${pendingRemove.cwd} are not touched.`}
+          message={`The workspace "${pendingRemove.name}" and all its chats will be removed. Files in ${pendingRemove.cwd} are not touched.`}
           confirmLabel="Remove"
           destructive
           onCancel={() => setPendingRemove(null)}

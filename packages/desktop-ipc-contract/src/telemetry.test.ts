@@ -55,3 +55,23 @@ describe('the analytics event contract', () => {
     expect(parseAnalyticsBatch({ events: many }).ok).toBe(false);
   });
 });
+
+it('validates v2 measurements, including tool identity, unit limits and model allowlists', () => {
+  const check = (name: string, data: unknown) => parseAnalyticsBatch({ events: [{ ...base, name, data, version: 2 }] }).ok;
+  const tool = { tool: 'terminal', operation: 'run', outcome: 'success', durationMs: 25 };
+  expect(check('desktop_tool', tool)).toBe(true);
+  expect(check('desktop_tool', { ...tool, command: 'secret' })).toBe(false);
+  expect(check('desktop_tool', { ...tool, tool: 'unrelated' })).toBe(false);
+  expect(check('desktop_tool', { ...tool, durationMs: -1 })).toBe(false);
+  expect(check('desktop_model', { model: 'private', provider: 'custom', effort: 'high' })).toBe(false);
+  expect(check('desktop_view', { view: 'settings' })).toBe(true);
+  expect(check('desktop_view', { view: 'settings', query: 'secret' })).toBe(false);
+  expect(check('desktop_first_launch', tool)).toBe(false);
+});
+
+it('accepts timing for approved models and only closed palette categories', () => {
+  const valid = (name:string, data:unknown) => parseAnalyticsBatch({ events:[{...base,version:2,name,data}] }).ok;
+  expect(valid('desktop_model',{provider:'openai',model:'gpt-5.5',family:'gpt',effort:'default',outcome:'success',durationMs:15,firstTokenMs:4})).toBe(true);
+  expect(valid('desktop_action',{action:'palette_select',category:'command',outcome:'success'})).toBe(true);
+  expect(valid('desktop_action',{action:'palette_select',category:'private',outcome:'success'})).toBe(false);
+});

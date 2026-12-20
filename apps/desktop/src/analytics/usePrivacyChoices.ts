@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { api } from '@moxxy/client-core';
-import type { PrivacyChange, PrivacyChoices } from '@moxxy/desktop-ipc-contract';
+import type { PrivacyChange, PrivacyChoices, PrivacyNoticeAnswer } from '@moxxy/desktop-ipc-contract';
 
 /**
  * The person's analytics choices, as the main process stored them. One
@@ -53,8 +53,22 @@ export function changePrivacy(change: PrivacyChange): void {
   changeWith(() => api().invoke('privacy.update', change));
 }
 
-export function answerPrivacyNotice(basicAnalytics: boolean): void {
-  changeWith(() => api().invoke('privacy.answerNotice', { basicAnalytics }));
+const off = { basicAnalytics: false, featureUsage: false, errorDiagnostics: false };
+
+export function useNotice(onDone?: () => void) {
+  const [values, set] = useState(off);
+  function save(answer: PrivacyNoticeAnswer) {
+    changeWith(() => api().invoke('privacy.answerNotice', answer));
+    onDone?.();
+  }
+  return {
+    values,
+    change: (key: keyof typeof off, on: boolean) => set((current) => ({
+      ...current, [key]: on, ...(key === 'basicAnalytics' && !on ? { featureUsage: false } : {}),
+    })),
+    onEnable: () => save(values),
+    onDecline: () => save(off),
+  };
 }
 
 /** The stored choices; null until the host answered the first read. */

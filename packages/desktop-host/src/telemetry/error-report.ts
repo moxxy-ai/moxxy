@@ -11,6 +11,8 @@ import { randomUUID } from 'node:crypto';
 import {
   MAX_ERROR_REPORT_FRAMES,
   isErrorReportFrame,
+  knownErrorType,
+  knownErrorCode,
   type ErrorReport,
   type ErrorReportFrame,
   type ErrorReportProcess,
@@ -35,8 +37,6 @@ export interface RawError {
   readonly stack?: unknown;
 }
 
-const ERROR_TYPE = /^[A-Za-z][A-Za-z0-9_.-]{0,59}$/;
-const ERROR_CODE = /^[A-Za-z0-9_-]{1,40}$/;
 const FUNCTION_NAME = /^[A-Za-z0-9_$.<> [\]-]{1,120}$/;
 // `at fn (location)` or `at location`.
 const FRAME_LINE = /^\s*at (?:(.*?) \((.*)\)|(.*))$/;
@@ -101,7 +101,7 @@ function framesFrom(stack: unknown, ctx: ReportContext): ErrorReportFrame[] {
 
 function shortCode(code: unknown): string | undefined {
   const text = typeof code === 'number' ? String(code) : code;
-  return typeof text === 'string' && ERROR_CODE.test(text) ? text : undefined;
+  return typeof text === 'string' && knownErrorCode(text) ? text : undefined;
 }
 
 function report(
@@ -130,7 +130,7 @@ function report(
 
 /** The report for an error caught while Moxxy ran, or null on an unknown system. */
 export function buildErrorReport(error: RawError, process: ErrorReportProcess, ctx: ReportContext): ErrorReport | null {
-  const errorType = typeof error.name === 'string' && ERROR_TYPE.test(error.name) ? error.name : 'Error';
+  const errorType = typeof error.name === 'string' && knownErrorType(error.name) ? error.name : 'Error';
   return report({ kind: 'error', errorType, errorCode: shortCode(error.code), frames: framesFrom(error.stack, ctx) }, process, ctx);
 }
 
@@ -140,6 +140,6 @@ export function buildCrashReport(
   process: ErrorReportProcess,
   ctx: ReportContext,
 ): ErrorReport | null {
-  const errorType = ERROR_TYPE.test(crash.errorType) ? crash.errorType : 'crash';
+  const errorType = knownErrorType(crash.errorType) ? crash.errorType : 'crash';
   return report({ kind: 'crash', errorType, errorCode: shortCode(crash.reason), frames: [] }, process, ctx);
 }

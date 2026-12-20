@@ -31,7 +31,6 @@ import {
   resolveSupervisor,
   waitForRemoteSession,
 } from './shared';
-import { recordFeatureUsed } from '../telemetry/analytics';
 
 type VoiceSettings = { readonly backend: string | null; readonly voiceId: string };
 
@@ -148,13 +147,10 @@ export function registerVoiceHandlers(
   handle('voice.live.start', async ({ workspaceId, sdp }) => {
     const { session } = resolveCtx(pool, { workspaceId });
     const { events } = await session.loadHistory(null, HISTORY_PAGE_LIMIT);
-    const answer = await inProcessPlugins().gptLive.start({
+    return inProcessPlugins().gptLive.start({
       sdp,
       instructions: GPT_LIVE_INSTRUCTIONS,
       history: buildGptLiveHistory(events),
     });
-    // A voice call the person started: the voice feature was used.
-    await recordFeatureUsed('voice');
-    return answer;
   });
 }

@@ -22,7 +22,6 @@ import type { RunnerPool } from '../runner-pool';
 import { authorizeAttachments, rememberPickedAttachment } from '../attachment-authz';
 import { attachmentProblem, persistFileBlob, persistImageBlob, previewImageAttachment } from '../attachments.js';
 import { broadcastHostEvent } from '../event-bus.js';
-import { recordFeatureUsed } from '../telemetry/analytics.js';
 import type { IpcCommands } from '@moxxy/desktop-ipc-contract';
 import { assertDefined } from '@moxxy/sdk';
 import {
@@ -287,12 +286,7 @@ export function registerSessionHandlers(
     const result = await transcriber.transcribe(audio, opts);
     return result.text;
   };
-  handle('session.transcribe', async (args) => {
-    const text = await transcribe(args);
-    // Speech the person turned into text: the voice feature was used.
-    await recordFeatureUsed('voice');
-    return text;
-  });
+  handle('session.transcribe', transcribe);
   handle('session.readAloudPlan', async (args) => {
     const synth = resolveSupervisor(pool, args?.workspaceId)?.remote()?.synthesizers.tryGetActive();
     return synth?.name === GEMINI_TTS_SYNTHESIZER_NAME

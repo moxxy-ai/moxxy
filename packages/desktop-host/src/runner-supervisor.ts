@@ -1,3 +1,4 @@
+import { elapsedMs, timing, reportFailure } from './telemetry/observe';
 /**
  * Owns the lifecycle of the connection to a moxxy runner.
  *
@@ -40,7 +41,7 @@ import type {
 } from '@moxxy/desktop-ipc-contract';
 import { augmentedPaths, resolveMoxxyCli, spawnCli, type CliInvocation } from './cli-resolver';
 import { redactSecrets } from './security';
-import { recordCrash } from './telemetry/error-reports';
+import { recordCrash, recordDiagnosticStep } from './telemetry/error-reports';
 import { runnerExtraEnv } from './runner-env';
 
 const PROBE_TIMEOUT_MS = 250;
@@ -363,7 +364,10 @@ export class RunnerSupervisor extends EventEmitter {
 
   // ------- internals -------
 
+  private attachStart = performance.now();
+
   private async attempt(): Promise<void> {
+    this.attachStart = performance.now();
     if (this.options.attachOnly) return this.attemptAttachOnly();
     this.setPhase({ phase: 'resolving-cli' });
     const cli = resolveMoxxyCli({ extraPaths: augmentedPaths() });
@@ -514,6 +518,8 @@ export class RunnerSupervisor extends EventEmitter {
     // daemon still gets its one recovery attempt.
     this.mismatchRecoveries = 0;
 
+    timing('runner', elapsedMs(this.attachStart));
+    recordDiagnosticStep('runner_connected');
     const info = session.getInfo();
     this.setPhase({
       phase: 'connected',
@@ -530,6 +536,10 @@ export class RunnerSupervisor extends EventEmitter {
       session.onClose(() => resolve());
     });
 
+    if (!this.stopped) {
+      recordDiagnosticStep('runner_disconnected', 'failure');
+      reportFailure('runner_disconnected', 'failure', undefined, true);
+    }
     this.attemptWasStable = Date.now() - connectedAt >= STABLE_CONNECTION_MS;
     this.attempts += 1;
     this.setPhase({
