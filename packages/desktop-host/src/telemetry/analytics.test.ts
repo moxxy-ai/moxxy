@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -21,6 +21,7 @@ import {
   startAnalytics,
   MAX_QUEUED_EVENTS,
 } from './analytics';
+import { updatePrefs } from '../prefs';
 import { answerPrivacyNotice, updatePrivacy } from './privacy';
 
 interface Receiver {
@@ -268,4 +269,43 @@ describe('at app launch', () => {
     expect(receiver.batches).toEqual([]);
     expect(existsSync(analyticsFile())).toBe(false);
   });
+});
+
+it('removes queued feature usage on opt-out even if re-enabled before the next retry', async () => {
+  await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+  await recordFeatureUsed('voice');
+  await recordTaskCompleted();
+  await updatePrivacy({ featureUsage: false });
+  await updatePrivacy({ featureUsage: true });
+  await recordFeatureUsed('attachment');
+  expect(await flushAnalytics()).toBe('sent');
+  expect(sent().map((event) => event.feature ?? event.name)).toEqual([
+    'desktop_first_launch', 'desktop_active_day', 'desktop_task_completed', 'attachment',
+  ]);
+});
+
+it('checks the current optional choice again before sending an older queue', async () => {
+  await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+  await recordFeatureUsed('workflow_run');
+  await updatePrefs({ analyticsFeatures: false });
+  expect(await flushAnalytics()).toBe('sent');
+  expect(sent().map((event) => event.name)).toEqual(['desktop_first_launch', 'desktop_active_day']);
+});
+
+it('drops unapproved fields and events from a different period before the queue leaves the computer', async () => {
+  await updatePrivacy({ basicAnalytics: true });
+  const state = JSON.parse(readFileSync(analyticsFile(), 'utf8'));
+  const [first, day] = state.queue;
+  state.queue = [{ ...first, prompt: 'private' }, { ...first, installId: first.id }, day];
+  writeFileSync(analyticsFile(), JSON.stringify(state));
+  expect(await flushAnalytics()).toBe('sent');
+  expect(sent()).toEqual([day]);
+});
+
+it('keeps one cancellable delivery when the startup flush overlaps the next flush', async () => {
+  await updatePrivacy({ basicAnalytics: true, featureUsage: true });
+  await recordFeatureUsed('voice');
+  await Promise.all([flushAnalytics(), flushAnalytics()]);
+  expect(receiver.batches).toHaveLength(1);
+  expect(names()).toEqual(['desktop_first_launch', 'desktop_active_day', 'desktop_feature_used']);
 });

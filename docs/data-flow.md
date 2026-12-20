@@ -2,9 +2,23 @@
 
 Every outbound request moxxy makes, what triggers it, and what it carries. Written for the review that asks "where does our data go", and answered at the level of "which host, on what trigger", not "we take privacy seriously".
 
-## There is no telemetry
+## Desktop analytics and error reports
 
-moxxy sends no usage analytics, no crash reports, and no product metrics. There is no opt-out because there is nothing to opt out of. Every request below is either something you asked for or the version check named in the first table, and each is listed with the host it reaches.
+Both switches in **Settings → Analytics** start off. Find them with ⌘K or Ctrl+K by typing “privacy”. You can decline during setup or close the one-time notice after an update. These choices belong to this desktop installation.
+
+| Destination | When | What leaves the app |
+|---|---|---|
+| HTTPS relay `/v1/events` → OpenPanel | **Basic data and error reports** is on | First observed launch after opting in, an active day once per UTC date, and successful tasks you started manually. Each event carries a random event ID, a random installation ID for this opt-in period, UTC time, version, OS and CPU architecture. |
+| Same endpoint | **Feature usage** is also on | The same fields plus one of `voice`, `attachment` or `workflow_run` for a manual workflow run. |
+| HTTPS relay `/v1/errors` → GlitchTip | After you review and confirm a report, or automatically with **Basic data and error reports** on | Report ID, time, error type and optional code, process, error or crash, version, environment, OS, CPU architecture and up to 40 app stack frames. Release builds with source maps include a build ID and per-file debug IDs. |
+
+The two destinations come from the build’s `VITE_TELEMETRY_URL` and `VITE_ERROR_REPORTS_URL`. Each missing URL disables its own transmission. The relay checks the payload and uses the connecting address in memory for rate limiting. It forwards neither that address nor the desktop’s HTTP headers. The hosting network and reverse proxy see incoming requests. Reports exclude the analytics ID, exception message, chat content, tool inputs and outputs, user file paths, logs, attachments and memory dumps.
+
+The desktop keeps at most 500 queued analytics events and drops events older than a week before sending. Disabling feature usage discards pending feature events. Disabling basic data turns off both switches, cancels analytics delivery and deletes the local queue and installation ID. Opting back in starts a new period. Changing settings cannot retract events already received.
+
+A separate local file, `~/.moxxy/desktop/crash-report.json`, holds the latest detected failure of the window, main process or a desktop-managed agent. At the next launch Moxxy uses the current choice for automatic delivery. Otherwise you can review and send the report or dismiss it. An early failure may leave no report.
+
+The [operator guide](../apps/telemetry-relay/README.md) describes the retention targets and verification. GitHub counts installer downloads separately. One person can download multiple files, and only opted-in installations appear in analytics. Report totals measure reported errors, so they cannot establish a crash rate across all installations.
 
 ## Unattended: happens without you asking
 
@@ -13,7 +27,7 @@ moxxy sends no usage analytics, no crash reports, and no product metrics. There 
 | `registry.npmjs.org` | Starting the TUI | The installed CLI version, to compare against the published one. No identifiers, no usage data. Fire-and-forget; the result only warms a cache for the next start. | Skipped automatically for workspace/dev installs. Otherwise block the host, or run a surface other than the TUI. |
 | `registry.npmjs.org` | A long-lived host (the TUI, `moxxy serve`, the desktop's runner) with an agent connection installed: once at start, then every hour | The names of the agent CLIs' npm packages (`@anthropic-ai/claude-code`, `@openai/codex`, `@opencode/cli`), to compare their newest version with the one installed. No identifiers, no usage data. | Remove the agent connection plugins you do not use, or block the host; the installed version is still read locally. |
 
-That is the complete list. Nothing else contacts anything until you give the agent work to do.
+The optional desktop requests above can also run at startup.
 
 ## On a turn: the model provider
 
@@ -91,7 +105,7 @@ It exercises reading and repairing a log larger than 512 MiB.
 
 ## Controlling egress
 
-Everything above is subject to the network settings:
+The runner reads the network settings below. Desktop analytics and error reports use the desktop main process’s own HTTP client. Check the relay addresses separately when enforcing network policy.
 
 ```yaml
 network:

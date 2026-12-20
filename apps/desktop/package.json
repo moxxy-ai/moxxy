@@ -107,6 +107,8 @@
     "files": [
       "dist-electron/**",
       "dist/**",
+      "!dist/**/*.map",
+      "!dist-electron/**/*.map",
       "!**/node_modules/@moxxy/plugin-computer-control/native/**"
     ],
     "extraResources": [

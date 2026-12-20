@@ -206,6 +206,8 @@ const EXTERNAL_OPTIONAL = ['@napi-rs/keyring', 'bufferutil', 'utf-8-validate', '
  * during dev and packaged by electron-builder for production.
  */
 export default defineConfig(({ mode }) => {
+  const sourcemapDebugIds = process.env.MOXXY_SOURCE_MAPS === '1';
+  const sourcemap = sourcemapDebugIds ? 'hidden' : false;
   // The renderer reads VITE_CLERK_PUBLISHABLE_KEY via import.meta.env, but the
   // MAIN process needs it too — to fold a `pk_live_` instance's own Frontend
   // API host into the CSP + OAuth popup allow-list (a prod key serves clerk-js
@@ -265,8 +267,10 @@ export default defineConfig(({ mode }) => {
     plugins: [externalizeDepsPlugin({ exclude: [...BUNDLED_WORKSPACE_DEPS, ...BUNDLED_THIRD_PARTY_DEPS] })],
     define: mainDefine,
     build: {
+      sourcemap,
       outDir: 'dist-electron/main',
       rollupOptions: {
+        output: { sourcemapDebugIds },
         // `bootstrap` is the packaged entry (package.json#main) — a tiny,
         // dependency-free loader that picks which app bundle's `index.js` (the
         // real main) to run. It imports no workspace deps, so Rollup keeps it
@@ -283,6 +287,7 @@ export default defineConfig(({ mode }) => {
   preload: {
     plugins: [externalizeDepsPlugin({ exclude: [...BUNDLED_WORKSPACE_DEPS, ...BUNDLED_THIRD_PARTY_DEPS] })],
     build: {
+      sourcemap,
       outDir: 'dist-electron/preload',
       rollupOptions: {
         input: { index: path.resolve('electron/preload/index.ts') },
@@ -290,12 +295,13 @@ export default defineConfig(({ mode }) => {
         // A `sandbox: true` window loads its preload as a classic
         // CommonJS script — an ESM (.mjs) preload throws "Cannot use
         // import statement outside a module" and never runs. Emit CJS.
-        output: { format: 'cjs', entryFileNames: 'index.cjs' },
+        output: { sourcemapDebugIds, format: 'cjs', entryFileNames: 'index.cjs' },
       },
     },
   },
   renderer: {
     root: '.',
+    worker: { rollupOptions: { output: { sourcemapDebugIds } } },
     plugins: [react(), ortWasmAssets(), ortWasmDevServer(), ortWasmDropOrphan()],
     resolve: {
       alias: {
@@ -310,8 +316,10 @@ export default defineConfig(({ mode }) => {
       dedupe: ['@clerk/react', 'react', 'react-dom'],
     },
     build: {
+      sourcemap,
       outDir: 'dist',
       rollupOptions: {
+        output: { sourcemapDebugIds },
         input: {
           index: path.resolve(__dirname, 'index.html'),
           // Dedicated entry for the floating focus widget. Separate

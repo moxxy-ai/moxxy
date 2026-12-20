@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -161,4 +161,41 @@ describe('edge cases', () => {
     const captured = await captureError({ name: 42, stack: { not: 'a string' } } as never, 'renderer');
     expect(captured.report).toMatchObject({ errorType: 'Error', frames: [] });
   });
+});
+
+it('retains the crashed bundle’s debug IDs when reviewed after a hot update', async () => {
+  const buildId = '820a3ac5-7386-472f-8115-c3975cbbb876';
+  const debugId = '9c723c21-17f6-4b79-b92e-f5ab2544ed56';
+  const root = path.join(home, 'bundle');
+  const main = path.join(root, 'dist-electron', 'main');
+  mkdirSync(main, { recursive: true });
+  const index = path.join(main, 'debug-ids.json');
+  writeFileSync(index, JSON.stringify({
+    buildId,
+    'app:///dist/assets/index.js': debugId,
+  }));
+  configureErrorReports({
+    endpoint,
+    bundleRoot: root,
+    appVersion: '1.0.0',
+    platform: 'linux',
+    arch: 'x64',
+    environment: 'development',
+  });
+  recordUncaughtError({ stack }, 'renderer');
+  writeFileSync(index, 'invalid');
+  configure();
+  expect(pendingCrashForReview()).toMatchObject({
+    buildId,
+    frames: [{ file: 'app:///dist/assets/index.js', debugId, line: 12, column: 40 }],
+  });
+});
+
+it('replaces a pending crash without truncating the previous file in place', () => {
+  recordCrash({ errorType: 'RendererGone' }, 'renderer');
+  const previous = path.join(home, 'previous.json');
+  linkSync(crashFile(), previous);
+  recordCrash({ errorType: 'RunnerGone' }, 'runner');
+  expect(JSON.parse(readFileSync(previous, 'utf8')).process).toBe('renderer');
+  expect(pendingCrashForReview()?.process).toBe('runner');
 });

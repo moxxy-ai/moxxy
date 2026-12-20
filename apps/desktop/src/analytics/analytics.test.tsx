@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { __setApiOverride } from '@moxxy/client-core';
 import type { PrivacyChoices } from '@moxxy/desktop-ipc-contract';
-import { __resetPrivacyChoicesForTests } from './usePrivacyChoices';
+import { __resetPrivacyChoicesForTests, changePrivacy } from './usePrivacyChoices';
+import { AnalyticsSection } from './AnalyticsSection';
 import { AnalyticsTab } from './AnalyticsTab';
 import { AnalyticsNoticeHost } from './AnalyticsNoticeHost';
 import { AnalyticsStep } from '../onboarding/steps/AnalyticsStep';
@@ -70,6 +71,7 @@ describe('the analytics notice after an update', () => {
     });
     render(<AnalyticsNoticeHost />);
 
+    expect(await screen.findByRole('region', { name: 'Analytics' })).toHaveTextContent(/automatic error reports/i);
     fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }));
 
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Analytics' })).not.toBeInTheDocument());
@@ -136,7 +138,19 @@ describe('the analytics step of onboarding', () => {
     render(<AnalyticsStep onDone={vi.fn()} />);
 
     const list = screen.getByRole('list');
-    expect(list).toHaveTextContent(/error reports/i);
+    expect(list).toHaveTextContent(/automatic error reports/i);
     expect(list).toHaveTextContent(/never your chats/i);
   });
+});
+
+it('explains which data carries the analytics ID and what can still be sent manually', () => {
+  render(
+    <AnalyticsSection
+      basicAnalytics={false}
+      featureUsage={false}
+      onBasicAnalyticsChange={(basicAnalytics) => changePrivacy({ basicAnalytics })}
+      onFeatureUsageChange={(featureUsage) => changePrivacy({ featureUsage })}
+    />,
+  );
+  expect(screen.getByText(/reports never include the analytics ID/i)).toHaveTextContent(/send a report manually/i);
 });

@@ -29,11 +29,12 @@ Answers: `202` when every event was forwarded or had already been forwarded, `50
 ```
 
 - There is no message field. `frames` holds at most 40 locations inside the app bundle (`app:///dist/…` or `app:///dist-electron/…`).
+- New builds can include `buildId` and a `debugId` on each frame. Both must be UUIDs. The relay maps them to `dist` and `debug_meta.images`. Deploy this contract before releasing a desktop that includes those fields.
 - Any other field or value is a `400`. The other answers are the same as for events, plus `503` when the relay has no `GLITCHTIP_DSN`.
 
 ## What it sends to GlitchTip
 
-One Sentry envelope per report to the DSN's project: the report's fields as an event (`release` is `moxxy-desktop@<appVersion>`, `environment` is the report's), with no user, request, server name, breadcrumbs or extra data. GlitchTip stores the IP address that sends it an event, whatever the event says, so the desktop never talks to GlitchTip directly: the relay sends with its own address and none of the desktop's headers. A retried report is sent once.
+The relay sends one Sentry envelope to the DSN's project with the report's fields as an event (`release` is `moxxy-desktop@<appVersion>`, `environment` is the report's), with no user, request, server name, breadcrumbs or extra data. GlitchTip receives requests from the relay without the desktop's headers. The same in-memory retry protection applies to both routes.
 
 ## What it sends to OpenPanel
 
@@ -55,9 +56,29 @@ Event ids already forwarded are remembered in memory for eight days, longer than
    | `MAX_REQUESTS_PER_MINUTE` | Optional, per address, default `30` |
 
 3. Check routing from outside: `curl -i https://telemetry.example.com/healthz` returns `200`, and `curl -i https://telemetry.example.com/v1/events` returns `405`.
-4. In the GitHub repository under **Settings → Secrets and variables → Actions → Variables**, set `VITE_TELEMETRY_URL=https://telemetry.example.com/v1/events` and `VITE_ERROR_REPORTS_URL=https://telemetry.example.com/v1/errors`. The next desktop release sends analytics and error reports to it. Only release builds get the variable, so fork and pull-request builds send nothing.
+4. In the GitHub repository under **Settings → Secrets and variables → Actions → Variables**, set `VITE_TELEMETRY_URL=https://telemetry.example.com/v1/events` and `VITE_ERROR_REPORTS_URL=https://telemetry.example.com/v1/errors`. Configure the source map upload below before enabling error reports. The release workflow reads these addresses independently of sign-in settings.
 
 Disable request and response body logging on the proxy. Keep the raw events in OpenPanel for 90 days and error events in GlitchTip for 30 days. In GlitchTip, set alerts for the `production` environment only: development builds report as `development`.
+
+## Release source maps
+
+When `VITE_ERROR_REPORTS_URL` is set, each installer job needs repository variables `GLITCHTIP_URL` (HTTPS origin), `GLITCHTIP_ORG` and `GLITCHTIP_PROJECT` (slugs), and the Actions secret `GLITCHTIP_AUTH_TOKEN` with upload access. Missing upload settings or a failed upload stops the job before signing. Keep the token out of desktop and relay configuration. The relay uses only its DSN.
+
+CI sets `MOXXY_SOURCE_MAPS=1`, builds hidden maps, checks the generated script IDs and uploads only paired scripts and maps. The maps include source content. Restrict access to the project and its files. Installers and hot updates carry the ID index without the maps. The Linux job signs the same output for hot updates. A report saved across an update keeps the original build and frame IDs.
+
+To verify a release, send a development report with a known location in a built file. Check the original TypeScript file, line and context in GlitchTip and confirm the test exception message is absent. Repeat after a bundle-only update. Use the actual signed macOS and Windows installers for release acceptance.
+
+## Retention checks
+
+- **GlitchTip 7.0.1** — set `GLITCHTIP_EVENT_RETENTION_DAYS=30` for the service and its worker. This affects the whole instance. Review other projects and any pending configuration first. With cold storage off, verify partition maintenance removes an event older than the cutoff and keeps a recent event. Daily partition boundaries and worker timing can delay removal. `GLITCHTIP_FILE_RETENTION_DAYS` controls source files separately. Verify archive cleanup separately if cold storage is on.
+- **OpenPanel** — verify the physical table, project IDs and existing rules with `SHOW CREATE TABLE events` in the OpenPanel ClickHouse database. For a MergeTree events table with no existing TTL, the following rule limits raw events to the two selected projects. Replace both placeholders with actual project IDs before applying. Preserve any pre-existing rules. TTL does not remove profiles, aggregates or backups.
+
+```sql
+ALTER TABLE events MODIFY TTL toDateTime(created_at) + INTERVAL 90 DAY
+  DELETE WHERE project_id IN ('<dev-id>', '<prod-id>');
+```
+
+Check counts for each project before and after the background merge. In an isolated test database, `ALTER TABLE events MATERIALIZE TTL` with `mutations_sync = 1` forces the check. Verify a 91-day-old event disappears, an 89-day-old one remains and another project is unaffected. A dashboard date filter does not verify deletion.
 
 ## Run it locally
 

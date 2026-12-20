@@ -19,6 +19,10 @@ export function toSentryEvent(report) {
     ...(frame.column ? { colno: frame.column } : {}),
     in_app: true,
   }));
+  const images = new Map();
+  for (const { file, debugId } of report.frames) {
+    if (debugId) images.set(file, { type: 'sourcemap', code_file: file, debug_id: debugId });
+  }
   const crash = report.kind === 'crash';
   return {
     event_id: report.id.replace(/-/g, ''),
@@ -26,6 +30,8 @@ export function toSentryEvent(report) {
     platform: 'javascript',
     level: crash ? 'fatal' : 'error',
     release: releaseName(report.appVersion),
+    ...(report.buildId ? { dist: report.buildId } : {}),
+    ...(images.size ? { debug_meta: { images: [...images.values()] } } : {}),
     environment: report.environment,
     tags: { process: report.process, kind: report.kind },
     contexts: { os: { name: osNames[report.platform] }, device: { arch: report.arch } },

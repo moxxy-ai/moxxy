@@ -140,3 +140,16 @@ test('answers 503 when this relay has no GlitchTip project', async (t) => {
   const relay = await startRelay(t, {});
   assert.equal((await relay.post(report())).status, 503);
 });
+
+test('associates each generated file with its own map only once', async (t) => {
+  const glitchTip = await startGlitchTip(t);
+  const relay = await startRelay(t, { glitchtipDsn: glitchTip.dsn });
+  const buildId = randomUUID();
+  const debugId = randomUUID();
+  const frames = report().frames.map((frame) => ({ ...frame, debugId }));
+  const res = await relay.post(report({ buildId, frames }));
+  assert.equal(res.status, 202);
+  const event = glitchTip.calls[0].lines[2];
+  assert.equal(event.dist, buildId);
+  assert.deepEqual(event.debug_meta.images, [{ type: 'sourcemap', code_file: frames[0].file, debug_id: debugId }]);
+});

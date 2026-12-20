@@ -16,7 +16,9 @@ export function CrashReportNotice({ report, sending, onDismiss }: CrashReportNot
   return (
     <section aria-label="Crash report" className="toast agent-update" data-tone="info">
       <div className="agent-update__main">
-        <span className="toast__title">Moxxy closed unexpectedly</span>
+        <span className="toast__title">
+          {report.process === 'runner' ? 'The agent stopped unexpectedly' : 'Moxxy closed unexpectedly'}
+        </span>
         {sending.previewOpen ? (
           <ReportPreview
             report={report}

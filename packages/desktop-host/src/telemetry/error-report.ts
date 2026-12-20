@@ -23,6 +23,7 @@ export interface ReportContext {
   readonly environment: 'production' | 'development';
   /** The folder holding this bundle's `dist/` and `dist-electron/`. */
   readonly bundleRoot: string;
+  readonly debugIds?: ReadonlyMap<string, string>;
   readonly now?: () => Date;
 }
 
@@ -75,8 +76,11 @@ function frameFrom(line: string, ctx: ReportContext): ErrorReportFrame | null {
   if (!location) return null;
   const inBundle = bundlePath(location[1] ?? '', ctx);
   if (!inBundle || inBundle.split('/').includes('@fs')) return null;
+  const file = `app:///${inBundle}`;
+  const debugId = ctx.debugIds?.get(file);
   const frame: ErrorReportFrame = {
-    file: `app:///${inBundle}`,
+    file,
+    ...(debugId ? { debugId } : {}),
     ...(name && FUNCTION_NAME.test(name) ? { function: name } : {}),
     line: Number(location[2]),
     ...(location[3] ? { column: Number(location[3]) } : {}),
@@ -108,6 +112,7 @@ function report(
   const { platform, arch } = ctx;
   if (platform !== 'darwin' && platform !== 'win32' && platform !== 'linux') return null;
   if (arch !== 'arm64' && arch !== 'x64') return null;
+  const buildId = ctx.debugIds?.get('buildId');
   const { errorCode, ...rest } = fields;
   return {
     id: randomUUID(),
@@ -115,6 +120,7 @@ function report(
     ...(errorCode ? { errorCode } : {}),
     process,
     appVersion: ctx.appVersion,
+    ...(buildId ? { buildId } : {}),
     platform,
     arch,
     environment: ctx.environment,

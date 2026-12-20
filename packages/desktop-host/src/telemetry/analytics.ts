@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   MAX_ANALYTICS_BATCH,
+  parseAnalyticsBatch,
   type AnalyticsEvent,
   type AnalyticsEventName,
   type AnalyticsFeature,
@@ -54,6 +55,8 @@ let inflight: AbortController | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let retryMs = FIRST_RETRY_MS;
 const lock = createMutex();
+// Serialize sends separately so an opt-out can still clear the file during a slow POST.
+const delivery = createMutex();
 
 const now = (): Date => config?.now?.() ?? new Date();
 const essentialOn = (): boolean => readPrefs().analyticsBasic === true;
@@ -84,9 +87,12 @@ function eventFor(state: AnalyticsState, name: AnalyticsEventName, feature?: Ana
   };
 }
 
-function fresh(queue: ReadonlyArray<AnalyticsEvent>): AnalyticsEvent[] {
+function eligible(queue: ReadonlyArray<AnalyticsEvent>): AnalyticsEvent[] {
   const oldest = now().getTime() - MAX_EVENT_AGE_MS;
-  return queue.filter((event) => Date.parse(event.occurredAt) >= oldest);
+  const features = featuresOn();
+  return queue.filter((event) =>
+    event && Date.parse(event.occurredAt) >= oldest && (features || event.name !== 'desktop_feature_used'),
+  );
 }
 
 /** Add what this moment counts: the first launch of the period, today as an active day, and `extra`. */
@@ -101,7 +107,7 @@ async function record(extra: (state: AnalyticsState) => ReadonlyArray<AnalyticsE
         state.lastActiveDay === today ? null : eventFor(state, 'desktop_active_day'),
         ...extra(state),
       ].filter((event): event is AnalyticsEvent => event !== null);
-      const queue = [...fresh(state.queue), ...added].slice(-MAX_QUEUED_EVENTS);
+      const queue = [...eligible(state.queue), ...added].slice(-MAX_QUEUED_EVENTS);
       await writeAnalyticsState({ ...state, firstLaunchRecorded: true, lastActiveDay: today, queue });
     });
     schedule(FLUSH_DELAY_MS);
@@ -143,6 +149,15 @@ export async function endAnalyticsPeriod(): Promise<void> {
   await lock.run(async () => clearAnalyticsState());
 }
 
+/** Remove optional events now, even if the person turns them back on before the next retry. */
+export async function stopFeatureUsage(): Promise<void> {
+  inflight?.abort();
+  await lock.run(async () => {
+    const state = readAnalyticsState();
+    if (state) await writeAnalyticsState({ ...state, queue: eligible(state.queue) });
+  });
+}
+
 async function removeFromQueue(installId: string, ids: ReadonlySet<string>): Promise<void> {
   await lock.run(async () => {
     const state = readAnalyticsState();
@@ -162,7 +177,10 @@ async function nextBatch(): Promise<Batch | 'off' | 'nothing'> {
     }
     const state = readAnalyticsState();
     if (!config?.endpoint || !state) return 'nothing';
-    const queue = fresh(state.queue);
+    // A previous build or a damaged file can leave data outside today's contract.
+    const queue = eligible(state.queue).filter((event) =>
+      event.installId === state.installId && parseAnalyticsBatch({ events: [event] }).ok,
+    );
     if (queue.length !== state.queue.length) await writeAnalyticsState({ ...state, queue });
     if (queue.length === 0) return 'nothing';
     return { installId: state.installId, events: queue.slice(0, MAX_ANALYTICS_BATCH) };
@@ -170,12 +188,18 @@ async function nextBatch(): Promise<Batch | 'off' | 'nothing'> {
 }
 
 /** Send what is queued, batch by batch, while the essential data stays on. */
-export async function flushAnalytics(): Promise<FlushResult> {
+export function flushAnalytics(): Promise<FlushResult> {
+  return delivery.run(sendQueued);
+}
+
+async function sendQueued(): Promise<FlushResult> {
   let sentAny = false;
   for (;;) {
     const batch = await nextBatch().catch(() => 'nothing' as const);
     if (batch === 'off') return 'off';
     if (batch === 'nothing') return sentAny ? 'sent' : 'nothing';
+    if (!essentialOn()) return 'off';
+    if (!featuresOn() && batch.events.some((event) => event.name === 'desktop_feature_used')) continue;
     const endpoint = config?.endpoint;
     if (!endpoint) return 'nothing';
 

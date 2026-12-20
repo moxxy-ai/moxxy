@@ -62,3 +62,10 @@ describe('the error report contract', () => {
     expect(parseErrorReport({ ...base, id: 'not-a-uuid' }).ok).toBe(false);
   });
 });
+
+it('accepts build and frame debug IDs only as UUIDs, including reports saved before an update', () => {
+  const valid = { ...base, buildId: base.id, frames: [{ ...base.frames[0], debugId: base.id }] };
+  expect(parseErrorReport(valid).ok).toBe(true);
+  expect(parseErrorReport({ ...valid, buildId: 'private' }).ok).toBe(false);
+  expect(parseErrorReport({ ...valid, frames: [{ ...base.frames[0], debugId: 'private' }] }).ok).toBe(false);
+});

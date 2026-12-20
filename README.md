@@ -106,9 +106,10 @@ More in [Features and channels](docs/features.md).
 
 - **It asks before it acts.** Reading is quiet. A command, a change or anything
   that reaches outside is described first and waits for your approval.
-- **It lives on your computer.** Runs and memory are stored locally, and moxxy
-  sends no usage analytics or crash reports. Your prompts go to the AI provider
-  you chose. [What leaves the machine](docs/data-flow.md).
+- **It lives on your computer.** Runs and memory stay local. Desktop analytics
+  and automatic error reports are off by default. You can review and send a
+  report manually. Your prompts go to the AI provider you choose.
+  [What leaves the machine](docs/data-flow.md).
 - **Secrets stay secret.** Keys and passwords sit in an encrypted vault; the
   model sees a placeholder.
 - **You choose the AI.** ChatGPT, Claude, Gemini and Grok through an account or

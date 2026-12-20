@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { __setApiOverride } from '@moxxy/client-core';
 import type { CapturedError, ErrorReport, ErrorReportSendResult } from '@moxxy/desktop-ipc-contract';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { CrashReportNotice } from './CrashReportNotice';
+import { useReportSending } from './useReportSending';
 import { CrashReportNoticeHost } from './CrashReportNoticeHost';
 
 const REPORT: ErrorReport = {
@@ -180,4 +182,13 @@ describe('the crash summary after a restart', () => {
     await waitFor(() => expect(calls.some(([name]) => name === 'errorReport.pendingCrash')).toBe(true));
     expect(screen.queryByRole('region', { name: 'Crash report' })).not.toBeInTheDocument();
   });
+});
+
+it('identifies a stopped agent without saying the entire app closed', () => {
+  const report: ErrorReport = { ...CRASH, process: 'runner', errorType: 'RunnerGone' };
+  function Review(): JSX.Element {
+    return <CrashReportNotice report={report} sending={useReportSending(report)} onDismiss={cleanup} />;
+  }
+  render(<Review />);
+  expect(screen.getByRole('region', { name: 'Crash report' })).toHaveTextContent('The agent stopped unexpectedly');
 });

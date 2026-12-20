@@ -18,8 +18,8 @@ export function AnalyticsNotice({ paletteShortcut, onEnable, onDecline }: Analyt
       <div className="agent-update__main">
         <span className="toast__title">Help improve Moxxy?</span>
         <span className="agent-update__detail" data-expanded="true">
-          Basic data and error reports: launches, active days, finished tasks and crashes — never your chats, files or
-          account. It stays off unless you turn it on. Change it any time in Settings → Analytics ({paletteShortcut}).
+          Share launch, active day and task counts plus automatic error reports? Your chats, files and account details
+          stay out of these reports. Sharing is off by default. Change it any time in Settings → Analytics ({paletteShortcut}).
         </span>
         <div className="analytics-notice__actions">
           <button type="button" className="btn-primary agent-update__fix" onClick={onEnable}>

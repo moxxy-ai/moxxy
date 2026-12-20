@@ -701,6 +701,17 @@ the composer, newest at the bottom, a newer one
 with the same id replacing the older; they leave on their own after six
 seconds, an error after ten. `notices/ToastStack.tsx` draws them.
 
+### Analytics and crash notices
+
+Setup asks about basic data and automatic error reports after model selection.
+Existing installations get a one-time notice. Closing it leaves sharing off.
+Settings → Analytics groups the two switches under Essential and Optional.
+The feature switch requires basic data. Only analytics uses the installation ID.
+
+The error screen and the next-start crash notice share the same report preview
+and retry action. The notice identifies an agent that stopped separately from
+an app that closed. A manual send always requires confirmation after review.
+
 ## The work panel
 
 The terminal, the file browser, the diff and the browser share one panel on the

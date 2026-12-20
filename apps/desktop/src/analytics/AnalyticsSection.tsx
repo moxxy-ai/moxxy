@@ -32,7 +32,7 @@ export function AnalyticsSection({
         <GroupHeading title="Essential" detail="Recommended. What we need to keep Moxxy working well." />
         <SettingRow
           title="Basic data and error reports"
-          detail="Counts that this installation started, which days it was used and how many tasks you started finished, and sends a report when Moxxy crashes: the error, the Moxxy version and your system. Sent with a random id made when you turn this on. Turning it off deletes the id and anything not sent yet."
+          detail="A random analytics ID links your first launch, active days and completed tasks. Moxxy also sends error and crash reports automatically. Reports never include the analytics ID. Turning this off clears the ID and queued analytics. You can still review and send a report manually."
         >
           <Switch
             on={basicAnalytics}

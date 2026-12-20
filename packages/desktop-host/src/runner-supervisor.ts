@@ -40,6 +40,7 @@ import type {
 } from '@moxxy/desktop-ipc-contract';
 import { augmentedPaths, resolveMoxxyCli, spawnCli, type CliInvocation } from './cli-resolver';
 import { redactSecrets } from './security';
+import { recordCrash } from './telemetry/error-reports';
 import { runnerExtraEnv } from './runner-env';
 
 const PROBE_TIMEOUT_MS = 250;
@@ -422,7 +423,11 @@ export class RunnerSupervisor extends EventEmitter {
         socket: this.socketPath,
         ...(typeof pid === 'number' ? { pid } : {}),
       });
-      child.on('exit', (code, signal) => {
+      child.once('exit', (code, signal) => {
+        // A restart, workspace switch or shutdown terminates the child on purpose.
+        if (!this.stopped && !child.killed && this.child === child && (signal || (code !== null && code !== 0))) {
+          recordCrash({ errorType: 'RunnerGone', reason: signal ?? String(code) }, 'runner');
+        }
         this.pushLog('stderr', `child exited code=${code} signal=${signal}`);
       });
     } else {
@@ -494,7 +499,8 @@ export class RunnerSupervisor extends EventEmitter {
           'stderr',
           `protocol mismatch on attach (${msg}); killing stale runner and respawning (recovery ${this.mismatchRecoveries})`,
         );
-        await this.killForeignRunner();
+        if (this.child && isRunning(this.child)) await this.stopOwnRunner();
+        else await this.killForeignRunner();
         throw new Error(`stale runner replaced (${msg})`);
       }
       throw err;

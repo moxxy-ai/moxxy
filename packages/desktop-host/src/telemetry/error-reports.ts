@@ -13,7 +13,7 @@
  * Moxxy from working.
  */
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
   parseErrorReport,
@@ -22,20 +22,38 @@ import {
   type ErrorReportProcess,
   type ErrorReportSendResult,
 } from '@moxxy/desktop-ipc-contract/error-report';
-import { moxxyHome } from '@moxxy/sdk/server';
+import { UUID } from '@moxxy/desktop-ipc-contract/telemetry';
+import { moxxyHome, writeFileAtomicSync } from '@moxxy/sdk/server';
 import { readPrefs } from '../prefs';
 import { buildCrashReport, buildErrorReport, type RawError, type ReportContext } from './error-report';
 import { sendErrorReport } from './error-report-sender';
 
-export interface ErrorReportsConfig extends Omit<ReportContext, 'now'> {
+export interface ErrorReportsConfig extends Omit<ReportContext, 'now' | 'debugIds'> {
   /** The relay's `/v1/errors` address; empty when this build sends no reports. */
   readonly endpoint: string;
 }
 
-let config: ErrorReportsConfig | null = null;
+let config: (ErrorReportsConfig & ReportContext) | null = null;
+
+// The active bundle carries only the IDs. The source maps stay on the server.
+function readDebugIds(root: string): Map<string, string> {
+  const ids = new Map<string, string>();
+  try {
+    const file = path.join(root, 'dist-electron', 'main', 'debug-ids.json');
+    const entries: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (entries && typeof entries === 'object') {
+      for (const [key, id] of Object.entries(entries)) {
+        if (typeof id === 'string' && UUID.test(id)) ids.set(key, id);
+      }
+    }
+  } catch {
+    // Local builds and older bundles have no index.
+  }
+  return ids;
+}
 
 export function configureErrorReports(next: ErrorReportsConfig | null): void {
-  config = next;
+  config = next && { ...next, debugIds: readDebugIds(next.bundleRoot) };
 }
 
 const essentialOn = (): boolean => readPrefs().analyticsBasic === true;
@@ -54,9 +72,8 @@ function readPendingCrash(): ErrorReport | null {
 function writePendingCrash(report: ErrorReport | null): void {
   try {
     if (!report) return;
-    mkdirSync(path.dirname(crashReportPath()), { recursive: true });
     // Synchronous: the process may be about to end.
-    writeFileSync(crashReportPath(), JSON.stringify(report, null, 2));
+    writeFileAtomicSync(crashReportPath(), JSON.stringify(report, null, 2), { mode: 0o600 });
   } catch {
     /* reporting never breaks the app */
   }

@@ -13,7 +13,7 @@ import {
 } from '@moxxy/desktop-ipc-contract';
 import { createMutex } from '@moxxy/sdk';
 import { readPrefs, updatePrefs } from '../prefs';
-import { endAnalyticsPeriod, startAnalyticsPeriod } from './analytics';
+import { endAnalyticsPeriod, startAnalyticsPeriod, stopFeatureUsage } from './analytics';
 import { applyPrivacyChange } from './privacy-rules';
 
 /** One change at a time, so two quick clicks cannot leave the period half made. */
@@ -38,6 +38,7 @@ async function apply(change: PrivacyChange, extra: Partial<DesktopPrefs> = {}): 
   const prefs = await updatePrefs({ ...extra, analyticsBasic: next.basic, analyticsFeatures: next.features });
   if (next.basic && !before.basicAnalytics) await startAnalyticsPeriod();
   else if (!next.basic) await endAnalyticsPeriod();
+  else if (before.featureUsage && !next.features) await stopFeatureUsage();
   return choicesFrom(prefs);
 }
 

@@ -27,7 +27,7 @@ export function AnalyticsView({
           <strong>Basic data:</strong> that Moxxy started, which days it was used and how many tasks finished.
         </li>
         <li>
-          <strong>Error reports:</strong> what went wrong when Moxxy crashes, its version and your system.
+          <strong>Automatic error reports</strong> include the error type, code locations in Moxxy, version and system.
         </li>
         <li>
           <strong>Never your chats</strong>, prompts, files, file names, paths, logs or account details.

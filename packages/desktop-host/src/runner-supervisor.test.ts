@@ -31,6 +31,7 @@ beforeEach(() => {
   process.env = { ...originalEnv };
   process.env.PATH = tmp;
   process.env.HOME = process.env.USERPROFILE = tmp; // suppress augmentedPaths' nvm walk
+  delete process.env.NVM_DIR; // An explicit nvm directory takes precedence over the temporary HOME.
   delete process.env.MOXXY_CLI_ENTRY;
   // Move cwd into the tmp tree so monorepo walk-up doesn't find our
   // own packages/cli/dist/bin.js.

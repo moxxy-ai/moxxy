@@ -20,6 +20,7 @@ export const MAX_ERROR_REPORT_FRAMES = 40;
 export interface ErrorReportFrame {
   /** `app:///dist/…` (the window) or `app:///dist-electron/…` (the main process). */
   readonly file: string;
+  readonly debugId?: string;
   readonly function?: string;
   readonly line: number;
   readonly column?: number;
@@ -36,6 +37,7 @@ export interface ErrorReport {
   readonly errorCode?: string;
   readonly process: ErrorReportProcess;
   readonly appVersion: string;
+  readonly buildId?: string;
   readonly platform: 'darwin' | 'win32' | 'linux';
   readonly arch: 'arm64' | 'x64';
   readonly environment: 'production' | 'development';
@@ -65,6 +67,7 @@ const ERROR_CODE = /^[A-Za-z0-9_-]{1,40}$/;
 
 const frameSchema = z
   .object({
+    debugId: z.string().regex(UUID).optional(),
     file: z.string().regex(BUNDLE_FILE),
     function: z.string().regex(FUNCTION_NAME).optional(),
     line: z.number().int().min(1).max(10_000_000),
@@ -79,6 +82,7 @@ const reportSchema = z
     errorType: z.string().regex(ERROR_TYPE),
     errorCode: z.string().regex(ERROR_CODE).optional(),
     process: z.enum(ERROR_REPORT_PROCESSES),
+    buildId: z.string().regex(UUID).optional(),
     appVersion: z.string().regex(APP_VERSION),
     platform: z.enum(['darwin', 'win32', 'linux']),
     arch: z.enum(['arm64', 'x64']),

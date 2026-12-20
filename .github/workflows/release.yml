@@ -353,19 +353,54 @@ jobs:
           if [ -n "$CLERK_PUBLISHABLE_KEY" ]; then
             echo "VITE_CLERK_PUBLISHABLE_KEY=$CLERK_PUBLISHABLE_KEY" > apps/desktop/.env
             echo "VITE_ACCOUNT_SYNC_URL=$VITE_ACCOUNT_SYNC_URL" >> apps/desktop/.env
-            echo "VITE_TELEMETRY_URL=$VITE_TELEMETRY_URL" >> apps/desktop/.env
-            echo "VITE_ERROR_REPORTS_URL=$VITE_ERROR_REPORTS_URL" >> apps/desktop/.env
             echo "Using CLERK_PUBLISHABLE_KEY secret."
           else
             echo "CLERK_PUBLISHABLE_KEY not set; falling back to the public test key in .env.example."
             cp apps/desktop/.env.example apps/desktop/.env
           fi
 
+          echo "VITE_TELEMETRY_URL=$VITE_TELEMETRY_URL" >> apps/desktop/.env
+          echo "VITE_ERROR_REPORTS_URL=$VITE_ERROR_REPORTS_URL" >> apps/desktop/.env
+
       # The desktop bundles its workspace deps, so the rest of the repo
       # must be built first (turbo handles ordering + cache). .env above is
       # in place, so electron-vite bakes the Clerk key into the renderer.
       - name: Build workspace
+        env:
+          MOXXY_SOURCE_MAPS: ${{ vars.VITE_ERROR_REPORTS_URL != '' && '1' || '0' }}
         run: pnpm build
+
+      # Each platform builds different files. The Linux output also becomes
+      # the signed hot update, including its own ID index on every platform.
+      - name: Check desktop source maps
+        if: vars.VITE_ERROR_REPORTS_URL != ''
+        shell: bash
+        env:
+          MOXXY_SOURCE_MAPS: '1'
+        run: |
+          node scripts/desktop-source-maps.mjs "$RUNNER_TEMP/desktop-maps"
+          node --test scripts/desktop-source-maps.test.mjs
+          # GlitchTip 7.0.1 rejects v4 chunk uploads (HTTP 422).
+          npm install --prefix "$RUNNER_TEMP/maps-cli" --ignore-scripts --no-audit --no-fund @sentry/cli@2.58.2
+
+      - name: Upload desktop source maps to GlitchTip
+        if: vars.VITE_ERROR_REPORTS_URL != ''
+        shell: bash
+        env:
+          SENTRY_URL: ${{ vars.GLITCHTIP_URL }}
+          SENTRY_ORG: ${{ vars.GLITCHTIP_ORG }}
+          SENTRY_PROJECT: ${{ vars.GLITCHTIP_PROJECT }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.GLITCHTIP_AUTH_TOKEN }}
+          SENTRY_CLI_NO_TELEMETRY: '1'
+        run: |
+          : "${SENTRY_AUTH_TOKEN:?Missing GLITCHTIP_AUTH_TOKEN}" "${SENTRY_ORG:?Missing GLITCHTIP_ORG}" "${SENTRY_PROJECT:?Missing GLITCHTIP_PROJECT}"
+          [[ "$SENTRY_URL" == https://?* ]] || { echo "Set GLITCHTIP_URL to the HTTPS origin"; exit 1; }
+          export PATH="$(cd "$RUNNER_TEMP/maps-cli/node_modules/.bin" && pwd):$PATH"
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          build=$(node -p "require('./apps/desktop/dist-electron/main/debug-ids.json').buildId")
+          sentry-cli sourcemaps upload --org "$SENTRY_ORG" --project "$SENTRY_PROJECT" \
+            --release "moxxy-desktop@$version" --dist "$build" --url-prefix 'app:///' \
+            --no-rewrite --wait "$RUNNER_TEMP/desktop-maps"
 
       # Tier-1 self-update assets: a gzipped {renderer + main + preload + IPC}
       # bundle and an Ed25519-signed manifest, so the SAME dist that gets
