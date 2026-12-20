@@ -93,6 +93,8 @@ When `VITE_ERROR_REPORTS_URL` is set, each installer job needs repository variab
 
 CI sets `MOXXY_SOURCE_MAPS=1`, builds hidden maps, checks the generated script IDs and uploads only paired scripts and maps. The maps include source content. Restrict access to the project and its files. Installers and hot updates carry the ID index without the maps. The Linux job signs the same output for hot updates. A report saved across an update keeps the original build and frame IDs.
 
+The main build chains the compiler maps for `desktop-host` and `desktop-ipc-contract` into the release maps. The release check verifies the runner guard resolves to the TypeScript source and checks the paths of all uploaded sources, including workers. A linked checkout must not expose the build machine's home directory in source names.
+
 To verify a release, send a development report with a known location in a built file. Check the original TypeScript file, line and context in GlitchTip and confirm the test exception message is absent. Repeat after a bundle-only update. Use the actual signed macOS and Windows installers for release acceptance.
 
 ## Retention checks

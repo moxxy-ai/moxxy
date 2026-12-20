@@ -17,6 +17,32 @@ test('installers and hot updates exclude source maps', () => {
 
 // Release builds run this against the exact installer inputs before signing.
 if (process.env.MOXXY_SOURCE_MAPS === '1') {
+  test('the missing runner error resolves to the original host TypeScript and source context', () => {
+    const file = path.join(root, 'dist-electron/main/index.js');
+    const rows = readFileSync(file, 'utf8').split('\n');
+    const line = rows.findIndex((row, i) => row.includes('not connected to a runner') &&
+      (rows[i - 1] + row).includes('if (!supervisor)'));
+    assert.ok(line >= 0, 'missing runner guard in the main bundle');
+    const raw = JSON.parse(readFileSync(file + '.map', 'utf8'));
+    const entry = new SourceMap(raw).findEntry(line, rows[line].indexOf('new IpcError'));
+    assert.match(entry.originalSource, /packages\/desktop-host\/src\/ipc\/shared\.ts$/);
+    const original = raw.sourcesContent[raw.sources.indexOf(entry.originalSource)];
+    assert.match(original.split('\n')[entry.originalLine], /not connected to a runner/);
+    assert.ok(raw.sources.some(source => source.endsWith('packages/desktop-ipc-contract/src/dispatch.ts')));
+  });
+
+  test('all upload paths are independent of the build machine', () => {
+    for (const dir of ['dist-electron', 'dist']) {
+      for (const name of readdirSync(path.join(root, dir), { recursive: true })) {
+        if (!name.endsWith('.map')) continue;
+        const map = JSON.parse(readFileSync(path.join(root, dir, name), 'utf8'));
+        const unsafe = map.sources.some(source => !/^(?:apps\/desktop|packages|node_modules|virtual)\//.test(source)
+          || source.split('/').includes('..') || source.includes('\\'));
+        assert.equal(unsafe, false, 'unscoped source path in ' + name);
+      }
+    }
+  });
+
   test('the generated main frame resolves to its TypeScript line and the active bundle carries its ID', () => {
     const files = collectAppBundleFiles(root);
     const ids = JSON.parse(files['dist-electron/main/debug-ids.json'].toString());

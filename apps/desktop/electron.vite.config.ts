@@ -199,6 +199,35 @@ const BUNDLED_THIRD_PARTY_DEPS = ['zod', 'openai', 'electron-updater', '@clerk/e
  */
 const EXTERNAL_OPTIONAL = ['@napi-rs/keyring', 'bufferutil', 'utf-8-validate', 'puppeteer'];
 
+// Both packages enter Rollup as tsc output. Keep its map in the chain so the
+// uploaded frames point at the same TypeScript a developer will inspect.
+function desktopPackageMaps(): Plugin {
+  return {
+    name: 'moxxy-desktop-package-maps',
+    apply: 'build',
+    enforce: 'pre',
+    load(id) {
+      if (id.includes('\0') || !/\/packages\/desktop-(host|ipc-contract)\/dist\/.+\.js$/.test(id.replaceAll('\\', '/'))) return null;
+      const map = JSON.parse(readFileSync(id + '.map', 'utf8')) as { sources: string[]; sourcesContent?: string[] };
+      map.sourcesContent = map.sources.map(source => readFileSync(path.resolve(path.dirname(id), source), 'utf8'));
+      return { code: readFileSync(id, 'utf8'), map: JSON.stringify(map) };
+    },
+  };
+}
+
+// Linked packages can live outside the checkout. Never put the path back
+// through the build account's home directory in an uploaded map.
+function sourcemapPathTransform(source: string): string {
+  const parts = source.replaceAll('\\', '/').split('/');
+  const dependency = parts.lastIndexOf('node_modules');
+  if (dependency >= 0) return parts.slice(dependency).join('/');
+  const workspace = parts.lastIndexOf('packages');
+  if (workspace >= 0) return parts.slice(workspace).join('/');
+  const desktop = parts.findIndex(part => part === 'electron' || part === 'src');
+  if (desktop >= 0) return ['apps', 'desktop', ...parts.slice(desktop)].join('/');
+  return 'virtual/' + path.posix.basename(parts.join('/'));
+}
+
 /**
  * electron-vite manages three build targets (main / preload / renderer)
  * with one config. Each has its own output dir under `dist-electron/`,
@@ -264,13 +293,16 @@ export default defineConfig(({ mode }) => {
   };
   return {
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: [...BUNDLED_WORKSPACE_DEPS, ...BUNDLED_THIRD_PARTY_DEPS] })],
+    plugins: [
+      externalizeDepsPlugin({ exclude: [...BUNDLED_WORKSPACE_DEPS, ...BUNDLED_THIRD_PARTY_DEPS] }),
+      ...(sourcemapDebugIds ? [desktopPackageMaps()] : []),
+    ],
     define: mainDefine,
     build: {
       sourcemap,
       outDir: 'dist-electron/main',
       rollupOptions: {
-        output: { sourcemapDebugIds },
+        output: { sourcemapDebugIds, sourcemapPathTransform },
         // `bootstrap` is the packaged entry (package.json#main) — a tiny,
         // dependency-free loader that picks which app bundle's `index.js` (the
         // real main) to run. It imports no workspace deps, so Rollup keeps it
@@ -295,13 +327,13 @@ export default defineConfig(({ mode }) => {
         // A `sandbox: true` window loads its preload as a classic
         // CommonJS script — an ESM (.mjs) preload throws "Cannot use
         // import statement outside a module" and never runs. Emit CJS.
-        output: { sourcemapDebugIds, format: 'cjs', entryFileNames: 'index.cjs' },
+        output: { sourcemapDebugIds, sourcemapPathTransform, format: 'cjs', entryFileNames: 'index.cjs' },
       },
     },
   },
   renderer: {
     root: '.',
-    worker: { rollupOptions: { output: { sourcemapDebugIds } } },
+    worker: { rollupOptions: { output: { sourcemapDebugIds, sourcemapPathTransform } } },
     plugins: [react(), ortWasmAssets(), ortWasmDevServer(), ortWasmDropOrphan()],
     resolve: {
       alias: {
@@ -319,7 +351,7 @@ export default defineConfig(({ mode }) => {
       sourcemap,
       outDir: 'dist',
       rollupOptions: {
-        output: { sourcemapDebugIds },
+        output: { sourcemapDebugIds, sourcemapPathTransform },
         input: {
           index: path.resolve(__dirname, 'index.html'),
           // Dedicated entry for the floating focus widget. Separate
