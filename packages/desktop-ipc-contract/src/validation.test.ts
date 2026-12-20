@@ -252,6 +252,32 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('privacy.answerNotice', { basicAnalytics: true, featureUsage: true })).toThrow();
   });
 
+  it('lets the window report only its own errors, with the raw parts the host cleans', () => {
+    const error = { name: 'TypeError', stack: 'TypeError: x\n    at f (http://127.0.0.1:1/a.js:1:1)' };
+    expect(() => validateIpcInput('errorReport.capture', { process: 'renderer', error })).not.toThrow();
+    expect(() => validateIpcInput('errorReport.capture', { process: 'main', error })).toThrow();
+    expect(() => validateIpcInput('errorReport.capture', { process: 'renderer', error: { ...error, extra: 1 } })).toThrow();
+    expect(() => validateIpcInput('errorReport.capture', { process: 'renderer', error: { stack: 'x'.repeat(20_001) } })).toThrow();
+  });
+
+  it('sends only a report that fits the contract', () => {
+    const report = {
+      id: '6f1c2a52-6f1e-4d5c-9a43-0c2f0f3c2a11',
+      kind: 'error',
+      errorType: 'TypeError',
+      process: 'renderer',
+      appVersion: '0.54.1',
+      platform: 'darwin',
+      arch: 'arm64',
+      environment: 'production',
+      occurredAt: '2026-12-18T10:00:00.000Z',
+      frames: [],
+    };
+    expect(() => validateIpcInput('errorReport.send', { report })).not.toThrow();
+    expect(() => validateIpcInput('errorReport.send', { report: { ...report, message: 'secret' } })).toThrow();
+    expect(() => validateIpcInput('errorReport.send', { report, installId: 'x' })).toThrow();
+  });
+
   it('pins settings.setReasoning effort to the known enum', () => {
     for (const effort of ['off', 'low', 'medium', 'high', 'xhigh'] as const) {
       expect(() => validateIpcInput('settings.setReasoning', { effort })).not.toThrow();

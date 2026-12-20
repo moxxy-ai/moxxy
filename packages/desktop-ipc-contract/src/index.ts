@@ -70,6 +70,9 @@ export type { ThemePreference, VoiceEnginePreference, DesktopPrefs } from './pre
 export { PRIVACY_NOTICE_VERSION } from './privacy.js';
 export type { PrivacyChange, PrivacyChoices, PrivacyNoticeAnswer } from './privacy.js';
 
+// ---------- Error reports (GlitchTip) --------------------------------------
+export type { CapturedError, ErrorReport, ErrorReportFrame, ErrorReportProcess, ErrorReportSendResult } from './error-report.js';
+
 // ---------- Which of the app's windows has the keyboard --------------------
 export type { AppPresence } from './presence.js';
 

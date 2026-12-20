@@ -41,8 +41,9 @@ async function apply(change: PrivacyChange, extra: Partial<DesktopPrefs> = {}): 
   return choicesFrom(prefs);
 }
 
+/** A choice made in Settings also answers the one-time notice: it is not asked again. */
 export function updatePrivacy(change: PrivacyChange): Promise<PrivacyChoices> {
-  return changeMutex.run(() => apply(change));
+  return changeMutex.run(() => apply(change, { privacyNoticeVersion: PRIVACY_NOTICE_VERSION }));
 }
 
 export function answerPrivacyNotice(answer: PrivacyNoticeAnswer): Promise<PrivacyChoices> {

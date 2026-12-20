@@ -10,6 +10,7 @@ import type { AgentCliNoticeView } from '../chat/useAgentCliNotice';
 import { getAgentUpdateCards, subscribeAgentUpdateCards } from './agent-update-card';
 import { AgentUpdateToast } from './AgentUpdateToast';
 import { AnalyticsNoticeHost } from '../analytics/AnalyticsNoticeHost';
+import { CrashReportNoticeHost } from '../error-reports/CrashReportNoticeHost';
 import { dismissToast, getToasts, subscribeToasts, type Toast } from './toast-store';
 
 export function ToastStack({
@@ -73,6 +74,11 @@ export function useToasts(): ReadonlyArray<Toast> {
 export function Toasts(): JSX.Element {
   const agentUpdates = useSyncExternalStore(subscribeAgentUpdateCards, getAgentUpdateCards);
   return (
-    <ToastStack toasts={useToasts()} agentUpdates={agentUpdates} lead={<AnalyticsNoticeHost />} onDismiss={dismissToast} />
+    <ToastStack toasts={useToasts()} agentUpdates={agentUpdates} lead={
+        <>
+          <CrashReportNoticeHost />
+          <AnalyticsNoticeHost />
+        </>
+      } onDismiss={dismissToast} />
   );
 }

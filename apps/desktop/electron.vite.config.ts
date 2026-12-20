@@ -231,9 +231,21 @@ export default defineConfig(({ mode }) => {
   // The telemetry relay (apps/telemetry-relay). Empty ⇒ this build sends no
   // analytics at all, whatever the person chose.
   const telemetryUrl = endpointFromEnv('VITE_TELEMETRY_URL', '/v1/events');
+  // The same relay's error-report path: it forwards each report to GlitchTip
+  // from its own address. Empty ⇒ this build sends no error reports at all.
+  const errorReportsUrl = endpointFromEnv('VITE_ERROR_REPORTS_URL', '/v1/errors');
+  // Alerts fire only for `production`; a dev build tags its reports apart.
+  const errorReportsEnvironment = ((): 'production' | 'development' => {
+    const value = env.VITE_ERROR_REPORTS_ENVIRONMENT?.trim();
+    if (value === 'production' || value === 'development') return value;
+    if (value) throw new Error('VITE_ERROR_REPORTS_ENVIRONMENT must be production or development.');
+    return mode === 'production' ? 'production' : 'development';
+  })();
   const clerkDefine = {
     __ACCOUNT_SYNC_URL__: JSON.stringify(syncUrl),
     __TELEMETRY_URL__: JSON.stringify(telemetryUrl),
+    __ERROR_REPORTS_URL__: JSON.stringify(errorReportsUrl),
+    __ERROR_REPORTS_ENVIRONMENT__: JSON.stringify(errorReportsEnvironment),
     __CLERK_PUBLISHABLE_KEY__: JSON.stringify(env.VITE_CLERK_PUBLISHABLE_KEY ?? ''),
   };
   // The runner version this app is built with. The launch after an update

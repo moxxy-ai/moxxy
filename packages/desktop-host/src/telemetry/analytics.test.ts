@@ -106,6 +106,13 @@ describe('before the person chose', () => {
   });
 });
 
+describe('a choice made in Settings', () => {
+  it('answers the analytics notice too, so it is not asked again', async () => {
+    expect((await updatePrivacy({ basicAnalytics: true })).noticeAnswered).toBe(true);
+    expect((await updatePrivacy({ basicAnalytics: false })).noticeAnswered).toBe(true);
+  });
+});
+
 describe('with the essential data on', () => {
   it('marks the start of measurement and the active day when turned on', async () => {
     await updatePrivacy({ basicAnalytics: true });

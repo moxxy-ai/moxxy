@@ -21,6 +21,10 @@
       "types": "./dist/telemetry.d.ts",
       "import": "./dist/telemetry.js"
     },
+    "./error-report": {
+      "types": "./dist/error-report.d.ts",
+      "import": "./dist/error-report.js"
+    },
     "./bus": {
       "types": "./dist/bus.d.ts",
       "import": "./dist/bus.js"

@@ -1,0 +1,63 @@
+import { createEventEnvelope, getEnvelopeEndpointWithUrlEncodedAuth, makeDsn, serializeEnvelope } from '@sentry/core';
+
+// Only the envelope helpers of `@sentry/core`: no Sentry client, nothing
+// collected on the side, so an event holds the report's fields and no more.
+const sdk = { name: 'moxxy.telemetry-relay', version: '1.0.0' };
+const userAgent = 'MoxxyTelemetryRelay/1.0';
+const osNames = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+
+/** The release name source maps are uploaded under. */
+export const releaseName = (appVersion) => `moxxy-desktop@${appVersion}`;
+
+/** The Sentry event for a checked report: a field-by-field copy, nothing added. */
+export function toSentryEvent(report) {
+  const frames = [...report.frames].reverse().map((frame) => ({
+    filename: frame.file,
+    abs_path: frame.file,
+    ...(frame.function ? { function: frame.function } : {}),
+    lineno: frame.line,
+    ...(frame.column ? { colno: frame.column } : {}),
+    in_app: true,
+  }));
+  const crash = report.kind === 'crash';
+  return {
+    event_id: report.id.replace(/-/g, ''),
+    timestamp: Date.parse(report.occurredAt) / 1000,
+    platform: 'javascript',
+    level: crash ? 'fatal' : 'error',
+    release: releaseName(report.appVersion),
+    environment: report.environment,
+    tags: { process: report.process, kind: report.kind },
+    contexts: { os: { name: osNames[report.platform] }, device: { arch: report.arch } },
+    exception: {
+      values: [{
+        type: report.errorType,
+        value: report.errorCode ?? report.errorType,
+        mechanism: { type: crash ? 'crash' : 'generic', handled: !crash },
+        ...(frames.length > 0 ? { stacktrace: { frames } } : {}),
+      }],
+    },
+  };
+}
+
+/**
+ * Sends checked reports to one GlitchTip project. The request leaves from the
+ * relay with none of the desktop's headers, so the address GlitchTip records
+ * is the relay's, never the person's.
+ */
+export function createGlitchTipSender(dsnText, request = fetch) {
+  const dsn = makeDsn(dsnText);
+  if (!dsn) throw new Error('GLITCHTIP_DSN is not a DSN.');
+  const url = getEnvelopeEndpointWithUrlEncodedAuth(dsn, undefined, sdk);
+  return async (report) => {
+    const response = await request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-sentry-envelope', 'user-agent': userAgent },
+      body: serializeEnvelope(createEventEnvelope(toSentryEvent(report), dsn, { sdk })),
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    });
+    await response.body?.cancel();
+    if (!response.ok) throw new Error('GlitchTip refused the report');
+  };
+}

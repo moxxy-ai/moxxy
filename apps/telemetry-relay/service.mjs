@@ -1,4 +1,6 @@
+import { parseErrorReport } from '@moxxy/desktop-ipc-contract/error-report';
 import { parseAnalyticsBatch } from '@moxxy/desktop-ipc-contract/telemetry';
+import { createGlitchTipSender } from './glitchtip.mjs';
 
 // A batch of at most 50 small events stays far below this.
 export const maxBytes = 32 * 1024;
@@ -32,7 +34,7 @@ function rateLimiter(limit, now) {
   };
 }
 
-// Event ids already forwarded. A retry of the same event is counted once.
+// Ids already forwarded. A retry of the same event or report is counted once.
 function seenIds(now) {
   const seen = new Map();
   return {
@@ -63,13 +65,45 @@ const trackBody = (event) => ({
   },
 });
 
+// Runs `send` once per id: a retry after success is skipped, and the same id
+// arriving twice at once is sent once.
+function oncePerId(send, now) {
+  const seen = seenIds(now);
+  const pending = new Map();
+  return (item) => {
+    if (seen.has(item.id)) return Promise.resolve();
+    let running = pending.get(item.id);
+    if (!running) {
+      running = send(item)
+        .then(() => seen.add(item.id))
+        .finally(() => pending.delete(item.id));
+      pending.set(item.id, running);
+    }
+    return running;
+  };
+}
+
+async function readJson(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) return { status: 413 };
+    chunks.push(chunk);
+  }
+  try {
+    return { input: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
+  } catch {
+    return { status: 400 };
+  }
+}
+
 export function createRelay({
-  openPanelUrl, clientId, clientSecret, request = fetch, now = Date.now, maxRequestsPerMinute = 30,
+  openPanelUrl, clientId, clientSecret, glitchtipDsn, request = fetch, now = Date.now, maxRequestsPerMinute = 30,
 }) {
   const trackUrl = openPanelUrl.replace(/\/+$/, '') + '/track';
   const limited = rateLimiter(maxRequestsPerMinute, now);
-  const seen = seenIds(now);
-  const pending = new Map();
+  const sendReport = glitchtipDsn ? oncePerId(createGlitchTipSender(glitchtipDsn, request), now) : null;
 
   const forwardOnce = async (event) => {
     const response = await request(trackUrl, {
@@ -86,18 +120,8 @@ export function createRelay({
     });
     await response.body?.cancel();
     if (!response.ok) throw new Error('OpenPanel refused the event');
-    seen.add(event.id);
   };
-  // The same id arriving twice at once is forwarded once.
-  const forward = (event) => {
-    if (seen.has(event.id)) return Promise.resolve();
-    let running = pending.get(event.id);
-    if (!running) {
-      running = forwardOnce(event).finally(() => pending.delete(event.id));
-      pending.set(event.id, running);
-    }
-    return running;
-  };
+  const forward = oncePerId(forwardOnce, now);
 
   return async (req, res) => {
     const end = (status, data, headers = {}) => {
@@ -105,20 +129,26 @@ export function createRelay({
       res.end(data === undefined ? undefined : JSON.stringify(data));
     };
     if (req.method === 'GET' && req.url === '/healthz') return end(200, { status: 'ok' });
-    if (req.url !== '/v1/events') return end(404);
+    if (req.url !== '/v1/events' && req.url !== '/v1/errors') return end(404);
     if (req.method !== 'POST') return end(405);
     const retryAfter = limited(clientAddress(req));
     if (retryAfter) return end(429, undefined, { 'retry-after': String(retryAfter) });
     if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return end(415);
-    let size = 0;
-    const chunks = [];
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > maxBytes) return end(413);
-      chunks.push(chunk);
+    const { input, status } = await readJson(req);
+    if (status) return end(status);
+
+    if (req.url === '/v1/errors') {
+      if (!sendReport) return end(503);
+      const parsed = parseErrorReport(input);
+      if (!parsed.ok) return end(400);
+      try {
+        await sendReport(parsed.report);
+        return end(202);
+      } catch {
+        return end(502);
+      }
     }
-    let input;
-    try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return end(400); }
+
     const batch = parseAnalyticsBatch(input);
     if (!batch.ok) return end(400);
     const results = await Promise.allSettled(batch.events.map(forward));

@@ -15,6 +15,7 @@ import type { UserPromptAttachment } from '@moxxy/sdk';
 import type { IpcCommandName } from './index.js';
 import { syncKeyNames } from './account-sync.js';
 import { ATTACHMENT_LIMITS } from './attachment-limits.js';
+import { errorReportSchema } from './error-report.js';
 
 /** Single source of truth for the runtime attachment-kind enum. It is tied to
  *  the SDK's `UserPromptAttachment.kind` union by the assertion below, so if the
@@ -622,6 +623,21 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
     .object({ basicAnalytics: z.boolean().optional(), featureUsage: z.boolean().optional() })
     .strict(),
   'privacy.answerNotice': z.object({ basicAnalytics: z.boolean() }).strict(),
+  // The window may report only its own errors; the host reads the class, code
+  // and stack (never the message) and cleans them into the report contract.
+  'errorReport.capture': z
+    .object({
+      process: z.literal('renderer'),
+      error: z
+        .object({
+          name: z.string().max(200).optional(),
+          code: z.string().max(100).optional(),
+          stack: z.string().max(20_000).optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+  'errorReport.send': z.object({ report: errorReportSchema }).strict(),
   // `before` is a session-log `seq` cursor; the page is RAW events. Both the
   // connected runner and host-side startup reader cap at the runner's
   // MAX_HISTORY_PAGE_LIMIT (2000), so bind the renderer to that ceiling.

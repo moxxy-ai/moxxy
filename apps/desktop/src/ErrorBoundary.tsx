@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { ErrorReportSection } from './error-reports/ErrorReportSection';
 
 interface Props {
   readonly children: ReactNode;
@@ -14,7 +15,9 @@ interface State {
  * with nothing on screen and (in a packaged build) nothing the user can see.
  *
  * This renders the error inline instead, with a Reload button, and logs it to
- * the console (which `electron/main` forwards to its log file). Styled with
+ * the console (which `electron/main` forwards to its log file). It also offers
+ * an error report — without the message shown here — that the person sees in
+ * full before sending. Styled with
  * plain inline styles so it works even if the app stylesheet failed to load.
  */
 export class ErrorBoundary extends Component<Props, State> {
@@ -55,7 +58,7 @@ export class ErrorBoundary extends Component<Props, State> {
       >
         <div style={{ fontSize: 'var(--type-section)', fontWeight: 700 }}>MoxxyAI Workspaces hit an error</div>
         <div style={{ fontSize: 'var(--type-ui)', color: 'var(--color-text-muted, #55596b)' }}>
-          The app failed to render. You can reload, or report this with the details below.
+          The app failed to render. You can reload, or send a report to help fix it.
         </div>
         <pre
           style={{
@@ -96,6 +99,7 @@ export class ErrorBoundary extends Component<Props, State> {
             Reload
           </button>
         </div>
+        <ErrorReportSection error={error} />
       </div>
     );
   }

@@ -18,6 +18,7 @@ import type { ConnectionSnapshot } from './connection.js';
 import type { OnboardingStatus, NodeProbe } from './onboarding.js';
 import type { DesktopPrefs } from './prefs.js';
 import type { PrivacyChange, PrivacyChoices, PrivacyNoticeAnswer } from './privacy.js';
+import type { CapturedError, ErrorReport, ErrorReportSendResult } from './error-report.js';
 import type { AppPresence } from './presence.js';
 import type {
   WorkflowSummary,
@@ -792,6 +793,17 @@ export interface IpcCommands {
   'privacy.update': (change: PrivacyChange) => Promise<PrivacyChoices>;
   /** Answer the first-run analytics notice; it is not shown again. */
   'privacy.answerNotice': (answer: PrivacyNoticeAnswer) => Promise<PrivacyChoices>;
+  /** The window caught an error: the host cleans it into a report (sent by
+   *  itself when the essential data is on) and returns what a report holds. */
+  'errorReport.capture': (args: {
+    process: 'renderer';
+    error: { name?: string; code?: string; stack?: string };
+  }) => Promise<CapturedError>;
+  /** Send a report the person confirmed after seeing it. Works with analytics off. */
+  'errorReport.send': (args: { report: ErrorReport }) => Promise<ErrorReportSendResult>;
+  /** The crash from the last run that waits for the person to review it. */
+  'errorReport.pendingCrash': () => Promise<ErrorReport | null>;
+  'errorReport.dismissCrash': () => Promise<void>;
 
   // Focus-mode window control (from the floating widget back to main).
   // Returned by focus-window geometry calls so the renderer can keep any

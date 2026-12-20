@@ -69,6 +69,9 @@ import {
   readPrefs,
   autostartConfiguredChannels,
   startAnalytics,
+  startErrorReports,
+  recordCrash,
+  recordUncaughtError,
   type LoopbackServer,
   type SelfSignedCert,
   routeGuestPopups,
@@ -153,6 +156,10 @@ declare const __CLERK_PUBLISHABLE_KEY__: string;
 declare const __ACCOUNT_SYNC_URL__: string;
 /** The telemetry relay's `/v1/events` URL; '' when this build sends no analytics. */
 declare const __TELEMETRY_URL__: string;
+/** The telemetry relay's `/v1/errors` URL; '' when this build sends no error reports. */
+declare const __ERROR_REPORTS_URL__: string;
+/** Which GlitchTip environment this build reports under (alerts fire for production only). */
+declare const __ERROR_REPORTS_ENVIRONMENT__: 'production' | 'development';
 /** `@moxxy/cli`'s version at build time (electron.vite.config.ts). */
 declare const __MOXXY_COMPONENTS_VERSION__: string;
 const CLERK_PUBLISHABLE_KEY =
@@ -352,6 +359,11 @@ async function createWindow(): Promise<void> {
       // option on lockDownNavigation below), so asking is all it gets to do.
       webviewTag: true,
     },
+  });
+  // A renderer that dies (out of memory, killed, crashed) leaves only a short
+  // summary on disk — reason and time, never the page — for the next start.
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit') recordCrash({ errorType: 'RendererGone', reason: details.reason }, 'renderer');
   });
   // Publish the bridge before any runner spawns, so the first one already
   // inherits its address. Failure is not fatal: the plugin simply falls back to
@@ -917,6 +929,19 @@ app.whenReady().then(async () => {
   ipcMain.removeHandler('deepLink:drain');
   ipcMain.handle('deepLink:drain', (): DeepLinkPayload[] => deepLinks.drain());
 
+  // Before the window exists, so a crash of its very first page is caught too.
+  // Sends a crash left by the last run only if the person turned basic data
+  // on; otherwise it waits for them to look at it.
+  startErrorReports({
+    endpoint: __ERROR_REPORTS_URL__,
+    appVersion: process.env.MOXXY_APP_BUNDLE_VERSION ?? app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    environment: __ERROR_REPORTS_ENVIRONMENT__,
+    bundleRoot: path.join(__dirname, '..', '..'),
+  });
+  // A monitor only watches: Electron still handles the exception as before.
+  process.on('uncaughtExceptionMonitor', (err) => recordUncaughtError(err, 'main'));
   await createWindow();
   // Counts nothing and sends nothing unless the person turned analytics on.
   startAnalytics({

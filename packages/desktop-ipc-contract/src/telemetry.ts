@@ -38,8 +38,10 @@ export interface AnalyticsEvent {
   readonly feature?: AnalyticsFeature;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z.-]{1,40})?$/;
+/** A random id (also used by the error reports). */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** A Moxxy version number such as `0.54.1` or `0.54.1-beta.2`. */
+export const APP_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z.-]{1,40})?$/;
 
 const eventSchema = z
   .object({
@@ -47,7 +49,7 @@ const eventSchema = z
     name: z.enum(ANALYTICS_EVENT_NAMES),
     installId: z.string().regex(UUID),
     occurredAt: z.string().datetime(),
-    appVersion: z.string().regex(VERSION),
+    appVersion: z.string().regex(APP_VERSION),
     platform: z.enum(['darwin', 'win32', 'linux']),
     arch: z.enum(['arm64', 'x64']),
     feature: z.enum(ANALYTICS_FEATURES).optional(),

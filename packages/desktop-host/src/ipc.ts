@@ -65,6 +65,7 @@ import { registerSchedulerHandlers } from './ipc/scheduler';
 import { registerWebhookHandlers } from './ipc/webhooks';
 import { registerPrefsHandlers } from './ipc/prefs';
 import { registerPrivacyHandlers } from './ipc/privacy';
+import { registerErrorReportHandlers } from './ipc/error-reports';
 import { registerSettingsHandlers } from './ipc/settings';
 import { registerAgentsHandlers } from './ipc/agents';
 import { registerVaultHandlers } from './ipc/vault';
@@ -157,6 +158,7 @@ export function registerIpcHandlers(
     registerWebhookHandlers(undefined, desks);
     registerPrefsHandlers();
     registerPrivacyHandlers();
+    registerErrorReportHandlers();
     registerSettingsHandlers(pool, { workspaceCwd: (workspaceId) => workspaceCwdFor(desks, workspaceId) });
     registerAgentsHandlers(pool);
     registerVaultHandlers(opts.accountSyncUrl);

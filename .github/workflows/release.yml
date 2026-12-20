@@ -347,11 +347,14 @@ jobs:
           # Analytics relay; only real releases get one, so fork and PR
           # builds never send anything.
           VITE_TELEMETRY_URL: ${{ vars.VITE_TELEMETRY_URL }}
+          # Error reports go through the same relay (`/v1/errors`).
+          VITE_ERROR_REPORTS_URL: ${{ vars.VITE_ERROR_REPORTS_URL }}
         run: |
           if [ -n "$CLERK_PUBLISHABLE_KEY" ]; then
             echo "VITE_CLERK_PUBLISHABLE_KEY=$CLERK_PUBLISHABLE_KEY" > apps/desktop/.env
             echo "VITE_ACCOUNT_SYNC_URL=$VITE_ACCOUNT_SYNC_URL" >> apps/desktop/.env
             echo "VITE_TELEMETRY_URL=$VITE_TELEMETRY_URL" >> apps/desktop/.env
+            echo "VITE_ERROR_REPORTS_URL=$VITE_ERROR_REPORTS_URL" >> apps/desktop/.env
             echo "Using CLERK_PUBLISHABLE_KEY secret."
           else
             echo "CLERK_PUBLISHABLE_KEY not set; falling back to the public test key in .env.example."
