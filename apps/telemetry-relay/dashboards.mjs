@@ -20,11 +20,13 @@ const meanTime = { segment: 'property_average', property: 'durationMs', unit: 'm
 const calls = { segment: 'property_sum', property: 'count' };
 const installSteps = { name: 'properties.step', operator: 'is', type: 'string', value: ['node', 'cli'] };
 
-// Total successful time (A) over successful calls (B), per tool.
+// Total successful time (A) over successful calls (B), per tool. OpenPanel 2 reads
+// the formula as a series of its own and hides the two it divides.
 function meanPerCall(name) {
   const time = report(name, ['tool'], ['tool'], { segment: 'property_sum', property: 'durationMs', filters: success });
   const count = report(name, ['tool'], [], { ...calls, filters: success }).series[0];
-  return { ...time, unit: 'ms', formula: 'A/B', series: [...time.series, { ...count, id: 'B' }] };
+  const formula = { type: 'formula', id: 'C', formula: 'A/B', displayName: name, hideSeries: ['A', 'B'] };
+  return { ...time, unit: 'ms', series: [...time.series, { ...count, id: 'B' }, formula] };
 }
 
 export const dashboards = [

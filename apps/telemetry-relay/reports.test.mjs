@@ -34,7 +34,7 @@ test('eight dashboard definitions cover all event names and filter each series t
     assert.equal(new Set(dashboard.reports.map(r => r.name)).size, dashboard.reports.length);
     for (const report of dashboard.reports) {
       assert.ok(report.series.length);
-      for (const event of report.series) {
+      for (const event of report.series.filter(s => s.type === 'event')) {
         assert.ok(event.filters.some(f => f.name === 'properties.version' && f.operator === 'is' && f.value[0] === '2'));
         names.add(event.name);
       }
@@ -63,8 +63,10 @@ test('counts every tool call an aggregated event stands for, also in the OpenPan
     assert.deepEqual(chart.series.map(s => [s.segment, s.property]), [['property_sum', 'properties.count']]);
   }
   const time = charts.find(r => r.name === 'Mean time per successful call');
-  assert.deepEqual(time.series.map(s => s.property), ['properties.durationMs', 'properties.count']);
-  assert.equal(time.formula, 'A/B');
+  assert.deepEqual(time.series.map(s => s.property), ['properties.durationMs', 'properties.count', undefined]);
+  // OpenPanel 2 takes a formula as one more series and leaves the report-level field unused.
+  assert.equal(time.formula, undefined);
+  assert.deepEqual(time.series[2], { type: 'formula', id: 'C', formula: 'A/B', displayName: 'Mean time per successful call', hideSeries: ['A', 'B'] });
   const setup = dashboards.find(d => d.name === 'Acquisition & Activation').reports
     .find(r => r.name === 'Automatic runtime and CLI setup');
   assert.deepEqual(setup.breakdowns.map(b => b.name), ['properties.step', 'properties.outcome']);
