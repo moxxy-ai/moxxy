@@ -5304,8 +5304,15 @@ button.toast__open { cursor: pointer; }
 }
 .onboard-start__foot .onboard-link { align-self: center; }
 .privacy-choices { display: grid; gap: var(--space-8); margin: var(--space-8) 0; padding: 0; list-style: none; text-align: left; font-size: var(--type-meta); line-height: 1.5; color: var(--color-text-muted); }
-.privacy-choices label { display: flex; align-items: flex-start; gap: var(--space-8); }
-.privacy-choices input { margin: 3px 0 0; flex: none; }
+.privacy-choice { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-12); }
+.privacy-choice__text { min-width: 0; }
+.privacy-choice__control { display: inline-flex; align-items: center; gap: var(--space-8); flex: none; }
+.privacy-readmore { display: inline; padding: 0; border: 0; background: none; font: inherit; color: var(--color-accent, currentColor); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.privacy-readmore:focus-visible { outline: 2px solid var(--color-accent, currentColor); outline-offset: 2px; border-radius: 2px; }
+.privacy-details { display: grid; gap: var(--space-8); font-size: var(--type-ui); line-height: 1.5; color: var(--color-text-muted); }
+.privacy-details h3 { margin: var(--space-8) 0 0; font-size: var(--type-ui); font-weight: 600; color: var(--color-text); }
+.privacy-details p, .privacy-details ul { margin: 0; }
+.privacy-details ul { padding-left: var(--space-16); }
 .privacy-choices strong { color: var(--color-text); font-weight: 600; }
 .onboard-start .privacy-choices { max-width: 440px; font-size: var(--type-ui); }
 .toast:has(.privacy-choices) { max-height: 80vh; overflow-y: auto; }

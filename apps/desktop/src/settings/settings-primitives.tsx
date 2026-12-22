@@ -367,7 +367,7 @@ export function EmptyState({
 }
 
 /** A titled card with its control on the right: one switch and what it does. */
-export function SettingRow({ title, detail, children }: { title: string; detail: string; children: React.ReactNode }): JSX.Element {
+export function SettingRow({ title, detail, children }: { title: string; detail: React.ReactNode; children: React.ReactNode }): JSX.Element {
   return (
     <div
       style={{

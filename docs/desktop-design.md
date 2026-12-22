@@ -705,7 +705,7 @@ seconds, an error after ten. `notices/ToastStack.tsx` draws them.
 
 Setup and the upgrade notice use the same three unchecked choices before
 provider setup. Settings → Analytics repeats them as aligned switch rows.
-Feature usage names model connection and sign-in types and depends on basic analytics. Error diagnostics works independently.
+Feature usage names model connection and sign-in types and depends on basic analytics. Error diagnostics works independently. Each of the three choices is an optional switch, off by default, with a "Read more" link that opens a window listing the exact data, the reason, the retention and the consent basis (`analytics-details.ts`). The same wording shows in onboarding, the notice and Settings.
 Closing the notice leaves sharing off. Only analytics uses the installation ID.
 
 When a message cannot start a turn, the top-right toast stack shows
