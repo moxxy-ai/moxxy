@@ -21,6 +21,8 @@ export class TurnTranslator {
   private readonly handedOver = new Set<string>();
   /** The plan limit Claude last reported, whose reset its own limit message leaves out. */
   private limit: AgentAccountLimit | undefined;
+  /** Tool names currently streaming arguments, keyed by Anthropic content_block index. */
+  private readonly streamTools = new Map<number, string>();
   /**
    * A sentence Claude sent on its own, not yet marked. Claude Code sends each block
    * of a reply as a message of its own, with no stop reason yet, so a sentence and
@@ -82,7 +84,7 @@ export class TurnTranslator {
         if (message.event.type === 'message_delta' && message.event.delta?.stop_reason) {
           return this.mark(message.event.delta.stop_reason === 'tool_use' ? 'tool_use' : 'end_turn');
         }
-        return fromDelta(message);
+        return this.fromStreamEvent(message.event);
       case 'assistant':
         if (message.error === 'rate_limit' && isMainThread(message)) return [this.limitReached()];
         return isMainThread(message) ? [...this.fromAssistant(message), ...contextUsed(message.message.usage)] : this.fromSubagent(message);
@@ -161,6 +163,51 @@ export class TurnTranslator {
     return events;
   }
 
+  /** Translate Anthropic stream events into text/reasoning deltas and ephemeral activity signals. */
+  private fromStreamEvent(event: Extract<ClaudeMessage, { type: 'stream_event' }>['event']): AgentStepEvent[] {
+    if (event.type === 'message_start') {
+      this.streamTools.clear();
+      return [{ type: 'activity', phase: 'connecting' }];
+    }
+    if (event.type === 'content_block_start') {
+      const block = event.content_block;
+      if (!block) return [];
+      if (block.type === 'thinking' || block.type === 'redacted_thinking') {
+        return [{ type: 'activity', phase: 'thinking' }];
+      }
+      if (block.type === 'tool_use') {
+        const toolName = displayStreamToolName(block.name);
+        if (typeof event.index === 'number' && toolName) this.streamTools.set(event.index, toolName);
+        return [{ type: 'activity', phase: 'preparing_tool', ...(toolName ? { toolName } : {}) }];
+      }
+      if (block.type === 'text') return [{ type: 'activity', phase: 'writing' }];
+      return [];
+    }
+    if (event.type === 'content_block_stop') {
+      if (typeof event.index === 'number') this.streamTools.delete(event.index);
+      return [];
+    }
+    if (event.type !== 'content_block_delta' || !event.delta) return [];
+    if (event.delta.type === 'text_delta') {
+      return event.delta.text ? [{ type: 'text_delta', delta: event.delta.text }] : [{ type: 'activity', phase: 'writing' }];
+    }
+    if (event.delta.type === 'thinking_delta') {
+      return event.delta.thinking
+        ? [{ type: 'reasoning_delta', delta: event.delta.thinking }]
+        : [{ type: 'activity', phase: 'thinking' }];
+    }
+    if (event.delta.type === 'input_json_delta') {
+      const toolName =
+        typeof event.index === 'number'
+          ? this.streamTools.get(event.index)
+          : this.streamTools.size === 1
+            ? [...this.streamTools.values()][0]
+            : undefined;
+      return [{ type: 'activity', phase: 'preparing_tool', ...(toolName ? { toolName } : {}) }];
+    }
+    return [];
+  }
+
   /** The diff of what Edit or Write reports: its patch, or for a new file its content. */
   private fileDiffOf(result: unknown): FileDiffDisplay | undefined {
     if (typeof result !== 'object' || result === null) return undefined;
@@ -228,12 +275,9 @@ export function toClaudeContent(prompt: ReadonlyArray<ContentBlock>, prefix = ''
   return blocks;
 }
 
-function fromDelta(message: { event: { type: string; delta?: { type?: string; text?: string; thinking?: string } } }): AgentStepEvent[] {
-  const { event } = message;
-  if (event.type !== 'content_block_delta' || !event.delta) return [];
-  if (event.delta.type === 'text_delta' && event.delta.text) return [{ type: 'text_delta', delta: event.delta.text }];
-  if (event.delta.type === 'thinking_delta' && event.delta.thinking) return [{ type: 'reasoning_delta', delta: event.delta.thinking }];
-  return [];
+function displayStreamToolName(name: string | undefined): string | undefined {
+  if (!name) return undefined;
+  return name.startsWith(MOXXY_TOOL_PREFIX) ? name.slice(MOXXY_TOOL_PREFIX.length) || undefined : name;
 }
 
 function isPatchHunk(x: unknown): x is { oldStart: number; newStart: number; lines: string[] } {

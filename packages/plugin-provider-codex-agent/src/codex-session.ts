@@ -754,6 +754,7 @@ export class CodexAgentSession implements LiveSession {
         if (!turn) continue;
         this.myTurns.add(turn.id);
         this.activeTurn = turn.id;
+        yield { type: 'activity', phase: 'connecting' };
         if (req.signal.aborted) void this.interrupt();
         // A goal turn Codex started by itself takes what waited for its next message.
         else if (this.pendingNotes.length > 0) await this.steerPending(turn.id);

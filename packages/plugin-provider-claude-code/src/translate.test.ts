@@ -69,6 +69,37 @@ describe('Claude messages as Moxxy events', () => {
     expect(t.translate(delta({ type: 'signature_delta' }))).toEqual([]);
   });
 
+  it('emits ephemeral activity for hidden thinking, tool preparation, and stream heartbeats', () => {
+    const t = new TurnTranslator();
+    const stream = (event: Record<string, unknown>, parent: string | null = null) =>
+      ({ type: 'stream_event', event, parent_tool_use_id: parent }) as unknown as ClaudeMessage;
+
+    expect(t.translate(stream({ type: 'message_start' }))).toEqual([{ type: 'activity', phase: 'connecting' }]);
+    expect(t.translate(stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } }))).toEqual([
+      { type: 'activity', phase: 'thinking' },
+    ]);
+    // Opus 5.6 omitted thinking streams empty thinking_delta frames for minutes.
+    expect(t.translate(stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '' } }))).toEqual([
+      { type: 'activity', phase: 'thinking' },
+    ]);
+    expect(t.translate(stream({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tu1', name: 'Write' } }))).toEqual([
+      { type: 'activity', phase: 'preparing_tool', toolName: 'Write' },
+    ]);
+    expect(t.translate(stream({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"file_path":"a.ts"}' } }))).toEqual([
+      { type: 'activity', phase: 'preparing_tool', toolName: 'Write' },
+    ]);
+    expect(t.translate(stream({ type: 'content_block_stop', index: 1 }))).toEqual([]);
+    // Moxxy MCP tool prefix is stripped in the activity label.
+    expect(t.translate(stream({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'tu2', name: 'mcp__moxxy__browser_navigate' } }))).toEqual([
+      { type: 'activity', phase: 'preparing_tool', toolName: 'browser_navigate' },
+    ]);
+    expect(t.translate(stream({ type: 'content_block_start', index: 3, content_block: { type: 'text' } }))).toEqual([
+      { type: 'activity', phase: 'writing' },
+    ]);
+    // Subagent stream events stay out of main-thread activity.
+    expect(t.translate(stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } }, 'toolu_agent'))).toEqual([]);
+  });
+
   it('turns a finished message into a Moxxy message, and a call into a tool call with its result', () => {
     expect(
       new TurnTranslator().translate(assistant([{ type: 'text', text: 'Reading it.' }, { type: 'tool_use', id: 't', name: 'Read', input: {} }])),

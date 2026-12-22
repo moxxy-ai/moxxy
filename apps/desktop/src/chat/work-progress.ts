@@ -1,10 +1,107 @@
-import type { WorkNode } from '@moxxy/client-core';
+import type { LiveTurnActivity, WorkNode } from '@moxxy/client-core';
+import type { ConnectionPhase } from '@moxxy/desktop-ipc-contract';
+import type { TurnActivityPhase } from '@moxxy/sdk';
 import { buildCompactSummary, oneLine, truncate, type Block, type LiveToolCall, type ToolCallBlockData } from '@moxxy/chat-model';
 import { contextualToolCaption, currentToolActivity } from './current-tool-activity';
 import { statusOf } from './SkillGroupView';
 
+/** Stream silence threshold before surfacing a calm "No update for Xm" hint. */
+export const SILENCE_NOTICE_MS = 60_000;
+
+export interface WorkProgressOptions {
+  readonly liveActivity?: LiveTurnActivity | null;
+  readonly waitingForApproval?: boolean;
+  readonly connectionPhase?: ConnectionPhase['phase'];
+}
+
+export interface WorkProgressResult {
+  readonly label: string;
+  readonly secondaryPhase: string | null;
+  readonly failed: number;
+  readonly disconnected: boolean;
+}
+
+export interface LiveWorkMeta {
+  readonly text: string | null;
+  readonly silent: boolean;
+  readonly title?: string;
+}
+
+/** Format an elapsed duration cleanly (e.g. `14s`, `1m 24s`, `4m`, `1h 5m`). */
+export function formatElapsed(ms: number): string | null {
+  const seconds = Math.floor(ms / 1000);
+  if (!Number.isFinite(seconds) || seconds < 1) return null;
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return seconds % 60 > 0 ? `${minutes}m ${seconds % 60}s` : `${minutes}m`;
+  return minutes % 60 > 0 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${Math.floor(minutes / 60)}h`;
+}
+
+function formatSilenceDuration(ms: number): string {
+  const minutes = Math.max(1, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  return minutes % 60 > 0 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${Math.floor(minutes / 60)}h`;
+}
+
+function formatToolPreparation(toolName: string): string {
+  const leaf = toolName.split('__').at(-1)?.trim() ?? '';
+  const lower = leaf.toLowerCase();
+  if (!lower) return 'Preparing tool…';
+  if (lower === 'bash' || lower === 'shell' || lower === 'exec_command' || lower === 'terminal') {
+    return 'Preparing command…';
+  }
+  if (lower === 'web_search' || lower === 'websearch') return 'Searching the web…';
+  if (lower === 'web_fetch' || lower === 'webfetch') return 'Preparing web request…';
+  if (lower === 'write') return 'Preparing Write…';
+  if (lower === 'edit' || lower === 'multiedit' || lower === 'apply_patch' || lower === 'patch') {
+    return 'Preparing Edit…';
+  }
+  if (lower === 'read') return 'Preparing Read…';
+  if (lower === 'glob' || lower === 'grep') return 'Preparing search…';
+  const cleaned = truncate(oneLine(leaf.replace(/[_-]+/g, ' ')), 48);
+  return cleaned ? `Preparing ${cleaned}…` : 'Preparing tool…';
+}
+
+export function livePhaseCaption(phase: TurnActivityPhase, toolName?: string | null): string {
+  switch (phase) {
+    case 'connecting':
+      return 'Waiting for model…';
+    case 'thinking':
+      return 'Thinking…';
+    case 'preparing_tool':
+      return toolName ? formatToolPreparation(toolName) : 'Preparing tool…';
+    case 'searching':
+      return 'Searching the web…';
+    case 'writing':
+      return 'Writing…';
+    case 'waiting_approval':
+      return 'Waiting for approval…';
+  }
+}
+
+function connectionNotice(phase: ConnectionPhase['phase'] | undefined): string | null {
+  switch (phase) {
+    case 'reconnecting':
+    case 'spawning':
+    case 'attaching':
+    case 'adopting':
+      return 'Reconnecting…';
+    case 'failed':
+    case 'cli-missing':
+    case 'protocol-incompatible':
+      return 'Connection lost';
+    default:
+      return null;
+  }
+}
+
 /** A turn can interleave the agent's outer execute call, a browser action and a thought. */
-export function workProgress(group: WorkNode, thinking: boolean, writing: boolean): { label: string; failed: number } {
+export function workProgress(
+  group: WorkNode,
+  thinking: boolean,
+  writing: boolean,
+  opts: WorkProgressOptions = {},
+): WorkProgressResult {
   let failed = 0;
   let label = '';
   let pending = '';
@@ -72,5 +169,83 @@ export function workProgress(group: WorkNode, thinking: boolean, writing: boolea
       block(node.block);
     }
   }
-  return { label: pending || (writing ? 'Writing…' : label || fallback), failed };
+
+  if (!group.active) {
+    return { label: pending || (writing ? 'Writing…' : label || fallback), secondaryPhase: null, failed, disconnected: false };
+  }
+
+  const disconnectedLabel = connectionNotice(opts.connectionPhase);
+  if (disconnectedLabel) {
+    return { label: disconnectedLabel, secondaryPhase: null, failed, disconnected: true };
+  }
+
+  if (opts.waitingForApproval || opts.liveActivity?.phase === 'waiting_approval') {
+    return { label: 'Waiting for approval…', secondaryPhase: null, failed, disconnected: false };
+  }
+
+  if (pending) {
+    return { label: pending, secondaryPhase: null, failed, disconnected: false };
+  }
+
+  if (writing) {
+    return { label: 'Writing…', secondaryPhase: null, failed, disconnected: false };
+  }
+
+  const livePhase = opts.liveActivity?.phase ?? null;
+  if (livePhase === 'preparing_tool' || livePhase === 'searching' || livePhase === 'writing') {
+    return {
+      label: livePhaseCaption(livePhase, opts.liveActivity?.toolName),
+      secondaryPhase: null,
+      failed,
+      disconnected: false,
+    };
+  }
+
+  if (livePhase === 'thinking' || livePhase === 'connecting') {
+    if (label) {
+      return {
+        label,
+        secondaryPhase: livePhase === 'thinking' ? 'Thinking' : 'Waiting for model',
+        failed,
+        disconnected: false,
+      };
+    }
+    return {
+      label: livePhaseCaption(livePhase),
+      secondaryPhase: null,
+      failed,
+      disconnected: false,
+    };
+  }
+
+  return { label: label || fallback, secondaryPhase: null, failed, disconnected: false };
+}
+
+/** Format the quiet right-hand live meta: elapsed time, optional secondary phase, or true stream silence. */
+export function formatLiveWorkMeta(opts: {
+  readonly startedAtMs: number;
+  readonly lastActivityAtMs: number;
+  readonly nowMs: number;
+  readonly secondaryPhase: string | null;
+  readonly waitingForApproval: boolean;
+  readonly disconnected: boolean;
+}): LiveWorkMeta {
+  const elapsedText = formatElapsed(Math.max(0, opts.nowMs - opts.startedAtMs));
+  const silentMs = Math.max(0, opts.nowMs - opts.lastActivityAtMs);
+  if (!opts.waitingForApproval && silentMs >= SILENCE_NOTICE_MS) {
+    const quiet = formatSilenceDuration(silentMs);
+    const title = opts.disconnected
+      ? `Connection interrupted — no update for ${quiet}`
+      : elapsedText
+        ? `Still running — no new signal for ${quiet} (${elapsedText} elapsed)`
+        : `Still running — no new signal for ${quiet}`;
+    return { text: `No update for ${quiet}`, silent: true, title };
+  }
+  if (opts.secondaryPhase && elapsedText) {
+    return { text: `${opts.secondaryPhase} · ${elapsedText}`, silent: false };
+  }
+  if (opts.secondaryPhase) {
+    return { text: opts.secondaryPhase, silent: false };
+  }
+  return { text: elapsedText, silent: false };
 }

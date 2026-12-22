@@ -732,6 +732,7 @@ export class AcpAgentSession implements LiveSession {
     const { sessionId, update } = (params ?? {}) as { sessionId?: unknown; update?: AcpSessionUpdate };
     if (sessionId !== this.sessionId || !update) return;
     yield* this.contextOf(update, req.model);
+    if (update.sessionUpdate === 'usage_update') yield { type: 'activity' };
     yield* this.withHeldSteps(translator.update(update));
   }
 
@@ -780,8 +781,10 @@ export class AcpAgentSession implements LiveSession {
     if (news.workChanged) this.reportWork();
     if (news.status) {
       this.agentBusy = news.status === 'busy';
-      if (this.agentBusy) this.clearSettle();
-      else if (this.agentTurnPending || this.readingOwnTurn) this.settleSoon();
+      if (this.agentBusy) {
+        this.clearSettle();
+        if (this.inTurn) this.inbox.push({ kind: 'api', events: [{ type: 'activity' }] });
+      } else if (this.agentTurnPending || this.readingOwnTurn) this.settleSoon();
     }
     // OpenCode would wait for the reset, hours maybe, retrying: the turn ends on the limit, as Claude's does.
     if (news.limitReached && this.inTurn && !this.limitShown) {
@@ -877,7 +880,7 @@ export class AcpAgentSession implements LiveSession {
   private dismissQueued(): void {
     for (const item of this.inbox.drain()) {
       if (item.kind === 'ended') this.inbox.push(item);
-      else if (item.kind === 'api') this.report(item.events.filter((event) => event.type !== 'account_limit'));
+      else if (item.kind === 'api') this.report(item.events.filter((event) => event.type !== 'account_limit' && event.type !== 'activity'));
       else if (item.kind === 'moxxy-tool') item.resolve({ ok: false, message: 'No Moxxy turn is running, so the tool cannot run now.' });
       else if (item.kind === 'request') {
         try {

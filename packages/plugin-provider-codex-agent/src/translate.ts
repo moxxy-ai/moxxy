@@ -100,20 +100,29 @@ export class TurnTranslator {
   translate(method: string, params: unknown): AgentStepEvent[] {
     const p = (params ?? {}) as Record<string, unknown>;
     switch (method) {
+      case 'turn/started':
+        return [{ type: 'activity', phase: 'connecting' }];
       case 'item/agentMessage/delta': {
         if (typeof p.delta !== 'string' || !p.delta) return [];
         const isComment = typeof p.itemId === 'string' && this.commentaryItems.has(p.itemId);
         return [{ type: 'text_delta', delta: p.delta, ...(isComment && { commentary: true }) }];
       }
       case 'item/reasoning/summaryTextDelta':
-        return typeof p.delta === 'string' && p.delta ? [{ type: 'reasoning_delta', delta: p.delta }] : [];
+        if (typeof p.delta !== 'string') return [];
+        return p.delta ? [{ type: 'reasoning_delta', delta: p.delta }] : [{ type: 'activity', phase: 'thinking' }];
       case 'item/started': {
         this.noteItem(p.item);
         const other = otherItem(p.item);
         const item = knownItem(p.item);
-        if (item?.type === 'agentMessage' && item.phase === 'commentary') this.commentaryItems.add(item.id);
+        if (item?.type === 'agentMessage') {
+          if (item.phase === 'commentary') this.commentaryItems.add(item.id);
+          return [{ type: 'activity', phase: 'writing' }];
+        }
+        if (item?.type === 'reasoning') return [{ type: 'activity', phase: 'thinking' }];
+        if (item?.type === 'webSearch') return [{ type: 'activity', phase: 'searching' }];
+        if (item?.type === 'plan') return [{ type: 'activity', phase: 'writing' }];
         // A search is shown once it ends: Codex knows its query only then.
-        const call = other ? { name: other.type, input: other.fields } : item && item.type !== 'webSearch' ? toolCallOf(item) : undefined;
+        const call = other ? { name: other.type, input: other.fields } : item ? toolCallOf(item) : undefined;
         const id = other?.id ?? item?.id;
         if (!call || id === undefined) return [];
         this.running.set(id, call);

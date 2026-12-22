@@ -15,7 +15,7 @@
  * Kept React-free so the runtime can be driven directly by tests.
  */
 
-import type { AssistantMessageEvent, MoxxyEvent, ReasoningMessageEvent } from '@moxxy/sdk';
+import type { AssistantMessageEvent, MoxxyEvent, ReasoningMessageEvent, TurnActivity, TurnActivityPhase } from '@moxxy/sdk';
 import { accountLimitOfEvent } from '@moxxy/sdk/agent-account-limit';
 import { isAgentNoReplyEvent } from '@moxxy/sdk/agent-no-reply';
 import { QUESTION_PLUGIN_ID } from '@moxxy/sdk/questions';
@@ -343,7 +343,8 @@ export function groupToolNodes(nodes: ReadonlyArray<RenderNode>): RenderNode[] {
 
 export type ChatAction =
   | { type: 'event'; event: MoxxyEvent }
-  | { type: 'send_started'; turnId: string }
+  | { type: 'turn_activity'; activity: TurnActivity }
+  | { type: 'send_started'; turnId: string; ts?: number }
   | { type: 'send_failed'; message: string }
   | { type: 'turn_reconciled_idle' }
   | { type: 'turn_complete'; turnId: string; error: string | null }
@@ -356,6 +357,16 @@ export type ChatAction =
     }
   | { type: 'dismiss_block'; blockId: string }
   | { type: 'clear' };
+
+/** Ephemeral live progress and liveness timestamps for the currently running turn. */
+export interface LiveTurnActivity {
+  readonly turnId: string;
+  readonly phase: TurnActivityPhase | null;
+  readonly toolName: string | null;
+  readonly detail: string | null;
+  readonly startedAtMs: number;
+  readonly lastActivityAtMs: number;
+}
 
 /**
  * Runner event types the chat surface renders. Everything else
@@ -421,6 +432,8 @@ export interface ChatRuntime {
    *  `streamingText`); cleared on the matching reasoning_message / the turn's
    *  assistant_message / turn completion. Never committed to the log. */
   streamingReasoning: string;
+  /** Ephemeral live progress and heartbeat state for the active turn (never persisted). */
+  liveActivity: LiveTurnActivity | null;
   activeTurnId: string | null;
   sending: boolean;
   error: string | null;
@@ -448,6 +461,7 @@ export function createRuntime(initialEvents: ReadonlyArray<MoxxyEvent> = []): Ch
     streamingSeqs: null,
     streamingCommentary: false,
     streamingReasoning: '',
+    liveActivity: null,
     activeTurnId: null,
     sending: false,
     error: null,
@@ -470,7 +484,37 @@ export function isRenderedEvent(event: MoxxyEvent): boolean {
 }
 
 /** Apply a runner event. Returns true if anything changed. */
-export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
+export function applyEvent(rt: ChatRuntime, event: MoxxyEvent, now?: number): boolean {
+  const activityTs =
+    now ?? (typeof event.ts === 'number' && Number.isFinite(event.ts) && event.ts > 0 ? event.ts : Date.now());
+  const touchLiveActivity = (patch?: {
+    readonly phase?: TurnActivityPhase | null;
+    readonly toolName?: string | null;
+    readonly detail?: string | null;
+  }): boolean => {
+    if (!rt.liveActivity || rt.liveActivity.turnId !== event.turnId) return false;
+    const nextTs = Math.max(rt.liveActivity.lastActivityAtMs, activityTs);
+    const nextPhase = patch && 'phase' in patch ? (patch.phase ?? null) : rt.liveActivity.phase;
+    const nextToolName = patch && 'toolName' in patch ? (patch.toolName ?? null) : rt.liveActivity.toolName;
+    const nextDetail = patch && 'detail' in patch ? (patch.detail ?? null) : rt.liveActivity.detail;
+    if (
+      nextTs === rt.liveActivity.lastActivityAtMs &&
+      nextPhase === rt.liveActivity.phase &&
+      nextToolName === rt.liveActivity.toolName &&
+      nextDetail === rt.liveActivity.detail
+    ) {
+      return false;
+    }
+    rt.liveActivity = {
+      ...rt.liveActivity,
+      phase: nextPhase,
+      toolName: nextToolName,
+      detail: nextDetail,
+      lastActivityAtMs: nextTs,
+    };
+    return true;
+  };
+
   if (event.type === 'assistant_chunk') {
     const seq = typeof event.seq === 'number' ? event.seq : null;
     if (seq !== null && rt.streamingSeqs !== null && seq <= rt.streamingSeqs.last) return false;
@@ -479,12 +523,14 @@ export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
     rt.streamingText += event.delta;
     if (seq !== null) rt.streamingSeqs = { first: rt.streamingSeqs?.first ?? seq, last: seq };
     rt.streamingCommentary = event.commentary === true;
+    touchLiveActivity({ phase: 'writing', toolName: null, detail: null });
     rt.rev += 1;
     return true;
   }
   if (event.type === 'reasoning_chunk') {
     // Live thinking preview — accumulate ephemerally like assistant_chunk.
     rt.streamingReasoning += event.delta;
+    touchLiveActivity({ phase: 'thinking', toolName: null, detail: null });
     rt.rev += 1;
     return true;
   }
@@ -500,6 +546,7 @@ export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
     rt.log.append(event);
     rt.seenIds.add(event.id);
     rt.streamingReasoning = '';
+    touchLiveActivity();
     rt.rev += 1;
     return true;
   }
@@ -521,13 +568,25 @@ export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
     rt.streamingSeqs = null;
     rt.streamingCommentary = false;
     rt.streamingReasoning = '';
+    touchLiveActivity(event.stopReason === 'tool_use' ? { phase: null, toolName: null, detail: null } : undefined);
     rt.rev += 1;
     return true;
   }
-  if (!isRenderedEvent(event)) return false;
+  if (!isRenderedEvent(event)) {
+    if (touchLiveActivity()) {
+      rt.rev += 1;
+      return true;
+    }
+    return false;
+  }
   if (rt.seenIds.has(event.id)) return false; // idempotent replay/reconnect
   rt.log.append(event);
   rt.seenIds.add(event.id);
+  if (event.type === 'tool_call_requested' || event.type === 'tool_result' || event.type === 'tool_call_approved' || event.type === 'tool_call_denied') {
+    touchLiveActivity({ phase: null, toolName: null, detail: null });
+  } else {
+    touchLiveActivity();
+  }
   rt.rev += 1;
   return true;
 }
@@ -587,15 +646,65 @@ export function applyAction(rt: ChatRuntime, action: ChatAction): boolean {
   switch (action.type) {
     case 'event':
       return applyEvent(rt, action.event);
-    case 'send_started':
+    case 'turn_activity': {
+      const { activity } = action;
+      const turnId = String(activity.turnId);
+      if (!rt.sending || (rt.activeTurnId !== null && rt.activeTurnId !== turnId)) return false;
+      const prev = rt.liveActivity && rt.liveActivity.turnId === turnId ? rt.liveActivity : null;
+      const nextLast = Math.max(prev?.lastActivityAtMs ?? 0, activity.ts);
+      const nextPhase = activity.phase !== undefined ? activity.phase : (prev?.phase ?? null);
+      const nextToolName =
+        activity.phase !== undefined
+          ? (activity.toolName ?? null)
+          : activity.toolName !== undefined
+            ? activity.toolName
+            : (prev?.toolName ?? null);
+      const nextDetail =
+        activity.phase !== undefined
+          ? (activity.detail ?? null)
+          : activity.detail !== undefined
+            ? activity.detail
+            : (prev?.detail ?? null);
+      if (
+        prev &&
+        prev.lastActivityAtMs === nextLast &&
+        prev.phase === nextPhase &&
+        prev.toolName === nextToolName &&
+        prev.detail === nextDetail
+      ) {
+        return false;
+      }
+      rt.liveActivity = {
+        turnId,
+        phase: nextPhase,
+        toolName: nextToolName,
+        detail: nextDetail,
+        startedAtMs: prev?.startedAtMs ?? activity.ts,
+        lastActivityAtMs: nextLast,
+      };
+      rt.rev += 1;
+      return true;
+    }
+    case 'send_started': {
       if (rt.sending && rt.activeTurnId === action.turnId) return false;
+      const ts = action.ts ?? Date.now();
       rt.activeTurnId = action.turnId;
       rt.sending = true;
       rt.error = null;
+      rt.liveActivity = {
+        turnId: action.turnId,
+        phase: 'connecting',
+        toolName: null,
+        detail: null,
+        startedAtMs: ts,
+        lastActivityAtMs: ts,
+      };
       rt.rev += 1;
       return true;
+    }
     case 'send_failed':
       rt.sending = false;
+      rt.liveActivity = null;
       rt.error = action.message;
       rt.rev += 1;
       return true;
@@ -604,7 +713,8 @@ export function applyAction(rt: ChatRuntime, action: ChatAction): boolean {
         !rt.sending &&
         rt.activeTurnId === null &&
         rt.streamingText === '' &&
-        rt.streamingReasoning === ''
+        rt.streamingReasoning === '' &&
+        rt.liveActivity === null
       ) {
         return false;
       }
@@ -615,6 +725,7 @@ export function applyAction(rt: ChatRuntime, action: ChatAction): boolean {
       rt.streamingSeqs = null;
       rt.streamingCommentary = false;
       rt.streamingReasoning = '';
+      rt.liveActivity = null;
       rt.sending = false;
       rt.activeTurnId = null;
       rt.rev += 1;
@@ -631,6 +742,7 @@ export function applyAction(rt: ChatRuntime, action: ChatAction): boolean {
       rt.streamingSeqs = null;
       rt.streamingCommentary = false;
       rt.streamingReasoning = '';
+      rt.liveActivity = null;
       rt.sending = false;
       rt.activeTurnId = null;
       if (action.error) {
@@ -678,6 +790,7 @@ export function applyAction(rt: ChatRuntime, action: ChatAction): boolean {
       rt.streamingSeqs = null;
       rt.streamingCommentary = false;
       rt.streamingReasoning = '';
+      rt.liveActivity = null;
       rt.activeTurnId = null;
       rt.sending = false;
       rt.error = null;

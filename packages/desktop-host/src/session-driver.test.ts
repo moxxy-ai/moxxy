@@ -926,4 +926,34 @@ describe('SessionDriver permission answers through a real tool loop', () => {
     expect(await runAnswering(remote, sent, 'deny')).toEqual(['Write', 'Write']);
     driver.dispose();
   });
+
+  it('forwards ephemeral runner.turn.activity including waiting_approval without polluting the event log', async () => {
+    const { session, remote } = await serveTools([
+      toolUseReply('Write', { file_path: 'a.txt', content: 'a' }),
+      textReply('done'),
+    ]);
+    const { win, sent } = fakeWindow();
+    const driver = new SessionDriver(remote, win, 'ws-activity');
+
+    const { turnId } = await driver.runTurn('write a.txt');
+    await waitFor(() => sent.some((f) => f.channel === 'ask.request'));
+    await waitFor(() =>
+      sent.some(
+        (f) =>
+          f.channel === 'runner.turn.activity' &&
+          (f.payload as { activity?: { phase?: string } }).activity?.phase === 'waiting_approval',
+      ),
+    );
+    const ask = sent.find((f) => f.channel === 'ask.request')?.payload as AskRequest;
+    answerAsk(ask.requestId, { mode: 'allow' });
+    await waitFor(() => sent.some((f) => f.channel === 'runner.turn.complete' && (f.payload as { turnId?: string }).turnId === turnId));
+
+    const activityFrames = sent
+      .filter((f) => f.channel === 'runner.turn.activity')
+      .map((f) => (f.payload as { workspaceId: string; activity: { phase?: string; turnId: string } }));
+    expect(activityFrames.every((f) => f.workspaceId === 'ws-activity' && f.activity.turnId === turnId)).toBe(true);
+    expect(activityFrames.map((f) => f.activity.phase)).toContain('waiting_approval');
+    expect(session.log.slice().every((e) => (e.type as string) !== 'activity')).toBe(true);
+    driver.dispose();
+  });
 });

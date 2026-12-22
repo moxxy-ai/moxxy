@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { buildRenderNodes, type WorkNode } from '@moxxy/client-core';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildRenderNodes, type LiveTurnActivity, type WorkNode } from '@moxxy/client-core';
 import { asEventId, asTurnId, asSessionId, asToolCallId, type MoxxyEvent } from '@moxxy/sdk';
 import { transcriptNodes } from './transcript-nodes';
 import { WorkGroupView } from './WorkGroupView';
@@ -194,4 +194,122 @@ it('crossfades a changed caption while keeping the working mark, button and acce
   const caption = status.firstElementChild;
   rerender(view('new thought with more tokens'));
   expect(status.firstElementChild).toBe(caption);
+});
+
+describe('WorkGroupView live wait, silence, recovery, and disconnect states', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows live thinking progress with elapsed time, surfaces true silence, auto-recovers on next event, and clears on finish', () => {
+    vi.useFakeTimers();
+    const t0 = 1_700_000_000_000;
+    vi.setSystemTime(t0);
+
+    const activeWork = group({ active: true, awaitingFirstWords: true, steps: 0, startedAtMs: t0, endedAtMs: null });
+    const renderLive = (
+      work: WorkNode,
+      liveActivity: LiveTurnActivity | null,
+      opts: { waitingForApproval?: boolean; connectionPhase?: 'connected' | 'reconnecting' | 'failed' } = {},
+    ) => (
+      <WorkGroupView
+        group={work}
+        liveActivity={liveActivity}
+        waitingForApproval={opts.waitingForApproval}
+        connectionPhase={opts.connectionPhase}
+      >
+        {() => null}
+      </WorkGroupView>
+    );
+
+    const { rerender } = render(
+      renderLive(activeWork, {
+        turnId: 't1',
+        phase: 'thinking',
+        toolName: null,
+        detail: null,
+        startedAtMs: t0,
+        lastActivityAtMs: t0,
+      }),
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Thinking…');
+
+    // Heartbeats keep arriving over 84 seconds → elapsed time ticks, NO silence notice.
+    act(() => {
+      vi.advanceTimersByTime(84_000);
+    });
+    rerender(
+      renderLive(activeWork, {
+        turnId: 't1',
+        phase: 'thinking',
+        toolName: null,
+        detail: null,
+        startedAtMs: t0,
+        lastActivityAtMs: t0 + 83_000,
+      }),
+    );
+    expect(screen.getByRole('button')).toHaveTextContent('1m 24s');
+    expect(screen.getByRole('button')).not.toHaveTextContent(/No update/);
+
+    // Now true stream silence for 3 full minutes → shows calm silence message without failing.
+    act(() => {
+      vi.advanceTimersByTime(181_000);
+    });
+    expect(screen.getByRole('button')).toHaveTextContent('No update for 3m');
+
+    // A new signal arrives (preparing Write) → silence clears automatically.
+    const nowAfterSilence = Date.now();
+    rerender(
+      renderLive(activeWork, {
+        turnId: 't1',
+        phase: 'preparing_tool',
+        toolName: 'Write',
+        detail: null,
+        startedAtMs: t0,
+        lastActivityAtMs: nowAfterSilence,
+      }),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Preparing Write…');
+    expect(screen.getByRole('button')).not.toHaveTextContent(/No update/);
+
+    // Waiting for approval is distinguished from waiting on model.
+    rerender(
+      renderLive(
+        activeWork,
+        { turnId: 't1', phase: 'thinking', toolName: null, detail: null, startedAtMs: t0, lastActivityAtMs: nowAfterSilence },
+        { waitingForApproval: true },
+      ),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for approval…');
+
+    // Actual disconnect is distinguished from waiting on model.
+    rerender(
+      renderLive(
+        activeWork,
+        { turnId: 't1', phase: 'thinking', toolName: null, detail: null, startedAtMs: t0, lastActivityAtMs: nowAfterSilence },
+        { connectionPhase: 'reconnecting' },
+      ),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Reconnecting…');
+    rerender(
+      renderLive(
+        activeWork,
+        { turnId: 't1', phase: 'thinking', toolName: null, detail: null, startedAtMs: t0, lastActivityAtMs: nowAfterSilence },
+        { connectionPhase: 'failed' },
+      ),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Connection lost');
+
+    // Turn finishes → work indicator and live meta vanish, replaced by collapsed duration.
+    rerender(
+      renderLive(group({ active: undefined, steps: 2, startedAtMs: t0, endedAtMs: t0 + 266_000 }), null, {
+        connectionPhase: 'connected',
+      }),
+    );
+    const settled = screen.getByRole('button');
+    expect(settled).toHaveTextContent('Worked for 4m 26s');
+    expect(settled).not.toHaveTextContent(/No update|Thinking|Connection lost/);
+    expect(settled.querySelector('img')).toBeNull();
+  });
 });

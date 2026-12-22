@@ -8,7 +8,8 @@ import {
   type Block as FoldedBlock,
   type CompactToolMap,
 } from '@moxxy/chat-model';
-import { buildRenderNodes, keyOfNode, onShowInChat, type Extension, type RenderNode } from '@moxxy/client-core';
+import { buildRenderNodes, keyOfNode, onShowInChat, type Extension, type LiveTurnActivity, type RenderNode } from '@moxxy/client-core';
+import type { ConnectionPhase } from '@moxxy/desktop-ipc-contract';
 import { AgentWorkLinkProvider } from './agent-work-link';
 import { BlockView } from './BlockView';
 import { AssistantMessageEntry } from './blocks/EventBlockView';
@@ -39,6 +40,12 @@ interface TranscriptProps {
   /** Live thinking text for the active turn (reasoning models); shown as a
    *  dim preview before the answer text starts arriving. */
   readonly streamingReasoning?: string;
+  /** Ephemeral live progress and heartbeat timestamps for the active turn. */
+  readonly liveActivity?: LiveTurnActivity | null;
+  /** True while the run is parked on a permission prompt or open Question. */
+  readonly waitingForApproval?: boolean;
+  /** Runner connection phase for distinguishing disconnects from model waits. */
+  readonly connectionPhase?: ConnectionPhase['phase'];
   readonly sending?: boolean;
   /** Forwarded into ExtensionCard for the dismiss control. */
   readonly workspaceId?: string;
@@ -83,6 +90,9 @@ interface RowProps {
   readonly liveText?: string;
   readonly writing?: boolean;
   readonly streamingReasoning?: string;
+  readonly liveActivity?: LiveTurnActivity | null;
+  readonly waitingForApproval?: boolean;
+  readonly connectionPhase?: ConnectionPhase['phase'];
   readonly node: RenderNode;
   readonly workspaceId?: string;
   readonly onPreviewImage?: (image: ImagePreviewItem) => void;
@@ -97,7 +107,7 @@ function Row(props: RowProps): JSX.Element {
   );
 }
 
-function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingReasoning, liveText, writing }: RowProps): JSX.Element {
+function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingReasoning, liveText, writing, liveActivity, waitingForApproval, connectionPhase }: RowProps): JSX.Element {
   const renderStep = (step: RenderNode) => (
     <NodeView node={step} workspaceId={workspaceId} onPreviewImage={onPreviewImage} foldVersion={foldVersion} />
   );
@@ -106,7 +116,16 @@ function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingRea
       {node.kind === 'ext' ? (
         <ExtensionCard ext={node.ext} workspaceId={workspaceId} />
       ) : node.kind === 'work' ? (
-        <WorkGroupView group={node} liveText={liveText} writing={writing} streamingReasoning={streamingReasoning} compact={node.compactStep && renderStep(node.compactStep)}>
+        <WorkGroupView
+          group={node}
+          liveText={liveText}
+          writing={writing}
+          streamingReasoning={streamingReasoning}
+          liveActivity={liveActivity}
+          waitingForApproval={waitingForApproval}
+          connectionPhase={connectionPhase}
+          compact={node.compactStep && renderStep(node.compactStep)}
+        >
           {(visibleComment) => node.nodes.map((inner) => inner.kind === 'block' && inner.block.kind === 'event' && inner.block.event === visibleComment ? null : (
             <div key={keyOf(inner)} className="work-group__step">
               {renderStep(inner)}
@@ -136,6 +155,9 @@ export function Transcript({
   streamingText,
   streamingCommentary = false,
   streamingReasoning = '',
+  liveActivity = null,
+  waitingForApproval = false,
+  connectionPhase,
   sending,
   workspaceId,
   hasOlder,
@@ -290,6 +312,9 @@ export function Transcript({
             liveText={node === liveWork && streamingCommentary ? visibleText : undefined}
             writing={node === liveWork && Boolean(visibleText)}
             streamingReasoning={node === liveWork && !visibleText ? streamingReasoning : undefined}
+            liveActivity={node === liveWork ? liveActivity : null}
+            waitingForApproval={node === liveWork ? waitingForApproval : false}
+            connectionPhase={node === liveWork ? connectionPhase : undefined}
             onPreviewImage={onPreviewImage} foldVersion={foldVersion} />;
         }}
         tail={replyText ? (

@@ -548,6 +548,7 @@ class ChatStore {
     // Background turns (e.g. AI skill drafting) never touch the transcript —
     // drop every event/lifecycle tagged with a hidden turn id.
     if (action.type === 'event' && this.hiddenTurns.has(action.event.turnId)) return;
+    if (action.type === 'turn_activity' && this.hiddenTurns.has(String(action.activity.turnId))) return;
     if (action.type === 'turn_complete' && this.hiddenTurns.has(action.turnId)) {
       this.hiddenTurns.delete(action.turnId);
       return;
@@ -555,13 +556,12 @@ class ChatStore {
 
     // provider_response carries token usage but is not a rendered/persisted
     // event, so it never lands in the log. Fold its usage into the side-channel
-    // accumulator (context meter) and stop — applyAction would no-op for it.
+    // accumulator (context meter) and bump live activity liveness.
     if (action.type === 'event' && action.event.type === 'provider_response') {
       const next = recordUsage(slot.usage, action.event);
-      if (next) {
-        slot.usage = next;
-        this.emit();
-      }
+      const activityTouched = applyAction(slot.rt, action);
+      if (next) slot.usage = next;
+      if (next || activityTouched) this.emit();
       return;
     }
 

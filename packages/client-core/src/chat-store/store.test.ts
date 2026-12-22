@@ -698,3 +698,35 @@ describe('chatStore history loading', () => {
     expect(calls()).toBeLessThanOrEqual(25);
   });
 });
+
+describe('chatStore live turn activity', () => {
+  it('preserves events array reference across live activity heartbeats and ignores hidden turns', () => {
+    const id = ws();
+    const prompt = userPrompt('run long task', 'T-live');
+    const startTs = prompt.ts + 1_000;
+    const heartbeatTs = prompt.ts + 5_000;
+    chatStore.dispatch(id, { type: 'send_started', turnId: 'T-live', ts: startTs });
+    chatStore.dispatch(id, { type: 'event', event: prompt });
+    const before = chatStore.getChat(id);
+
+    chatStore.dispatch(id, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'T-live' as never, ts: heartbeatTs, phase: 'thinking' },
+    });
+    const after = chatStore.getChat(id);
+
+    expect(after.events).toBe(before.events);
+    expect(after.liveActivity).toMatchObject({ phase: 'thinking', lastActivityAtMs: heartbeatTs });
+
+    chatStore.hideTurn('T-hidden');
+    chatStore.dispatch(id, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'T-hidden' as never, ts: heartbeatTs + 4_000, phase: 'writing' },
+    });
+    expect(chatStore.getChat(id).liveActivity?.phase).toBe('thinking');
+    chatStore.unhideTurn('T-hidden');
+
+    chatStore.dispatch(id, { type: 'turn_complete', turnId: 'T-live', error: null });
+    expect(chatStore.getChat(id).liveActivity).toBeNull();
+  });
+});

@@ -412,6 +412,7 @@ export class AnthropicProvider implements LLMProvider {
                 ? { cacheCreationTokens: u.cache_creation_input_tokens }
                 : {}),
             };
+            yield { type: 'activity', phase: 'connecting' };
             break;
           }
           case 'content_block_start': {
@@ -427,9 +428,19 @@ export class AnthropicProvider implements LLMProvider {
             } else if (block && block.type === 'thinking') {
               if (typeof event.index === 'number') thinkingBlockIndices.add(event.index);
               pendingThinkingSig = '';
+              yield { type: 'activity', phase: 'thinking' };
             } else if (block && block.type === 'redacted_thinking') {
               // No readable text — replay the opaque blob verbatim on round-trip.
+              yield { type: 'activity', phase: 'thinking' };
               yield { type: 'reasoning_signature', redacted: true, ...(block.data ? { encrypted: block.data } : {}) };
+            } else if (block && block.type === 'text') {
+              yield { type: 'activity', phase: 'writing' };
+            } else if (block && block.type === 'server_tool_use') {
+              yield {
+                type: 'activity',
+                phase: block.name === 'web_search' ? 'searching' : 'preparing_tool',
+                ...(block.name ? { toolName: block.name } : {}),
+              };
             }
             break;
           }
@@ -438,7 +449,8 @@ export class AnthropicProvider implements LLMProvider {
             const delta = event.delta;
             if (!delta) break;
             if (delta.type === 'text_delta' && typeof delta.text === 'string') {
-              yield { type: 'text_delta', delta: delta.text };
+              if (delta.text) yield { type: 'text_delta', delta: delta.text };
+              else yield { type: 'activity', phase: 'writing' };
             } else if (delta.type === 'citations_delta') {
               const citation = delta.citation;
               const url = citation?.url;
@@ -448,7 +460,8 @@ export class AnthropicProvider implements LLMProvider {
                 yield { type: 'text_delta', delta: ` [${escapeMarkdownLabel(title)}](${url})` };
               }
             } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
-              yield { type: 'reasoning_delta', delta: delta.thinking };
+              if (delta.thinking) yield { type: 'reasoning_delta', delta: delta.thinking };
+              else yield { type: 'activity', phase: 'thinking' };
             } else if (delta.type === 'signature_delta' && typeof delta.signature === 'string') {
               pendingThinkingSig += delta.signature;
             } else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
@@ -655,7 +668,7 @@ interface AnthropicStreamEvent {
     };
   };
   content_block?: {
-    type: 'text' | 'tool_use' | 'thinking' | 'redacted_thinking';
+    type: 'text' | 'tool_use' | 'thinking' | 'redacted_thinking' | 'server_tool_use';
     id: string;
     name: string;
     /** redacted_thinking carries an opaque encrypted blob (no readable text). */

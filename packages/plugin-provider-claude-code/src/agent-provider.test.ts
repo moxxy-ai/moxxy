@@ -1198,3 +1198,17 @@ describe('the Moxxy tools Claude gets', () => {
     expect(toolsLentToClaude(tools).map((tool) => tool.name)).toEqual(['recall', 'present_view']);
   });
 });
+
+describe('Claude thinking display configuration', () => {
+  it('enables summarized adaptive thinking for supported models and omits it for older models', async () => {
+    const { claude, session } = connect(async function* () {
+      yield assistantText('ok');
+    });
+
+    await collectTurn(session, 'think deeply', { model: 'claude-opus-5-6' });
+    expect(claude.last.options.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+
+    await collectTurn(session, 'older model', { model: 'claude-haiku-4-5-20251001' });
+    expect(claude.last.options.thinking).toBeUndefined();
+  });
+});

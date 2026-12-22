@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import type { WorkNode } from '@moxxy/client-core';
+import type { LiveTurnActivity, WorkNode } from '@moxxy/client-core';
+import type { ConnectionPhase } from '@moxxy/desktop-ipc-contract';
 import { ActivityCount } from './SkillGroupView';
 import { StreamingReasoning } from './blocks/StreamingReasoning';
 import { ActivityRow, ExpandedWorkDetails } from './ActivityRow';
@@ -18,6 +19,29 @@ function WorkCaption({ label }: { readonly label: string }): JSX.Element {
   );
 }
 
+function LiveMeta({
+  text,
+  title,
+  silent,
+  disconnected,
+}: {
+  readonly text: string;
+  readonly title?: string;
+  readonly silent: boolean;
+  readonly disconnected: boolean;
+}): JSX.Element {
+  return (
+    <span
+      className="work-group__live-meta"
+      data-silent={silent ? 'true' : undefined}
+      data-disconnected={disconnected ? 'true' : undefined}
+      title={title}
+    >
+      {text}
+    </span>
+  );
+}
+
 /**
  * What the agent did during a turn and before its final answer, folded into one row
  * ("Worked for 4m 12s"). Opened, it shows the counts and each step as the
@@ -30,6 +54,9 @@ export function WorkGroupView({
   streamingReasoning,
   liveText,
   writing = false,
+  liveActivity = null,
+  waitingForApproval = false,
+  connectionPhase,
 }: {
   readonly group: WorkNode;
   readonly children: (visibleComment: WorkNode['comment']) => ReactNode;
@@ -37,12 +64,24 @@ export function WorkGroupView({
   readonly streamingReasoning?: string;
   readonly liveText?: string;
   readonly writing?: boolean;
+  readonly liveActivity?: LiveTurnActivity | null;
+  readonly waitingForApproval?: boolean;
+  readonly connectionPhase?: ConnectionPhase['phase'];
 }): JSX.Element {
   const visibleComment = writing || liveText ? undefined : group.comment;
   const detailCount = group.steps - (visibleComment ? 1 : 0);
-  const { label, steps, failed, open, toggle } = useWorkGroup(group, Boolean(streamingReasoning), writing || Boolean(liveText), detailCount);
+  const { label, liveMeta, liveMetaTitle, silent, disconnected, steps, failed, open, toggle } = useWorkGroup(
+    group,
+    Boolean(streamingReasoning),
+    writing || Boolean(liveText),
+    detailCount,
+    { liveActivity, waitingForApproval, connectionPhase },
+  );
   const previousCommentId = liveText ? group.comment?.id : group.previousCommentId;
   if (!open && compact) return <>{compact}</>;
+  const liveMetaNode = liveMeta
+    ? <LiveMeta text={liveMeta} title={liveMetaTitle} silent={silent} disconnected={disconnected} />
+    : undefined;
   return (
     <>
       {(liveText || visibleComment || (group.awaitingFirstWords && !writing)) && (
@@ -53,12 +92,18 @@ export function WorkGroupView({
           event={visibleComment}
         />
       )}
-      <div className="activity-block work-group" data-testid="block-work-group" data-updating-comment={group.active && previousCommentId ? true : undefined} data-open={open ? 'true' : 'false'}>
+      <div
+        className="activity-block work-group"
+        data-testid="block-work-group"
+        data-updating-comment={group.active && previousCommentId ? true : undefined}
+        data-open={open ? 'true' : 'false'}
+      >
         <ActivityRow
           leading={group.active && <WorkingMark />}
           label={group.active ? <WorkCaption label={label} /> : label}
+          meta={liveMetaNode}
           active={group.active}
-          detailMeta={<><ActivityCount total={0} failed={failed} />{detailCount > 0 && <span>{steps}</span>}</>}
+          detailMeta={<>{liveMetaNode}<ActivityCount total={0} failed={failed} />{detailCount > 0 && <span>{steps}</span>}</>}
           open={open}
           onToggle={toggle}
         />

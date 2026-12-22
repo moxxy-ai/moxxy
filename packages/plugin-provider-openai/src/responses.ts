@@ -63,9 +63,17 @@ export async function* readResponses(
         yield { type: 'message_end', stopReason: event.response.incomplete_details?.reason === 'max_output_tokens' ? 'max_tokens' : 'error', ...(usage ? { usage } : {}) };
         return;
       }
-      if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
-        calls.set(event.output_index, { id: event.item.call_id, name: event.item.name, arguments: event.item.arguments });
-        yield { type: 'tool_use_start', id: event.item.call_id, name: event.item.name };
+      if (event.type === 'response.output_item.added') {
+        if (event.item.type === 'function_call') {
+          calls.set(event.output_index, { id: event.item.call_id, name: event.item.name, arguments: event.item.arguments });
+          yield { type: 'tool_use_start', id: event.item.call_id, name: event.item.name };
+        } else if (event.item.type === 'reasoning') {
+          yield { type: 'activity', phase: 'thinking' };
+        } else if (event.item.type === 'web_search_call') {
+          yield { type: 'activity', phase: 'searching', toolName: 'web_search' };
+        } else if (event.item.type === 'message') {
+          yield { type: 'activity', phase: 'writing' };
+        }
       }
       if (event.type === 'response.function_call_arguments.delta') {
         const call = calls.get(event.output_index);
@@ -77,7 +85,10 @@ export async function* readResponses(
         if (!calls.has(event.output_index)) yield { type: 'tool_use_start', id: event.item.call_id, name: event.item.name };
         calls.set(event.output_index, { id: event.item.call_id, name: event.item.name, arguments: event.item.arguments });
       }
-      if (event.type === 'response.reasoning_summary_text.delta' && req.reasoning) yield { type: 'reasoning_delta', delta: event.delta };
+      if (event.type === 'response.reasoning_summary_text.delta') {
+        if (req.reasoning && event.delta) yield { type: 'reasoning_delta', delta: event.delta };
+        else yield { type: 'activity', phase: 'thinking' };
+      }
       if (event.type === 'response.output_item.done' && event.item.type === 'reasoning') {
         yield { type: 'reasoning_signature', replayItem: { provider, item: { ...event.item } } };
       }

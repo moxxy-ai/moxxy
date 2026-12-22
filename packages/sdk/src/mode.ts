@@ -12,6 +12,7 @@ import type { QuestionAskOptions, QuestionItem, QuestionOutcome } from './questi
 import type { Skill } from './skill.js';
 import type { SubagentSpawner } from './subagent.js';
 import type { ToolDef } from './tool.js';
+import type { TurnActivitySignal } from './turn-activity.js';
 
 export interface ToolRegistry {
   list(): ReadonlyArray<ToolDef>;
@@ -183,6 +184,8 @@ export interface ModeContext {
    * contexts — callers should fall back to `'default'`.
    */
   readonly previousModeName?: string;
+  /** Report ephemeral live progress or heartbeat for this turn (never persisted to the event log). */
+  reportActivity?(signal: TurnActivitySignal): void;
   emit(event: EmittedEvent): Promise<MoxxyEvent>;
 }
 

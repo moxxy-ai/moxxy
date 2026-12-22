@@ -1134,4 +1134,29 @@ describe("OpenCode's account limit", () => {
     expect(opencode.last.sent('session/cancel')).toEqual([]);
     expect(said(events)).toEqual(['done']);
   });
+
+  it('emits live activity heartbeats from usage_update and OpenCode busy status without polluting the event log', async () => {
+    const { session } = connect(
+      async (turn) => {
+        turn.server.update(turn.session, { sessionUpdate: 'usage_update', used: 12_000, size: 200_000 });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        turn.think('Planning');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        turn.server.emit('session.status', { sessionID: turn.session.id, status: { type: 'busy' } });
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        turn.say('done');
+      },
+      { api: true },
+    );
+    const seen: Array<{ phase?: string; ts: number }> = [];
+    const off = session.onTurnActivity((activity) => seen.push(activity));
+
+    const events = await collectTurn(session, 'Hello');
+    off();
+
+    expect(seen.filter((a) => a.phase === undefined).length).toBeGreaterThanOrEqual(2);
+    expect(seen.map((a) => a.phase)).toEqual(expect.arrayContaining(['connecting', 'thinking', 'writing']));
+    expect(events.every((e) => (e.type as string) !== 'activity')).toBe(true);
+    expect(said(events)).toEqual(['done']);
+  });
 });

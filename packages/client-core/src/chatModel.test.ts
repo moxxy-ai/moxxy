@@ -594,3 +594,63 @@ describe('groupWorkNodes', () => {
     expect(groupWorkNodes([...before, ...turn])).toEqual([...before, ...turn]);
   });
 });
+
+describe('live turn activity tracking in ChatRuntime', () => {
+  it('tracks phase, toolName, heartbeat timestamps, and clears on turn end without mutating the event log', () => {
+    const rt = createRuntime();
+    applyAction(rt, { type: 'send_started', turnId: 'T1', ts: 10_000 });
+    expect(rt.liveActivity).toEqual({
+      turnId: 'T1',
+      phase: 'connecting',
+      toolName: null,
+      detail: null,
+      startedAtMs: 10_000,
+      lastActivityAtMs: 10_000,
+    });
+    const logVersionBefore = rt.log.version;
+
+    applyAction(rt, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'T1' as never, ts: 11_000, phase: 'thinking' },
+    });
+    expect(rt.liveActivity).toMatchObject({
+      phase: 'thinking',
+      toolName: null,
+      startedAtMs: 10_000,
+      lastActivityAtMs: 11_000,
+    });
+
+    // Heartbeat without a phase preserves the current phase and bumps lastActivityAtMs.
+    applyAction(rt, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'T1' as never, ts: 45_000 },
+    });
+    expect(rt.liveActivity).toMatchObject({
+      phase: 'thinking',
+      startedAtMs: 10_000,
+      lastActivityAtMs: 45_000,
+    });
+
+    applyAction(rt, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'T1' as never, ts: 50_000, phase: 'preparing_tool', toolName: 'Write' },
+    });
+    expect(rt.liveActivity).toMatchObject({
+      phase: 'preparing_tool',
+      toolName: 'Write',
+      lastActivityAtMs: 50_000,
+    });
+    expect(rt.log.version).toBe(logVersionBefore);
+
+    // Ignores stale activity for a different turn id.
+    const changed = applyAction(rt, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'OTHER' as never, ts: 60_000, phase: 'writing' },
+    });
+    expect(changed).toBe(false);
+    expect(rt.liveActivity?.phase).toBe('preparing_tool');
+
+    applyAction(rt, { type: 'turn_complete', turnId: 'T1', error: null });
+    expect(rt.liveActivity).toBeNull();
+  });
+});

@@ -350,3 +350,26 @@ it('routes the actual Antigravity file request through the Write policy', () => 
   const { call } = t.callFor({ toolCallId: 'w', title: 'File denied.txt', kind: 'edit', rawInput: { Content: 'TEST', Path: 'denied.txt' } });
   expect(call).toEqual({ name: 'Write', input: { file_path: 'denied.txt', content: 'TEST' } });
 });
+
+describe('ACP ephemeral activity signals', () => {
+  it('signals tool preparation on pending tool calls and thinking on empty thought chunks without emitting premature tool_call events', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+
+    expect(
+      t.update({ sessionUpdate: 'tool_call', toolCallId: 'p1', title: 'write', kind: 'edit', status: 'pending', rawInput: {} }),
+    ).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Write' }]);
+    expect(
+      t.update({ sessionUpdate: 'tool_call', toolCallId: 'p2', title: 'websearch', kind: 'search', status: 'pending', rawInput: {} }),
+    ).toEqual([{ type: 'activity', phase: 'searching', toolName: 'web_search' }]);
+    expect(
+      t.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '' } }),
+    ).toEqual([{ type: 'activity', phase: 'thinking' }]);
+    expect(
+      t.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'non_text' } }),
+    ).toEqual([{ type: 'activity', phase: 'thinking' }]);
+    // Pending tool still emits its real tool_call once in_progress arrives with arguments.
+    expect(
+      t.update({ sessionUpdate: 'tool_call_update', toolCallId: 'p1', status: 'in_progress', rawInput: { filePath: '/repo/a.ts', content: 'x' } }),
+    ).toEqual([{ type: 'tool_call', callId: 'p1', name: 'Write', input: { file_path: '/repo/a.ts', content: 'x' } }]);
+  });
+});

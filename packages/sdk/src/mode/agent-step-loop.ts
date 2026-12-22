@@ -301,6 +301,7 @@ async function runRound(
   let ranTools = false;
 
   try {
+    ctx.reportActivity?.({ phase: 'connecting' });
     const stream = agentStep({
       sessionId: String(ctx.sessionId),
       model: ctx.model,
@@ -325,10 +326,19 @@ async function runRound(
     for await (const event of stream) {
       switch (event.type) {
         case 'text_delta':
+          ctx.reportActivity?.({ phase: 'writing' });
           await emit({ ...base, type: 'assistant_chunk', source: 'model', delta: event.delta, ...(event.commentary && { commentary: true }) });
           break;
         case 'reasoning_delta':
+          ctx.reportActivity?.({ phase: 'thinking' });
           await emit({ ...base, type: 'reasoning_chunk', source: 'model', delta: event.delta });
+          break;
+        case 'activity':
+          ctx.reportActivity?.({
+            ...(event.phase !== undefined ? { phase: event.phase } : {}),
+            ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
+            ...(event.detail !== undefined ? { detail: event.detail } : {}),
+          });
           break;
         case 'message':
           lastText = event.text;

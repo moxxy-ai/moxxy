@@ -60,7 +60,7 @@ export class AcpTurnTranslator {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk': {
         const chunk = textOf(update.content);
-        if (!chunk) return [];
+        if (!chunk) return [{ type: 'activity', phase: 'writing' }];
         const events = this.flushThought();
         this.text += chunk;
         events.push({ type: 'text_delta', delta: chunk });
@@ -68,7 +68,7 @@ export class AcpTurnTranslator {
       }
       case 'agent_thought_chunk': {
         const chunk = textOf(update.content);
-        if (!chunk) return [];
+        if (!chunk) return [{ type: 'activity', phase: 'thinking' }];
         this.thought += chunk;
         return [{ type: 'reasoning_delta', delta: chunk }];
       }
@@ -115,11 +115,22 @@ export class AcpTurnTranslator {
     if (update.kind) state.kind = update.kind;
     const raw = asRecord(update.rawInput);
     if (Object.keys(raw).length > 0) state.input = { ...state.input, ...raw };
-    if (this.isMoxxyTool(state)) return [];
-
-    const events: AgentStepEvent[] = [];
     const done = update.status === 'completed' || update.status === 'failed';
     const started = update.status === 'in_progress' || done || (!first && update.status === undefined && Object.keys(raw).length > 0);
+    if (this.isMoxxyTool(state)) {
+      if (!started) {
+        const toolName = this.moxxyToolDisplayName(state);
+        return [{ type: 'activity', phase: 'preparing_tool', ...(toolName ? { toolName } : {}) }];
+      }
+      return [];
+    }
+
+    const events: AgentStepEvent[] = [];
+    if (!state.shown && !started) {
+      const preview = shownCall(state.tool, state.kind, state.input);
+      const isSearch = state.kind === 'search' || preview.name === 'web_search';
+      return [{ type: 'activity', phase: isSearch ? 'searching' : 'preparing_tool', toolName: preview.name }];
+    }
     if (!state.shown && started) {
       events.push(...this.flushThought(), ...this.flushText('tool_use'), ...this.show(update.toolCallId, state));
     }
@@ -196,6 +207,12 @@ export class AcpTurnTranslator {
     const title = tool.replace(/^Run /, '').replace(/\?$/, '');
     if (title.startsWith(this.moxxyToolPrefix)) return true;
     return input.ServerName === 'moxxy' && typeof input.ToolName === 'string' && title === 'MCP Tool ' + input.ToolName;
+  }
+
+  private moxxyToolDisplayName({ tool, input }: CallState): string | undefined {
+    const title = tool.replace(/^Run /, '').replace(/\?$/, '');
+    if (title.startsWith(this.moxxyToolPrefix)) return title.slice(this.moxxyToolPrefix.length) || undefined;
+    return typeof input.ToolName === 'string' && input.ToolName ? input.ToolName : undefined;
   }
 
   private flushText(stopReason: 'tool_use' | 'end_turn'): AgentStepEvent[] {

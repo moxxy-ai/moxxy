@@ -142,6 +142,7 @@ export class RunnerServer {
   private readonly logClearUnsub: () => void;
   private readonly modesUnsub: () => void;
   private readonly infoUnsub: () => void;
+  private readonly activityUnsub: () => void;
   private readonly surfacesUnsub: () => void;
   /** The Computer Use service this runner pushes changes from; a plugin reload may replace it. */
   private computerService: ComputerControlService | undefined;
@@ -216,6 +217,10 @@ export class RunnerServer {
     this.modesUnsub = session.modes.onActiveChange(() => this.broadcastInfo());
     // An agent CLI found missing, outdated or updated reaches every client.
     this.infoUnsub = session.onInfoChanged(() => this.broadcastInfo());
+    // Live ephemeral turn progress / heartbeat frames (v39; never persisted to the log).
+    this.activityUnsub = session.onTurnActivity((activity) =>
+      this.broadcast(RunnerNotification.TurnActivity, { activity }),
+    );
     // Multiplex every open surface's output to all attached clients (v8). The
     // host emits one SurfaceDataMessage per frame; a client routes it to the
     // matching pane by surfaceId and ignores surfaces it isn't showing.
@@ -249,6 +254,7 @@ export class RunnerServer {
     this.logClearUnsub();
     this.modesUnsub();
     this.infoUnsub();
+    this.activityUnsub();
     this.surfacesUnsub();
     this.computerUnsub();
     abortActiveSyntheses();
@@ -690,6 +696,13 @@ export class RunnerServer {
   ): Promise<PermissionDecision> {
     const scope = this.liveScope();
     if (scope && scope.client.handlesPermission && !scope.client.peer.isClosed) {
+      this.session.emitTurnActivity({
+        sessionId: this.session.id,
+        turnId: scope.turnId,
+        ts: Date.now(),
+        phase: 'waiting_approval',
+        toolName: call.name,
+      });
       try {
         return await scope.client.peer.request<PermissionDecision>(
           RunnerMethod.PermissionCheck,
@@ -710,6 +723,12 @@ export class RunnerServer {
     const scope = this.liveScope();
     if (scope) {
       if (scope.client.handlesApproval && !scope.client.peer.isClosed) {
+        this.session.emitTurnActivity({
+          sessionId: this.session.id,
+          turnId: scope.turnId,
+          ts: Date.now(),
+          phase: 'waiting_approval',
+        });
         try {
           return await scope.client.peer.request<ApprovalDecision>(
             RunnerMethod.ApprovalConfirm,

@@ -2721,6 +2721,9 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
 /* The live mark is 28px tall. Keep the caption at that height when it
  * settles, so the answer below it stays on the same baseline. */
 .work-group > .activity-row { max-width: min(100%, 640px); min-height: var(--frame-control); }
+.work-group__live-meta { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.work-group__live-meta[data-silent='true'] { color: var(--color-text-muted); }
+.work-group__live-meta[data-disconnected='true'] { color: var(--color-amber-text); }
 .work-group__steps {
   display: flex;
   flex-direction: column;
