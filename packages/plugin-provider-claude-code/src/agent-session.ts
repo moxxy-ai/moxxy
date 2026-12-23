@@ -188,6 +188,8 @@ export class ClaudeAgentSession implements LiveSession {
   private alive = true;
   private closed = false;
   private inTurn = false;
+  /** The running turn's Stop. */
+  private stop: AbortSignal | undefined;
   /** This turn handed Claude's plan to the plan card through ExitPlanMode. */
   private planHandedOver = false;
   /** A turn ended before Claude's `result` (its reader stopped early); the next turn waits it out. */
@@ -310,7 +312,8 @@ export class ClaudeAgentSession implements LiveSession {
     this.inTurn = true;
     this.lastHost = req.host;
     this.switchedOn = req.autoApprove;
-    const interrupt = () => void this.query.interrupt().catch(() => undefined);
+    this.stop = req.signal;
+    const interrupt = () => this.interrupt();
     req.signal.addEventListener('abort', interrupt, { once: true });
     const all = await this.lentTools(toolsLentToClaude(req.allTools ?? req.tools));
     if (!sameToolNames(all, this.listed)) this.listed = all;
@@ -345,6 +348,7 @@ export class ClaudeAgentSession implements LiveSession {
       let planFile: string | undefined;
       for (;;) {
         const item = await this.inbox.next();
+        this.interruptIfStopped(item);
         if (item.kind === 'ended') {
           yield* translator.finish();
           yield this.endedError(item.error);
@@ -408,6 +412,7 @@ export class ClaudeAgentSession implements LiveSession {
       }
     } finally {
       req.signal.removeEventListener('abort', interrupt);
+      this.stop = undefined;
       this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, LENT_AS));
       this.inTurn = false;
       this.dismissQueued();
@@ -575,6 +580,7 @@ export class ClaudeAgentSession implements LiveSession {
     this.send(text);
     for (;;) {
       const item = await this.inbox.next();
+      this.interruptIfStopped(item);
       if (item.kind === 'ended') return;
       if (item.kind !== 'message') {
         refuse(item);
@@ -586,6 +592,20 @@ export class ClaudeAgentSession implements LiveSession {
       }
       onMessage?.(item.message);
     }
+  }
+
+  /**
+   * Stop interrupts what Claude is doing at that moment: pressed before the person's message went out (Claude still
+   * starting, or reading the record of what it missed), it left that message to run with nothing to end it. So Claude
+   * is interrupted as it takes a message up after Stop. The message is still sent: as after any Stop, Claude knows
+   * what the person had asked. Not a wait of its own, so nothing comes between a mode loosened elsewhere and setting it back.
+   */
+  private interruptIfStopped(item: Item): void {
+    if (this.stop?.aborted && item.kind === 'message' && isInit(item.message)) this.interrupt();
+  }
+
+  private interrupt(): void {
+    void this.query.interrupt().catch(() => undefined);
   }
 
   /** Wait out the result of a turn whose reader stopped early, so it does not leak into this one. */

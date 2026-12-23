@@ -892,6 +892,58 @@ describe('stopping and failing', () => {
     expect(said(next)).toEqual(['back']);
   });
 
+  it('stops the turn when the person pressed Stop while Claude was still reading the record of what it missed', async () => {
+    const controller = new AbortController();
+    const { claude, session } = connect(async function* (turn) {
+      if (turn.text.includes('another connection')) {
+        controller.abort();
+        await new Promise(() => {});
+      }
+      if (turn.text === 'download the film') {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        yield assistantToolUse('toolu_11', 'Bash', { command: 'yt-dlp film' });
+        yield toolResult('toolu_11', 'downloaded');
+      }
+      yield assistantText('ok');
+    });
+    addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('done elsewhere')] }));
+    await collectTurn(session, 'hello');
+    session.providers.setActive('stand-in');
+    await collectTurn(session, 'do it there');
+    session.providers.setActive('claude-code');
+
+    const stopped = await collectTurn(session, 'download the film', { signal: controller.signal });
+    const next = await collectTurn(session, 'again');
+
+    expect(stopped.map((e) => e.type)).not.toContain('tool_call_requested');
+    expect(stopped.map((e) => e.type)).toContain('abort');
+    // As after any Stop, Claude knows what the person had asked.
+    expect(claude.last.received.map((message) => JSON.stringify(message.message.content))).toContainEqual(expect.stringContaining('download the film'));
+    expect(said(next)).toEqual(['ok']);
+  });
+
+  it('stops the turn when the person pressed Stop before Claude was sent anything', async () => {
+    const controller = new AbortController();
+    const scene: ClaudeScene = async function* () {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      yield assistantToolUse('toolu_12', 'Bash', { command: 'yt-dlp film' });
+      yield toolResult('toolu_12', 'downloaded');
+      yield assistantText('downloaded');
+    };
+    const claude = new FakeClaude(scene);
+    const start = claude.query.bind(claude);
+    claude.query = (params) => {
+      controller.abort();
+      return start(params);
+    };
+    const { session } = connect(scene, { claude });
+
+    const stopped = await collectTurn(session, 'download the film', { signal: controller.signal });
+
+    expect(stopped.map((e) => e.type)).not.toContain('tool_call_requested');
+    expect(stopped.map((e) => e.type)).toContain('abort');
+  });
+
   it('ends the turn with Claude own error, and starts Claude again for the next message', async () => {
     let calls = 0;
     const { claude, session } = connect(async function* () {

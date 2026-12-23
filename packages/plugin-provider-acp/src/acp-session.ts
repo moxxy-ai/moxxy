@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import type { Readable, Writable } from 'node:stream';
 import { isContextWindowSize, waitFor, type AgentApprovalDecision, type AgentBackgroundWork, type AgentStepEvent, type AgentStepRequest, type AgentToolCall, type AgentToolOutcome, type McpEntrySource, type Skill, type ToolDef } from '@moxxy/sdk';
 import {
+  AGENT_RULES_NOTE,
   Inbox,
   JsonRpcError,
   LentWorkingPictures,
@@ -361,8 +362,9 @@ export class AcpAgentSession implements LiveSession {
       await this.configure(req, mode);
       // A new session of the agent's own gets the whole conversation; one it goes on in, the turns it was away for.
       const note = this.newSession ? earlierConversationNote(this.newSession, req.earlierConversation?.()) : req.missedTurns?.();
-      this.newSession = undefined;
       if (note) this.pendingNotes.unshift(note);
+      if (this.newSession && this.settings.agent.rulesWithFirstMessage) this.pendingNotes.unshift(AGENT_RULES_NOTE);
+      this.newSession = undefined;
       const notes = this.pendingNotes.map((text): AcpContentBlock => ({ type: 'text', text }));
       this.pendingNotes = [];
       let input: AcpContentBlock[] = [...notes, ...toAcpPrompt(req.prompt)];

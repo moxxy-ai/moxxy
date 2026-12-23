@@ -13,6 +13,11 @@ export interface AcpAgentSpec {
   readonly moxxyToolPrefix: string;
   /** Lend the searchable tool catalog instead of sending every schema to the agent. */
   readonly catalog?: boolean;
+  /**
+   * Send Moxxy's two rules (`AGENT_RULES_NOTE`) beside the first message of a session, for an agent
+   * that does not put the instructions of an MCP server in its prompt.
+   */
+  readonly rulesWithFirstMessage?: boolean;
   /** A mode in which the agent delegates permissions to its ACP client. */
   readonly interactiveMode?: string;
   /** Moxxy tools the agent has its own of, so they are not lent over MCP; the person's Moxxy skills come as a `load_skill` of their own. */
