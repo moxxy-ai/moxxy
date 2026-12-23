@@ -602,7 +602,7 @@ export class AcpAgentSession implements LiveSession {
           yield* this.answer(item, req, translator, declines);
           continue;
         case 'api':
-          yield* item.events;
+          yield* translator.heard(item.events);
           continue;
         case 'note':
           yield* this.shown(item.params, translator, req);
@@ -707,7 +707,7 @@ export class AcpAgentSession implements LiveSession {
             continue;
           }
           case 'api':
-            yield* item.events;
+            yield* translator.heard(item.events);
             continue;
           case 'note':
             yield* this.shown(item.params, translator, req);

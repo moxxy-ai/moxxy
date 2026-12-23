@@ -383,6 +383,47 @@ describe('useVoiceCall integration', () => {
     expect(audio.cancels[1]).toHaveBeenCalledOnce();
   });
 
+  it('does not say the unfinished half of a sentence the agent then writes again', async () => {
+    const transport = createTransport();
+    const audio = createAudioPlatform();
+    __setApiOverride(transport.api);
+    const workspaceId = 'workspace-again';
+    const turnId = 'turn-again';
+    const send = vi.fn(async () => undefined);
+    const { result, rerender } = renderHook(
+      ({ currentChat }) => useVoiceCall({ workspaceId, ready: true, chat: currentChat }),
+      { initialProps: { currentChat: chat({ send }) } },
+    );
+    act(() => result.current.open());
+    await waitFor(() => expect(audio.captures).toHaveLength(1));
+    act(() => audio.captures[0]?.onResult({
+      pcm16Base64: 'AQIDBA==',
+      mimeType: 'audio/x-moxxy-pcm16-24khz',
+      peak: 0.4,
+      sampleCount: 2,
+    }));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    rerender({ currentChat: chat({ send, sending: true, activeTurnId: turnId }) });
+
+    const emit = (event: Record<string, unknown>): void =>
+      transport.emit('runner.event', { workspaceId, event: { turnId, ...event } });
+    act(() => {
+      transport.emit('runner.turn.started', { workspaceId, turnId });
+      emit({ type: 'assistant_chunk', delta: 'The lighthouse keeper climbed' });
+      emit({ type: 'provider_request' });
+      emit({ type: 'assistant_chunk', delta: 'The lighthouse keeper climbed the stairs. ' });
+      emit({ type: 'assistant_message', content: 'The lighthouse keeper climbed the stairs.' });
+    });
+
+    const spoken = (): unknown[] => transport.invoke.mock.calls
+      .filter(([channel]) => channel === 'session.synthesize')
+      .map((call: unknown[]) => (call[1] as { text: string }).text);
+    await waitFor(() => expect(spoken()).toContainEqual(expect.stringContaining('the stairs')));
+    expect(spoken().filter((text) => String(text).includes('lighthouse'))).toEqual([
+      'The lighthouse keeper climbed the stairs.',
+    ]);
+  });
+
   it('interrupts only voice, preserves the live turn, and queues the continued utterance', async () => {
     const transport = createTransport('Mam dodatkowe pytanie');
     const audio = createAudioPlatform();

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { LentWorkingPictures } from '@moxxy/agent-connection-kit';
 import type { AcpSessionUpdate } from './protocol.js';
-import { AcpTurnTranslator } from './translate.js';
+import { AcpTurnTranslator, shownCall } from './translate.js';
 
 const started = (id: string, tool: string, rawInput: Record<string, unknown>): AcpSessionUpdate => ({
   sessionUpdate: 'tool_call',
@@ -22,6 +22,16 @@ const finished = (id: string, output: string, metadata: Record<string, unknown>,
   status: 'completed',
   content: [{ type: 'content', content: { type: 'text', text: output } }, ...content],
   rawOutput: { output, metadata },
+});
+
+describe('the file tools of OpenCode 2, which call the file `path`', () => {
+  it.each([
+    ['read', 'read', { path: 'src/price.js' }, { name: 'Read', input: { file_path: 'src/price.js' } }],
+    ['write', 'edit', { path: 'notes.txt', content: 'hi' }, { name: 'Write', input: { file_path: 'notes.txt', content: 'hi' } }],
+    ['edit', 'edit', { path: 'notes.txt', oldString: 'hi', newString: 'hello' }, { name: 'Edit', input: { file_path: 'notes.txt', old_string: 'hi', new_string: 'hello' } }],
+  ] as const)('names the file of a %s', (tool, kind, input, shown) => {
+    expect(shownCall(tool, kind, input)).toEqual(shown);
+  });
 });
 
 describe("OpenCode's file changes", () => {

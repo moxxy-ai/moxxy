@@ -73,6 +73,22 @@ describe('chat model runtime', () => {
     expect(blocksOf(rt)).toEqual([]);
   });
 
+  it('drops the words of a request that failed once the next one starts', () => {
+    const rt = createRuntime();
+    applyEvent(rt, userPrompt('Tell me'));
+    applyEvent(rt, evt('provider_request', { provider: 'p', model: 'm' }));
+    applyEvent(rt, evt('reasoning_chunk', { delta: 'old thought' }));
+    applyEvent(rt, chunk('The old '));
+
+    expect(applyEvent(rt, evt('provider_request', { provider: 'p', model: 'm' }))).toBe(true);
+    expect(rt).toMatchObject({ streamingText: '', streamingReasoning: '', streamingSeqs: null });
+    applyEvent(rt, chunk('The new answer'));
+
+    expect(rt.streamingText).toBe('The new answer');
+    applyAction(rt, { type: 'turn_complete', turnId: 'T1', error: null });
+    expect(rt.log.toArray().filter((e) => e.type === 'assistant_message')).toMatchObject([{ content: 'The new answer' }]);
+  });
+
   it('accumulates assistant chunks into streamingText — never into the log (O(1))', () => {
     const rt = createRuntime();
     applyEvent(rt, chunk('hel'));

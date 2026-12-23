@@ -56,7 +56,7 @@ export class AcpTurnTranslator {
     }
   }
 
-  update(update: AcpSessionUpdate): AgentStepEvent[] {
+  update(update: AcpSessionUpdate): ReadonlyArray<AgentStepEvent> {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk': {
         const chunk = textOf(update.content);
@@ -79,10 +79,16 @@ export class AcpTurnTranslator {
       case 'plan':
         return this.plan(update.entries);
       case 'session_info_update':
-        return retryActivity(update);
+        return this.heard(retryActivity(update));
       default:
         return [];
     }
+  }
+
+  /** Signals OpenCode gives beside its words. A request that failed takes the words it brought with it: OpenCode writes them again. */
+  heard(events: ReadonlyArray<AgentStepEvent>): ReadonlyArray<AgentStepEvent> {
+    if (events.some((event) => event.type === 'activity' && (event.phase === 'reconnecting' || event.phase === 'retrying'))) this.text = '';
+    return events;
   }
 
   /** The prompt ended: what the agent said last is its final message. */
@@ -271,14 +277,14 @@ export function shownCall(tool: string, kind: AcpToolKind | undefined, input: Re
     case 'shell':
       return { name: 'Bash', input: pick([['command', 'command'], ['description', 'description'], ['timeout', 'timeout']]) };
     case 'read':
-      return { name: 'Read', input: pick([['filePath', 'file_path'], ['offset', 'offset'], ['limit', 'limit']]) };
-    // An ask about a change names the file as `filepath` and carries its diff.
+      return { name: 'Read', input: pick([['path', 'file_path'], ['filePath', 'file_path'], ['offset', 'offset'], ['limit', 'limit']]) };
+    // OpenCode 2 names the file `path`; an ask about a change names it `filepath` and carries its diff.
     case 'write':
-      return { name: 'Write', input: pick([['filePath', 'file_path'], ['filepath', 'file_path'], ['content', 'content'], ['diff', 'diff']]) };
+      return { name: 'Write', input: pick([['path', 'file_path'], ['filePath', 'file_path'], ['filepath', 'file_path'], ['content', 'content'], ['diff', 'diff']]) };
     case 'edit':
       return {
         name: 'Edit',
-        input: pick([['filePath', 'file_path'], ['filepath', 'file_path'], ['oldString', 'old_string'], ['newString', 'new_string'], ['replaceAll', 'replace_all'], ['diff', 'diff']]),
+        input: pick([['path', 'file_path'], ['filePath', 'file_path'], ['filepath', 'file_path'], ['oldString', 'old_string'], ['newString', 'new_string'], ['replaceAll', 'replace_all'], ['diff', 'diff']]),
       };
     case 'glob':
       return { name: 'Glob', input: pick([['pattern', 'pattern'], ['path', 'path']]) };

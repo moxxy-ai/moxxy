@@ -170,6 +170,10 @@ export async function runDiscordTurn(
     if (renderer.accept(event)) pump.scheduleEdit();
     if (!spokenTurn) return;
     switch (event.type) {
+      case 'provider_request':
+        if (streamed) spokenTurn.messageRestarted();
+        streamed = false;
+        break;
       case 'assistant_chunk':
         streamed = true;
         spokenTurn.text(event.delta);

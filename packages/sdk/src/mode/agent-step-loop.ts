@@ -299,6 +299,14 @@ async function runRound(
   /** The agent's own subagents started in this step, to name them in their later events (one started in an earlier turn goes unnamed). */
   const subagents: SubagentNames = new Map();
   let ranTools = false;
+  // Words streamed since the agent's last message, and whether the request they came from failed since.
+  let unfinished: 'none' | 'streaming' | 'abandoned' = 'none';
+  /** The agent tried the failed request again and does its step from the start: the new request sets the old words aside. */
+  const setAsideAbandoned = async (): Promise<void> => {
+    if (unfinished !== 'abandoned') return;
+    unfinished = 'none';
+    await emit({ ...base, type: 'provider_request', source: 'system', provider: ctx.provider.name, model: ctx.model });
+  };
 
   try {
     ctx.reportActivity?.({ phase: 'connecting' });
@@ -327,6 +335,8 @@ async function runRound(
       switch (event.type) {
         case 'text_delta':
           ctx.reportActivity?.({ phase: 'writing' });
+          await setAsideAbandoned();
+          unfinished = 'streaming';
           await emit({ ...base, type: 'assistant_chunk', source: 'model', delta: event.delta, ...(event.commentary && { commentary: true }) });
           break;
         case 'reasoning_delta':
@@ -334,6 +344,7 @@ async function runRound(
           await emit({ ...base, type: 'reasoning_chunk', source: 'model', delta: event.delta });
           break;
         case 'activity':
+          if (unfinished === 'streaming' && (event.phase === 'reconnecting' || event.phase === 'retrying')) unfinished = 'abandoned';
           ctx.reportActivity?.({
             ...(event.phase !== undefined ? { phase: event.phase } : {}),
             ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
@@ -341,6 +352,7 @@ async function runRound(
           });
           break;
         case 'message':
+          unfinished = 'none';
           lastText = event.text;
           stopReason = event.stopReason ?? 'end_turn';
           await emit({ ...base, type: 'assistant_message', source: 'model', content: event.text, stopReason });
@@ -349,6 +361,7 @@ async function runRound(
           await emit({ ...base, type: 'reasoning_message', source: 'model', content: event.text });
           break;
         case 'tool_call':
+          await setAsideAbandoned();
           open.add(event.callId);
           ranTools = true;
           await emit({

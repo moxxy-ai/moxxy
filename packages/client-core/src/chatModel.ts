@@ -527,6 +527,17 @@ export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
     rt.rev += 1;
     return true;
   }
+  if (event.type === 'provider_request') {
+    // A new request writes its reply from the start: words still unfinished are those of one that failed.
+    if (rt.streamingText === '' && rt.streamingReasoning === '') return false;
+    if (rt.streamingSeqs !== null && event.seq <= rt.streamingSeqs.last) return false;
+    rt.streamingText = '';
+    rt.streamingSeqs = null;
+    rt.streamingCommentary = false;
+    rt.streamingReasoning = '';
+    rt.rev += 1;
+    return true;
+  }
   if (event.type === 'reasoning_chunk') {
     // Live thinking preview — accumulate ephemerally like assistant_chunk.
     rt.streamingReasoning += event.delta;

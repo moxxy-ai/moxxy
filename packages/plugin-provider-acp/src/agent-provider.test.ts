@@ -1090,6 +1090,32 @@ describe('subagents OpenCode runs in the background', () => {
   });
 });
 
+describe('an answer OpenCode writes again after its request failed', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+  it.each([
+    ['1', (turn: Parameters<OpenCodeScene>[0]) => turn.server.emit('session.status', { sessionID: turn.session.id, status: { type: 'retry', attempt: 1, message: 'Provider is overloaded', next: Date.now() + 1000 } })],
+    ['2', (turn: Parameters<OpenCodeScene>[0]) => turn.server.update(turn.session, { sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': { attempt: 2, error: { type: 'provider.transport', message: 'Connection lost' } } } })],
+  ])('keeps only the new words, as OpenCode %s reports the retry', async (_version, fail) => {
+    const { session } = connect(
+      async (turn) => {
+        turn.say('The old ');
+        await settle();
+        fail(turn);
+        await settle();
+        turn.say('The new answer.');
+      },
+      { api: true },
+    );
+
+    const events = await collectTurn(session, 'Tell me');
+
+    expect(said(events)).toEqual(['The new answer.']);
+    // The live preview starts over with them.
+    const after = events.slice(events.findLastIndex((e) => e.type === 'provider_request'));
+    expect(after.map((e) => (e.type === 'assistant_chunk' ? e.delta : '')).join('')).toBe('The new answer.');
+  });
+});
+
 describe("OpenCode's account limit", () => {
   it('shows the limit as reached when OpenCode stops to wait for it, and ends the turn instead of letting it wait for hours', async () => {
     const { opencode, session } = connect(
