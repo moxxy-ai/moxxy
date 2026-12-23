@@ -1239,6 +1239,38 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   background: var(--color-main-bg);
 }
 
+/* --- No workspace: the empty-desk-list state ------------------- */
+
+.no-workspace {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.no-workspace__inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-12);
+  text-align: center;
+  max-width: 360px;
+  padding: var(--space-24);
+}
+
+.no-workspace__inner h1 {
+  margin: 0;
+  font-size: var(--type-title);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.no-workspace__inner p {
+  margin: 0;
+  font-size: var(--type-ui);
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
 .instrument {
   height: var(--frame-bar);
   min-height: var(--frame-bar);
