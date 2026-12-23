@@ -31,6 +31,11 @@ it('lends the real Moxxy tool catalog and skills without duplicating native tool
   for (const name of ['Bash', 'Write', 'Edit', 'Read']) expect(agent.ownTools.has(name)).toBe(true);
 });
 
+it("hears Moxxy's rules with the first message, since agy only files an MCP server's instructions away", async () => {
+  const { agent } = await import('./index.js');
+  expect(agent.rulesWithFirstMessage).toBe(true);
+});
+
 it('requires per-session approval of native writes and commands and never opts into extra credits', async () => {
   const { agentArguments } = await import('./connection.js');
   const args = agentArguments();

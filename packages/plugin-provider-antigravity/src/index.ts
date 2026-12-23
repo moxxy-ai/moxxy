@@ -12,6 +12,8 @@ export const agent: AcpAgentSpec = {
   loginCommand: 'agy acp --login',
   mcpServerName: 'moxxy',
   catalog: true,
+  // agy saves an MCP server's instructions to a file the model opens only when it looks up a tool.
+  rulesWithFirstMessage: true,
   interactiveMode: 'default',
   moxxyToolPrefix: 'mcp_moxxy_',
   ownTools: new Set(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'load_skill', 'load_tool', 'synthesize_skill', 'reload_skills']),

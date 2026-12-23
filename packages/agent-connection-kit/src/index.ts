@@ -10,7 +10,7 @@ export {
 } from './mcp-server.js';
 export { LOAD_SKILL, readSkill, sameSkills, skillsForAgent, skillTool } from './agent-skills.js';
 export { agentMcpSources, loadMcpSourceChoices, mcpSourceChoices, routeMcpServers, setMcpSourceChoice, type AgentMcpServer, type McpRoute, type McpSourcesChat } from './mcp-sources.js';
-export { toolServerKey, mcpServerKey, idleToolsHandler, mcpToolsFrom, moxxyToolsHandler, sameToolNames, toMcpResult, withoutOwnMcpServers, type MoxxyToolsOptions } from './moxxy-tools.js';
+export { AGENT_RULES_NOTE, toolServerKey, mcpServerKey, idleToolsHandler, mcpToolsFrom, moxxyToolsHandler, sameToolNames, toMcpResult, withoutOwnMcpServers, type MoxxyToolsOptions } from './moxxy-tools.js';
 export { LentWorkingPictures } from './lent-pictures.js';
 export {
   JsonRpcError,

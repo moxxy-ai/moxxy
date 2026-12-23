@@ -14,6 +14,18 @@ export const SELF_REFERENCE_NOTE =
   'If asked to repeat "Wróciłem", output exactly "Wróciłem". If asked what you just did, say "Przytoczyłam te słowa".';
 
 /**
+ * A model that goes straight to its tools can work for a minute before its
+ * first word, and the user cannot tell whether it understood the request.
+ * It leaves the final reply out on purpose: measured live, a clause about
+ * exact replies made an agent answer "The count is 1." where only the number
+ * was asked for.
+ */
+export const SAY_FIRST_NOTE =
+  'Never begin a request with a silent tool call: first write one short sentence on what you are about to do, ' +
+  'in the language of the request (for example "Okay, I\'ll take the screenshots."), then call the tool in the ' +
+  'same turn. Do it for quick look-ups too.';
+
+/**
  * A turn ends when the model answers without calling a tool, so a model that
  * reports the first failed step and offers to go on leaves the user typing
  * "continue". This names when ending early is right and when it is not.
@@ -44,6 +56,7 @@ export const AGENT_CONDUCT = [
     'choice the user already settled — dates, one-way or return, sizes, names, filters — unless the user ' +
     'changed it, and check that the result shows them before you report.',
   SELF_REFERENCE_NOTE,
+  SAY_FIRST_NOTE,
   'For a missing credential, use env_share with the vault name and the integration that needs it. ' +
     'Use the returned reference. Never request the value in chat, read it back, or put it in a tool argument. ' +
     'Without a private prompt, direct the person to moxxy env share NAME in their terminal.',

@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v3';
-import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, autoApproveFromEvents, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type Skill, type ToolDef } from '@moxxy/sdk';
+import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, autoApproveFromEvents, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type Skill, type ToolDef } from '@moxxy/sdk';
 import { buildSynthesizeSkillPlugin, collectTurn, newTurnId, type Session } from '@moxxy/core';
 import { FakeProvider, addFakeProvider, createFakeSession, textReply } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
@@ -24,11 +24,11 @@ afterEach(async () => {
   await Promise.all(sessions.splice(0).map((session) => session.close()));
 });
 
-function connect(scene: OpenCodeScene, defaults: FakeOpenCodeDefaults = {}, model = 'opencode/big-pickle') {
+function connect(scene: OpenCodeScene, defaults: FakeOpenCodeDefaults = {}, model = 'opencode/big-pickle', agent = OPENCODE_AGENT) {
   const opencode = new FakeOpenCode(scene, defaults);
   const pool = new AgentSessionPool<AcpAgentSession>({ limit: 4 });
   pools.push(pool);
-  const provider = new AcpAgentProvider({ startAgent: opencode.start, readRules: opencode.readRules, readMcpServers: opencode.readMcpServers, sessions: pool, model });
+  const provider = new AcpAgentProvider({ agent, startAgent: opencode.start, readRules: opencode.readRules, readMcpServers: opencode.readMcpServers, sessions: pool, model });
   const session = createFakeSession({ provider, cwd: '/work/app' });
   sessions.push(session);
   session.pluginHost.registerStatic(defaultModePlugin);
@@ -234,6 +234,45 @@ describe('a turn on the OpenCode agent connection', () => {
     expect(note?.text).toContain('### Turn 1\nPerson: use port 5433\nAgent: port 5433 it is');
     expect(prompt?.text).toBe('which port?');
     expect(second?.prompt).toEqual([{ type: 'text', text: 'thanks' }]);
+  });
+
+  describe("an agent that keeps an MCP server's instructions out of its prompt", () => {
+    const FILES_INSTRUCTIONS_AWAY = { ...OPENCODE_AGENT, rulesWithFirstMessage: true };
+    type Sent = { prompt: Array<{ text: string }> };
+
+    it("gets Moxxy's two rules once, beside the first message of its session, which stays as the person wrote it", async () => {
+      const { opencode, session } = connect(async (turn) => turn.say('ok'), {}, undefined, FILES_INSTRUCTIONS_AWAY);
+
+      await collectTurn(session, 'fix the test');
+      await collectTurn(session, 'thanks');
+
+      const [first, second] = opencode.last.sent('session/prompt') as Sent[];
+      const [rules, message, ...rest] = first?.prompt ?? [];
+      expect(rules?.text).toContain(SELF_REFERENCE_NOTE);
+      expect(rules?.text).toContain(SAY_FIRST_NOTE);
+      expect(message?.text).toBe('fix the test');
+      expect(rest).toEqual([]);
+      expect(second?.prompt).toEqual([{ type: 'text', text: 'thanks' }]);
+    });
+
+    it('is not told again when its session is loaded, and is when a new one replaces a lost one', async () => {
+      const { opencode, session, pool } = connect(async (turn) => turn.say('ok'), {}, undefined, FILES_INSTRUCTIONS_AWAY);
+      await collectTurn(session, 'use port 5433');
+
+      await pool.close(String(session.id));
+      await collectTurn(session, 'which port?');
+      const [loaded] = opencode.last.sent('session/prompt') as Sent[];
+      await pool.close(String(session.id));
+      opencode.saved.clear();
+      await collectTurn(session, 'and now?');
+      const [replaced] = opencode.last.sent('session/prompt') as Sent[];
+
+      expect(loaded?.prompt).toEqual([{ type: 'text', text: 'which port?' }]);
+      expect(replaced?.prompt).toHaveLength(3);
+      expect(replaced?.prompt[0]?.text).toContain(SAY_FIRST_NOTE);
+      expect(replaced?.prompt[1]?.text).toMatch(/^Your earlier session for this Moxxy conversation no longer exists/);
+      expect(replaced?.prompt[2]?.text).toBe('and now?');
+    });
   });
 
   it('lends OpenCode recall, which searches the whole conversation, beside the tools it lacks', () => {
