@@ -73,6 +73,7 @@ import {
   type CodexToolCall,
 } from './translate.js';
 import { accountLimitFrom, failedOnUsageLimit } from './account-limit.js';
+import { retryPhase } from './retry.js';
 import { CodexSubagents, labelOf } from './subagents.js';
 import { readImageFile } from './view-image.js';
 
@@ -735,6 +736,9 @@ export class CodexAgentSession implements LiveSession {
         continue;
       }
       if (change) continue;
+      // Whatever Codex sends says it is there, also what shows nothing in the chat (a command's output, a helper's work).
+      // Said after the settings: nothing may come between approvals loosened elsewhere and setting them back.
+      yield { type: 'activity' };
       if (item.method === 'account/rateLimits/updated') {
         const limit = accountLimitFrom((params.rateLimits ?? {}) as CodexRateLimitSnapshot);
         if (limit) {
@@ -754,6 +758,7 @@ export class CodexAgentSession implements LiveSession {
         if (!turn) continue;
         this.myTurns.add(turn.id);
         this.activeTurn = turn.id;
+        yield { type: 'activity', phase: 'connecting' };
         if (req.signal.aborted) void this.interrupt();
         // A goal turn Codex started by itself takes what waited for its next message.
         else if (this.pendingNotes.length > 0) await this.steerPending(turn.id);
@@ -799,7 +804,9 @@ export class CodexAgentSession implements LiveSession {
       }
       if (item.method === 'error') {
         const error = params.error as { message?: unknown; codexErrorInfo?: unknown } | undefined;
-        if (params.willRetry !== true && error && typeof error.message === 'string') {
+        if (params.willRetry === true) {
+          if (this.belongsHere(params)) yield { type: 'activity', phase: retryPhase(error?.codexErrorInfo) };
+        } else if (error && typeof error.message === 'string') {
           this.lastError = error.message;
           this.lastErrorInfo = error.codexErrorInfo;
         }

@@ -698,3 +698,53 @@ describe('chatStore history loading', () => {
     expect(calls()).toBeLessThanOrEqual(25);
   });
 });
+
+describe('chatStore live turn activity', () => {
+  it('preserves events array reference across live activity heartbeats and ignores hidden turns', () => {
+    const id = ws();
+    const prompt = userPrompt('run long task', 'T-live');
+    const startTs = prompt.ts + 1_000;
+    const heartbeatTs = prompt.ts + 5_000;
+    chatStore.dispatch(id, { type: 'send_started', turnId: 'T-live', ts: startTs });
+    chatStore.dispatch(id, { type: 'event', event: prompt });
+    const before = chatStore.getChat(id);
+
+    chatStore.dispatch(id, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'T-live' as never, ts: heartbeatTs, phase: 'thinking' },
+    });
+    const after = chatStore.getChat(id);
+
+    expect(after.events).toBe(before.events);
+    expect(after.liveActivity).toMatchObject({ phase: 'thinking', lastActivityAtMs: heartbeatTs });
+
+    chatStore.hideTurn('T-hidden');
+    chatStore.dispatch(id, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'T-hidden' as never, ts: heartbeatTs + 4_000, phase: 'writing' },
+    });
+    expect(chatStore.getChat(id).liveActivity?.phase).toBe('thinking');
+    chatStore.unhideTurn('T-hidden');
+
+    chatStore.dispatch(id, { type: 'turn_complete', turnId: 'T-live', error: null });
+    expect(chatStore.getChat(id).liveActivity).toBeNull();
+  });
+
+  it('does not mark a chat in the background as unread for a live signal, only for something to read', () => {
+    const bg = ws();
+    chatStore.dispatch(bg, { type: 'send_started', turnId: 'T-bg', ts: 1_000 });
+    chatStore.setActive(bg);
+    chatStore.setActive(ws());
+    const signal = (ts: number) =>
+      chatStore.dispatch(bg, { type: 'turn_activity', activity: { sessionId: 'S' as never, turnId: 'T-bg' as never, ts, phase: 'thinking' } });
+
+    signal(2_000);
+    signal(3_000);
+    expect(chatStore.hasUnread(bg)).toBe(false);
+
+    chatStore.dispatch(bg, { type: 'event', event: assistant('Here it is.', 'T-bg') });
+    signal(Date.now());
+    expect(chatStore.hasUnread(bg)).toBe(true);
+    expect(chatStore.unreadWorkspaces()).toContain(bg);
+  });
+});

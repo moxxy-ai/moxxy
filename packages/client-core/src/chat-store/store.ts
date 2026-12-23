@@ -548,6 +548,7 @@ class ChatStore {
     // Background turns (e.g. AI skill drafting) never touch the transcript —
     // drop every event/lifecycle tagged with a hidden turn id.
     if (action.type === 'event' && this.hiddenTurns.has(action.event.turnId)) return;
+    if (action.type === 'turn_activity' && this.hiddenTurns.has(String(action.activity.turnId))) return;
     if (action.type === 'turn_complete' && this.hiddenTurns.has(action.turnId)) {
       this.hiddenTurns.delete(action.turnId);
       return;
@@ -599,12 +600,14 @@ class ChatStore {
       return;
     }
 
+    const allSeen = slot.lastSeenRev === slot.rt.rev;
     const changed = applyAction(slot.rt, action);
     if (!changed) return;
     // The runner persists every committed event to its authoritative log (the
     // events streamed in here originate from it), so the store keeps no durable
     // copy of its own — history is paged back from the runner on next open.
-    if (this.activeId === workspaceId) slot.lastSeenRev = slot.rt.rev;
+    // A live signal brings nothing to read, so it leaves a chat in the background as read as it was.
+    if (this.activeId === workspaceId || (allSeen && action.type === 'turn_activity')) slot.lastSeenRev = slot.rt.rev;
     this.unreadDirty = true;
     this.emit();
   }

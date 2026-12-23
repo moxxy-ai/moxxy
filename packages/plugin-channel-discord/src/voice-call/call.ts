@@ -30,6 +30,8 @@ export interface CallTurnListener {
   text(delta: string): void;
   /** One message of the reply is complete. */
   messageEnded(): void;
+  /** The message broke off and the agent writes it again from its start. */
+  messageRestarted(): void;
   /** An approved tool call starts; `input` only picks how the step is named. */
   toolStarted(callId: string, name: string, input: unknown): void;
   toolFinished(callId: string, ok: boolean): void;
@@ -165,6 +167,7 @@ export class VoiceCall {
           reply.write(delta);
         },
         messageEnded: () => reply.endMessage(),
+        messageRestarted: () => reply.restartMessage(),
         toolStarted: (callId, name, input) => this.feedback.toolApproved(callId, name, input),
         toolFinished: (callId, ok) => this.feedback.toolResult(callId, ok),
       });

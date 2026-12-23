@@ -4,6 +4,7 @@ import type { StopReason } from './provider-utils.js';
 import type { QuestionAskOptions, QuestionItem, QuestionOutcome } from './question.js';
 import type { AgentAccountLimit } from './agent-account-limit.js';
 import type { Skill } from './skill.js';
+import type { TurnActivitySignal } from './turn-activity.js';
 
 /** Which copy of an MCP server a vendor agent uses: its own, or the one Moxxy lends it. */
 export type McpEntrySource = 'agent' | 'moxxy';
@@ -140,7 +141,9 @@ export type ProviderEvent =
    * Codex reasoning encrypted_content) that must be replayed verbatim;
    * `redacted` marks reasoning that must never be displayed.
    */
-  | { readonly type: 'reasoning_signature'; readonly signature?: string; readonly redacted?: boolean; readonly encrypted?: string; readonly replayItem?: ReasoningReplayItem };
+  | { readonly type: 'reasoning_signature'; readonly signature?: string; readonly redacted?: boolean; readonly encrypted?: string; readonly replayItem?: ReasoningReplayItem }
+  /** Ephemeral live progress or liveness heartbeat (not persisted to the event log). */
+  | ({ readonly type: 'activity' } & TurnActivitySignal);
 
 export interface TokenUsage {
   /** Non-cached prompt tokens. Providers whose raw usage includes cached
@@ -772,4 +775,6 @@ export type AgentStepEvent =
   | { readonly type: 'context_used'; readonly tokens: number }
   /** The context window the agent runs the model with, as it reports it after a response. */
   | { readonly type: 'context_window'; readonly model: string; readonly tokens: number }
+  /** Ephemeral live progress or liveness heartbeat (not persisted to the event log). */
+  | ({ readonly type: 'activity' } & TurnActivitySignal)
   | { readonly type: 'error'; readonly message: string; readonly retryable: boolean };

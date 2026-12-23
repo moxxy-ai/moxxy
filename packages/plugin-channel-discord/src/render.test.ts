@@ -5,6 +5,14 @@ import { DiscordTurnRenderer, splitForDiscord } from './render.js';
 const ev = (partial: Record<string, unknown>): MoxxyEvent => partial as unknown as MoxxyEvent;
 
 describe('DiscordTurnRenderer', () => {
+  it('drops the words of a failed request once the next one starts', () => {
+    const r = new DiscordTurnRenderer();
+    r.accept(ev({ type: 'assistant_chunk', delta: 'The old ' }));
+    r.accept(ev({ type: 'provider_request', provider: 'p', model: 'm' }));
+    r.accept(ev({ type: 'assistant_chunk', delta: 'The new answer' }));
+    expect(r.finalText()).toBe('The new answer');
+  });
+
   it('accumulates chunks, prefers the final assistant message, reports updates', () => {
     const r = new DiscordTurnRenderer();
     expect(r.accept(ev({ type: 'assistant_chunk', delta: 'Hel' }))).toBe(true);

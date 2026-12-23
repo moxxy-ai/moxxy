@@ -184,6 +184,23 @@ describe('a reply spoken sentence by sentence', () => {
     expect(s.played).toEqual(['Potem to.']);
   });
 
+  it('does not say the unfinished half of a sentence the agent then writes again', async () => {
+    const s = speaker();
+    const asked: string[] = [];
+    const reply = new SpokenReply(s.output, async (text) => {
+      asked.push(text);
+      return null;
+    });
+
+    reply.write('The build passed');
+    reply.restartMessage();
+    reply.write('The build passed without warnings.');
+    reply.end();
+    await reply.done;
+
+    expect(asked).toEqual(['The build passed without warnings.']);
+  });
+
   it('voices each sentence in its own language, for a voice that has several', async () => {
     const s = speaker();
     const asked: Array<[string, string]> = [];

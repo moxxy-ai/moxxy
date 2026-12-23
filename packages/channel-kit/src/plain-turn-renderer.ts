@@ -19,6 +19,11 @@ export class PlainTurnRenderer {
       this.streamed += event.delta;
       return true;
     }
+    if (event.type === 'provider_request' && this.streamed) {
+      // A new request writes its reply from the start: words still unfinished are those of one that failed.
+      this.streamed = '';
+      return true;
+    }
     if (event.type === 'assistant_message') {
       this.finalText = event.content;
       return true;

@@ -602,7 +602,7 @@ export class AcpAgentSession implements LiveSession {
           yield* this.answer(item, req, translator, declines);
           continue;
         case 'api':
-          yield* item.events;
+          yield* translator.heard(item.events);
           continue;
         case 'note':
           yield* this.shown(item.params, translator, req);
@@ -707,7 +707,7 @@ export class AcpAgentSession implements LiveSession {
             continue;
           }
           case 'api':
-            yield* item.events;
+            yield* translator.heard(item.events);
             continue;
           case 'note':
             yield* this.shown(item.params, translator, req);
@@ -731,6 +731,8 @@ export class AcpAgentSession implements LiveSession {
   private *shown(params: unknown, translator: AcpTurnTranslator, req: AgentStepRequest): Generator<AgentStepEvent> {
     const { sessionId, update } = (params ?? {}) as { sessionId?: unknown; update?: AcpSessionUpdate };
     if (sessionId !== this.sessionId || !update) return;
+    // Whatever the agent sends says it is there, also what shows nothing in the chat.
+    yield { type: 'activity' };
     yield* this.contextOf(update, req.model);
     yield* this.withHeldSteps(translator.update(update));
   }
@@ -780,8 +782,10 @@ export class AcpAgentSession implements LiveSession {
     if (news.workChanged) this.reportWork();
     if (news.status) {
       this.agentBusy = news.status === 'busy';
-      if (this.agentBusy) this.clearSettle();
-      else if (this.agentTurnPending || this.readingOwnTurn) this.settleSoon();
+      if (this.agentBusy) {
+        this.clearSettle();
+        if (this.inTurn) this.inbox.push({ kind: 'api', events: [{ type: 'activity', ...(news.retrying ? { phase: 'retrying' as const } : {}) }] });
+      } else if (this.agentTurnPending || this.readingOwnTurn) this.settleSoon();
     }
     // OpenCode would wait for the reset, hours maybe, retrying: the turn ends on the limit, as Claude's does.
     if (news.limitReached && this.inTurn && !this.limitShown) {
@@ -877,7 +881,7 @@ export class AcpAgentSession implements LiveSession {
   private dismissQueued(): void {
     for (const item of this.inbox.drain()) {
       if (item.kind === 'ended') this.inbox.push(item);
-      else if (item.kind === 'api') this.report(item.events.filter((event) => event.type !== 'account_limit'));
+      else if (item.kind === 'api') this.report(item.events.filter((event) => event.type !== 'account_limit' && event.type !== 'activity'));
       else if (item.kind === 'moxxy-tool') item.resolve({ ok: false, message: 'No Moxxy turn is running, so the tool cannot run now.' });
       else if (item.kind === 'request') {
         try {

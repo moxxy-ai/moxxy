@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { buildRenderNodes, type WorkNode } from '@moxxy/client-core';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildRenderNodes, type LiveTurnActivity, type WorkNode } from '@moxxy/client-core';
 import { asEventId, asTurnId, asSessionId, asToolCallId, type MoxxyEvent } from '@moxxy/sdk';
 import { transcriptNodes } from './transcript-nodes';
 import { WorkGroupView } from './WorkGroupView';
@@ -18,6 +18,21 @@ const group = (over: Partial<WorkNode> = {}): WorkNode => ({
   endedAtMs: 252_000,
   ...over,
 });
+
+const trail = (): ReadonlyArray<string | null> =>
+  within(screen.queryByRole('list', { name: 'Done so far' }) ?? document.createElement('ul')).queryAllByRole('listitem').map((line) => line.textContent);
+
+const working = (name: string, input: Record<string, unknown>): WorkNode => {
+  const base = { sessionId: asSessionId('s'), turnId: asTurnId('t'), seq: 1, ts: 0, callId: asToolCallId('c') };
+  return group({
+    active: true, steps: 1, endedAtMs: null,
+    nodes: [{ kind: 'block', block: {
+      kind: 'tool-call', id: 'done',
+      request: { ...base, id: asEventId('q'), type: 'tool_call_requested', source: 'model', name, input },
+      outcome: { ...base, id: asEventId('r'), type: 'tool_result', source: 'tool', ok: true, output: 'ok' },
+    } }],
+  });
+};
 
 describe('workGroupLabel', () => {
   it('says how long the agent worked and in how many steps', () => {
@@ -61,15 +76,16 @@ describe('WorkGroupView', () => {
     request('wrapper', 'execute', { code: 'internal source' });
     events.push({ ...base(), source: 'model', type: 'reasoning_message', content: 'internal thought' });
     rerender(view());
-    expect(status).toHaveTextContent('Opened keengamer.com');
+    expect(status).toHaveTextContent('Thinking…');
+    expect(trail()).toEqual(['Opened keengamer.com']);
     request('back', 'browser_history', { action: 'back' });
     rerender(view());
     expect(status).toHaveTextContent('Going back to the previous page');
     result('back');
     result('wrapper');
     rerender(view());
-    expect(status).toHaveTextContent('Returned to the previous page');
-    expect(status).not.toHaveTextContent(/password|private|internal/);
+    expect(trail()).toEqual(['Opened keengamer.com', 'Returned to the previous page']);
+    expect(document.body).not.toHaveTextContent(/password|private|internal source|internal thought/);
     // The comment sits directly above the ongoing activity.
     events.push({ ...base(), source: 'model', type: 'assistant_message', stopReason: 'tool_use', content: 'I’m checking the article title.' });
     rerender(view());
@@ -82,7 +98,27 @@ describe('WorkGroupView', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Inspecting the page');
     result('inspect');
     rerender(view());
-    expect(screen.getByRole('status')).toHaveTextContent('Inspected the page');
+    expect(trail()).toEqual(['Inspected the page']);
+  });
+
+  it('lists what is done above what runs now, and moves it into the opened history', () => {
+    const { rerender } = render(<WorkGroupView group={working('Read', { file_path: 'src/a.ts' })}>{() => <p>All steps</p>}</WorkGroupView>);
+    const list = screen.getByRole('list', { name: 'Done so far' });
+    expect(within(list).getByText('Read a.ts')).toBeVisible();
+    expect(list.compareDocumentPosition(screen.getByRole('button')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Only what happens now is read out as it changes.
+    expect(within(list).queryByRole('status')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button'));
+    expect(screen.queryByRole('list', { name: 'Done so far' })).toBeNull();
+    expect(screen.getByText('All steps')).toBeVisible();
+    fireEvent.click(screen.getByRole('button'));
+
+    // Words of the answer take its place, and the finished turn keeps none of it.
+    rerender(<WorkGroupView group={working('Read', { file_path: 'src/a.ts' })} writing>{() => null}</WorkGroupView>);
+    expect(trail()).toEqual([]);
+    rerender(<WorkGroupView group={{ ...working('Read', { file_path: 'src/a.ts' }), active: undefined }}>{() => null}</WorkGroupView>);
+    expect(trail()).toEqual([]);
   });
 
   it('updates one disclosure through alternating thoughts, browser tools and a failed attempt', () => {
@@ -109,9 +145,9 @@ describe('WorkGroupView', () => {
     events.push({ ...base(), source: 'tool', type: 'tool_result', callId: asToolCallId('a'), ok: false, output: 'Missing link' });
     events.push({ ...base(), source: 'model', type: 'tool_call_requested', callId: asToolCallId('b'), name: 'browser_snapshot', input: {} });
     rerender(active());
-    expect(screen.getByRole('button', { name: /Reading 1 page.*1 failed.*3 steps/ })).toBe(header);
+    expect(screen.getByRole('button', { name: /Reading the page.*1 failed.*3 steps/ })).toBe(header);
     expect(header).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('status')).toHaveTextContent('Reading 1 page');
+    expect(screen.getByRole('status')).toHaveTextContent('Reading the page');
     expect(header).not.toHaveTextContent('return browser');
     expect(screen.getByText('Technical history')).toBeVisible();
   });
@@ -139,7 +175,7 @@ describe('WorkGroupView', () => {
     expect(face).toBeVisible();
     expect(face?.closest('[aria-hidden="true"]')).not.toBeNull();
     rerender(view({ ...first, nodes: [...first.nodes, { kind: 'block', block: retry }], steps: 2 }));
-    expect(header).toHaveTextContent('Clicking Article link');
+    expect(header).toHaveTextContent('Clicking “Article link”');
     expect(header.querySelector('img')).toBe(face);
     fireEvent.click(header);
     expect(screen.getByRole('button', { name: /browser.click.*failed/i })).toBeVisible();
@@ -194,4 +230,170 @@ it('crossfades a changed caption while keeping the working mark, button and acce
   const caption = status.firstElementChild;
   rerender(view('new thought with more tokens'));
   expect(status.firstElementChild).toBe(caption);
+});
+
+describe('WorkGroupView live wait, silence, recovery, and disconnect states', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows live thinking progress with elapsed time, surfaces true silence, auto-recovers on next event, and clears on finish', () => {
+    vi.useFakeTimers();
+    const t0 = 1_700_000_000_000;
+    vi.setSystemTime(t0);
+
+    const activeWork = group({ active: true, awaitingFirstWords: true, steps: 0, startedAtMs: t0, endedAtMs: null });
+    const renderLive = (
+      work: WorkNode,
+      liveActivity: LiveTurnActivity | null,
+      opts: { waitingForApproval?: boolean; connectionPhase?: 'connected' | 'reconnecting' | 'failed' } = {},
+    ) => (
+      <WorkGroupView
+        group={work}
+        liveActivity={liveActivity}
+        waitingForApproval={opts.waitingForApproval}
+        connectionPhase={opts.connectionPhase}
+      >
+        {() => null}
+      </WorkGroupView>
+    );
+
+    const { rerender } = render(
+      renderLive(activeWork, {
+        turnId: 't1',
+        phase: 'thinking',
+        toolName: null,
+        detail: null,
+        startedAtMs: t0,
+        lastActivityAtMs: t0,
+      }),
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Thinking…');
+
+    // Heartbeats keep arriving over 84 seconds → elapsed time ticks, NO silence notice.
+    act(() => {
+      vi.advanceTimersByTime(84_000);
+    });
+    rerender(
+      renderLive(activeWork, {
+        turnId: 't1',
+        phase: 'thinking',
+        toolName: null,
+        detail: null,
+        startedAtMs: t0,
+        lastActivityAtMs: t0 + 83_000,
+      }),
+    );
+    expect(screen.getByRole('button')).toHaveTextContent('1m 24s');
+    expect(screen.getByRole('button')).not.toHaveTextContent(/No update/);
+
+    // Now true stream silence for 3 full minutes → shows calm silence message without failing.
+    act(() => {
+      vi.advanceTimersByTime(181_000);
+    });
+    expect(screen.getByRole('button')).toHaveTextContent('No update for 3m');
+
+    // A new signal arrives (preparing Write) → silence clears automatically.
+    const nowAfterSilence = Date.now();
+    rerender(
+      renderLive(activeWork, {
+        turnId: 't1',
+        phase: 'preparing_tool',
+        toolName: 'Write',
+        detail: null,
+        startedAtMs: t0,
+        lastActivityAtMs: nowAfterSilence,
+      }),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Drafting a file…');
+    expect(screen.getByRole('button')).not.toHaveTextContent(/No update/);
+
+    // Waiting for approval is distinguished from waiting on model.
+    rerender(
+      renderLive(
+        activeWork,
+        { turnId: 't1', phase: 'thinking', toolName: null, detail: null, startedAtMs: t0, lastActivityAtMs: nowAfterSilence },
+        { waitingForApproval: true },
+      ),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for approval…');
+
+    // Actual disconnect is distinguished from waiting on model.
+    rerender(
+      renderLive(
+        activeWork,
+        { turnId: 't1', phase: 'thinking', toolName: null, detail: null, startedAtMs: t0, lastActivityAtMs: nowAfterSilence },
+        { connectionPhase: 'reconnecting' },
+      ),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Reconnecting…');
+    rerender(
+      renderLive(
+        activeWork,
+        { turnId: 't1', phase: 'thinking', toolName: null, detail: null, startedAtMs: t0, lastActivityAtMs: nowAfterSilence },
+        { connectionPhase: 'failed' },
+      ),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Connection lost');
+
+    // Turn finishes → work indicator and live meta vanish, replaced by collapsed duration.
+    rerender(
+      renderLive(group({ active: undefined, steps: 2, startedAtMs: t0, endedAtMs: t0 + 266_000 }), null, {
+        connectionPhase: 'connected',
+      }),
+    );
+    const settled = screen.getByRole('button');
+    expect(settled).toHaveTextContent('Worked for 4m 26s');
+    expect(settled).not.toHaveTextContent(/No update|Thinking|Connection lost/);
+    expect(settled.querySelector('img')).toBeNull();
+  });
+
+  it('counts from the start of the work, not from when this window began to watch it', () => {
+    vi.useFakeTimers();
+    const now = 1_700_000_000_000;
+    vi.setSystemTime(now);
+
+    render(
+      <WorkGroupView
+        group={group({ active: true, steps: 0, startedAtMs: now - 240_000, endedAtMs: null })}
+        liveActivity={{ turnId: 't1', phase: 'connecting', toolName: null, detail: null, startedAtMs: now, lastActivityAtMs: now }}
+      >
+        {() => null}
+      </WorkGroupView>,
+    );
+
+    expect(screen.getByRole('button')).toHaveTextContent('4m');
+  });
+
+  it('keeps the clock on a command that runs for minutes without a word', () => {
+    vi.useFakeTimers();
+    const now = 1_700_000_000_000;
+    vi.setSystemTime(now);
+    const running = group({
+      active: true, steps: 1, startedAtMs: now - 185_000, endedAtMs: null,
+      nodes: [{
+        kind: 'block',
+        block: {
+          kind: 'tool-call', id: 'tc', outcome: null,
+          request: {
+            id: asEventId('r'), seq: 1, ts: now - 185_000, sessionId: asSessionId('s'), turnId: asTurnId('t1'),
+            type: 'tool_call_requested', source: 'model', callId: asToolCallId('c'), name: 'Bash', input: { command: 'pnpm test' },
+          },
+        },
+      }],
+    });
+
+    render(
+      <WorkGroupView
+        group={running}
+        liveActivity={{ turnId: 't1', phase: null, toolName: null, detail: null, startedAtMs: now - 185_000, lastActivityAtMs: now - 185_000 }}
+      >
+        {() => null}
+      </WorkGroupView>,
+    );
+
+    expect(screen.getByRole('button')).toHaveTextContent('3m 5s');
+    expect(screen.getByRole('button')).not.toHaveTextContent(/No update/);
+  });
 });

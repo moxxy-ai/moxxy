@@ -108,6 +108,14 @@ export function runsWithoutAsking(mode: ClaudePermissionMode | undefined): boole
   return mode === 'bypassPermissions' || mode === 'auto';
 }
 
+/** Older Claude models (4.5 and earlier) reject adaptive thinking options. */
+const NO_ADAPTIVE_THINKING = /^claude-(?:3\b|(?:opus|sonnet|haiku)-4(?:-[0-5])?(?:-\d{8})?(?:$|\[))/i;
+
+/** Whether `model` supports adaptive thinking with summarized display in Claude Agent SDK. */
+export function supportsAdaptiveThinking(model: string): boolean {
+  return !NO_ADAPTIVE_THINKING.test(model.trim());
+}
+
 /**
  * The permission mode a new Claude starts in; `undefined` keeps the mode from
  * the person's Claude settings. `ownMode` is that mode when the conversation
@@ -255,6 +263,7 @@ export class ClaudeAgentSession implements LiveSession {
         cwd: settings.cwd,
         model: settings.model,
         ...(settings.effort ? { effort: settings.effort } : {}),
+        ...(supportsAdaptiveThinking(settings.model) ? { thinking: { type: 'adaptive', display: 'summarized' } } : {}),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         ...(settings.executable ? { pathToClaudeCodeExecutable: settings.executable } : {}),
         ...(settings.permissionMode ? { permissionMode: settings.permissionMode } : {}),
@@ -284,11 +293,12 @@ export class ClaudeAgentSession implements LiveSession {
   }
 
   /** Whether this Claude was started with what the turn needs (settings a running Claude cannot change). */
-  fits(settings: Pick<ClaudeSessionSettings, 'effort' | 'executable' | 'cwd'>): boolean {
+  fits(settings: Pick<ClaudeSessionSettings, 'effort' | 'executable' | 'cwd'> & { readonly model?: string }): boolean {
     return (
       settings.effort === this.settings.effort &&
       settings.executable === this.settings.executable &&
-      settings.cwd === this.settings.cwd
+      settings.cwd === this.settings.cwd &&
+      (settings.model === undefined || supportsAdaptiveThinking(settings.model) === supportsAdaptiveThinking(this.settings.model))
     );
   }
 
@@ -379,6 +389,9 @@ export class ClaudeAgentSession implements LiveSession {
             }
             yield event;
           }
+          // Whatever Claude sends says it is there, also what shows nothing in the chat (a command's progress, a helper's
+          // thoughts). Said last: nothing may come between a mode loosened elsewhere and setting it back.
+          yield { type: 'activity' };
           continue;
         }
         yield* this.handle(item, req, translator, mode);

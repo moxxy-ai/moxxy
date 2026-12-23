@@ -262,6 +262,7 @@ export async function* runReactLoop(
         );
         return;
       }
+      ctx.reportActivity?.({ phase: 'retrying' });
       await sleepImpl(
         nextBackoffMs(consecutiveRetries, RETRY_BACKOFF_BASE_MS, RETRY_BACKOFF_CAP_MS),
         ctx.signal,

@@ -8,7 +8,8 @@ import {
   type Block as FoldedBlock,
   type CompactToolMap,
 } from '@moxxy/chat-model';
-import { buildRenderNodes, keyOfNode, onShowInChat, type Extension, type RenderNode } from '@moxxy/client-core';
+import { buildRenderNodes, keyOfNode, onShowInChat, type Extension, type LiveTurnActivity, type RenderNode } from '@moxxy/client-core';
+import type { ConnectionPhase } from '@moxxy/desktop-ipc-contract';
 import { AgentWorkLinkProvider } from './agent-work-link';
 import { BlockView } from './BlockView';
 import { AssistantMessageEntry } from './blocks/EventBlockView';
@@ -24,6 +25,7 @@ import { JumpToLatest, useNewContentBelow } from './JumpToLatest';
 import { HistoryLoadStatus } from './HistoryLoadStatus';
 import { containsToolAnchor, useTranscriptKeys } from './useTranscriptKeys';
 import { useStickToLatest } from './useStickToLatest';
+import { useWordsPaused } from './useWordsPaused';
 import type { ImagePreviewItem } from './image-preview/types';
 import { transcriptNodes } from './transcript-nodes';
 import { WorkGroupView } from './WorkGroupView';
@@ -39,6 +41,12 @@ interface TranscriptProps {
   /** Live thinking text for the active turn (reasoning models); shown as a
    *  dim preview before the answer text starts arriving. */
   readonly streamingReasoning?: string;
+  /** Ephemeral live progress and heartbeat timestamps for the active turn. */
+  readonly liveActivity?: LiveTurnActivity | null;
+  /** True while the run is parked on a permission prompt or open Question. */
+  readonly waitingForApproval?: boolean;
+  /** Runner connection phase for distinguishing disconnects from model waits. */
+  readonly connectionPhase?: ConnectionPhase['phase'];
   readonly sending?: boolean;
   /** Forwarded into ExtensionCard for the dismiss control. */
   readonly workspaceId?: string;
@@ -82,7 +90,11 @@ const keyOf = keyOfNode;
 interface RowProps {
   readonly liveText?: string;
   readonly writing?: boolean;
+  readonly wordsPaused?: boolean;
   readonly streamingReasoning?: string;
+  readonly liveActivity?: LiveTurnActivity | null;
+  readonly waitingForApproval?: boolean;
+  readonly connectionPhase?: ConnectionPhase['phase'];
   readonly node: RenderNode;
   readonly workspaceId?: string;
   readonly onPreviewImage?: (image: ImagePreviewItem) => void;
@@ -97,7 +109,7 @@ function Row(props: RowProps): JSX.Element {
   );
 }
 
-function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingReasoning, liveText, writing }: RowProps): JSX.Element {
+function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingReasoning, liveText, writing, wordsPaused, liveActivity, waitingForApproval, connectionPhase }: RowProps): JSX.Element {
   const renderStep = (step: RenderNode) => (
     <NodeView node={step} workspaceId={workspaceId} onPreviewImage={onPreviewImage} foldVersion={foldVersion} />
   );
@@ -106,7 +118,17 @@ function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingRea
       {node.kind === 'ext' ? (
         <ExtensionCard ext={node.ext} workspaceId={workspaceId} />
       ) : node.kind === 'work' ? (
-        <WorkGroupView group={node} liveText={liveText} writing={writing} streamingReasoning={streamingReasoning} compact={node.compactStep && renderStep(node.compactStep)}>
+        <WorkGroupView
+          group={node}
+          liveText={liveText}
+          writing={writing}
+          wordsPaused={wordsPaused}
+          streamingReasoning={streamingReasoning}
+          liveActivity={liveActivity}
+          waitingForApproval={waitingForApproval}
+          connectionPhase={connectionPhase}
+          compact={node.compactStep && renderStep(node.compactStep)}
+        >
           {(visibleComment) => node.nodes.map((inner) => inner.kind === 'block' && inner.block.kind === 'event' && inner.block.event === visibleComment ? null : (
             <div key={keyOf(inner)} className="work-group__step">
               {renderStep(inner)}
@@ -136,6 +158,9 @@ export function Transcript({
   streamingText,
   streamingCommentary = false,
   streamingReasoning = '',
+  liveActivity = null,
+  waitingForApproval = false,
+  connectionPhase,
   sending,
   workspaceId,
   hasOlder,
@@ -192,10 +217,17 @@ export function Transcript({
   const lastKey = lastNode ? keyOf(lastNode) : '';
   const newBelow = useNewContentBelow(atBottom, `${lastKey}:${liveWork?.steps ?? 0}:${streamingText.length}`);
 
+  // A lone Markdown opener can arrive a chunk before the words it formats.
+  const visibleText = /[^\s|#*>`_~-]/u.test(streamingText) ? streamingText : '';
+  const wordsPaused = useWordsPaused(visibleText, liveActivity?.phase ?? null);
+  // Words the agent went on from, or that stopped coming, stand above the live row, which says what it does now.
+  const wordsAboveRow = streamingCommentary || wordsPaused;
+  const replyText = liveWork && wordsAboveRow ? '' : visibleText;
+
   const latest = useStickToLatest(navigationRef);
   const jumpToLatest = latest.stick;
-  // Streamed text and steps of the live row grow the list without a new row.
-  const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork?.steps ?? 0}`;
+  // Streamed text, what the live row tells and that row coming back under paused words grow the list without a new row.
+  const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork ? foldVersion : 0}:${wordsPaused}`;
   useEffect(() => {
     const frame = requestAnimationFrame(latest.follow);
     return () => cancelAnimationFrame(frame);
@@ -247,15 +279,11 @@ export function Transcript({
     if (hasOlder && atTop && onReachedTop) onReachedTop();
   }, [atTop, hasOlder, nodes.length, oldestEventId, oldestCursor, onReachedTop]);
 
-  // A lone Markdown opener can arrive a chunk before the words it formats.
-  const visibleText = /[^\s|#*>`_~-]/u.test(streamingText) ? streamingText : '';
-  const replyText = liveWork && streamingCommentary ? '' : visibleText;
   // A direct answer has no work to disclose. Retire the initial placeholder
   // on the first word, so finishing the answer cannot remove a row above it.
   const hideEmptyWait = Boolean(replyText && liveWork && !liveWork.comment && liveWork.steps === 0);
   const visibleNodes = useMemo(() => hideEmptyWait ? nodes.slice(0, -1) : nodes, [hideEmptyWait, nodes]);
   const rowKeys = useTranscriptKeys(visibleNodes, workspaceId, Boolean(replyText));
-
 
   return (
     // One catalog fetch for the whole transcript; every tool row reads the
@@ -287,9 +315,13 @@ export function Transcript({
             return <div className="transcript__row"><AssistantMessageEntry event={e} text={e.content} /></div>;
           }
           return <Row node={node} workspaceId={workspaceId}
-            liveText={node === liveWork && streamingCommentary ? visibleText : undefined}
+            liveText={node === liveWork && wordsAboveRow ? visibleText : undefined}
             writing={node === liveWork && Boolean(visibleText)}
+            wordsPaused={node === liveWork && wordsPaused}
             streamingReasoning={node === liveWork && !visibleText ? streamingReasoning : undefined}
+            liveActivity={node === liveWork ? liveActivity : null}
+            waitingForApproval={node === liveWork ? waitingForApproval : false}
+            connectionPhase={node === liveWork ? connectionPhase : undefined}
             onPreviewImage={onPreviewImage} foldVersion={foldVersion} />;
         }}
         tail={replyText ? (

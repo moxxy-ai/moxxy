@@ -27,7 +27,7 @@ const LEFT_ALONE: Record<string, string> = {
   available_commands_update: "the session reads the agent's commands and skills from it, so a Moxxy skill of the same name is left to the agent's",
   config_option_update: 'the agent reporting its model, mode and effort, which Moxxy sets itself',
   current_mode_update: 'the agent reporting its mode, which Moxxy sets itself',
-  session_info_update: "the session's title and details, for the agent's own list",
+  session_info_update: "the session's title and details, for the agent's own list; OpenCode's note of a retry in it is a live stage only",
   usage_update: "how full the agent's context is; the session reads the window size from it, not the tokens of the turn",
   notice: "a note for the agent's own screen",
   compaction_update: "the agent shortening its own context; Moxxy's record of the conversation stays whole",

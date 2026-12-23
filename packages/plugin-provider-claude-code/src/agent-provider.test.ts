@@ -32,7 +32,7 @@ import { goalModePlugin } from '@moxxy/mode-goal';
 import { AgentSessionPool } from '@moxxy/agent-connection-kit';
 import { CLAUDE_CODE_STARTER_MODEL, ClaudeAgentProvider } from './agent-provider.js';
 import type { ClaudeMessage } from './sdk-types.js';
-import { ClaudeAgentSession, toolsLentToClaude } from './agent-session.js';
+import { ClaudeAgentSession, supportsAdaptiveThinking, toolsLentToClaude } from './agent-session.js';
 import { FakeClaude, assistantText, assistantToolUse, toolResult, type ClaudeScene, type FakeTurn } from './fake-claude.testkit.js';
 
 const sessions: Session[] = [];
@@ -1196,5 +1196,55 @@ describe('the Moxxy tools Claude gets', () => {
     const tools = ['Read', 'recall', 'session_recall', 'present_view'].map((name) => ({ name }) as ToolDef);
 
     expect(toolsLentToClaude(tools).map((tool) => tool.name)).toEqual(['recall', 'present_view']);
+  });
+});
+
+describe('Claude thinking display configuration', () => {
+  it('enables summarized adaptive thinking for supported models and omits it for older models', async () => {
+    const { claude, session } = connect(async function* () {
+      yield assistantText('ok');
+    });
+
+    await collectTurn(session, 'think deeply', { model: 'claude-opus-5-6' });
+    expect(claude.last.options.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+
+    await collectTurn(session, 'older model', { model: 'claude-haiku-4-5-20251001' });
+    expect(claude.last.options.thinking).toBeUndefined();
+  });
+
+  it.each([
+    ['claude-opus-4-1-20250805', false],
+    ['claude-opus-4-20250514', false],
+    ['claude-sonnet-4-5[1m]', false],
+    ['claude-3-7-sonnet-20250219', false],
+    ['claude-opus-4-6', true],
+    ['claude-sonnet-4-6[1m]', true],
+    ['claude-haiku-5-5', true],
+    ['opus', true],
+  ])('%s thinks adaptively: %s', (model, adaptive) => {
+    expect(supportsAdaptiveThinking(model)).toBe(adaptive);
+  });
+});
+
+describe('live signals while Claude works', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('come from every message Claude sends, also one that shows nothing in the chat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    const { session } = connect(async function* () {
+      yield assistantToolUse('b1', 'Bash', { command: 'sleep 60' });
+      vi.setSystemTime(1_030_000);
+      yield { type: 'tool_progress', tool_use_id: 'b1', tool_name: 'Bash', parent_tool_use_id: null, elapsed_time_seconds: 30 } as unknown as ClaudeMessage;
+      yield toolResult('b1', 'ok');
+      yield assistantText('done');
+    });
+    const seen: Array<{ phase?: string; ts: number }> = [];
+    session.onTurnActivity((activity) => seen.push(activity));
+
+    await collectTurn(session, 'run it');
+
+    expect(seen).toContainEqual(expect.objectContaining({ ts: 1_030_000 }));
   });
 });

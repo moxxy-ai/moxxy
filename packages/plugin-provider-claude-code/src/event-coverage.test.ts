@@ -22,6 +22,8 @@ const toolResult = (id: string, content: unknown, toolUseResult?: unknown) =>
 const SHOWN: Record<string, ReadonlyArray<ClaudeMessage>> = {
   'system/init': [message({ type: 'system', subtype: 'init', session_id: 's-1', permissionMode: 'default' })],
   'system/status': [message({ type: 'system', subtype: 'status', status: null, permissionMode: 'acceptEdits' })],
+  // As the live stage only; a failure that stays ends the turn with its error.
+  'system/api_retry': [message({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: null, error: 'unknown' })],
   stream_event: [message({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hi' } }, parent_tool_use_id: null })],
   // A sentence on its own is marked by what follows it (see translate.test.ts); with its call it shows at once.
   assistant: [assistant([{ type: 'text', text: 'Reading it.' }, { type: 'tool_use', id: 't0', name: 'Read', input: { file_path: '/w/a.txt' } }])],
@@ -42,7 +44,6 @@ const LEFT_ALONE: Record<string, string> = {
   'system/task_updated': "the subagent's row shows its start and end",
   'system/background_tasks_changed': 'the session reads it as the list of work Claude runs in the background, for the agents panel',
   'system/compact_boundary': "Claude shortening its own context; Moxxy's record of the conversation stays whole",
-  'system/api_retry': 'Claude retries by itself; a failure that stays ends the turn with its error',
   'system/model_refusal_fallback': 'Claude moved to another model by itself and carries on',
   'system/model_refusal_no_fallback': "the turn's result carries what happened",
   'system/permission_denied': "the refused call's result says so",

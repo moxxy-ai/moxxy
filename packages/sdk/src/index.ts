@@ -285,6 +285,15 @@ export type {
   AgentApprovalRequest,
   AgentApprovalDecision,
 } from './provider.js';
+export {
+  ACTIVITY_HEARTBEAT_INTERVAL_MS,
+  createActivityReporter,
+  type ActivityReporter,
+  type ActivityReporterOptions,
+  type TurnActivity,
+  type TurnActivityPhase,
+  type TurnActivitySignal,
+} from './turn-activity.js';
 export { startingModel } from './starting-model.js';
 export {
   ACCOUNT_LIMIT_NEAR_PERCENT,

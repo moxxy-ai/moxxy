@@ -93,6 +93,9 @@ import {
  */
 const CLIENT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
+/** How long an approval stays unanswered before the turn is said to wait for the person. */
+const WAIT_NOTICE_DELAY_MS = 150;
+
 /** One attached client and what it has opted into answering. */
 interface ConnectedClient {
   readonly peer: JsonRpcPeer;
@@ -142,6 +145,7 @@ export class RunnerServer {
   private readonly logClearUnsub: () => void;
   private readonly modesUnsub: () => void;
   private readonly infoUnsub: () => void;
+  private readonly activityUnsub: () => void;
   private readonly surfacesUnsub: () => void;
   /** The Computer Use service this runner pushes changes from; a plugin reload may replace it. */
   private computerService: ComputerControlService | undefined;
@@ -216,6 +220,10 @@ export class RunnerServer {
     this.modesUnsub = session.modes.onActiveChange(() => this.broadcastInfo());
     // An agent CLI found missing, outdated or updated reaches every client.
     this.infoUnsub = session.onInfoChanged(() => this.broadcastInfo());
+    // Live ephemeral turn progress / heartbeat frames (v39; never persisted to the log).
+    this.activityUnsub = session.onTurnActivity((activity) =>
+      this.broadcast(RunnerNotification.TurnActivity, { activity }),
+    );
     // Multiplex every open surface's output to all attached clients (v8). The
     // host emits one SurfaceDataMessage per frame; a client routes it to the
     // matching pane by surfaceId and ignores surfaces it isn't showing.
@@ -249,6 +257,7 @@ export class RunnerServer {
     this.logClearUnsub();
     this.modesUnsub();
     this.infoUnsub();
+    this.activityUnsub();
     this.surfacesUnsub();
     this.computerUnsub();
     abortActiveSyntheses();
@@ -684,12 +693,30 @@ export class RunnerServer {
     return scope && this.turnControllers.has(scope.turnId) ? scope : undefined;
   }
 
+  /**
+   * Tell every client the turn waits for the person, once it does: a client answers a call its session
+   * grant covers at once, and that is no wait. Call the returned function when the answer is in.
+   */
+  private noteWaitForPerson(turnId: TurnId, toolName?: string): () => void {
+    const timer = setTimeout(() => {
+      this.session.emitTurnActivity({
+        sessionId: this.session.id,
+        turnId,
+        ts: Date.now(),
+        phase: 'waiting_approval',
+        ...(toolName !== undefined ? { toolName } : {}),
+      });
+    }, WAIT_NOTICE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }
+
   private async resolvePermission(
     call: PendingToolCall,
     ctx: PermissionContext,
   ): Promise<PermissionDecision> {
     const scope = this.liveScope();
     if (scope && scope.client.handlesPermission && !scope.client.peer.isClosed) {
+      const answered = this.noteWaitForPerson(scope.turnId, call.name);
       try {
         return await scope.client.peer.request<PermissionDecision>(
           RunnerMethod.PermissionCheck,
@@ -701,6 +728,8 @@ export class RunnerServer {
         );
       } catch {
         return { mode: 'deny', reason: 'permission client unavailable' };
+      } finally {
+        answered();
       }
     }
     return this.fallbackPermission.check(call, ctx);
@@ -710,6 +739,7 @@ export class RunnerServer {
     const scope = this.liveScope();
     if (scope) {
       if (scope.client.handlesApproval && !scope.client.peer.isClosed) {
+        const answered = this.noteWaitForPerson(scope.turnId);
         try {
           return await scope.client.peer.request<ApprovalDecision>(
             RunnerMethod.ApprovalConfirm,
@@ -718,6 +748,8 @@ export class RunnerServer {
           );
         } catch {
           return defaultApproval(request);
+        } finally {
+          answered();
         }
       }
       // A scoped turn whose client doesn't handle approvals: don't pester an

@@ -19,6 +19,13 @@ const baseEvent = (e: Partial<MoxxyEvent> & Pick<MoxxyEvent, 'type'>, seq = 0): 
   }) as MoxxyEvent;
 
 describe('TurnRenderer', () => {
+  it('drops the words of a failed request once the next one starts', () => {
+    const r = new TurnRenderer();
+    r.accept(baseEvent({ type: 'assistant_chunk', delta: 'The old ', source: 'model' }, 0));
+    r.accept(baseEvent({ type: 'provider_request', provider: 'p', model: 'm', source: 'system' }, 1));
+    expect(r.accept(baseEvent({ type: 'assistant_chunk', delta: 'The new answer', source: 'model' }, 2)).body).toBe('The new answer');
+  });
+
   it('accumulates assistant chunks into the body', () => {
     const r = new TurnRenderer();
     r.accept(baseEvent({ type: 'assistant_chunk', delta: 'hello ', source: 'model' }, 0));

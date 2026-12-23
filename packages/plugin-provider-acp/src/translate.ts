@@ -56,11 +56,11 @@ export class AcpTurnTranslator {
     }
   }
 
-  update(update: AcpSessionUpdate): AgentStepEvent[] {
+  update(update: AcpSessionUpdate): ReadonlyArray<AgentStepEvent> {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk': {
         const chunk = textOf(update.content);
-        if (!chunk) return [];
+        if (!chunk) return [{ type: 'activity', phase: 'writing' }];
         const events = this.flushThought();
         this.text += chunk;
         events.push({ type: 'text_delta', delta: chunk });
@@ -68,7 +68,7 @@ export class AcpTurnTranslator {
       }
       case 'agent_thought_chunk': {
         const chunk = textOf(update.content);
-        if (!chunk) return [];
+        if (!chunk) return [{ type: 'activity', phase: 'thinking' }];
         this.thought += chunk;
         return [{ type: 'reasoning_delta', delta: chunk }];
       }
@@ -78,9 +78,17 @@ export class AcpTurnTranslator {
         return this.toolCall(update as AcpToolCall, false);
       case 'plan':
         return this.plan(update.entries);
+      case 'session_info_update':
+        return this.heard(retryActivity(update));
       default:
         return [];
     }
+  }
+
+  /** Signals OpenCode gives beside its words. A request that failed takes the words it brought with it: OpenCode writes them again. */
+  heard(events: ReadonlyArray<AgentStepEvent>): ReadonlyArray<AgentStepEvent> {
+    if (events.some((event) => event.type === 'activity' && (event.phase === 'reconnecting' || event.phase === 'retrying'))) this.text = '';
+    return events;
   }
 
   /** The prompt ended: what the agent said last is its final message. */
@@ -115,11 +123,21 @@ export class AcpTurnTranslator {
     if (update.kind) state.kind = update.kind;
     const raw = asRecord(update.rawInput);
     if (Object.keys(raw).length > 0) state.input = { ...state.input, ...raw };
-    if (this.isMoxxyTool(state)) return [];
-
-    const events: AgentStepEvent[] = [];
     const done = update.status === 'completed' || update.status === 'failed';
     const started = update.status === 'in_progress' || done || (!first && update.status === undefined && Object.keys(raw).length > 0);
+    if (this.isMoxxyTool(state)) {
+      if (!started) {
+        const toolName = this.moxxyToolDisplayName(state);
+        return [{ type: 'activity', phase: 'preparing_tool', ...(toolName ? { toolName } : {}) }];
+      }
+      return [];
+    }
+
+    const events: AgentStepEvent[] = [];
+    if (!state.shown && !started) {
+      const preview = shownCall(state.tool, state.kind, state.input);
+      return [{ type: 'activity', phase: preview.name === 'web_search' ? 'searching' : 'preparing_tool', toolName: preview.name }];
+    }
     if (!state.shown && started) {
       events.push(...this.flushThought(), ...this.flushText('tool_use'), ...this.show(update.toolCallId, state));
     }
@@ -198,6 +216,12 @@ export class AcpTurnTranslator {
     return input.ServerName === 'moxxy' && typeof input.ToolName === 'string' && title === 'MCP Tool ' + input.ToolName;
   }
 
+  private moxxyToolDisplayName({ tool, input }: CallState): string | undefined {
+    const title = tool.replace(/^Run /, '').replace(/\?$/, '');
+    if (title.startsWith(this.moxxyToolPrefix)) return title.slice(this.moxxyToolPrefix.length) || undefined;
+    return typeof input.ToolName === 'string' && input.ToolName ? input.ToolName : undefined;
+  }
+
   private flushText(stopReason: 'tool_use' | 'end_turn'): AgentStepEvent[] {
     const text = this.text.trim();
     this.text = '';
@@ -253,14 +277,14 @@ export function shownCall(tool: string, kind: AcpToolKind | undefined, input: Re
     case 'shell':
       return { name: 'Bash', input: pick([['command', 'command'], ['description', 'description'], ['timeout', 'timeout']]) };
     case 'read':
-      return { name: 'Read', input: pick([['filePath', 'file_path'], ['offset', 'offset'], ['limit', 'limit']]) };
-    // An ask about a change names the file as `filepath` and carries its diff.
+      return { name: 'Read', input: pick([['path', 'file_path'], ['filePath', 'file_path'], ['offset', 'offset'], ['limit', 'limit']]) };
+    // OpenCode 2 names the file `path`; an ask about a change names it `filepath` and carries its diff.
     case 'write':
-      return { name: 'Write', input: pick([['filePath', 'file_path'], ['filepath', 'file_path'], ['content', 'content'], ['diff', 'diff']]) };
+      return { name: 'Write', input: pick([['path', 'file_path'], ['filePath', 'file_path'], ['filepath', 'file_path'], ['content', 'content'], ['diff', 'diff']]) };
     case 'edit':
       return {
         name: 'Edit',
-        input: pick([['filePath', 'file_path'], ['filepath', 'file_path'], ['oldString', 'old_string'], ['newString', 'new_string'], ['replaceAll', 'replace_all'], ['diff', 'diff']]),
+        input: pick([['path', 'file_path'], ['filePath', 'file_path'], ['filepath', 'file_path'], ['oldString', 'old_string'], ['newString', 'new_string'], ['replaceAll', 'replace_all'], ['diff', 'diff']]),
       };
     case 'glob':
       return { name: 'Glob', input: pick([['pattern', 'pattern'], ['path', 'path']]) };
@@ -341,6 +365,13 @@ function toolOutput(update: AcpToolCall): string {
 function textOf(content: unknown): string {
   const block = content as { type?: unknown; text?: unknown } | undefined;
   return block && block.type === 'text' && typeof block.text === 'string' ? block.text : '';
+}
+
+/** OpenCode 2 notes in the session's details that it tries a failed request again, and clears the note as the attempt starts. */
+function retryActivity(update: AcpSessionUpdate): AgentStepEvent[] {
+  const error = asRecord(asRecord(asRecord('_meta' in update ? update._meta : undefined)['opencode/retry']).error);
+  if (typeof error.type !== 'string') return [];
+  return [{ type: 'activity', phase: error.type === 'provider.transport' ? 'reconnecting' : 'retrying' }];
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

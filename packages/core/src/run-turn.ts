@@ -1,5 +1,5 @@
 import type { EmittedEvent, LLMProvider, ModeContext, MoxxyEvent, RunTurnOptions } from '@moxxy/sdk';
-import { mentionedSkills, skillAttachment, toolsForMode, withoutTools } from '@moxxy/sdk';
+import { createActivityReporter, mentionedSkills, skillAttachment, toolsForMode, withoutTools } from '@moxxy/sdk';
 import type { SessionRuntime } from './session-runtime.js';
 import { settleWorkingScreenshots } from './settle-working-screenshots.js';
 import { createSubagentSpawner } from './subagents.js';
@@ -124,6 +124,18 @@ export async function* runTurn(
     const appCtx = session.appContext();
     const questions = session.questions;
     const reasoning = session.turnReasoning();
+    const activityReporter = createActivityReporter({
+      emit: (signal, ts) => {
+        session.emitTurnActivity?.({
+          sessionId: session.id,
+          turnId,
+          ts,
+          ...(signal.phase !== undefined ? { phase: signal.phase } : {}),
+          ...(signal.toolName !== undefined ? { toolName: signal.toolName } : {}),
+          ...(signal.detail !== undefined ? { detail: signal.detail } : {}),
+        });
+      },
+    });
     const ctx: ModeContext = {
       sessionId: session.id,
       turnId,
@@ -175,7 +187,14 @@ export async function* runTurn(
       // mode reverting to an since-unregistered name would throw in the
       // post-turn setActive and strand the session in the transient mode.
       ...(previousModeName && session.modes.has(previousModeName) ? { previousModeName } : {}),
-      emit: (event: EmittedEvent) => session.log.append(event),
+      reportActivity: (signal) => activityReporter.report(signal),
+      emit: async (event: EmittedEvent) => {
+        const recorded = await session.log.append(event);
+        if (event.type !== 'assistant_chunk' && event.type !== 'reasoning_chunk') {
+          activityReporter.reset();
+        }
+        return recorded;
+      },
     };
 
     const turnStartCtx = { ...appCtx, turnId, iteration: 0 };
