@@ -54,6 +54,7 @@ export function WorkGroupView({
   streamingReasoning,
   liveText,
   writing = false,
+  wordsPaused = false,
   liveActivity = null,
   waitingForApproval = false,
   connectionPhase,
@@ -64,6 +65,8 @@ export function WorkGroupView({
   readonly streamingReasoning?: string;
   readonly liveText?: string;
   readonly writing?: boolean;
+  /** The words streaming now stopped coming, though the turn still runs. */
+  readonly wordsPaused?: boolean;
   readonly liveActivity?: LiveTurnActivity | null;
   readonly waitingForApproval?: boolean;
   readonly connectionPhase?: ConnectionPhase['phase'];
@@ -75,7 +78,7 @@ export function WorkGroupView({
     Boolean(streamingReasoning),
     writing || Boolean(liveText),
     detailCount,
-    { liveActivity, waitingForApproval, connectionPhase },
+    { liveActivity, waitingForApproval, connectionPhase, wordsPaused },
   );
   const previousCommentId = liveText ? group.comment?.id : group.previousCommentId;
   if (!open && compact) return <>{compact}</>;

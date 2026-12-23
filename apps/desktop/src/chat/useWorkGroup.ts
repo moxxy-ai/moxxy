@@ -45,13 +45,13 @@ export function useWorkGroup(
   readonly toggle: () => void;
 } {
   const [open, toggle] = useActivityDisclosure();
-  const { liveActivity, waitingForApproval = false, connectionPhase } = liveOpts;
+  const { liveActivity, waitingForApproval = false, connectionPhase, wordsPaused = false } = liveOpts;
   const hasLiveClock = Boolean(group.active && liveActivity);
   const nowMs = useLiveClock(hasLiveClock);
   const history = workGroupLabel(group, count);
   const progress = useMemo(
-    () => workProgress(group, thinking, writing, { liveActivity, waitingForApproval, connectionPhase }),
-    [group, thinking, writing, liveActivity, waitingForApproval, connectionPhase],
+    () => workProgress(group, thinking, writing, { liveActivity, waitingForApproval, connectionPhase, wordsPaused }),
+    [group, thinking, writing, liveActivity, waitingForApproval, connectionPhase, wordsPaused],
   );
   const meta = useMemo(() => {
     if (!group.active || !liveActivity) return { text: null, silent: false };

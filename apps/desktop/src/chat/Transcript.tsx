@@ -25,6 +25,7 @@ import { JumpToLatest, useNewContentBelow } from './JumpToLatest';
 import { HistoryLoadStatus } from './HistoryLoadStatus';
 import { containsToolAnchor, useTranscriptKeys } from './useTranscriptKeys';
 import { useStickToLatest } from './useStickToLatest';
+import { useWordsPaused } from './useWordsPaused';
 import type { ImagePreviewItem } from './image-preview/types';
 import { transcriptNodes } from './transcript-nodes';
 import { WorkGroupView } from './WorkGroupView';
@@ -89,6 +90,7 @@ const keyOf = keyOfNode;
 interface RowProps {
   readonly liveText?: string;
   readonly writing?: boolean;
+  readonly wordsPaused?: boolean;
   readonly streamingReasoning?: string;
   readonly liveActivity?: LiveTurnActivity | null;
   readonly waitingForApproval?: boolean;
@@ -107,7 +109,7 @@ function Row(props: RowProps): JSX.Element {
   );
 }
 
-function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingReasoning, liveText, writing, liveActivity, waitingForApproval, connectionPhase }: RowProps): JSX.Element {
+function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingReasoning, liveText, writing, wordsPaused, liveActivity, waitingForApproval, connectionPhase }: RowProps): JSX.Element {
   const renderStep = (step: RenderNode) => (
     <NodeView node={step} workspaceId={workspaceId} onPreviewImage={onPreviewImage} foldVersion={foldVersion} />
   );
@@ -120,6 +122,7 @@ function NodeView({ node, workspaceId, onPreviewImage, foldVersion, streamingRea
           group={node}
           liveText={liveText}
           writing={writing}
+          wordsPaused={wordsPaused}
           streamingReasoning={streamingReasoning}
           liveActivity={liveActivity}
           waitingForApproval={waitingForApproval}
@@ -214,10 +217,17 @@ export function Transcript({
   const lastKey = lastNode ? keyOf(lastNode) : '';
   const newBelow = useNewContentBelow(atBottom, `${lastKey}:${liveWork?.steps ?? 0}:${streamingText.length}`);
 
+  // A lone Markdown opener can arrive a chunk before the words it formats.
+  const visibleText = /[^\s|#*>`_~-]/u.test(streamingText) ? streamingText : '';
+  const wordsPaused = useWordsPaused(visibleText, liveActivity?.phase ?? null);
+  // Words the agent went on from, or that stopped coming, stand above the live row, which says what it does now.
+  const wordsAboveRow = streamingCommentary || wordsPaused;
+  const replyText = liveWork && wordsAboveRow ? '' : visibleText;
+
   const latest = useStickToLatest(navigationRef);
   const jumpToLatest = latest.stick;
-  // Streamed text and steps of the live row grow the list without a new row.
-  const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork?.steps ?? 0}`;
+  // Streamed text, steps of the live row and that row coming back under paused words grow the list without a new row.
+  const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork?.steps ?? 0}:${wordsPaused}`;
   useEffect(() => {
     const frame = requestAnimationFrame(latest.follow);
     return () => cancelAnimationFrame(frame);
@@ -269,15 +279,11 @@ export function Transcript({
     if (hasOlder && atTop && onReachedTop) onReachedTop();
   }, [atTop, hasOlder, nodes.length, oldestEventId, oldestCursor, onReachedTop]);
 
-  // A lone Markdown opener can arrive a chunk before the words it formats.
-  const visibleText = /[^\s|#*>`_~-]/u.test(streamingText) ? streamingText : '';
-  const replyText = liveWork && streamingCommentary ? '' : visibleText;
   // A direct answer has no work to disclose. Retire the initial placeholder
   // on the first word, so finishing the answer cannot remove a row above it.
   const hideEmptyWait = Boolean(replyText && liveWork && !liveWork.comment && liveWork.steps === 0);
   const visibleNodes = useMemo(() => hideEmptyWait ? nodes.slice(0, -1) : nodes, [hideEmptyWait, nodes]);
   const rowKeys = useTranscriptKeys(visibleNodes, workspaceId, Boolean(replyText));
-
 
   return (
     // One catalog fetch for the whole transcript; every tool row reads the
@@ -309,8 +315,9 @@ export function Transcript({
             return <div className="transcript__row"><AssistantMessageEntry event={e} text={e.content} /></div>;
           }
           return <Row node={node} workspaceId={workspaceId}
-            liveText={node === liveWork && streamingCommentary ? visibleText : undefined}
+            liveText={node === liveWork && wordsAboveRow ? visibleText : undefined}
             writing={node === liveWork && Boolean(visibleText)}
+            wordsPaused={node === liveWork && wordsPaused}
             streamingReasoning={node === liveWork && !visibleText ? streamingReasoning : undefined}
             liveActivity={node === liveWork ? liveActivity : null}
             waitingForApproval={node === liveWork ? waitingForApproval : false}

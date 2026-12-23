@@ -12,6 +12,8 @@ export interface WorkProgressOptions {
   readonly liveActivity?: LiveTurnActivity | null;
   readonly waitingForApproval?: boolean;
   readonly connectionPhase?: ConnectionPhase['phase'];
+  /** The words streaming now stopped coming, though the turn still runs. */
+  readonly wordsPaused?: boolean;
 }
 
 export interface WorkProgressResult {
@@ -192,7 +194,9 @@ export function workProgress(
   const disconnectedLabel = connectionNotice(opts.connectionPhase);
   if (disconnectedLabel) return state(disconnectedLabel, { disconnected: true, quietExpected: false });
 
-  const livePhase = opts.liveActivity?.phase ?? null;
+  const stated = opts.liveActivity?.phase ?? null;
+  // Words that stopped coming are not being written: the model is waited for.
+  const livePhase = opts.wordsPaused && (stated === null || stated === 'writing') ? 'connecting' : stated;
   if (opts.waitingForApproval || livePhase === 'waiting_approval') {
     return state(livePhaseCaption('waiting_approval'), { quietExpected: true });
   }
@@ -200,7 +204,7 @@ export function workProgress(
     return state(livePhaseCaption(livePhase), { disconnected: livePhase === 'reconnecting', quietExpected: false });
   }
   if (pending) return state(pending);
-  if (writing) return state(livePhaseCaption('writing'));
+  if (writing && !opts.wordsPaused) return state(livePhaseCaption('writing'));
   if (livePhase === 'thinking' || livePhase === 'connecting') {
     return label
       ? state(label, { secondaryPhase: livePhase === 'thinking' ? 'Thinking' : 'Waiting for model' })
