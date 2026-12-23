@@ -100,6 +100,15 @@ describe('Claude messages as Moxxy events', () => {
     expect(t.translate(stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } }, 'toolu_agent'))).toEqual([]);
   });
 
+  it('says Claude tries a request again: without an HTTP status it never reached the model', () => {
+    const t = new TurnTranslator();
+    const retry = (status: number | null) =>
+      ({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 500, error_status: status, error: 'unknown', session_id: 's-1' }) as ClaudeMessage;
+
+    expect(t.translate(retry(null))).toEqual([{ type: 'activity', phase: 'reconnecting' }]);
+    expect(t.translate(retry(529))).toEqual([{ type: 'activity', phase: 'retrying' }]);
+  });
+
   it('turns a finished message into a Moxxy message, and a call into a tool call with its result', () => {
     expect(
       new TurnTranslator().translate(assistant([{ type: 'text', text: 'Reading it.' }, { type: 'tool_use', id: 't', name: 'Read', input: {} }])),

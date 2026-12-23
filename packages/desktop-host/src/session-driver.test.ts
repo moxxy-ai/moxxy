@@ -956,4 +956,21 @@ describe('SessionDriver permission answers through a real tool loop', () => {
     expect(session.log.slice().every((e) => (e.type as string) !== 'activity')).toBe(true);
     driver.dispose();
   });
+
+  it('says it waits for approval only when it does, not for a call a session grant already covers', async () => {
+    const { remote } = await serveTools(twoWrites);
+    const { win, sent } = fakeWindow();
+    const driver = new SessionDriver(remote, win, 'ws-granted');
+    const waits = () =>
+      sent.filter((f) => f.channel === 'runner.turn.activity' && (f.payload as { activity: { phase?: string } }).activity.phase === 'waiting_approval').length;
+
+    const { turnId } = await driver.runTurn('write both');
+    await waitFor(() => sent.some((f) => f.channel === 'ask.request') && waits() === 1);
+    answerAsk((sent.find((f) => f.channel === 'ask.request')?.payload as AskRequest).requestId, { mode: 'allow_session' });
+    await waitFor(() => sent.some((f) => f.channel === 'runner.turn.complete' && (f.payload as { turnId?: string }).turnId === turnId));
+
+    expect(remote.log.ofType('tool_result').length).toBe(2);
+    expect(waits()).toBe(1);
+    driver.dispose();
+  });
 });

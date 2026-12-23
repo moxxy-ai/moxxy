@@ -1134,29 +1134,60 @@ describe("OpenCode's account limit", () => {
     expect(opencode.last.sent('session/cancel')).toEqual([]);
     expect(said(events)).toEqual(['done']);
   });
+});
 
-  it('emits live activity heartbeats from usage_update and OpenCode busy status without polluting the event log', async () => {
-    const { session } = connect(
+describe('live signals while OpenCode works', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The stages and moments the chat is told of during one turn of `scene`. */
+  async function signalsOf(scene: OpenCodeScene, defaults: FakeOpenCodeDefaults = {}): Promise<Array<{ phase?: string; ts: number }>> {
+    const { session } = connect(scene, defaults);
+    const seen: Array<{ phase?: string; ts: number }> = [];
+    session.onTurnActivity((activity) => seen.push(activity));
+    const events = await collectTurn(session, 'Hello');
+    expect(events.every((e) => (e.type as string) !== 'activity')).toBe(true);
+    expect(said(events)).toEqual(['done']);
+    return seen;
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+
+  it('come from everything OpenCode sends, also what shows nothing in the chat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+
+    const seen = await signalsOf(
       async (turn) => {
+        await settle();
+        vi.setSystemTime(1_030_000);
         turn.server.update(turn.session, { sessionUpdate: 'usage_update', used: 12_000, size: 200_000 });
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        turn.think('Planning');
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await settle();
+        vi.setSystemTime(1_060_000);
+        turn.server.update(turn.session, { sessionUpdate: 'session_info_update', title: 'A title' });
+        await settle();
+        vi.setSystemTime(1_090_000);
         turn.server.emit('session.status', { sessionID: turn.session.id, status: { type: 'busy' } });
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        await settle();
+        turn.think('Planning');
         turn.say('done');
       },
       { api: true },
     );
-    const seen: Array<{ phase?: string; ts: number }> = [];
-    const off = session.onTurnActivity((activity) => seen.push(activity));
 
-    const events = await collectTurn(session, 'Hello');
-    off();
+    expect(seen.filter((signal) => signal.phase === undefined).map((signal) => signal.ts)).toEqual([1_030_000, 1_060_000, 1_090_000]);
+    expect(seen.map((signal) => signal.phase)).toEqual(expect.arrayContaining(['connecting', 'thinking', 'writing']));
+  });
 
-    expect(seen.filter((a) => a.phase === undefined).length).toBeGreaterThanOrEqual(2);
-    expect(seen.map((a) => a.phase)).toEqual(expect.arrayContaining(['connecting', 'thinking', 'writing']));
-    expect(events.every((e) => (e.type as string) !== 'activity')).toBe(true);
-    expect(said(events)).toEqual(['done']);
+  it('say OpenCode 1 tries a failed request again', async () => {
+    const seen = await signalsOf(
+      async (turn) => {
+        turn.server.emit('session.status', { sessionID: turn.session.id, status: { type: 'retry', attempt: 1, message: 'Provider is overloaded', next: Date.now() + 1000 } });
+        await settle();
+        turn.say('done');
+      },
+      { api: true },
+    );
+
+    expect(seen.map((signal) => signal.phase)).toContain('retrying');
   });
 });

@@ -100,8 +100,6 @@ export class TurnTranslator {
   translate(method: string, params: unknown): AgentStepEvent[] {
     const p = (params ?? {}) as Record<string, unknown>;
     switch (method) {
-      case 'turn/started':
-        return [{ type: 'activity', phase: 'connecting' }];
       case 'item/agentMessage/delta': {
         if (typeof p.delta !== 'string' || !p.delta) return [];
         const isComment = typeof p.itemId === 'string' && this.commentaryItems.has(p.itemId);

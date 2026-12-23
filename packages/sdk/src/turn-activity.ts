@@ -5,6 +5,9 @@ import type { SessionId, TurnId } from './ids.js';
  * (never persisted to session JSONL) so UIs can show concrete progress during
  * long thinking, tool-preparation, and search spans and distinguish active
  * model work from true stream silence.
+ *
+ * `reconnecting`: a request never reached the model (no network) and is tried
+ * again. `retrying`: the model's service failed a request and it is tried again.
  */
 export type TurnActivityPhase =
   | 'connecting'
@@ -12,7 +15,9 @@ export type TurnActivityPhase =
   | 'preparing_tool'
   | 'searching'
   | 'writing'
-  | 'waiting_approval';
+  | 'waiting_approval'
+  | 'reconnecting'
+  | 'retrying';
 
 /**
  * Progress or liveness signal emitted by a provider or runtime while a turn is
@@ -35,7 +40,7 @@ export interface TurnActivity extends TurnActivitySignal {
   readonly ts: number;
 }
 
-/** Minimum interval between identical repeat heartbeat frames on one turn. */
+/** Minimum interval between repeats of one phase, and before a bare heartbeat, on one turn. */
 export const ACTIVITY_HEARTBEAT_INTERVAL_MS = 1_000;
 
 export interface ActivityReporterOptions {
@@ -46,7 +51,7 @@ export interface ActivityReporterOptions {
 
 export interface ActivityReporter {
   report(signal: TurnActivitySignal): void;
-  /** Clear deduplication state after a committed log event lands on this turn. */
+  /** A committed log event landed on this turn: the phase is told again even when it is the same. */
   reset(): void;
 }
 
@@ -64,15 +69,20 @@ export function createActivityReporter(opts: ActivityReporterOptions): ActivityR
   return {
     report(signal: TurnActivitySignal): void {
       const ts = now();
-      const key = `${signal.phase ?? ''}\0${signal.toolName ?? ''}\0${signal.detail ?? ''}`;
-      if (key === lastKey && ts - lastTs < minIntervalMs) return;
-      lastKey = key;
+      const recent = ts - lastTs < minIntervalMs;
+      if (signal.phase === undefined) {
+        // Any recent signal already said the turn is alive.
+        if (recent) return;
+      } else {
+        const key = `${signal.phase}\0${signal.toolName ?? ''}\0${signal.detail ?? ''}`;
+        if (recent && key === lastKey) return;
+        lastKey = key;
+      }
       lastTs = ts;
       opts.emit(signal, ts);
     },
     reset(): void {
       lastKey = null;
-      lastTs = Number.NEGATIVE_INFINITY;
     },
   };
 }

@@ -556,12 +556,13 @@ class ChatStore {
 
     // provider_response carries token usage but is not a rendered/persisted
     // event, so it never lands in the log. Fold its usage into the side-channel
-    // accumulator (context meter) and bump live activity liveness.
+    // accumulator (context meter) and stop — applyAction would no-op for it.
     if (action.type === 'event' && action.event.type === 'provider_response') {
       const next = recordUsage(slot.usage, action.event);
-      const activityTouched = applyAction(slot.rt, action);
-      if (next) slot.usage = next;
-      if (next || activityTouched) this.emit();
+      if (next) {
+        slot.usage = next;
+        this.emit();
+      }
       return;
     }
 
@@ -599,12 +600,14 @@ class ChatStore {
       return;
     }
 
+    const allSeen = slot.lastSeenRev === slot.rt.rev;
     const changed = applyAction(slot.rt, action);
     if (!changed) return;
     // The runner persists every committed event to its authoritative log (the
     // events streamed in here originate from it), so the store keeps no durable
     // copy of its own — history is paged back from the runner on next open.
-    if (this.activeId === workspaceId) slot.lastSeenRev = slot.rt.rev;
+    // A live signal brings nothing to read, so it leaves a chat in the background as read as it was.
+    if (this.activeId === workspaceId || (allSeen && action.type === 'turn_activity')) slot.lastSeenRev = slot.rt.rev;
     this.unreadDirty = true;
     this.emit();
   }

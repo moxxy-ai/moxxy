@@ -312,4 +312,52 @@ describe('WorkGroupView live wait, silence, recovery, and disconnect states', ()
     expect(settled).not.toHaveTextContent(/No update|Thinking|Connection lost/);
     expect(settled.querySelector('img')).toBeNull();
   });
+
+  it('counts from the start of the work, not from when this window began to watch it', () => {
+    vi.useFakeTimers();
+    const now = 1_700_000_000_000;
+    vi.setSystemTime(now);
+
+    render(
+      <WorkGroupView
+        group={group({ active: true, steps: 0, startedAtMs: now - 240_000, endedAtMs: null })}
+        liveActivity={{ turnId: 't1', phase: 'connecting', toolName: null, detail: null, startedAtMs: now, lastActivityAtMs: now }}
+      >
+        {() => null}
+      </WorkGroupView>,
+    );
+
+    expect(screen.getByRole('button')).toHaveTextContent('4m');
+  });
+
+  it('keeps the clock on a command that runs for minutes without a word', () => {
+    vi.useFakeTimers();
+    const now = 1_700_000_000_000;
+    vi.setSystemTime(now);
+    const running = group({
+      active: true, steps: 1, startedAtMs: now - 185_000, endedAtMs: null,
+      nodes: [{
+        kind: 'block',
+        block: {
+          kind: 'tool-call', id: 'tc', outcome: null,
+          request: {
+            id: asEventId('r'), seq: 1, ts: now - 185_000, sessionId: asSessionId('s'), turnId: asTurnId('t1'),
+            type: 'tool_call_requested', source: 'model', callId: asToolCallId('c'), name: 'Bash', input: { command: 'pnpm test' },
+          },
+        },
+      }],
+    });
+
+    render(
+      <WorkGroupView
+        group={running}
+        liveActivity={{ turnId: 't1', phase: null, toolName: null, detail: null, startedAtMs: now - 185_000, lastActivityAtMs: now - 185_000 }}
+      >
+        {() => null}
+      </WorkGroupView>,
+    );
+
+    expect(screen.getByRole('button')).toHaveTextContent('3m 5s');
+    expect(screen.getByRole('button')).not.toHaveTextContent(/No update/);
+  });
 });

@@ -729,4 +729,22 @@ describe('chatStore live turn activity', () => {
     chatStore.dispatch(id, { type: 'turn_complete', turnId: 'T-live', error: null });
     expect(chatStore.getChat(id).liveActivity).toBeNull();
   });
+
+  it('does not mark a chat in the background as unread for a live signal, only for something to read', () => {
+    const bg = ws();
+    chatStore.dispatch(bg, { type: 'send_started', turnId: 'T-bg', ts: 1_000 });
+    chatStore.setActive(bg);
+    chatStore.setActive(ws());
+    const signal = (ts: number) =>
+      chatStore.dispatch(bg, { type: 'turn_activity', activity: { sessionId: 'S' as never, turnId: 'T-bg' as never, ts, phase: 'thinking' } });
+
+    signal(2_000);
+    signal(3_000);
+    expect(chatStore.hasUnread(bg)).toBe(false);
+
+    chatStore.dispatch(bg, { type: 'event', event: assistant('Here it is.', 'T-bg') });
+    signal(Date.now());
+    expect(chatStore.hasUnread(bg)).toBe(true);
+    expect(chatStore.unreadWorkspaces()).toContain(bg);
+  });
 });

@@ -731,8 +731,9 @@ export class AcpAgentSession implements LiveSession {
   private *shown(params: unknown, translator: AcpTurnTranslator, req: AgentStepRequest): Generator<AgentStepEvent> {
     const { sessionId, update } = (params ?? {}) as { sessionId?: unknown; update?: AcpSessionUpdate };
     if (sessionId !== this.sessionId || !update) return;
+    // Whatever the agent sends says it is there, also what shows nothing in the chat.
+    yield { type: 'activity' };
     yield* this.contextOf(update, req.model);
-    if (update.sessionUpdate === 'usage_update') yield { type: 'activity' };
     yield* this.withHeldSteps(translator.update(update));
   }
 
@@ -783,7 +784,7 @@ export class AcpAgentSession implements LiveSession {
       this.agentBusy = news.status === 'busy';
       if (this.agentBusy) {
         this.clearSettle();
-        if (this.inTurn) this.inbox.push({ kind: 'api', events: [{ type: 'activity' }] });
+        if (this.inTurn) this.inbox.push({ kind: 'api', events: [{ type: 'activity', ...(news.retrying ? { phase: 'retrying' as const } : {}) }] });
       } else if (this.agentTurnPending || this.readingOwnTurn) this.settleSoon();
     }
     // OpenCode would wait for the reset, hours maybe, retrying: the turn ends on the limit, as Claude's does.

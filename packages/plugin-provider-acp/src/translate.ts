@@ -78,6 +78,8 @@ export class AcpTurnTranslator {
         return this.toolCall(update as AcpToolCall, false);
       case 'plan':
         return this.plan(update.entries);
+      case 'session_info_update':
+        return retryActivity(update);
       default:
         return [];
     }
@@ -128,8 +130,7 @@ export class AcpTurnTranslator {
     const events: AgentStepEvent[] = [];
     if (!state.shown && !started) {
       const preview = shownCall(state.tool, state.kind, state.input);
-      const isSearch = state.kind === 'search' || preview.name === 'web_search';
-      return [{ type: 'activity', phase: isSearch ? 'searching' : 'preparing_tool', toolName: preview.name }];
+      return [{ type: 'activity', phase: preview.name === 'web_search' ? 'searching' : 'preparing_tool', toolName: preview.name }];
     }
     if (!state.shown && started) {
       events.push(...this.flushThought(), ...this.flushText('tool_use'), ...this.show(update.toolCallId, state));
@@ -358,6 +359,13 @@ function toolOutput(update: AcpToolCall): string {
 function textOf(content: unknown): string {
   const block = content as { type?: unknown; text?: unknown } | undefined;
   return block && block.type === 'text' && typeof block.text === 'string' ? block.text : '';
+}
+
+/** OpenCode 2 notes in the session's details that it tries a failed request again, and clears the note as the attempt starts. */
+function retryActivity(update: AcpSessionUpdate): AgentStepEvent[] {
+  const error = asRecord(asRecord(asRecord('_meta' in update ? update._meta : undefined)['opencode/retry']).error);
+  if (typeof error.type !== 'string') return [];
+  return [{ type: 'activity', phase: error.type === 'provider.transport' ? 'reconnecting' : 'retrying' }];
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

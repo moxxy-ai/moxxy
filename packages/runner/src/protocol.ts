@@ -222,8 +222,8 @@ import type {
 /**
  * v39: `turn.activity` broadcasts ephemeral live turn phase and heartbeat
  * updates (`connecting` | `thinking` | `preparing_tool` | `searching` |
- * `writing` | `waiting_approval`) without writing them to the session event
- * log (additive).
+ * `writing` | `waiting_approval` | `reconnecting` | `retrying`) without
+ * writing them to the session event log (additive).
  */
 export const RUNNER_PROTOCOL_VERSION = 39;
 

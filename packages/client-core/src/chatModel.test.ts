@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { assertDefined, type MoxxyEvent } from '@moxxy/sdk';
+import { assertDefined, QUESTION_PLUGIN_ID, QUESTION_RESOLVED, type MoxxyEvent } from '@moxxy/sdk';
 import {
   applyAction,
   applyEvent,
@@ -652,5 +652,27 @@ describe('live turn activity tracking in ChatRuntime', () => {
 
     applyAction(rt, { type: 'turn_complete', turnId: 'T1', error: null });
     expect(rt.liveActivity).toBeNull();
+  });
+
+  it('stops saying it waits for the person once an answered question is recorded', () => {
+    const rt = createRuntime();
+    applyAction(rt, { type: 'send_started', turnId: 'T1', ts: 1 });
+    applyAction(rt, {
+      type: 'turn_activity',
+      activity: { sessionId: 'S' as never, turnId: 'T1' as never, ts: 2, phase: 'waiting_approval' },
+    });
+
+    applyEvent(rt, evt('plugin_event', { pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_RESOLVED, payload: { questionId: 'q1', answers: {} } }));
+
+    expect(rt.liveActivity?.phase).toBeNull();
+  });
+
+  it('leaves the chat as it is on an event the chat does not show', () => {
+    const rt = createRuntime();
+    applyAction(rt, { type: 'send_started', turnId: 'T1', ts: 1 });
+    const rev = rt.rev;
+
+    expect(applyEvent(rt, evt('mode_iteration', { strategy: 'default', iteration: 1 }))).toBe(false);
+    expect(rt.rev).toBe(rev);
   });
 });

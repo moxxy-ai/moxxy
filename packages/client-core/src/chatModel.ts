@@ -390,6 +390,8 @@ const RENDERED_EVENT_TYPES: ReadonlySet<MoxxyEvent['type']> = new Set([
   'reasoning_message',
 ]);
 
+const TOOL_STEP_EVENTS = new Set<MoxxyEvent['type']>(['tool_call_requested', 'tool_call_approved', 'tool_call_denied', 'tool_result']);
+
 const SUBAGENT_PLUGIN_ID = '@moxxy/subagents';
 
 /**
@@ -484,16 +486,14 @@ export function isRenderedEvent(event: MoxxyEvent): boolean {
 }
 
 /** Apply a runner event. Returns true if anything changed. */
-export function applyEvent(rt: ChatRuntime, event: MoxxyEvent, now?: number): boolean {
-  const activityTs =
-    now ?? (typeof event.ts === 'number' && Number.isFinite(event.ts) && event.ts > 0 ? event.ts : Date.now());
+export function applyEvent(rt: ChatRuntime, event: MoxxyEvent): boolean {
   const touchLiveActivity = (patch?: {
     readonly phase?: TurnActivityPhase | null;
     readonly toolName?: string | null;
     readonly detail?: string | null;
   }): boolean => {
     if (!rt.liveActivity || rt.liveActivity.turnId !== event.turnId) return false;
-    const nextTs = Math.max(rt.liveActivity.lastActivityAtMs, activityTs);
+    const nextTs = Math.max(rt.liveActivity.lastActivityAtMs, event.ts);
     const nextPhase = patch && 'phase' in patch ? (patch.phase ?? null) : rt.liveActivity.phase;
     const nextToolName = patch && 'toolName' in patch ? (patch.toolName ?? null) : rt.liveActivity.toolName;
     const nextDetail = patch && 'detail' in patch ? (patch.detail ?? null) : rt.liveActivity.detail;
@@ -572,21 +572,13 @@ export function applyEvent(rt: ChatRuntime, event: MoxxyEvent, now?: number): bo
     rt.rev += 1;
     return true;
   }
-  if (!isRenderedEvent(event)) {
-    if (touchLiveActivity()) {
-      rt.rev += 1;
-      return true;
-    }
-    return false;
-  }
+  if (!isRenderedEvent(event)) return false;
   if (rt.seenIds.has(event.id)) return false; // idempotent replay/reconnect
   rt.log.append(event);
   rt.seenIds.add(event.id);
-  if (event.type === 'tool_call_requested' || event.type === 'tool_result' || event.type === 'tool_call_approved' || event.type === 'tool_call_denied') {
-    touchLiveActivity({ phase: null, toolName: null, detail: null });
-  } else {
-    touchLiveActivity();
-  }
+  // A tool step ends the stage before it; whatever is recorded after a wait for the person ends that wait.
+  const endsStage = TOOL_STEP_EVENTS.has(event.type) || rt.liveActivity?.phase === 'waiting_approval';
+  touchLiveActivity(endsStage ? { phase: null, toolName: null, detail: null } : undefined);
   rt.rev += 1;
   return true;
 }

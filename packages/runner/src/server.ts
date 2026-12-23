@@ -93,6 +93,9 @@ import {
  */
 const CLIENT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
+/** How long an approval stays unanswered before the turn is said to wait for the person. */
+const WAIT_NOTICE_DELAY_MS = 150;
+
 /** One attached client and what it has opted into answering. */
 interface ConnectedClient {
   readonly peer: JsonRpcPeer;
@@ -690,19 +693,30 @@ export class RunnerServer {
     return scope && this.turnControllers.has(scope.turnId) ? scope : undefined;
   }
 
+  /**
+   * Tell every client the turn waits for the person, once it does: a client answers a call its session
+   * grant covers at once, and that is no wait. Call the returned function when the answer is in.
+   */
+  private noteWaitForPerson(turnId: TurnId, toolName?: string): () => void {
+    const timer = setTimeout(() => {
+      this.session.emitTurnActivity({
+        sessionId: this.session.id,
+        turnId,
+        ts: Date.now(),
+        phase: 'waiting_approval',
+        ...(toolName !== undefined ? { toolName } : {}),
+      });
+    }, WAIT_NOTICE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }
+
   private async resolvePermission(
     call: PendingToolCall,
     ctx: PermissionContext,
   ): Promise<PermissionDecision> {
     const scope = this.liveScope();
     if (scope && scope.client.handlesPermission && !scope.client.peer.isClosed) {
-      this.session.emitTurnActivity({
-        sessionId: this.session.id,
-        turnId: scope.turnId,
-        ts: Date.now(),
-        phase: 'waiting_approval',
-        toolName: call.name,
-      });
+      const answered = this.noteWaitForPerson(scope.turnId, call.name);
       try {
         return await scope.client.peer.request<PermissionDecision>(
           RunnerMethod.PermissionCheck,
@@ -714,6 +728,8 @@ export class RunnerServer {
         );
       } catch {
         return { mode: 'deny', reason: 'permission client unavailable' };
+      } finally {
+        answered();
       }
     }
     return this.fallbackPermission.check(call, ctx);
@@ -723,12 +739,7 @@ export class RunnerServer {
     const scope = this.liveScope();
     if (scope) {
       if (scope.client.handlesApproval && !scope.client.peer.isClosed) {
-        this.session.emitTurnActivity({
-          sessionId: this.session.id,
-          turnId: scope.turnId,
-          ts: Date.now(),
-          phase: 'waiting_approval',
-        });
+        const answered = this.noteWaitForPerson(scope.turnId);
         try {
           return await scope.client.peer.request<ApprovalDecision>(
             RunnerMethod.ApprovalConfirm,
@@ -737,6 +748,8 @@ export class RunnerServer {
           );
         } catch {
           return defaultApproval(request);
+        } finally {
+          answered();
         }
       }
       // A scoped turn whose client doesn't handle approvals: don't pester an

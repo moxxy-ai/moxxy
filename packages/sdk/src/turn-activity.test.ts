@@ -13,6 +13,7 @@ import {
   type ProviderEvent,
   type TurnActivitySignal,
 } from './index.js';
+import { __setRetrySleepForTests } from './mode/react-loop.js';
 
 function fakeContext(opts: {
   provider: LLMProvider;
@@ -113,6 +114,35 @@ describe('createActivityReporter', () => {
       { ts: 11_400, signal: { phase: 'preparing_tool', toolName: 'Bash' } },
     ]);
   });
+
+  it('sends a bare heartbeat only when nothing was sent for a second, and it does not repeat the stage', () => {
+    let now = 0;
+    const seen: Array<{ ts: number; signal: TurnActivitySignal }> = [];
+    const reporter = createActivityReporter({ now: () => now, minIntervalMs: 1_000, emit: (signal, ts) => seen.push({ ts, signal }) });
+
+    // An agent streaming its thoughts: each frame is a heartbeat and the stage it is in.
+    for (; now < 2_000; now += 50) {
+      reporter.report({});
+      reporter.report({ phase: 'thinking' });
+    }
+    expect(seen).toEqual([
+      { ts: 0, signal: {} },
+      { ts: 0, signal: { phase: 'thinking' } },
+      { ts: 1_000, signal: {} },
+    ]);
+
+    // A committed event lets the stage through again at once; the heartbeat still waits its second.
+    now = 2_000;
+    reporter.report({});
+    reporter.reset();
+    now = 2_050;
+    reporter.report({});
+    reporter.report({ phase: 'thinking' });
+    expect(seen.slice(3)).toEqual([
+      { ts: 2_000, signal: {} },
+      { ts: 2_050, signal: { phase: 'thinking' } },
+    ]);
+  });
 });
 
 describe('ephemeral activity forwarding in shared loops', () => {
@@ -145,6 +175,36 @@ describe('ephemeral activity forwarding in shared loops', () => {
     expect(signals).toContainEqual({ phase: 'writing' });
     // Only assistant_chunk was written to the event log — never activity heartbeats.
     expect(emitted.map((e) => e.type)).toEqual(['assistant_chunk']);
+  });
+
+  it('says a failed request is tried again while it waits to retry, then that it waits for the model', async () => {
+    let calls = 0;
+    const provider: LLMProvider = {
+      name: 'fake-flaky',
+      models: [{ id: 'test-model', contextWindow: 100_000, supportsTools: true, supportsStreaming: true }],
+      async *stream() {
+        calls += 1;
+        if (calls === 1) {
+          yield { type: 'error', message: 'overloaded', retryable: true };
+          return;
+        }
+        yield { type: 'text_delta', delta: 'Done.' };
+        yield { type: 'message_end', stopReason: 'end_turn' };
+      },
+      countTokens: async () => 10,
+    };
+    const signals: TurnActivitySignal[] = [];
+    const { ctx } = fakeContext({ provider, onActivity: (s) => signals.push(s) });
+    await ctx.emit({ type: 'user_prompt', sessionId: ctx.sessionId, turnId: ctx.turnId, source: 'user', text: 'go' });
+    const restore = __setRetrySleepForTests(async () => undefined);
+
+    try {
+      for await (const _ of runReactLoop(ctx, { strategyName: 'default' })) void _;
+    } finally {
+      restore();
+    }
+
+    expect(signals.map((s) => s.phase)).toEqual(['connecting', 'retrying', 'connecting', 'writing']);
   });
 
   it('forwards AgentStepEvent activity signals without appending them to the event log', async () => {

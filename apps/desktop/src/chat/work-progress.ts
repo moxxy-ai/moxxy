@@ -19,6 +19,8 @@ export interface WorkProgressResult {
   readonly secondaryPhase: string | null;
   readonly failed: number;
   readonly disconnected: boolean;
+  /** A tool or a helper runs, or the person is asked, and no connection is lost: no signal for minutes is then nothing to point out. */
+  readonly quietExpected: boolean;
 }
 
 export interface LiveWorkMeta {
@@ -76,6 +78,10 @@ export function livePhaseCaption(phase: TurnActivityPhase, toolName?: string | n
       return 'Writing…';
     case 'waiting_approval':
       return 'Waiting for approval…';
+    case 'reconnecting':
+      return 'No connection to the model. Retrying…';
+    case 'retrying':
+      return 'Model request failed. Retrying…';
   }
 }
 
@@ -103,6 +109,7 @@ export function workProgress(
   opts: WorkProgressOptions = {},
 ): WorkProgressResult {
   let failed = 0;
+  let working = false;
   let label = '';
   let pending = '';
   let fallback = group.awaitingFirstWords ? 'Getting started…' : 'Working…';
@@ -116,9 +123,10 @@ export function workProgress(
       return;
     }
     if (!group.active) return;
+    const running = status === 'running';
+    if (running) working = true;
     const { name, input } = call.request;
     if (name === 'execute' || name === 'functions.exec') return;
-    const running = status === 'running';
     const caption = contextualToolCaption(name, input, !running);
     if (caption) label = caption;
     else if ('compact' in call) label = buildCompactSummary([call], running);
@@ -157,6 +165,7 @@ export function workProgress(
           failed++;
           break;
         }
+        if (step.completedAtMs === null) working = true;
         label = step.completedAtMs === null ? 'Working with a helper…' : 'Helper finished';
         break;
     }
@@ -170,70 +179,50 @@ export function workProgress(
     }
   }
 
-  if (!group.active) {
-    return { label: pending || (writing ? 'Writing…' : label || fallback), secondaryPhase: null, failed, disconnected: false };
-  }
+  const state = (caption: string, over: Partial<WorkProgressResult> = {}): WorkProgressResult => ({
+    label: caption,
+    secondaryPhase: null,
+    failed,
+    disconnected: false,
+    quietExpected: working,
+    ...over,
+  });
+  if (!group.active) return state(pending || (writing ? 'Writing…' : label || fallback));
 
   const disconnectedLabel = connectionNotice(opts.connectionPhase);
-  if (disconnectedLabel) {
-    return { label: disconnectedLabel, secondaryPhase: null, failed, disconnected: true };
-  }
-
-  if (opts.waitingForApproval || opts.liveActivity?.phase === 'waiting_approval') {
-    return { label: 'Waiting for approval…', secondaryPhase: null, failed, disconnected: false };
-  }
-
-  if (pending) {
-    return { label: pending, secondaryPhase: null, failed, disconnected: false };
-  }
-
-  if (writing) {
-    return { label: 'Writing…', secondaryPhase: null, failed, disconnected: false };
-  }
+  if (disconnectedLabel) return state(disconnectedLabel, { disconnected: true, quietExpected: false });
 
   const livePhase = opts.liveActivity?.phase ?? null;
-  if (livePhase === 'preparing_tool' || livePhase === 'searching' || livePhase === 'writing') {
-    return {
-      label: livePhaseCaption(livePhase, opts.liveActivity?.toolName),
-      secondaryPhase: null,
-      failed,
-      disconnected: false,
-    };
+  if (opts.waitingForApproval || livePhase === 'waiting_approval') {
+    return state(livePhaseCaption('waiting_approval'), { quietExpected: true });
   }
-
+  if (livePhase === 'reconnecting' || livePhase === 'retrying') {
+    return state(livePhaseCaption(livePhase), { disconnected: livePhase === 'reconnecting', quietExpected: false });
+  }
+  if (pending) return state(pending);
+  if (writing) return state(livePhaseCaption('writing'));
   if (livePhase === 'thinking' || livePhase === 'connecting') {
-    if (label) {
-      return {
-        label,
-        secondaryPhase: livePhase === 'thinking' ? 'Thinking' : 'Waiting for model',
-        failed,
-        disconnected: false,
-      };
-    }
-    return {
-      label: livePhaseCaption(livePhase),
-      secondaryPhase: null,
-      failed,
-      disconnected: false,
-    };
+    return label
+      ? state(label, { secondaryPhase: livePhase === 'thinking' ? 'Thinking' : 'Waiting for model' })
+      : state(livePhaseCaption(livePhase));
   }
-
-  return { label: label || fallback, secondaryPhase: null, failed, disconnected: false };
+  if (livePhase) return state(livePhaseCaption(livePhase, opts.liveActivity?.toolName));
+  return state(label || fallback);
 }
 
-/** Format the quiet right-hand live meta: elapsed time, optional secondary phase, or true stream silence. */
+/** The quiet right-hand live meta: elapsed time with an optional secondary phase, or a silence nothing explains. */
 export function formatLiveWorkMeta(opts: {
   readonly startedAtMs: number;
   readonly lastActivityAtMs: number;
   readonly nowMs: number;
   readonly secondaryPhase: string | null;
-  readonly waitingForApproval: boolean;
+  readonly quietExpected: boolean;
   readonly disconnected: boolean;
 }): LiveWorkMeta {
   const elapsedText = formatElapsed(Math.max(0, opts.nowMs - opts.startedAtMs));
   const silentMs = Math.max(0, opts.nowMs - opts.lastActivityAtMs);
-  if (!opts.waitingForApproval && silentMs >= SILENCE_NOTICE_MS) {
-    const quiet = formatSilenceDuration(silentMs);
+  const quiet = silentMs >= SILENCE_NOTICE_MS ? formatSilenceDuration(silentMs) : null;
+  if (quiet && !opts.quietExpected) {
     const title = opts.disconnected
       ? `Connection interrupted — no update for ${quiet}`
       : elapsedText
@@ -241,11 +230,9 @@ export function formatLiveWorkMeta(opts: {
         : `Still running — no new signal for ${quiet}`;
     return { text: `No update for ${quiet}`, silent: true, title };
   }
-  if (opts.secondaryPhase && elapsedText) {
-    return { text: `${opts.secondaryPhase} · ${elapsedText}`, silent: false };
-  }
-  if (opts.secondaryPhase) {
-    return { text: opts.secondaryPhase, silent: false };
-  }
-  return { text: elapsedText, silent: false };
+  return {
+    text: [opts.secondaryPhase, elapsedText].filter(Boolean).join(' · ') || null,
+    silent: false,
+    ...(quiet ? { title: `Last signal ${quiet} ago` } : {}),
+  };
 }

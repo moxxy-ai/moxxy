@@ -25,11 +25,8 @@ describe("Codex's web searches", () => {
     ]);
   });
 
-  it('signals ephemeral activity on turn start, reasoning start, empty reasoning delta, and agent message start', () => {
+  it('signals ephemeral activity on reasoning start, empty reasoning delta, and agent message start', () => {
     const translator = new TurnTranslator();
-    expect(translator.translate('turn/started', { turn: { id: 't1', status: 'inProgress' } })).toEqual([
-      { type: 'activity', phase: 'connecting' },
-    ]);
     expect(translator.translate('item/started', { item: { type: 'reasoning', id: 'r1', summary: [], content: [] } })).toEqual([
       { type: 'activity', phase: 'thinking' },
     ]);

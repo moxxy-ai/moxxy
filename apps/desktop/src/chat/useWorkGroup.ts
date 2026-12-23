@@ -56,14 +56,15 @@ export function useWorkGroup(
   const meta = useMemo(() => {
     if (!group.active || !liveActivity) return { text: null, silent: false };
     return formatLiveWorkMeta({
-      startedAtMs: liveActivity.startedAtMs,
+      // The work's own start, as its final "Worked for": a window opened meanwhile knows only when it began to watch.
+      startedAtMs: group.startedAtMs ?? liveActivity.startedAtMs,
       lastActivityAtMs: liveActivity.lastActivityAtMs,
       nowMs,
       secondaryPhase: progress.secondaryPhase,
-      waitingForApproval: waitingForApproval || liveActivity.phase === 'waiting_approval',
+      quietExpected: progress.quietExpected,
       disconnected: progress.disconnected,
     });
-  }, [group.active, liveActivity, nowMs, progress.secondaryPhase, progress.disconnected, waitingForApproval]);
+  }, [group.active, group.startedAtMs, liveActivity, nowMs, progress]);
 
   return {
     ...history,

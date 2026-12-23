@@ -109,7 +109,7 @@ export function runsWithoutAsking(mode: ClaudePermissionMode | undefined): boole
 }
 
 /** Older Claude models (4.5 and earlier) reject adaptive thinking options. */
-const NO_ADAPTIVE_THINKING = /^claude-(?:3\b|haiku-4-5\b|sonnet-4-5\b|opus-4-5\b|sonnet-4-0\b|opus-4-0\b|sonnet-4$|opus-4$)/i;
+const NO_ADAPTIVE_THINKING = /^claude-(?:3\b|(?:opus|sonnet|haiku)-4(?:-[0-5])?(?:-\d{8})?(?:$|\[))/i;
 
 /** Whether `model` supports adaptive thinking with summarized display in Claude Agent SDK. */
 export function supportsAdaptiveThinking(model: string): boolean {
@@ -389,6 +389,9 @@ export class ClaudeAgentSession implements LiveSession {
             }
             yield event;
           }
+          // Whatever Claude sends says it is there, also what shows nothing in the chat (a command's progress, a helper's
+          // thoughts). Said last: nothing may come between a mode loosened elsewhere and setting it back.
+          yield { type: 'activity' };
           continue;
         }
         yield* this.handle(item, req, translator, mode);

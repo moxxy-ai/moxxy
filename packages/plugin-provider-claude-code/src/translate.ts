@@ -75,6 +75,9 @@ export class TurnTranslator {
     switch (message.type) {
       case 'system':
         if (isInit(message)) return 'session_id' in message ? this.fromInit(message) : [];
+        if (message.subtype === 'api_retry') {
+          return [{ type: 'activity', phase: message.error_status === null ? 'reconnecting' : 'retrying' }];
+        }
         if (message.subtype === 'task_progress' || message.subtype === 'task_notification') return this.subagents.fromTaskNote(message);
         // Claude reports every change of mode, whoever made it, so the switch follows it at once.
         return isModeChange(message) ? autoApproveEvents(message.permissionMode) : [];

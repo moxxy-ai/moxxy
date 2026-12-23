@@ -91,7 +91,13 @@ export type ClaudeMessage =
       readonly permissionMode?: ClaudePermissionMode;
       readonly model?: string;
     }
-  | { readonly type: 'system'; readonly subtype: string; readonly session_id?: string }
+  | {
+      readonly type: 'system';
+      readonly subtype: string;
+      readonly session_id?: string;
+      /** On `api_retry`: what the failed request answered; `null` when it never reached the API. */
+      readonly error_status?: number | null;
+    }
   | {
       readonly type: 'assistant';
       /** `usage` is that of the one API call the message came from. */
@@ -254,7 +260,6 @@ export interface ClaudeModelInfo {
   readonly displayName: string;
   readonly description: string;
   readonly supportsEffort?: boolean;
-  readonly supportsAdaptiveThinking?: boolean;
   readonly supportsFastMode?: boolean;
 }
 

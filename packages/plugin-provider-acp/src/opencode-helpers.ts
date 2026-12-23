@@ -12,6 +12,8 @@ export interface HelperNews {
   readonly finished?: { readonly workId: string; readonly label: string; readonly failed: boolean };
   /** The conversation's session started or stopped working. */
   readonly status?: 'busy' | 'idle';
+  /** The model's service failed a request and OpenCode tries it again. */
+  readonly retrying?: true;
   /** OpenCode waits for the person's account limit (its free tier, its Go plan) to reset before it tries again. */
   readonly limitReached?: true;
 }
@@ -108,7 +110,7 @@ export class OpenCodeHelpers {
   private fromParent(event: OpenCodeEvent): HelperNews {
     if (event.type === 'session.status') {
       const status = record(event.properties.status);
-      if (status.type === 'retry') return { ...quiet, status: 'busy', ...(LIMIT_REASONS.has(String(record(status.action).reason)) ? { limitReached: true as const } : {}) };
+      if (status.type === 'retry') return { ...quiet, status: 'busy', retrying: true, ...(LIMIT_REASONS.has(String(record(status.action).reason)) ? { limitReached: true as const } : {}) };
       return status.type === 'idle' || status.type === 'busy' ? { ...quiet, status: status.type } : quiet;
     }
     if (event.type !== 'message.part.updated') return quiet;

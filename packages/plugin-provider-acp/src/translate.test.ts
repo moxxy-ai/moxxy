@@ -372,4 +372,23 @@ describe('ACP ephemeral activity signals', () => {
       t.update({ sessionUpdate: 'tool_call_update', toolCallId: 'p1', status: 'in_progress', rawInput: { filePath: '/repo/a.ts', content: 'x' } }),
     ).toEqual([{ type: 'tool_call', callId: 'p1', name: 'Write', input: { file_path: '/repo/a.ts', content: 'x' } }]);
   });
+
+  it('names a search of the files by its tool: only a web search is one of the web', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    const pending = (title: string) => t.update({ sessionUpdate: 'tool_call', toolCallId: title, title, kind: 'search', status: 'pending', rawInput: {} });
+
+    expect(pending('grep')).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Grep' }]);
+    expect(pending('glob')).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Glob' }]);
+  });
+
+  it('says OpenCode tries a request again, and tells a lost connection from a failed request', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    const retry = (value: unknown) => t.update({ sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': value } });
+    const failure = (type: string) => ({ attempt: 2, nextRetryAt: '2026-12-23T03:21:54.863Z', error: { type, message: 'it failed' } });
+
+    expect(retry(failure('provider.transport'))).toEqual([{ type: 'activity', phase: 'reconnecting' }]);
+    expect(retry(failure('provider.rate_limit'))).toEqual([{ type: 'activity', phase: 'retrying' }]);
+    // OpenCode clears the note as each attempt starts: nothing has come back yet.
+    expect(retry(null)).toEqual([]);
+  });
 });
