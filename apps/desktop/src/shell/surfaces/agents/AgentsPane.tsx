@@ -3,7 +3,7 @@ import { Icon } from '@moxxy/desktop-ui';
 import { showInChat, useAgentWork } from '@moxxy/client-core';
 import type { AgentWorkItem, AgentWorkStep } from '@moxxy/chat-model';
 import { STATUS_TEXT, toolLine, wakeupMeta, workMeta } from './agent-work-view';
-import { currentToolActivity } from '../../../chat/current-tool-activity';
+import { stepWords } from '../../../chat/step-words/step-words';
 import { ActivityRow } from '../../../chat/ActivityRow';
 import { MarkdownBody } from '../../../chat/MarkdownBody';
 import { useNow } from './useNow';
@@ -243,7 +243,7 @@ function HelperToolCalls({ calls, active }: { readonly calls: ReadonlyArray<Extr
   return (
     <div>
       <ActivityRow
-        label={active && latest ? currentToolActivity(latest.name, latest.input) : count}
+        label={active && latest ? stepWords(latest.name, latest.input).now : count}
         meta={active ? count : undefined}
         active={active}
         open={open}

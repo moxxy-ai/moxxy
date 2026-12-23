@@ -105,7 +105,7 @@ describe('live turn commentary and activity', () => {
 
     rerender(transcript([...prompt, comment], true));
     expect(await screen.findByText(comment.content)).toBeVisible();
-    expect(within(header).getByRole('status')).toHaveTextContent('Working…');
+    expect(within(header).getByRole('status')).toHaveTextContent('Working out the next step…');
     expect(screen.queryByRole('status', { name: 'Moxxy is thinking' })).toBeNull();
     expect(within(activity).getByRole('button')).toBe(header);
     rerender(transcript([...prompt, comment, ...work.slice(1)], true));
@@ -240,7 +240,7 @@ describe('an answer whose words stop coming', () => {
   });
 
   it.each([
-    [{ phase: 'preparing_tool', toolName: 'Write' }, 'Preparing Write…'],
+    [{ phase: 'preparing_tool', toolName: 'Write' }, 'Drafting a file…'],
     [{ phase: 'reconnecting' }, 'No connection to the model. Retrying…'],
   ] as const)('says at once what the agent does instead: %j', (over, caption) => {
     const { rerender } = render(view('I’ll write the file.', live()));
@@ -259,7 +259,7 @@ describe('an answer whose words stop coming', () => {
 
     expect(screen.getAllByTestId('block-work-group')).toHaveLength(1);
     expect(within(rowUnder('Now the second file.')).getByRole('button')).toBe(header);
-    expect(within(header).getByRole('status')).toHaveTextContent('Preparing Write…');
+    expect(within(header).getByRole('status')).toHaveTextContent('Drafting a file…');
   });
 
   it('shows no row for an answer still being written as a reloaded window opens', () => {

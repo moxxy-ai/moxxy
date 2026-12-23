@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildRenderNodes, type LiveTurnActivity, type WorkNode } from '@moxxy/client-core';
 import { asEventId, asTurnId, asSessionId, asToolCallId, type MoxxyEvent } from '@moxxy/sdk';
@@ -18,6 +18,21 @@ const group = (over: Partial<WorkNode> = {}): WorkNode => ({
   endedAtMs: 252_000,
   ...over,
 });
+
+const trail = (): ReadonlyArray<string | null> =>
+  within(screen.queryByRole('list', { name: 'Done so far' }) ?? document.createElement('ul')).queryAllByRole('listitem').map((line) => line.textContent);
+
+const working = (name: string, input: Record<string, unknown>): WorkNode => {
+  const base = { sessionId: asSessionId('s'), turnId: asTurnId('t'), seq: 1, ts: 0, callId: asToolCallId('c') };
+  return group({
+    active: true, steps: 1, endedAtMs: null,
+    nodes: [{ kind: 'block', block: {
+      kind: 'tool-call', id: 'done',
+      request: { ...base, id: asEventId('q'), type: 'tool_call_requested', source: 'model', name, input },
+      outcome: { ...base, id: asEventId('r'), type: 'tool_result', source: 'tool', ok: true, output: 'ok' },
+    } }],
+  });
+};
 
 describe('workGroupLabel', () => {
   it('says how long the agent worked and in how many steps', () => {
@@ -61,15 +76,16 @@ describe('WorkGroupView', () => {
     request('wrapper', 'execute', { code: 'internal source' });
     events.push({ ...base(), source: 'model', type: 'reasoning_message', content: 'internal thought' });
     rerender(view());
-    expect(status).toHaveTextContent('Opened keengamer.com');
+    expect(status).toHaveTextContent('Thinking…');
+    expect(trail()).toEqual(['Opened keengamer.com']);
     request('back', 'browser_history', { action: 'back' });
     rerender(view());
     expect(status).toHaveTextContent('Going back to the previous page');
     result('back');
     result('wrapper');
     rerender(view());
-    expect(status).toHaveTextContent('Returned to the previous page');
-    expect(status).not.toHaveTextContent(/password|private|internal/);
+    expect(trail()).toEqual(['Opened keengamer.com', 'Returned to the previous page']);
+    expect(document.body).not.toHaveTextContent(/password|private|internal source|internal thought/);
     // The comment sits directly above the ongoing activity.
     events.push({ ...base(), source: 'model', type: 'assistant_message', stopReason: 'tool_use', content: 'I’m checking the article title.' });
     rerender(view());
@@ -82,7 +98,27 @@ describe('WorkGroupView', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Inspecting the page');
     result('inspect');
     rerender(view());
-    expect(screen.getByRole('status')).toHaveTextContent('Inspected the page');
+    expect(trail()).toEqual(['Inspected the page']);
+  });
+
+  it('lists what is done above what runs now, and moves it into the opened history', () => {
+    const { rerender } = render(<WorkGroupView group={working('Read', { file_path: 'src/a.ts' })}>{() => <p>All steps</p>}</WorkGroupView>);
+    const list = screen.getByRole('list', { name: 'Done so far' });
+    expect(within(list).getByText('Read a.ts')).toBeVisible();
+    expect(list.compareDocumentPosition(screen.getByRole('button')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Only what happens now is read out as it changes.
+    expect(within(list).queryByRole('status')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button'));
+    expect(screen.queryByRole('list', { name: 'Done so far' })).toBeNull();
+    expect(screen.getByText('All steps')).toBeVisible();
+    fireEvent.click(screen.getByRole('button'));
+
+    // Words of the answer take its place, and the finished turn keeps none of it.
+    rerender(<WorkGroupView group={working('Read', { file_path: 'src/a.ts' })} writing>{() => null}</WorkGroupView>);
+    expect(trail()).toEqual([]);
+    rerender(<WorkGroupView group={{ ...working('Read', { file_path: 'src/a.ts' }), active: undefined }}>{() => null}</WorkGroupView>);
+    expect(trail()).toEqual([]);
   });
 
   it('updates one disclosure through alternating thoughts, browser tools and a failed attempt', () => {
@@ -109,9 +145,9 @@ describe('WorkGroupView', () => {
     events.push({ ...base(), source: 'tool', type: 'tool_result', callId: asToolCallId('a'), ok: false, output: 'Missing link' });
     events.push({ ...base(), source: 'model', type: 'tool_call_requested', callId: asToolCallId('b'), name: 'browser_snapshot', input: {} });
     rerender(active());
-    expect(screen.getByRole('button', { name: /Reading 1 page.*1 failed.*3 steps/ })).toBe(header);
+    expect(screen.getByRole('button', { name: /Reading the page.*1 failed.*3 steps/ })).toBe(header);
     expect(header).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('status')).toHaveTextContent('Reading 1 page');
+    expect(screen.getByRole('status')).toHaveTextContent('Reading the page');
     expect(header).not.toHaveTextContent('return browser');
     expect(screen.getByText('Technical history')).toBeVisible();
   });
@@ -139,7 +175,7 @@ describe('WorkGroupView', () => {
     expect(face).toBeVisible();
     expect(face?.closest('[aria-hidden="true"]')).not.toBeNull();
     rerender(view({ ...first, nodes: [...first.nodes, { kind: 'block', block: retry }], steps: 2 }));
-    expect(header).toHaveTextContent('Clicking Article link');
+    expect(header).toHaveTextContent('Clicking “Article link”');
     expect(header.querySelector('img')).toBe(face);
     fireEvent.click(header);
     expect(screen.getByRole('button', { name: /browser.click.*failed/i })).toBeVisible();
@@ -270,7 +306,7 @@ describe('WorkGroupView live wait, silence, recovery, and disconnect states', ()
         lastActivityAtMs: nowAfterSilence,
       }),
     );
-    expect(screen.getByRole('status')).toHaveTextContent('Preparing Write…');
+    expect(screen.getByRole('status')).toHaveTextContent('Drafting a file…');
     expect(screen.getByRole('button')).not.toHaveTextContent(/No update/);
 
     // Waiting for approval is distinguished from waiting on model.

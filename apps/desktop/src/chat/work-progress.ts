@@ -1,9 +1,8 @@
 import type { LiveTurnActivity, WorkNode } from '@moxxy/client-core';
 import type { ConnectionPhase } from '@moxxy/desktop-ipc-contract';
 import type { TurnActivityPhase } from '@moxxy/sdk';
-import { buildCompactSummary, oneLine, truncate, type Block, type LiveToolCall, type ToolCallBlockData } from '@moxxy/chat-model';
-import { contextualToolCaption, currentToolActivity } from './current-tool-activity';
-import { statusOf } from './SkillGroupView';
+import { oneLine, truncate } from '@moxxy/chat-model';
+import { workSteps, workTrail, type TrailLine } from './work-trail';
 
 /** Stream silence threshold before surfacing a calm "No update for Xm" hint. */
 export const SILENCE_NOTICE_MS = 60_000;
@@ -17,8 +16,10 @@ export interface WorkProgressOptions {
 }
 
 export interface WorkProgressResult {
+  /** What happens now. */
   readonly label: string;
-  readonly secondaryPhase: string | null;
+  /** What was done just before it, since the agent's last words. */
+  readonly trail: ReadonlyArray<TrailLine>;
   readonly failed: number;
   readonly disconnected: boolean;
   /** A tool or a helper runs, or the person is asked, and no connection is lost: no signal for minutes is then nothing to point out. */
@@ -50,20 +51,20 @@ function formatSilenceDuration(ms: number): string {
 function formatToolPreparation(toolName: string): string {
   const leaf = toolName.split('__').at(-1)?.trim() ?? '';
   const lower = leaf.toLowerCase();
-  if (!lower) return 'Preparing tool…';
+  if (!lower) return 'Preparing the next step…';
   if (lower === 'bash' || lower === 'shell' || lower === 'exec_command' || lower === 'terminal') {
-    return 'Preparing command…';
+    return 'Preparing a command…';
   }
   if (lower === 'web_search' || lower === 'websearch') return 'Searching the web…';
-  if (lower === 'web_fetch' || lower === 'webfetch') return 'Preparing web request…';
-  if (lower === 'write') return 'Preparing Write…';
+  if (lower === 'web_fetch' || lower === 'webfetch') return 'Opening a web page…';
+  if (lower === 'write') return 'Drafting a file…';
   if (lower === 'edit' || lower === 'multiedit' || lower === 'apply_patch' || lower === 'patch') {
-    return 'Preparing Edit…';
+    return 'Drafting an edit…';
   }
-  if (lower === 'read') return 'Preparing Read…';
-  if (lower === 'glob' || lower === 'grep') return 'Preparing search…';
+  if (lower === 'read') return 'Picking a file to read…';
+  if (lower === 'glob' || lower === 'grep') return 'Preparing a search…';
   const cleaned = truncate(oneLine(leaf.replace(/[_-]+/g, ' ')), 48);
-  return cleaned ? `Preparing ${cleaned}…` : 'Preparing tool…';
+  return cleaned ? `Preparing ${cleaned}…` : 'Preparing the next step…';
 }
 
 export function livePhaseCaption(phase: TurnActivityPhase, toolName?: string | null): string {
@@ -73,7 +74,7 @@ export function livePhaseCaption(phase: TurnActivityPhase, toolName?: string | n
     case 'thinking':
       return 'Thinking…';
     case 'preparing_tool':
-      return toolName ? formatToolPreparation(toolName) : 'Preparing tool…';
+      return toolName ? formatToolPreparation(toolName) : 'Preparing the next step…';
     case 'searching':
       return 'Searching the web…';
     case 'writing':
@@ -103,93 +104,24 @@ function connectionNotice(phase: ConnectionPhase['phase'] | undefined): string |
   }
 }
 
-/** A turn can interleave the agent's outer execute call, a browser action and a thought. */
+/** The live row in words: what happens now, and the steps finished just before it. */
 export function workProgress(
   group: WorkNode,
   thinking: boolean,
   writing: boolean,
   opts: WorkProgressOptions = {},
 ): WorkProgressResult {
-  let failed = 0;
-  let working = false;
-  let label = '';
-  let pending = '';
-  let fallback = group.awaitingFirstWords ? 'Getting started…' : 'Working…';
-  if (thinking) fallback = 'Thinking…';
-
-  function tool(call: ToolCallBlockData | LiveToolCall): void {
-    const status = statusOf(call.outcome);
-    if (status === 'error') {
-      failed++;
-      if (fallback === 'Getting started…') fallback = 'Working…';
-      return;
-    }
-    if (!group.active) return;
-    const running = status === 'running';
-    if (running) working = true;
-    const { name, input } = call.request;
-    if (name === 'execute' || name === 'functions.exec') return;
-    const caption = contextualToolCaption(name, input, !running);
-    if (caption) label = caption;
-    else if ('compact' in call) label = buildCompactSummary([call], running);
-    else {
-      const activity = currentToolActivity(name, input);
-      label = running ? activity : `Last step · ${activity}`;
-    }
-    if (running) pending = label;
-  }
-
-  function block(step: Block): void {
-    switch (step.kind) {
-      case 'event':
-        if (step.event.type === 'reasoning_message') fallback = 'Thinking…';
-        if (step.event.type === 'assistant_message' && step.event.stopReason === 'tool_use') {
-          const comment = oneLine(step.event.content).trim();
-          if (comment) label = truncate(comment, 96);
-        }
-        break;
-      case 'tool-call':
-        tool(step);
-        break;
-      case 'live-tools':
-      case 'step-list':
-        step.calls.forEach(tool);
-        break;
-      case 'skill-scope':
-        fallback = `Using skill ${step.skillEvent.name}`;
-        step.children.forEach(block);
-        break;
-      case 'subagent-group':
-        step.agents.forEach(block);
-        break;
-      case 'subagent':
-        if (step.error) {
-          failed++;
-          break;
-        }
-        if (step.completedAtMs === null) working = true;
-        label = step.completedAtMs === null ? 'Working with a helper…' : 'Helper finished';
-        break;
-    }
-  }
-  for (const node of group.nodes) {
-    if (node.kind === 'thinking') fallback = 'Thinking…';
-    else if (node.kind === 'tool-group') node.tools.forEach(tool);
-    else if (node.kind === 'block') {
-      if (group.comment && node.block.kind === 'event' && node.block.event.type === 'assistant_message') continue;
-      block(node.block);
-    }
-  }
-
-  const state = (caption: string, over: Partial<WorkProgressResult> = {}): WorkProgressResult => ({
-    label: caption,
-    secondaryPhase: null,
-    failed,
+  const steps = workSteps(group.nodes);
+  const state = (label: string, over: Partial<WorkProgressResult> = {}): WorkProgressResult => ({
+    label,
+    trail: group.active ? workTrail(steps.done) : [],
+    failed: steps.failed,
     disconnected: false,
-    quietExpected: working,
+    quietExpected: steps.running,
     ...over,
   });
-  if (!group.active) return state(pending || (writing ? 'Writing…' : label || fallback));
+  const between = thinking || steps.thinking ? 'Thinking…' : steps.done.length > 0 || group.comment ? 'Working out the next step…' : group.awaitingFirstWords && steps.failed === 0 ? 'Getting started…' : 'Working…';
+  if (!group.active) return state(steps.now ?? (writing ? 'Writing…' : between));
 
   const disconnectedLabel = connectionNotice(opts.connectionPhase);
   if (disconnectedLabel) return state(disconnectedLabel, { disconnected: true, quietExpected: false });
@@ -203,23 +135,16 @@ export function workProgress(
   if (livePhase === 'reconnecting' || livePhase === 'retrying') {
     return state(livePhaseCaption(livePhase), { disconnected: livePhase === 'reconnecting', quietExpected: false });
   }
-  if (pending) return state(pending);
+  if (steps.now) return state(steps.now);
   if (writing && !opts.wordsPaused) return state(livePhaseCaption('writing'));
-  if (livePhase === 'thinking' || livePhase === 'connecting') {
-    return label
-      ? state(label, { secondaryPhase: livePhase === 'thinking' ? 'Thinking' : 'Waiting for model' })
-      : state(livePhaseCaption(livePhase));
-  }
-  if (livePhase) return state(livePhaseCaption(livePhase, opts.liveActivity?.toolName));
-  return state(label || fallback);
+  return state(livePhase ? livePhaseCaption(livePhase, opts.liveActivity?.toolName) : between);
 }
 
-/** The quiet right-hand live meta: elapsed time with an optional secondary phase, or a silence nothing explains. */
+/** The quiet right-hand live meta: elapsed time, or a silence nothing explains. */
 export function formatLiveWorkMeta(opts: {
   readonly startedAtMs: number;
   readonly lastActivityAtMs: number;
   readonly nowMs: number;
-  readonly secondaryPhase: string | null;
   readonly quietExpected: boolean;
   readonly disconnected: boolean;
 }): LiveWorkMeta {
@@ -235,7 +160,7 @@ export function formatLiveWorkMeta(opts: {
     return { text: `No update for ${quiet}`, silent: true, title };
   }
   return {
-    text: [opts.secondaryPhase, elapsedText].filter(Boolean).join(' · ') || null,
+    text: elapsedText,
     silent: false,
     ...(quiet ? { title: `Last signal ${quiet} ago` } : {}),
   };

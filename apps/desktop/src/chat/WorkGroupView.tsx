@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { LiveTurnActivity, WorkNode } from '@moxxy/client-core';
+import { Icon } from '@moxxy/desktop-ui';
 import type { ConnectionPhase } from '@moxxy/desktop-ipc-contract';
 import { ActivityCount } from './SkillGroupView';
 import { StreamingReasoning } from './blocks/StreamingReasoning';
@@ -7,6 +8,7 @@ import { ActivityRow, ExpandedWorkDetails } from './ActivityRow';
 import { AssistantMessageEntry } from './blocks/EventBlockView';
 import { WorkingMark } from './WorkingMark';
 import { useWorkGroup } from './useWorkGroup';
+import type { TrailLine } from './work-trail';
 
 function WorkCaption({ label }: { readonly label: string }): JSX.Element {
   const [caption, setCaption] = useState({ current: label, previous: '' });
@@ -16,6 +18,21 @@ function WorkCaption({ label }: { readonly label: string }): JSX.Element {
       {caption.previous && <span key={'previous:' + label} className="work-caption__previous" aria-hidden="true">{caption.previous}</span>}
       <span role="status"><span key={label} className={caption.previous ? 'work-caption__next' : undefined}>{label}</span></span>
     </span>
+  );
+}
+
+/** What the agent did just before, a line for each thing, leading down to what it does now. */
+function WorkTrail({ lines }: { readonly lines: ReadonlyArray<TrailLine> }): JSX.Element | null {
+  if (lines.length === 0) return null;
+  return (
+    <ul className="work-trail" aria-label="Done so far">
+      {lines.map(({ id, text }) => (
+        <li key={id} className="work-trail__line">
+          <span className="work-trail__mark" aria-hidden="true"><Icon name="check" size={12} /></span>
+          <span className="work-trail__text">{text}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -73,7 +90,7 @@ export function WorkGroupView({
 }): JSX.Element {
   const visibleComment = writing || liveText ? undefined : group.comment;
   const detailCount = group.steps - (visibleComment ? 1 : 0);
-  const { label, liveMeta, liveMetaTitle, silent, disconnected, steps, failed, open, toggle } = useWorkGroup(
+  const { label, trail, liveMeta, liveMetaTitle, silent, disconnected, steps, failed, open, toggle } = useWorkGroup(
     group,
     Boolean(streamingReasoning),
     writing || Boolean(liveText),
@@ -101,6 +118,7 @@ export function WorkGroupView({
         data-updating-comment={group.active && previousCommentId ? true : undefined}
         data-open={open ? 'true' : 'false'}
       >
+        <WorkTrail lines={trail} />
         <ActivityRow
           leading={group.active && <WorkingMark />}
           label={group.active ? <WorkCaption label={label} /> : label}

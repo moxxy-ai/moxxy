@@ -226,8 +226,8 @@ export function Transcript({
 
   const latest = useStickToLatest(navigationRef);
   const jumpToLatest = latest.stick;
-  // Streamed text, steps of the live row and that row coming back under paused words grow the list without a new row.
-  const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork?.steps ?? 0}:${wordsPaused}`;
+  // Streamed text, what the live row tells and that row coming back under paused words grow the list without a new row.
+  const growth = `${streamingText.length}:${streamingReasoning.length}:${liveWork ? foldVersion : 0}:${wordsPaused}`;
   useEffect(() => {
     const frame = requestAnimationFrame(latest.follow);
     return () => cancelAnimationFrame(frame);

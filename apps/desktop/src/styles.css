@@ -2245,6 +2245,11 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   to   { opacity: 1; }
 }
 
+@keyframes moxxy-trail-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+
 @keyframes moxxy-pop-in {
   from { opacity: 0; transform: scale(0.96); }
   to   { opacity: 1; transform: scale(1); }
@@ -2721,6 +2726,27 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
 /* The live mark is 28px tall. Keep the caption at that height when it
  * settles, so the answer below it stays on the same baseline. */
 .work-group > .activity-row { max-width: min(100%, 640px); min-height: var(--frame-control); }
+/* What was just done leads down to the working mark: each check sits in the
+ * mark's column, each line starts where the caption does. */
+.work-trail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 0 var(--space-4);
+  max-width: min(100%, 640px);
+  list-style: none;
+}
+.work-trail__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  color: var(--color-text-dim);
+  font-size: var(--type-label);
+}
+.work-trail__mark { flex: 0 0 var(--frame-control); display: grid; place-items: center; }
+.work-trail__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-group__live-meta { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .work-group__live-meta[data-silent='true'] { color: var(--color-text-muted); }
 .work-group__live-meta[data-disconnected='true'] { color: var(--color-amber-text); }
@@ -2908,6 +2934,7 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
     animation: moxxy-fade-in 140ms linear reverse both;
   }
   .work-caption__next { animation: moxxy-fade-in 140ms linear both; }
+  .work-trail__line { animation: moxxy-trail-in var(--motion-shift) var(--ease-out); }
 }
 
 /* --- Attachments on a sent message ------------------------------- */

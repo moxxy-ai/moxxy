@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { WorkNode } from '@moxxy/client-core';
 import { formatElapsed, formatLiveWorkMeta, workProgress, type WorkProgressOptions } from './work-progress';
+import type { TrailLine } from './work-trail';
 import { useActivityDisclosure } from './SkillGroupView';
 
 const LIVE_CLOCK_TICK_MS = 1_000;
+const NO_TRAIL: ReadonlyArray<TrailLine> = [];
 
 /** Ticks once per second only while a live work row has an active clock to show. */
 function useLiveClock(enabled: boolean): number {
@@ -35,6 +37,8 @@ export function useWorkGroup(
   liveOpts: WorkProgressOptions = {},
 ): {
   readonly label: string;
+  /** What was done just before; empty while the history is open or the answer's words arrive. */
+  readonly trail: ReadonlyArray<TrailLine>;
   readonly liveMeta: string | null;
   readonly liveMetaTitle?: string;
   readonly silent: boolean;
@@ -60,7 +64,6 @@ export function useWorkGroup(
       startedAtMs: group.startedAtMs ?? liveActivity.startedAtMs,
       lastActivityAtMs: liveActivity.lastActivityAtMs,
       nowMs,
-      secondaryPhase: progress.secondaryPhase,
       quietExpected: progress.quietExpected,
       disconnected: progress.disconnected,
     });
@@ -69,6 +72,7 @@ export function useWorkGroup(
   return {
     ...history,
     label: group.active ? progress.label : history.label,
+    trail: open || writing ? NO_TRAIL : progress.trail,
     liveMeta: meta.text,
     ...(meta.title ? { liveMetaTitle: meta.title } : {}),
     silent: meta.silent,
