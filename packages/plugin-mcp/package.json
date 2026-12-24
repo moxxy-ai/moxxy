@@ -53,7 +53,7 @@
     }
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@moxxy/sdk": "workspace:*",
     "zod": "catalog:"
   },
