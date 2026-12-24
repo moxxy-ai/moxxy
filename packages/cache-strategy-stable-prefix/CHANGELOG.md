@@ -1,5 +1,13 @@
 # @moxxy/cache-strategy-stable-prefix
 
+## 0.0.92
+
+### Patch Changes
+
+- Updated dependencies [f5af1a3]
+- Updated dependencies [8210cb3]
+  - @moxxy/sdk@0.54.0
+
 ## 0.0.91
 
 ### Patch Changes

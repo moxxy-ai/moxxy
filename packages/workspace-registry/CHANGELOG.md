@@ -1,5 +1,15 @@
 # @moxxy/workspace-registry
 
+## 0.2.67
+
+### Patch Changes
+
+- Updated dependencies [f5af1a3]
+- Updated dependencies [8210cb3]
+  - @moxxy/sdk@0.54.0
+  - @moxxy/core@0.54.0
+  - @moxxy/desktop-ipc-contract@0.18.14
+
 ## 0.2.66
 
 ### Patch Changes

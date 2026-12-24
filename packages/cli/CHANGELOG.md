@@ -1,5 +1,30 @@
 # @moxxy/cli
 
+## 0.54.0
+
+### Minor Changes
+
+- f5af1a3: An agent says in one short sentence what it is about to do before it uses its first tool, in the language of the request, so its own words soon replace "I'm working on your request.". API providers get the rule with Moxxy's conduct note, Claude Code, Codex and OpenCode through the instructions of Moxxy's MCP server. A question that needs no tool is still answered directly.
+
+  Google Antigravity now follows Moxxy's two rules for agents, the feminine form and this first sentence. It never put the server's instructions in its prompt, so Moxxy sends them beside the first message of a session.
+
+- 8210cb3: Show live running-task status and elapsed time in Moxxy Desktop during long model waits and tool-argument streaming:
+
+  - Add ephemeral `TurnActivity` progress/heartbeat signals (`connecting`, `thinking`, `preparing_tool`, `searching`, `writing`, `waiting_approval`, `reconnecting`, `retrying`) outside the durable event log across `@moxxy/sdk`, `@moxxy/core`, `@moxxy/runner` (protocol v39, additive), `@moxxy/desktop-host`, `@moxxy/desktop-ipc-contract`, and `@moxxy/client-core`.
+  - Emit live activity heartbeats across Claude Code (including `thinking: { type: 'adaptive', display: 'summarized' }` for adaptive-thinking models), Codex, OpenCode/Antigravity (ACP), Anthropic, and OpenAI providers. Whatever an agent sends counts as a sign of life, also what shows nothing in the chat. An agent always thinks at the Effort shown in Moxxy, so a Claude turn thinks even when `alwaysThinkingEnabled` is off in Claude Code's own settings.
+  - Say when a request never reached the model (`No connection to the model. Retrying…`) or its service failed it (`Model request failed. Retrying…`) while Claude Code, Codex, OpenCode or Moxxy's own loop tries again.
+  - Extend the compact `WorkGroupView` (shared by Main Chat and Mini Chat) with live phase captions, a tabular-nums elapsed clock, waiting-for-approval and disconnect/reconnecting states, and a calm `No update for Xm` notice after 60 seconds of stream silence that no running tool, helper or open approval explains. The clock counts from the start of the work, so it survives a window reload and matches the final `Worked for`. When the words of an answer stop coming, the row comes back under them.
+  - Tell what the agent does in plain words while it works, the same for every agent and provider: `Running the tests` instead of `Running Bash`, with up to three things it has just done listed above (`Looked through 4 files`). Commands, paths and tool names stay in the opened details.
+  - When a reply breaks off and the agent writes it again, show only the new one. The broken-off words used to stay in front of it, in the desktop, the terminal, Telegram and Discord, and when read out loud.
+  - Name the file in the read, write and edit steps of OpenCode 2.
+
+### Patch Changes
+
+- 625be46: Stop works on Claude Code from the first moment. Pressed while Claude was still starting, or reading the turns it missed on another agent, it ended only that step: Claude then took up the message and ran it to the end, and pressing Stop again did nothing.
+- Updated dependencies [f5af1a3]
+- Updated dependencies [8210cb3]
+  - @moxxy/sdk@0.54.0
+
 ## 0.53.1
 
 ### Patch Changes

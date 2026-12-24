@@ -1,5 +1,16 @@
 # @moxxy/plugin-provider-claude-code
 
+## 0.54.0
+
+### Patch Changes
+
+- 625be46: Stop works on Claude Code from the first moment. Pressed while Claude was still starting, or reading the turns it missed on another agent, it ended only that step: Claude then took up the message and ran it to the end, and pressing Stop again did nothing.
+- Updated dependencies [f5af1a3]
+- Updated dependencies [8210cb3]
+  - @moxxy/sdk@0.54.0
+  - @moxxy/agent-connection-kit@0.4.0
+  - @moxxy/plugin-browser@0.54.0
+
 ## 0.53.1
 
 ### Patch Changes

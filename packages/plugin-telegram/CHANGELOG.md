@@ -1,5 +1,17 @@
 # @moxxy/plugin-telegram
 
+## 0.54.0
+
+### Patch Changes
+
+- Updated dependencies [f5af1a3]
+- Updated dependencies [8210cb3]
+  - @moxxy/sdk@0.54.0
+  - @moxxy/channel-kit@0.54.0
+  - @moxxy/config@0.54.0
+  - @moxxy/core@0.54.0
+  - @moxxy/plugin-vault@0.54.0
+
 ## 0.53.1
 
 ### Patch Changes
