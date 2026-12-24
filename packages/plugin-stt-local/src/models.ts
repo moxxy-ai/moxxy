@@ -42,9 +42,9 @@ export interface LocalSttModelEntry {
   /** Longer audio is read piece by piece: the model cannot hear more at once, or
    *  its memory grows with the length. */
   readonly maxChunkSeconds?: number;
-  /** Long silences are shortened first: the model writes words nobody said for
-   *  them, or repeats the next sentence over and over. */
-  readonly shortenSilence?: boolean;
+  /** The model writes words nobody said for silence, or repeats the next
+   *  sentence over and over. It is spared the long ones. */
+  readonly fillsSilence?: boolean;
   /** Drop the model from memory after this long without use. */
   readonly idleReleaseMs?: number;
 }
@@ -81,7 +81,7 @@ export const MODEL_CATALOG: readonly LocalSttModelEntry[] = [
     // Whisper hears 30 s at a time, less the half second sherpa keeps for the
     // end, and the rest of a longer recording would be dropped.
     maxChunkSeconds: 29,
-    shortenSilence: true,
+    fillsSilence: true,
   },
   {
     id: 'parakeet',

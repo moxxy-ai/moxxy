@@ -310,6 +310,27 @@ export function shortenSilence(samples: Float32Array, sampleRate: number): Float
   return joined(kept);
 }
 
+/** Speech is louder than this (-56 dB of full scale)... */
+const SPEECH_LEVEL = 0.0015;
+/** ...in 4 of 8 twentieths of a second. A click is over sooner, and a word such
+ *  as "stop" has a gap in it. */
+const SPEECH_FRAMES = 4;
+const WORD_FRAMES = 8;
+
+/** Whether anything in it lasts as long as a short word, a whispered one included. */
+export function hasSpeech(samples: Float32Array, sampleRate: number): boolean {
+  const frame = Math.max(1, Math.floor(sampleRate / 20));
+  const limit = SPEECH_LEVEL ** 2 * frame;
+  const loud: number[] = [];
+  for (let end = frame; end <= samples.length; end += frame) {
+    if (frameEnergy(samples, end, frame) <= limit) continue;
+    loud.push(end);
+    const first = loud[loud.length - SPEECH_FRAMES];
+    if (first !== undefined && end - first < WORD_FRAMES * frame) return true;
+  }
+  return false;
+}
+
 function joined(parts: readonly Float32Array[]): Float32Array {
   const out = new Float32Array(parts.reduce((length, part) => length + part.length, 0));
   let at = 0;

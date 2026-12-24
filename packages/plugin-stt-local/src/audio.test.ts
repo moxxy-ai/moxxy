@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   downmixToMono,
+  hasSpeech,
   isRiffWave,
   parseWav,
   pcm16ToFloat32,
@@ -287,5 +288,34 @@ describe('shortenSilence', () => {
   it('leaves a noisy room alone, where quiet speech and noise sound alike', () => {
     const samples = audio(talk(0.1, 4), hold(0.01, 30));
     expect(shortenSilence(samples, RATE)).toBe(samples);
+  });
+});
+
+describe('hasSpeech', () => {
+  const RATE = 1_000;
+  const inRoom = (level: number, seconds: number, at: number): Float32Array => {
+    const samples = new Float32Array(10 * RATE).fill(0.0003);
+    return samples.fill(level, at * RATE, Math.round((at + seconds) * RATE));
+  };
+
+  // Wherever it falls between two frames.
+  const PLACES = [5, 5.01, 5.025, 5.04];
+
+  it.each(PLACES)('hears one whispered word at %f s', (at) => {
+    expect(hasSpeech(inRoom(0.003, 0.25, at), RATE)).toBe(true);
+  });
+
+  it.each(PLACES)('hears a word with a stop inside at %f s', (at) => {
+    const samples = inRoom(0.003, 0.35, at);
+    samples.fill(0.0003, Math.round((at + 0.1) * RATE), Math.round((at + 0.2) * RATE));
+    expect(hasSpeech(samples, RATE)).toBe(true);
+  });
+
+  it.each(PLACES)('takes a loud click at %f s for no speech', (at) => {
+    expect(hasSpeech(inRoom(0.3, 0.1, at), RATE)).toBe(false);
+  });
+
+  it('hears nobody in an empty room', () => {
+    expect(hasSpeech(inRoom(0.0003, 1, 5), RATE)).toBe(false);
   });
 });
