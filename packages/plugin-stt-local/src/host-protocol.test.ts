@@ -41,15 +41,21 @@ function fakeSherpa(
   decoded: number;
   lastConfig: unknown;
   lastSamples: Float32Array | null;
+  optionsAtDecode: Record<string, string>;
 } {
   const state = {
     constructed: 0,
     decoded: 0,
     lastConfig: undefined as unknown,
     lastSamples: null as Float32Array | null,
+    optionsAtDecode: {} as Record<string, string>,
   };
   class FakeStream implements SherpaOfflineStream {
     accepted: Float32Array | null = null;
+    readonly options: Record<string, string> = {};
+    setOption(key: string, value: string): void {
+      this.options[key] = value;
+    }
     acceptWaveform(args: { sampleRate: number; samples: Float32Array }): void {
       this.accepted = args.samples;
       state.lastSamples = args.samples;
@@ -64,8 +70,9 @@ function fakeSherpa(
     createStream(): SherpaOfflineStream {
       return new FakeStream();
     }
-    decode(): void {
+    decode(stream: FakeStream): void {
       state.decoded += 1;
+      state.optionsAtDecode = { ...stream.options };
       if (opts.throwOnDecode) throw new Error('decode blew up');
     }
     getResult(): SherpaOfflineRecognizerResult {
@@ -87,6 +94,9 @@ function fakeSherpa(
     },
     get lastSamples() {
       return state.lastSamples;
+    },
+    get optionsAtDecode() {
+      return state.optionsAtDecode;
     },
   };
 }
@@ -118,6 +128,18 @@ describe('createMessageHandler', () => {
         provider: 'cpu',
       },
     });
+  });
+
+  it('lets Whisper write as much as was said, whatever the language', async () => {
+    const s = fakeSherpa();
+    await createMessageHandler(() => s.module)(req());
+    expect(s.optionsAtDecode).toEqual({ max_tokens_per_second: '20', max_context_tokens: '-1' });
+  });
+
+  it('sets no Whisper option on a transducer', async () => {
+    const s = fakeSherpa();
+    await createMessageHandler(() => s.module)(req({ joiner: '/models/parakeet/joiner.int8.onnx' }));
+    expect(s.optionsAtDecode).toEqual({});
   });
 
   it('configures a transducer when the request carries a joiner', async () => {

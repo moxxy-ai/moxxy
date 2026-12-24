@@ -21,6 +21,7 @@ import { WHATSAPP_CONSENT_ENV } from './keys.js';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
 const OWNER = '15550000000@s.whatsapp.net';
+const OWNER_LID = '900000000000001:7@lid';
 const FRIEND = '15551111111@s.whatsapp.net';
 const STRANGER = '15559999999@s.whatsapp.net';
 
@@ -36,12 +37,16 @@ class FakeSocket implements WhatsAppSocket {
   readonly sent: SentRecord[] = [];
   readonly edits: Array<{ jid: string; id: string; text: string }> = [];
   private jid: string | null = null;
+  private lid: string | null = null;
   private seq = 0;
   downloadImpl: (m: WaInboundMessage) => Promise<Uint8Array> = async () => new Uint8Array();
   ended = false;
 
   userJid(): string | null {
     return this.jid;
+  }
+  userLid(): string | null {
+    return this.lid;
   }
   onConnectionUpdate(cb: (u: WaConnectionUpdate) => void): void {
     this.connCb = cb;
@@ -65,8 +70,9 @@ class FakeSocket implements WhatsAppSocket {
   }
 
   // ---- test drivers ----
-  open(jid: string): void {
+  open(jid: string, lid: string | null = null): void {
     this.jid = jid;
+    this.lid = lid;
     this.connCb?.({ connection: 'open' });
   }
   qr(payload: string): void {
@@ -177,6 +183,21 @@ describe('WhatsAppChannel.start', () => {
       expect(all.join('')).toContain('Hello world');
     });
     expect(channel.connected).toBe(true);
+    await handle.stop('test done');
+  });
+
+  it('answers the owner when WhatsApp addresses the Note-to-Self chat by LID', async () => {
+    const fake = new FakeSocket();
+    const channel = makeChannel(fake);
+    session.setPermissionResolver(channel.permissionResolver);
+    const handle = await channel.start({ session });
+    fake.open(OWNER, OWNER_LID);
+
+    fake.inbound(textMsg('900000000000001@lid', 'hi', true));
+    await vi.waitFor(() => {
+      const all = [...fake.sent.map((s) => s.text), ...fake.edits.map((e) => e.text)];
+      expect(all.join('')).toContain('Hello world');
+    });
     await handle.stop('test done');
   });
 

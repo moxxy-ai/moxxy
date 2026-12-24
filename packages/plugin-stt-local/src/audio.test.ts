@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   downmixToMono,
+  hasSpeech,
   isRiffWave,
   parseWav,
   pcm16ToFloat32,
   resampleLinear,
+  shortenSilence,
   splitAtSilence,
 } from './audio.js';
 
@@ -244,5 +246,76 @@ describe('splitAtSilence', () => {
   it('hands out copies, so a part sent over IPC does not drag the whole recording', () => {
     const parts = splitAtSilence(speech(100), RATE, 60);
     expect(parts[0]!.buffer.byteLength).toBe(parts[0]!.byteLength);
+  });
+});
+
+describe('shortenSilence', () => {
+  const RATE = 100;
+  const ROOM = 0.0003;
+  const hold = (level: number, seconds: number): number[] => new Array<number>(Math.round(seconds * RATE)).fill(level);
+  const room = (seconds: number): number[] => hold(ROOM, seconds);
+  /** Words at the given level, with the room heard between them. */
+  const talk = (level: number, seconds: number): number[] =>
+    Array.from({ length: Math.round(seconds / 0.4) }, () => [...hold(level, 0.3), ...room(0.1)]).flat();
+  const audio = (...stretches: ReadonlyArray<number[]>): Float32Array => Float32Array.from(stretches.flat());
+
+  it('leaves a second of a long silence, before, between and after what was said', () => {
+    const shortened = shortenSilence(audio(room(30), talk(0.1, 4), room(45), talk(0.1, 2), room(10)), RATE);
+    // The gap after the last word of a talk belongs to the silence that follows it.
+    expect(shortened).toEqual(audio(room(1), talk(0.1, 4), room(0.9), talk(0.1, 2), room(0.9)));
+  });
+
+  it('shortens the perfect silence of a muted microphone', () => {
+    const shortened = shortenSilence(audio(hold(0.1, 4), hold(0, 45)), RATE);
+    expect(shortened).toEqual(audio(hold(0.1, 4), hold(0, 1)));
+  });
+
+  it('hands back the same audio when nobody paused for long', () => {
+    const samples = audio(talk(0.1, 4), room(1), talk(0.1, 4));
+    expect(shortenSilence(samples, RATE)).toBe(samples);
+  });
+
+  it('keeps somebody who speaks far from the microphone after somebody close to it', () => {
+    const samples = audio(talk(0.1, 4), talk(0.0015, 8));
+    expect(shortenSilence(samples, RATE)).toBe(samples);
+  });
+
+  it('keeps speech from a weak microphone after a bang on it', () => {
+    const samples = audio(hold(1, 0.2), talk(0.0015, 12));
+    expect(shortenSilence(samples, RATE)).toBe(samples);
+  });
+
+  it('leaves a noisy room alone, where quiet speech and noise sound alike', () => {
+    const samples = audio(talk(0.1, 4), hold(0.01, 30));
+    expect(shortenSilence(samples, RATE)).toBe(samples);
+  });
+});
+
+describe('hasSpeech', () => {
+  const RATE = 1_000;
+  const inRoom = (level: number, seconds: number, at: number): Float32Array => {
+    const samples = new Float32Array(10 * RATE).fill(0.0003);
+    return samples.fill(level, at * RATE, Math.round((at + seconds) * RATE));
+  };
+
+  // Wherever it falls between two frames.
+  const PLACES = [5, 5.01, 5.025, 5.04];
+
+  it.each(PLACES)('hears one whispered word at %f s', (at) => {
+    expect(hasSpeech(inRoom(0.003, 0.25, at), RATE)).toBe(true);
+  });
+
+  it.each(PLACES)('hears a word with a stop inside at %f s', (at) => {
+    const samples = inRoom(0.003, 0.35, at);
+    samples.fill(0.0003, Math.round((at + 0.1) * RATE), Math.round((at + 0.2) * RATE));
+    expect(hasSpeech(samples, RATE)).toBe(true);
+  });
+
+  it.each(PLACES)('takes a loud click at %f s for no speech', (at) => {
+    expect(hasSpeech(inRoom(0.3, 0.1, at), RATE)).toBe(false);
+  });
+
+  it('hears nobody in an empty room', () => {
+    expect(hasSpeech(inRoom(0.0003, 1, 5), RATE)).toBe(false);
   });
 });

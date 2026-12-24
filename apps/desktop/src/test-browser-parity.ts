@@ -20,3 +20,10 @@ if (typeof window !== 'undefined' && !('AnimationEvent' in window)) {
     writable: true,
   });
 }
+
+// jsdom never presses a pointer, so `setPointerCapture` throws for every pointer
+// but the mouse. A browser accepts the one a `pointerdown` handler was called
+// for, which is the only place the app captures.
+if (typeof Element !== 'undefined') {
+  Element.prototype.setPointerCapture = () => undefined;
+}

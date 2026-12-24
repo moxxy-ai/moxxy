@@ -65,6 +65,15 @@ export function createFileAuthStorage(dir: string): WhatsAppAuthStorage {
   };
 }
 
+/**
+ * Baileys 7.2+ also hands over the secret of every message in every chat, one
+ * record each and never expiring, so it can later read poll votes, encrypted
+ * reactions and comments. The channel reads none of those, and a plain-text file
+ * per private message is not worth keeping: Baileys holds the recent ones in
+ * memory, which is enough.
+ */
+const NOT_STORED: ReadonlySet<string> = new Set(['message-secret']);
+
 /** The creds record's storage key (every other key is `<type>-<id>`). */
 const CREDS_KEY = 'creds';
 
@@ -147,6 +156,7 @@ export async function createWhatsAppAuthState(
         async set(data) {
           const tasks: Promise<void>[] = [];
           for (const [category, entries] of Object.entries(data)) {
+            if (NOT_STORED.has(category)) continue;
             for (const [id, value] of Object.entries(entries)) {
               const key = `${category}-${id}`;
               tasks.push(value == null ? storage.delete(key) : writeJson(key, value));

@@ -22,20 +22,7 @@ export const openBaileysSocket: WhatsAppSocketFactory = async ({ storage, logger
   if (typeof makeWASocket !== 'function') {
     throw new Error('@whiskeysockets/baileys: could not resolve makeWASocket export');
   }
-  const proto = baileys.proto ?? baileys.default?.proto;
-  const protoMessage = proto?.Message;
-  const appStateSyncKeyData = protoMessage?.AppStateSyncKeyData;
-  const bridge: BaileysAuthBridge = {
-    initAuthCreds: baileys.initAuthCreds,
-    BufferJSON: baileys.BufferJSON,
-    ...(appStateSyncKeyData
-      ? {
-          reviveAppStateSyncKey: (value: unknown) =>
-            appStateSyncKeyData.fromObject(value as Record<string, unknown>),
-        }
-      : {}),
-  };
-  const { state, saveCreds } = await createWhatsAppAuthState(storage, bridge);
+  const { state, saveCreds } = await createWhatsAppAuthState(storage, baileysAuthBridge(baileys));
 
   const sock = makeWASocket({
     auth: state as never,
@@ -61,6 +48,18 @@ export const openBaileysSocket: WhatsAppSocketFactory = async ({ storage, logger
   return adaptBaileysSocket(sock, baileys, logger);
 };
 
+/** What the auth store needs from Baileys. */
+export function baileysAuthBridge(baileys: BaileysModule): BaileysAuthBridge {
+  const syncKeyData = (baileys.proto ?? baileys.default?.proto)?.Message?.AppStateSyncKeyData;
+  return {
+    initAuthCreds: baileys.initAuthCreds,
+    BufferJSON: baileys.BufferJSON,
+    ...(syncKeyData
+      ? { reviveAppStateSyncKey: (value: unknown) => syncKeyData.fromObject(value as Record<string, unknown>) }
+      : {}),
+  };
+}
+
 function adaptBaileysSocket(
   sock: BaileysSock,
   baileys: BaileysModule,
@@ -70,6 +69,7 @@ function adaptBaileysSocket(
     baileys.downloadMediaMessage ?? baileys.default?.downloadMediaMessage;
   return {
     userJid: () => sock.user?.id ?? null,
+    userLid: () => sock.user?.lid ?? null,
     onConnectionUpdate: (cb) =>
       sock.ev.on('connection.update', (u: unknown) => cb(u as WaConnectionUpdate)),
     onMessages: (cb) =>
@@ -124,14 +124,14 @@ function silentBaileysLogger(): Record<string, unknown> {
 // adapter boundary above is the single place the erasure happens). ----
 
 interface BaileysSock {
-  readonly user?: { id: string } | undefined;
+  readonly user?: { id: string; lid?: string } | undefined;
   readonly ev: { on(event: string, cb: (arg: never) => void): void };
   sendMessage(jid: string, content: Record<string, unknown>): Promise<unknown>;
   updateMediaMessage: unknown;
   end(err: Error | undefined): void;
 }
 
-interface BaileysModule {
+export interface BaileysModule {
   makeWASocket?: (config: Record<string, unknown>) => BaileysSock;
   initAuthCreds: () => Record<string, unknown>;
   BufferJSON: BaileysAuthBridge['BufferJSON'];

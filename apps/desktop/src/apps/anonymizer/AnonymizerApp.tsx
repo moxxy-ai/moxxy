@@ -19,6 +19,7 @@ import { FilterSelect, type FilterOption } from './FilterSelect';
 import { ImportStep, type ImportTab } from './ImportStep';
 import { useNer } from './ner/useNer';
 import { InstrumentBar } from '../../shell/InstrumentBar';
+import { useCopy } from '../../lib/useCopy';
 
 const REDACT_MODES: ReadonlyArray<{ id: RedactionMode; label: string }> = [
   { id: 'label', label: 'Label' },
@@ -88,7 +89,7 @@ export function AnonymizerApp({ onExit, sendToSession }: DesktopAppProps): JSX.E
   const [mode, setMode] = useState<RedactionMode>('label');
   const [nerSpans, setNerSpans] = useState<readonly PiiSpan[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopy();
 
   const nerEnabled = filters.has(NAMES_FILTER);
   const nerUnavailable = nerStatus === 'error';
@@ -207,10 +208,8 @@ export function AnonymizerApp({ onExit, sendToSession }: DesktopAppProps): JSX.E
   };
 
   const copyOut = (): void => {
-    void navigator.clipboard.writeText(result.text);
-    setCopied(true);
+    void copy(result.text);
     setSaved(null);
-    window.setTimeout(() => setCopied(false), 1600);
   };
 
   const saveOut = async (): Promise<void> => {
@@ -218,7 +217,6 @@ export function AnonymizerApp({ onExit, sendToSession }: DesktopAppProps): JSX.E
     const path = await anon.save(`${base}-redacted.txt`, result.text);
     if (path) {
       setSaved(path);
-      setCopied(false);
     }
   };
 

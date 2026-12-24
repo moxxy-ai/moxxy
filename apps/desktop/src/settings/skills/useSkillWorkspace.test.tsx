@@ -5,6 +5,8 @@ import type { SkillFile } from '@moxxy/desktop-ipc-contract';
 import { useSkillWorkspace } from './useSkillWorkspace';
 
 const desk = (id: string, name: string) => ({ id, name, cwd: `/work/${id}`, color: '#000', createdAt: 0, sessions: [], activeSessionId: null });
+// One list for every render, as the settings panel passes it: a new one each time reads the skills forever.
+const UNCHANGED: ReadonlyArray<SkillFile> = [];
 const skillOf = (id: string): SkillFile => ({ name: `${id}/SKILL.md`, editable: false, scope: 'workspace' });
 
 // Desktop IPC to the main process is the one boundary stood in here: two workspaces and their skills.
@@ -23,7 +25,7 @@ afterEach(() => __setApiOverride(null));
 describe('useSkillWorkspace', () => {
   it('starts on the active workspace and lists every workspace to pick from', async () => {
     installHost();
-    const { result } = renderHook(() => useSkillWorkspace([]));
+    const { result } = renderHook(() => useSkillWorkspace(UNCHANGED));
     await waitFor(() => expect(result.current.skills).toEqual([skillOf('w1')]));
     expect(result.current.selectedId).toBe('w1');
     expect(result.current.options).toEqual([
@@ -34,7 +36,7 @@ describe('useSkillWorkspace', () => {
 
   it("reads the picked workspace's skills", async () => {
     const invoke = installHost();
-    const { result } = renderHook(() => useSkillWorkspace([]));
+    const { result } = renderHook(() => useSkillWorkspace(UNCHANGED));
     await waitFor(() => expect(result.current.selectedId).toBe('w1'));
 
     act(() => result.current.select('w2'));
