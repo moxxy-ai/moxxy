@@ -365,7 +365,7 @@ export class WhatsAppChannel implements Channel<WhatsAppStartOpts> {
   private async handleInbound(upsertType: string, raw: WaInboundMessage): Promise<void> {
     const verdict: GateVerdict = gateInboundMessage(
       {
-        ownJid: this.ownerJid,
+        ownJids: this.ownJids(),
         allowedJids: this.allowSet,
         isOwnSend: (id) => this.sentIds.has(id),
       },
@@ -384,6 +384,12 @@ export class WhatsAppChannel implements Channel<WhatsAppStartOpts> {
       return;
     }
     await this.handleAudio(verdict.jid, verdict.mimeType, raw);
+  }
+
+  /** The linked account under both ids WhatsApp may address its self-chat by. */
+  private ownJids(): ReadonlySet<string> {
+    const lid = normalizeJid(this.socket?.userLid() ?? null);
+    return new Set([this.ownerJid, lid].filter((jid) => jid != null));
   }
 
   private async handleText(jid: string, text: string): Promise<void> {

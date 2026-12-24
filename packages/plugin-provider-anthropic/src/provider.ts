@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import type {
   LLMProvider,
   ModelDescriptor,
@@ -12,6 +12,7 @@ import { resolveProviderTools } from '@moxxy/sdk';
 type MessageStreamParams = Anthropic.Messages.MessageStreamParams;
 type MessageCountTokensParams = Anthropic.Messages.MessageCountTokensParams;
 import { toFriendlyError } from '@moxxy/sdk';
+import { createAnthropicClient, isCompatibleServer } from './client.js';
 import { anthropicEffort } from './effort.js';
 import type { AnthropicContentBlock } from './translate.js';
 import { toAnthropicMessages, toAnthropicTools } from './translate.js';
@@ -124,27 +125,13 @@ export class AnthropicProvider implements LLMProvider {
     } else {
       this.client =
         config.client ??
-        new Anthropic({
-          apiKey: config.apiKey ?? process.env.ANTHROPIC_API_KEY,
-          ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-        });
+        createAnthropicClient({ apiKey: config.apiKey ?? process.env.ANTHROPIC_API_KEY }, config.baseURL);
     }
   }
 
-  /**
-   * Build an Anthropic client in OAuth (bearer) mode. `apiKey: null` stops
-   * the SDK from falling back to `ANTHROPIC_API_KEY` and suppresses the
-   * `x-api-key` header (its `apiKeyAuth()` returns `{}` when apiKey is null),
-   * so only `Authorization: Bearer <token>` goes out, plus the beta header.
-   */
+  /** A client that sends only `Authorization: Bearer <token>`, plus the beta header. */
   private makeOauthClient(token: string): Anthropic {
-    const beta = this.oauth?.beta ?? [];
-    return new Anthropic({
-      apiKey: null,
-      authToken: token,
-      ...(beta.length > 0 ? { defaultHeaders: { 'anthropic-beta': beta.join(',') } } : {}),
-      ...(this.baseURL ? { baseURL: this.baseURL } : {}),
-    });
+    return createAnthropicClient({ oauthToken: token, beta: this.oauth?.beta ?? [] }, this.baseURL);
   }
 
   /** Proactively refresh the bearer token when it's within the skew window. */
@@ -271,15 +258,19 @@ export class AnthropicProvider implements LLMProvider {
     // NARROW cast: `messages`/`tools`/`systemParam` are our hand-rolled
     // Anthropic shapes (e.g. `media_type: string`) which the SDK narrows to
     // literal unions it can't see we never violate. The body is otherwise
-    // typed as the SDK's real `MessageStreamParams` — `model`/`max_tokens`/
-    // `temperature` are checked at compile time.
+    // typed as the SDK's real `MessageStreamParams` — `model`/`max_tokens` are
+    // checked at compile time.
     const requestBody: MessageStreamParams = {
       model,
       max_tokens: maxTokens,
       system: systemParam as MessageStreamParams['system'],
       messages: messages as MessageStreamParams['messages'],
       tools: requestTools as MessageStreamParams['tools'],
-      ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
+      // Anthropic answers 400 to any `temperature` since API version 2026-10-21;
+      // compatible servers still take it.
+      ...(req.temperature !== undefined && isCompatibleServer(this.baseURL)
+        ? { temperature: req.temperature }
+        : {}),
     };
 
     // Reasoning: on supported models (gated upstream by `supportsReasoning`),

@@ -69,6 +69,15 @@ describe('createWhatsAppAuthState (over an in-memory storage)', () => {
     expect(await state.keys.get('pre-key', ['1', '2'])).toEqual({ '2': { k: 'w' } });
   });
 
+  it('keeps message secrets out of the store: one file per message of every chat', async () => {
+    const storage = memStorage();
+    const { state } = await createWhatsAppAuthState(storage, fakeBridge());
+    await state.keys.set({ 'message-secret': { chat_sender_id: { secret: 's' } }, 'lid-mapping': { '1': '2' } });
+
+    expect([...storage.map.keys()]).toEqual(['lid-mapping-1']);
+    expect(await state.keys.get('message-secret', ['chat_sender_id'])).toEqual({});
+  });
+
   it('reuses stored creds on the next init', async () => {
     const storage = memStorage();
     const bridge = fakeBridge();
