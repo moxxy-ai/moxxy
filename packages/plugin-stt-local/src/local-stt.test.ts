@@ -177,6 +177,15 @@ describe('LocalSttTranscriber.transcribe', () => {
     expect(out.text).toBe('padded');
   });
 
+  it('reads a recording longer than Whisper hears at once in pieces, losing none of it', async () => {
+    const { transcriber, host } = makeTranscriber();
+    const out = await transcriber.transcribe(rawPcm16(24_000 * 70), { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    const seconds = host.reqs.map((req) => req.samples.length / req.sampleRate);
+    expect(Math.max(...seconds)).toBeLessThanOrEqual(29.5);
+    expect(seconds.reduce((sum, part) => sum + part, 0)).toBeCloseTo(70, 0);
+    expect(out.text).toBe(host.reqs.map(() => 'hello world').join(' '));
+  });
+
   it('shutdown tears down the host', async () => {
     const { transcriber, host } = makeTranscriber();
     await transcriber.transcribe(AUDIO, { mimeType: MOXXY_PCM16_24KHZ_MIME });

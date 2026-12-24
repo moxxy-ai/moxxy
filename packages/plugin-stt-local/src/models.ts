@@ -39,7 +39,8 @@ export interface LocalSttModelEntry {
   /** Only a transducer has one; it is what tells the sidecar which engine to load. */
   readonly joiner?: ModelFile;
   readonly tokens: ModelFile;
-  /** Longer audio is read piece by piece, for a model whose memory grows with it. */
+  /** Longer audio is read piece by piece: the model cannot hear more at once, or
+   *  its memory grows with the length. */
   readonly maxChunkSeconds?: number;
   /** Drop the model from memory after this long without use. */
   readonly idleReleaseMs?: number;
@@ -74,6 +75,9 @@ export const MODEL_CATALOG: readonly LocalSttModelEntry[] = [
       bytes: 816_730,
       sha256: 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126',
     },
+    // Whisper hears 30 s at a time, less the half second sherpa keeps for the
+    // end, and the rest of a longer recording would be dropped.
+    maxChunkSeconds: 29,
   },
   {
     id: 'parakeet',

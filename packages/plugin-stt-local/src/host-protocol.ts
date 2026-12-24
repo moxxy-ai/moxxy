@@ -68,6 +68,7 @@ export type HostReply =
  *  (rather than leaning on the addon's ambient types) so the handler is
  *  unit-testable with a fake module and typechecks without the native addon. */
 export interface SherpaOfflineStream {
+  setOption(key: string, value: string): void;
   acceptWaveform(args: { sampleRate: number; samples: Float32Array }): void;
 }
 
@@ -90,6 +91,14 @@ export interface SherpaModule {
 /** Lazily load the native sherpa module (so a dlopen failure surfaces as a
  *  classified reply, not a boot crash). */
 export type LoadSherpa = () => SherpaModule;
+
+/**
+ * How much text Whisper may write. Left alone, sherpa stops it after 6 tokens
+ * per second of audio, or 224 in all, and the end of the sentence is lost: fast
+ * Polish passes the first, and scripts that take several tokens per letter, such
+ * as Hindi, pass both. Whisper still ends on its own well before these.
+ */
+const WHISPER_TEXT_LIMITS = { max_tokens_per_second: '20', max_context_tokens: '-1' } as const;
 
 export type HostMessageHandler = (req: HostRequest) => Promise<HostReply>;
 
@@ -126,6 +135,9 @@ export function createMessageHandler(loadSherpa: LoadSherpa): HostMessageHandler
 
     try {
       const stream = recognizer.createStream();
+      if (!req.joiner) {
+        for (const [key, value] of Object.entries(WHISPER_TEXT_LIMITS)) stream.setOption(key, value);
+      }
       stream.acceptWaveform({ sampleRate: req.sampleRate, samples: req.samples });
       recognizer.decode(stream);
       const result = recognizer.getResult(stream);
