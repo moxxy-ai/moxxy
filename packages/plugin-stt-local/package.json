@@ -61,7 +61,7 @@
   "dependencies": {
     "@moxxy/model-fetch": "workspace:*",
     "@moxxy/sdk": "workspace:*",
-    "sherpa-onnx-node": "^2.0.3"
+    "sherpa-onnx-node": "^2.0.4"
   },
   "devDependencies": {
     "@moxxy/tsconfig": "workspace:*",

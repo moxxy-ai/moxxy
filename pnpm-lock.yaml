@@ -2374,7 +2374,7 @@ importers:
         specifier: workspace:*
         version: link:../sdk
       sherpa-onnx-node:
-        specifier: ^2.0.3
+        specifier: ^2.0.4
         version: 2.0.4
     devDependencies:
       '@moxxy/tsconfig':
@@ -2583,7 +2583,7 @@ importers:
         specifier: workspace:*
         version: link:../sdk
       sherpa-onnx-node:
-        specifier: ^2.0.3
+        specifier: ^2.0.4
         version: 2.0.4
     devDependencies:
       '@moxxy/tsconfig':

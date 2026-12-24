@@ -186,6 +186,15 @@ describe('LocalSttTranscriber.transcribe', () => {
     expect(out.text).toBe(host.reqs.map(() => 'hello world').join(' '));
   });
 
+  it('does not play the model a long silence, which it would fill with words nobody said', async () => {
+    const { transcriber, host } = makeTranscriber();
+    const audio = new Uint8Array(24_000 * 2 * 75);
+    audio.set(rawPcm16(24_000 * 5));
+    const out = await transcriber.transcribe(audio, { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    expect(host.reqs.map((req) => Math.round(req.samples.length / req.sampleRate))).toEqual([6]);
+    expect(out.durationSec).toBeCloseTo(75, 0);
+  });
+
   it('shutdown tears down the host', async () => {
     const { transcriber, host } = makeTranscriber();
     await transcriber.transcribe(AUDIO, { mimeType: MOXXY_PCM16_24KHZ_MIME });
@@ -284,6 +293,14 @@ describe('local-parakeet', () => {
     expect(host.reqs).toHaveLength(2);
     expect(out.text).toBe('hello world hello world');
     expect(out.durationSec).toBeCloseTo(90, 0);
+  });
+
+  it('hears a long silence as it was recorded: only Whisper makes up words for it', async () => {
+    const { transcriber, host } = makeParakeet();
+    const audio = new Uint8Array(24_000 * 2 * 50);
+    audio.set(rawPcm16(24_000 * 5));
+    await transcriber.transcribe(audio, { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    expect(host.reqs.map((req) => Math.round(req.samples.length / req.sampleRate))).toEqual([50]);
   });
 
   it('stops between pieces when the caller aborts', async () => {

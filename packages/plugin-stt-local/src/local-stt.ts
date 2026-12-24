@@ -30,7 +30,7 @@ import {
   type ModelFilesProgress,
 } from '@moxxy/model-fetch';
 
-import { splitAtSilence, TARGET_SAMPLE_RATE } from './audio.js';
+import { shortenSilence, splitAtSilence, TARGET_SAMPLE_RATE } from './audio.js';
 import { decodeToMono16k } from './decode.js';
 import { HostClient, type HostClientLike } from './host-client.js';
 import {
@@ -159,7 +159,8 @@ export class LocalSttTranscriber implements Transcriber {
 
     const language = this.model.joiner ? '' : ((opts.language ?? this.defaultLanguage) || '').trim();
     const { maxChunkSeconds } = this.model;
-    const parts = maxChunkSeconds ? splitAtSilence(samples, TARGET_SAMPLE_RATE, maxChunkSeconds) : [samples];
+    const heard = this.model.shortenSilence ? shortenSilence(samples, TARGET_SAMPLE_RATE) : samples;
+    const parts = maxChunkSeconds ? splitAtSilence(heard, TARGET_SAMPLE_RATE, maxChunkSeconds) : [heard];
     const texts: string[] = [];
     let detected: string | undefined;
 
