@@ -266,19 +266,15 @@ export function bindWindow(
     if (!sup) return;
     const phase = sup.snapshot().phase;
     if (phase.phase === 'connected') ensureDriverFor(id, sup);
-    else {
-      // Primary tears down its own driver on disconnect; secondary
-      // just drops its attachment.
-      if (claimGlobal) {
-        const existing = localDrivers.get(id);
-        if (existing) {
-          existing.dispose();
-          localDrivers.delete(id);
-          unpublishDriver(id);
-        }
-      } else {
-        attachUnsubs.get(id)?.();
-        attachUnsubs.delete(id);
+    else if (claimGlobal) {
+      // Primary tears down its own driver on disconnect. A secondary stays
+      // attached to it: the driver still tells every window that the turns it
+      // ran have ended, and a new one takes its place on the next connect.
+      const existing = localDrivers.get(id);
+      if (existing) {
+        existing.dispose();
+        localDrivers.delete(id);
+        unpublishDriver(id);
       }
     }
     send('connection.changed', { workspaceId: id, phase });

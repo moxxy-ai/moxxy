@@ -1,14 +1,14 @@
 /**
- * Messages written while a chat is still starting. They wait in the chat's own
- * queue, which is held until whoever knows the chat is ready releases it. The
- * queue lives in the window: closing Moxxy drops what still waits, on purpose.
+ * Messages for a chat that cannot take them yet: it is still starting, or its
+ * process went away. They wait in the chat's own queue, which is held until
+ * whoever knows the chat is ready releases it. The queue lives in the window:
+ * closing Moxxy drops what still waits, on purpose.
  */
 
 import { useSyncExternalStore } from 'react';
 import { api } from './transport.js';
 import { chatStore } from './chatStore.js';
-import { decodeError, toErrorMessage } from './errors.js';
-import { drainQueue, isChatBusy, startTurn } from './turnQueue.js';
+import { drainQueue, isChatBusy, sendTurn } from './turnQueue.js';
 
 const releasing = new Map<string, Promise<void>>();
 
@@ -46,20 +46,10 @@ async function noteRunningTurn(workspaceId: string): Promise<boolean> {
   }
 }
 
-/** False when the chat went away before it took the message: it waits again, first in line. */
+/** False when the chat did not take the message. */
 async function sendFirst(workspaceId: string): Promise<boolean> {
   const first = chatStore.shiftQueue(workspaceId);
-  if (!first) return true;
-  try {
-    await startTurn(workspaceId, first);
-  } catch (e) {
-    if (decodeError(e).code === 'not-connected') {
-      chatStore.returnToQueue(workspaceId, first);
-      return false;
-    }
-    chatStore.dispatch(workspaceId, { type: 'send_failed', message: toErrorMessage(e) });
-  }
-  return true;
+  return !first || (await sendTurn(workspaceId, first));
 }
 
 /** The chats that hold messages back, in the order they began to. */

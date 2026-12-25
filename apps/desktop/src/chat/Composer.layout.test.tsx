@@ -1,7 +1,7 @@
 import type { PropsWithChildren } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __setApiOverride, chatStore } from '@moxxy/client-core';
+import { __setApiOverride, reportAutoApprove } from '@moxxy/client-core';
 import { ShellNavProvider } from '../shell/navigation/ShellNav';
 import { useShellNavigation } from '../shell/navigation/useShellNavigation';
 import { useSections } from '../shell/navigation/useSections';
@@ -32,7 +32,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  act(() => chatStore.setAutoApprove(WORKSPACE, false));
+  act(() => reportAutoApprove(WORKSPACE, false));
   __setApiOverride(null);
 });
 
@@ -108,7 +108,7 @@ describe('Composer layout', () => {
   it('says when tool calls will run unreviewed, and only then', () => {
     renderComposer();
     expect(screen.queryByTestId('composer-auto-approve')).toBeNull();
-    act(() => chatStore.setAutoApprove(WORKSPACE, true));
+    act(() => reportAutoApprove(WORKSPACE, true));
     expect(screen.getByTestId('composer-auto-approve').textContent).toBe('Auto-approve on');
   });
 

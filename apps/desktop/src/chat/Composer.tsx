@@ -1,19 +1,19 @@
 import {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type KeyboardEvent,
-  type SetStateAction,
 } from 'react';
 import { Button, Icon, IconButton } from '@moxxy/desktop-ui';
 import { useShellNav } from '../shell/navigation/ShellNav';
-import { api } from '@moxxy/client-core';
-import { useHoldsMessages, useQueuedTurns } from '@moxxy/client-core';
-import { chatStore } from '@moxxy/client-core';
-import { composerDraftStore, usePendingComposerDraft } from '@moxxy/client-core';
+import {
+  chatStore,
+  switchAutoApprove,
+  useAutoApprove,
+  useHoldsMessages,
+  useQueuedTurns,
+} from '@moxxy/client-core';
 import { focusComposerPulse } from '@/lib/chatPulses';
 import { ShellPalette } from '../shell/navigation/ShellPalette';
 import type { AgentSession } from './agent-picker/useAgentSession';
@@ -33,13 +33,15 @@ import { stepsForCommand } from './command-palette/steppers';
 import type { CommandInfo } from './command-palette/types';
 import { useComposerMentions } from './composer/useComposerMentions';
 import { useAutoGrow } from './composer/useAutoGrow';
-import { getSessionDraft, setSessionDraft } from './composer/sessionDrafts';
+import { useSessionDraft } from './composer/sessionDrafts';
 import { useDictation } from './composer/useDictation';
 import {
   useComposerAttachments,
   type ComposerAttachment,
 } from './composer/useComposerAttachments';
 import { useComposerSubmit } from './composer/useComposerSubmit';
+import { useStagedDraft } from './composer/useStagedDraft';
+import { waitingNotice } from './composer/waiting-notice';
 import { useAttachmentImagePreviews } from './image-preview/useAttachmentImagePreviews';
 import type { ImagePreviewItem } from './image-preview/types';
 import { DEFAULT_MODE, modeMeta } from './modes/mode-meta';
@@ -117,14 +119,7 @@ export function Composer({
   onAbort,
   onPreviewImage,
 }: ComposerProps): JSX.Element {
-  const [draft, setDraftState] = useState(() => getSessionDraft(workspaceId));
-  const setDraft = useCallback((value: SetStateAction<string>) => {
-    setDraftState((current) => {
-      const next = typeof value === 'function' ? value(current) : value;
-      setSessionDraft(workspaceId, next);
-      return next;
-    });
-  }, [workspaceId]);
+  const [draft, setDraft] = useSessionDraft(workspaceId);
   const dictation = useDictation({
     workspaceId,
     ready,
@@ -153,13 +148,14 @@ export function Composer({
   // in its own hook so the attach path is independently testable.
   const {
     attachments,
+    addAttachment,
     removeAttachment,
     clearAttachments,
     attachError,
     dismissAttachError,
     onAttach,
     onPaste,
-  } = useComposerAttachments(focusInput);
+  } = useComposerAttachments(workspaceId, focusInput);
   const attachmentPreviews = useAttachmentImagePreviews(workspaceId, attachments);
 
   const setDraftEmpty = useCallback(() => setDraft(''), [setDraft]);
@@ -180,18 +176,18 @@ export function Composer({
   const queued = useQueuedTurns(workspaceId);
   const held = useHoldsMessages(workspaceId) && queued.length > 0;
   const backgroundWork = useBackgroundWorkBar(workspaceId);
-  // Auto-approve ("yolo") for this workspace — mirrored to the runner-side
-  // driver so tool calls skip the approval sheet. Goal mode turns it on.
-  const autoApprove = useSyncExternalStore(chatStore.subscribe, () =>
-    chatStore.getAutoApprove(workspaceId),
-  );
+  // Whether tool calls skip the approval sheet; null while it cannot be known.
+  const approval = useAutoApprove(workspaceId);
+  const autoApprove = approval === true;
+  const toggleAutoApprove = (): void => void switchAutoApprove(workspaceId, !autoApprove);
+  const waiting = waitingNotice({ held, needsRunner, ready, warmingUp, approval });
   // Every mode but the default one is said above the field, the same way.
   const mode = useActiveMode(workspaceId, agent.info);
   const inMode = mode !== null && mode !== DEFAULT_MODE;
 
-  // Send orchestration (submit / auto-approve / one-click goal) lives in its
+  // Send orchestration (submit / one-click goal) lives in its
   // own hook; the composer still owns the draft + attachment state.
-  const { submit, setAutoApprove, startIn, startGoal } = useComposerSubmit({
+  const { submit, startIn, startGoal } = useComposerSubmit({
     ready,
     canSubmit,
     draft,
@@ -203,37 +199,7 @@ export function Composer({
     closeGoal,
   });
 
-  // The auto-approve flag lives on the per-workspace driver, which is
-  // recreated when the runner reconnects (resetting to off). Re-apply our
-  // known state whenever the connection comes (back) up so a reconnect
-  // mid-goal-run doesn't silently start prompting again.
-  useEffect(() => {
-    if (!ready) return;
-    if (chatStore.getAutoApprove(workspaceId)) {
-      void api()
-        .invoke('session.setAutoApprove', { workspaceId, enabled: true })
-        .catch(() => {});
-    }
-  }, [ready, workspaceId]);
-
-  // "Send to chat" from an app (or other off-chat surface) stages a draft for
-  // this workspace via composerDraftStore; drain it into the composer for the
-  // user to review and send. APPEND to an in-progress draft rather than clobber
-  // it (the user may have started typing), then focus + put the caret at the end
-  // so Enter sends immediately.
-  const pendingDraft = usePendingComposerDraft(workspaceId);
-  useEffect(() => {
-    if (pendingDraft == null) return;
-    composerDraftStore.takeDraft(workspaceId);
-    setDraft((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${pendingDraft}` : pendingDraft));
-    requestAnimationFrame(() => {
-      const ta = taRef.current;
-      if (!ta) return;
-      ta.focus();
-      ta.selectionStart = ta.selectionEnd = ta.value.length;
-    });
-  }, [pendingDraft, workspaceId, setDraft]);
-
+  useStagedDraft(workspaceId, taRef, setDraft, addAttachment);
   useAutoGrow(taRef, draft, MAX_TEXTAREA_HEIGHT);
 
   const modeBusy = !ready || inFlight;
@@ -255,7 +221,7 @@ export function Composer({
     setMode: agent.onMode,
     startIn,
     armGoal: () => setGoalArmed(true),
-    toggleAutoApprove: () => setAutoApprove(!autoApprove),
+    toggleAutoApprove,
     // An action that takes parameters asks for them in its form, never in the prompt field.
     runCommand: (command, args) => {
       if (args === '' && stepsForCommand(command.name).length > 0) setActions({ command });
@@ -319,7 +285,7 @@ export function Composer({
     {
       icon: 'check',
       label: autoApprove ? 'Auto-approve ON' : 'Auto-approve',
-      onClick: () => setAutoApprove(!autoApprove),
+      onClick: toggleAutoApprove,
       active: autoApprove,
     },
   ];
@@ -404,12 +370,10 @@ export function Composer({
             Compacting context — summarizing older turns to free up the window…
           </div>
         )}
-        {(held || needsRunner) && (
+        {waiting && (
           <div className="cmdbar__notice" role="status">
             <span className="spinner" aria-hidden />
-            {needsRunner
-              ? 'Commands and goals can start once Moxxy is ready.'
-              : 'This chat is still starting. Your message will be sent as soon as it is ready.'}
+            {waiting}
           </div>
         )}
         <div className="cmdbar__in">

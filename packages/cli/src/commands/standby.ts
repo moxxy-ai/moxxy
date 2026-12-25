@@ -7,7 +7,6 @@ import { runServeCommand } from './serve.js';
 
 export interface StandbyOptions {
   readonly input?: Readable;
-  readonly preload?: () => Promise<void>;
   readonly serve?: (argv: ParsedArgv) => Promise<number>;
 }
 
@@ -15,14 +14,14 @@ export interface StandbyOptions {
  * `moxxy standby` - started by the desktop app, not by people. Loads the code a
  * chat needs, then waits on stdin to be told which chat it is and goes on as
  * `moxxy serve`. Until then it opens no session, reads no conversation and
- * starts no agent. Settings are read once it is a chat, so they are never old.
+ * starts no agent. The chat reads all settings itself, so they are never old.
  */
 export async function runStandbyCommand(argv: ParsedArgv, options: StandbyOptions = {}): Promise<number> {
-  const { input = process.stdin, preload = preloadPlugins, serve = runServeCommand } = options;
+  const { input = process.stdin, serve = runServeCommand } = options;
   const files = trackLoadedFiles(process.argv[1] ? [process.argv[1]] : []);
   const assigned = readStandbyAssignment(input);
   // Not awaited: a chat that arrives early goes on at once and shares the loads under way.
-  void preload().catch(() => undefined);
+  const plugins = preloadPlugins();
 
   const chat = await assigned;
   files.stop();
@@ -32,6 +31,8 @@ export async function runStandbyCommand(argv: ParsedArgv, options: StandbyOption
 
   Object.assign(process.env, chat.env);
   if (chat.cwd) process.chdir(chat.cwd);
+  // Only now are the settings of its folder known. If they do not fit, the app starts the chat normally.
+  if (!(await plugins.handOver(process.cwd()))) return 1;
   process.title = 'moxxy serve';
   return serve({ ...argv, command: 'serve' });
 }

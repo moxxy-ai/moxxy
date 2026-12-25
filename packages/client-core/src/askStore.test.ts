@@ -60,6 +60,54 @@ describe('askStore.respond', () => {
   });
 });
 
+/** A window that was reloaded, or opened while the agent already waits. */
+describe('a window that opens after the question was asked', () => {
+  function open(pending: () => Promise<unknown>) {
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const invoke = vi.fn(async (command: string) => (command === 'ask.pending' ? pending() : undefined));
+    __setApiOverride({
+      invoke,
+      subscribe: ((channel: string, handler: (payload: unknown) => void) => {
+        handlers.set(channel, handler);
+        return () => handlers.delete(channel);
+      }) as never,
+    } as unknown as MoxxyApi);
+    return { off: wireAskBridge(), push: (channel: string, payload: unknown) => handlers.get(channel)!(payload), invoke };
+  }
+  const shown = () => askStore.getAll().map((a) => a.requestId);
+
+  it('shows what still waits for an answer, which can then be given', async () => {
+    const { off, invoke } = open(async () => [ask('late-1'), ask('late-2')]);
+    await vi.waitFor(() => expect(shown()).toEqual(['late-1', 'late-2']));
+
+    askStore.respond('late-1', ALLOW);
+
+    expect(invoke).toHaveBeenCalledWith('ask.respond', { requestId: 'late-1', response: ALLOW });
+    expect(shown()).toEqual(['late-2']);
+    off();
+  });
+
+  it('shows a question once, and not at all when it was answered on the way', async () => {
+    let tell!: (asks: AskRequest[]) => void;
+    const { off, push } = open(() => new Promise((resolve) => (tell = resolve)));
+    push('ask.request', ask('late-3'));
+    push('ask.resolved', { workspaceId: 'ws1', requestId: 'late-4' });
+
+    tell([ask('late-3'), ask('late-4'), ask('late-5')]);
+
+    await vi.waitFor(() => expect(shown()).toEqual(['late-3', 'late-5']));
+    off();
+  });
+
+  it('still shows new ones when the read fails', async () => {
+    const { off, push } = open(async () => Promise.reject(new Error('no such command')));
+    await Promise.resolve();
+    push('ask.request', ask('late-6'));
+    expect(shown()).toEqual(['late-6']);
+    off();
+  });
+});
+
 describe('wireAskBridge workflow asks', () => {
   it('surfaces a workflow pause as a global ask and resumes it from the answer', async () => {
     const handlers = new Map<string, (payload: unknown) => void>();

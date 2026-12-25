@@ -22,13 +22,15 @@ import { writeFileAtomic } from '@moxxy/sdk/server';
  *   and a later launch leaves it alone.
  * - A launch cut short (the app closed meanwhile) leaves a line per finished
  *   package in `.moxxy-seed-progress.jsonl`; the next one goes on from there.
+ *   A package that has another version by then is judged like any other.
  * - A package installed newer than the seed (updated from npm since) is kept,
  *   and so is one another updater manages (`managedElsewhere`).
  * - The replaced copies, with the npm ledger as it was, go to
  *   `<moxxyHome>/plugins-backup/<time>`; only the latest such backup is kept.
  * - Later `npm install --save` runs in the target keep working: the seed's
- *   dependency entries are merged into the target package.json, and a
- *   replaced package's ledger and lock entries move to the seed's.
+ *   dependency entries are merged into the target package.json, each package
+ *   at the version that is on disk, and the lock entries of a package that was
+ *   copied or replaced move to the seed's.
  */
 export interface SeedPluginsOptions {
   /** `process.resourcesPath` of the packaged app (contains `plugins-seed`). */
@@ -127,17 +129,17 @@ export async function seedPluginsFromResources(
     inPlace(how, entry, fingerprint);
     if (fingerprint) await fs.appendFile(progressFile, `${JSON.stringify({ entry, fingerprint, how } satisfies SeedProgress)}\n`);
   };
-  const resumed = new Set<string>();
-  for (const { entry, fingerprint, how } of await readProgress(progressFile)) {
-    if (fingerprints?.[entry] !== fingerprint || resumed.has(entry) || !(await exists(path.join(targetModules, entry)))) continue;
-    resumed.add(entry);
-    inPlace(how, entry, fingerprint);
-  }
+  // What a launch cut short put in place; the later line of a package holds.
+  const noted = new Map((await readProgress(progressFile)).map((line) => [line.entry, line]));
   for (const entry of await listModuleEntries(seedModules)) {
-    if (resumed.has(entry)) continue;
     const from = path.join(seedModules, entry);
     const to = path.join(targetModules, entry);
     const fingerprint = fingerprints?.[entry];
+    const earlier = noted.get(entry);
+    if (earlier && earlier.fingerprint === fingerprint && (await isSeedVersion(to, from))) {
+      inPlace(earlier.how, entry, fingerprint);
+      continue;
+    }
     if (!(await exists(to))) {
       await fs.mkdir(path.dirname(to), { recursive: true });
       await fs.cp(from, to, { recursive: true, force: false, errorOnExist: false });
@@ -167,7 +169,7 @@ export async function seedPluginsFromResources(
   }
   await fs.rm(staging, { recursive: true, force: true });
   // After an interruption the previous copies are in two backups; both stay.
-  if (backup && resumed.size === 0) await pruneBackups(path.dirname(backup), backup);
+  if (backup && noted.size === 0) await pruneBackups(path.dirname(backup), backup);
 
   if (fingerprints) {
     await writeFileAtomic(
@@ -175,13 +177,14 @@ export async function seedPluginsFromResources(
       `${JSON.stringify({ schemaVersion: 1, packages: applied }, null, 2)}\n`,
     );
   }
-  await mergeManifest(seedDir, targetDir, replaced);
+  const result = { copied, replaced, skipped };
+  await mergeManifest(seedDir, targetDir, result);
   await fs.rm(progressFile, { force: true });
   opts.log?.(
     `plugins-seed: copied ${copied.length} and replaced ${replaced.length} package(s) in ${targetDir}` +
       (skipped.length > 0 ? ` (${skipped.length} kept as installed)` : ''),
   );
-  return { copied, replaced, skipped };
+  return result;
 }
 
 /** Copy beside the target, then swap, moving the old copy to `backupPath`:
@@ -291,6 +294,12 @@ async function isNewerThanSeed(installed: string, seed: string): Promise<boolean
   return installedVersion !== null && seedVersion !== null && compareSemver(installedVersion, seedVersion) > 0;
 }
 
+/** The installed copy still carries the seed's version. */
+async function isSeedVersion(installed: string, seed: string): Promise<boolean> {
+  const version = await readVersion(installed);
+  return version !== null && version === (await readVersion(seed));
+}
+
 async function readVersion(packageDir: string): Promise<string | null> {
   try {
     const manifest = await readJson(path.join(packageDir, 'package.json'));
@@ -350,8 +359,13 @@ async function listModuleEntries(modulesDir: string): Promise<string[]> {
 
 /** Merge the seed's dependency ledger into the target package.json (creating
  *  the standard user-plugins stub when absent) so future `npm install --save`
- *  runs in the target tree keep every seeded package on their ledger. */
-async function mergeManifest(seedDir: string, targetDir: string, replaced: ReadonlyArray<string>): Promise<void> {
+ *  runs in the target tree keep every seeded package on their ledger, at the
+ *  version that is on disk. */
+async function mergeManifest(
+  seedDir: string,
+  targetDir: string,
+  { copied, replaced, skipped }: SeedPluginsResult,
+): Promise<void> {
   await serializeManifestMutation(async () => {
     const seedPkg = await readJson(path.join(seedDir, 'package.json'));
     const seedDeps = await normalizeGeneratedSeedSpecs(
@@ -366,44 +380,48 @@ async function mergeManifest(seedDir: string, targetDir: string, replaced: Reado
       type: 'module',
       description: 'Auto-generated workspace for moxxy plugins installed at runtime.',
     };
+    const targetModules = path.join(targetDir, 'node_modules');
     const targetDeps = await normalizeGeneratedSeedSpecs(
       dependenciesOf(targetPkg),
-      path.join(targetDir, 'node_modules'),
+      targetModules,
       seedDeps.dependencies,
     );
-    // A replaced package takes the seed's spec: an older pinned one would make
-    // the next `npm install` put the old version back.
-    const adopted = Object.fromEntries(
-      replaced.flatMap((name) => {
-        const spec = seedDeps.dependencies[name];
-        return spec === undefined ? [] : [[name, spec]];
+    const dependencies = { ...seedDeps.dependencies, ...targetDeps.dependencies };
+    const placed = new Set([...copied, ...replaced]);
+    await Promise.all(
+      [...placed, ...skipped].map(async (name) => {
+        const spec = dependencies[name];
+        if (spec === undefined) return;
+        const installed = await readInstalledExactVersion(targetModules, name);
+        if (installed === null) return;
+        // The next `npm install` would bring back any other version named here.
+        // npm writes 1.2.3 down as `^1.2.3`; a `file:` spec or another range of
+        // a package left as installed is the person's own.
+        const listed = spec.replace(/^[\^~]/, '');
+        if (placed.has(name) || (listed !== installed && EXACT_VERSION.test(listed))) dependencies[name] = installed;
       }),
     );
-    targetPkg.dependencies = {
-      ...seedDeps.dependencies,
-      ...targetDeps.dependencies,
-      ...adopted,
-    };
+    targetPkg.dependencies = dependencies;
     await writeFileAtomic(targetPath, `${JSON.stringify(targetPkg, null, 2)}\n`);
-    await initializePackageLock(seedDir, targetDir, targetPkg);
-    if (replaced.length > 0) {
-      await adoptSeedLockEntries(seedDir, targetDir, targetPkg, replaced);
+    if (placed.size > 0) {
+      await adoptSeedLockEntries(seedDir, targetDir, targetPkg, placed);
       // npm's hidden lockfile describes the tree before the swap.
-      await fs.rm(path.join(targetDir, 'node_modules', '.package-lock.json'), { force: true });
+      await fs.rm(path.join(targetModules, '.package-lock.json'), { force: true });
     }
+    await initializePackageLock(seedDir, targetDir, targetPkg);
   });
 }
 
 /**
- * Point the target lock's entries for each replaced package (and the
- * dependencies nested under it) at the seed's, so npm sees the tree that is
+ * Point the target lock's entries for each package the seed put in place (and
+ * the dependencies nested under it) at the seed's, so npm sees the tree that is
  * on disk. Entries of everything else stay as the user's npm left them.
  */
 async function adoptSeedLockEntries(
   seedDir: string,
   targetDir: string,
   targetManifest: JsonObject,
-  replaced: ReadonlyArray<string>,
+  placed: ReadonlySet<string>,
 ): Promise<void> {
   const targetPath = path.join(targetDir, 'package-lock.json');
   const target = packageLockSchema.safeParse(await readJson(targetPath));
@@ -411,7 +429,7 @@ async function adoptSeedLockEntries(
   const seed = packageLockSchema.safeParse(await readJson(path.join(seedDir, 'package-lock.json')));
   const seedPackages = seed.success ? seed.data.packages : {};
   const packages = { ...target.data.packages };
-  for (const name of replaced) {
+  for (const name of placed) {
     const key = `node_modules/${name}`;
     const owned = (lockPath: string) => lockPath === key || lockPath.startsWith(`${key}/`);
     for (const lockPath of Object.keys(packages)) if (owned(lockPath)) delete packages[lockPath];

@@ -116,6 +116,7 @@ import {
   type ChatSnapshot,
   type QueuedTurn,
   type Slot,
+  type TurnContent,
 } from './state.js';
 import { EMPTY_USAGE, formatTokensShort, recordUsage, type UsageSnapshot } from './usage.js';
 
@@ -212,17 +213,6 @@ class ChatStore {
     this.emit();
   }
 
-  getAutoApprove(workspaceId: string): boolean {
-    return this.slots.get(workspaceId)?.autoApprove ?? false;
-  }
-
-  setAutoApprove(workspaceId: string, value: boolean): void {
-    const slot = this.ensure(workspaceId);
-    if (slot.autoApprove === value) return;
-    slot.autoApprove = value;
-    this.emit();
-  }
-
   getQueue(workspaceId: string): ReadonlyArray<QueuedTurn> {
     return this.slots.get(workspaceId)?.queue ?? EMPTY_QUEUE;
   }
@@ -244,20 +234,22 @@ class ChatStore {
     inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
   ): string {
     const slot = this.ensure(workspaceId);
-    // Monotonic id — deriving it from rev+length collides after a shiftQueue
-    // (length shrinks while rev is unchanged), which would make dropFromQueue
-    // silently drop a colliding twin and collide React keys.
-    slot.queueSeq += 1;
-    const id = `q-${slot.queueSeq}`;
-    const queued: QueuedTurn = {
-      id,
+    const queued = this.queuedTurn(slot, {
       prompt,
       ...(attachments && attachments.length > 0 ? { attachments } : {}),
       ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
-    };
+    });
     slot.queue = [...slot.queue, queued];
     this.emit();
-    return id;
+    return queued.id;
+  }
+
+  /** Monotonic id — deriving it from rev+length collides after a shiftQueue
+   *  (length shrinks while rev is unchanged), which would make dropFromQueue
+   *  silently drop a colliding twin and collide React keys. */
+  private queuedTurn(slot: Slot, turn: TurnContent): QueuedTurn {
+    slot.queueSeq += 1;
+    return { ...turn, id: `q-${slot.queueSeq}` };
   }
 
   shiftQueue(workspaceId: string): QueuedTurn | null {
@@ -269,11 +261,27 @@ class ChatStore {
     return head ?? null;
   }
 
-  /** Put a turn that was taken but never sent back at the head of the queue. */
-  returnToQueue(workspaceId: string, turn: QueuedTurn): void {
+  /** Put a turn that was never sent at the head of the queue. */
+  returnToQueue(workspaceId: string, turn: TurnContent): void {
     const slot = this.ensure(workspaceId);
-    slot.queue = [turn, ...slot.queue];
+    slot.queue = [this.queuedTurn(slot, turn), ...slot.queue];
     this.emit();
+  }
+
+  /** The chats that have turns waiting. */
+  waitingChats(): ReadonlyArray<string> {
+    return [...this.slots].filter(([, slot]) => slot.queue.length > 0).map(([workspaceId]) => workspaceId);
+  }
+
+  /** Take every waiting turn out. Nothing is left to hold back, so the queue is free again. */
+  takeQueue(workspaceId: string): ReadonlyArray<QueuedTurn> {
+    const waiting = this.getQueue(workspaceId);
+    this.resumeQueue(workspaceId);
+    const slot = this.slots.get(workspaceId);
+    if (!slot || waiting.length === 0) return waiting;
+    slot.queue = EMPTY_QUEUE;
+    this.emit();
+    return waiting;
   }
 
   /** Keep the queue from being sent until {@link resumeQueue}: the chat is not ready to take a turn. */

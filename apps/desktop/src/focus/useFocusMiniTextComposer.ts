@@ -12,12 +12,15 @@ import {
   useComposerAttachments,
   type ComposerAttachment,
 } from '@/chat/composer/useComposerAttachments';
+import { useSessionDraft } from '@/chat/composer/sessionDrafts';
+import { useStagedDraft } from '@/chat/composer/useStagedDraft';
 import { useAttachmentImagePreviews } from '@/chat/image-preview/useAttachmentImagePreviews';
 import { useImagePreview } from '@/chat/image-preview/useImagePreview';
 import type { ImagePreviewItem } from '@/chat/image-preview/types';
 import { runSessionCommand } from '@/chat/command-palette/run-command';
 import { stepsForCommand } from '@/chat/command-palette/steppers';
 import { composerPlaceholder } from '@/chat/composer/composer-placeholder';
+import { sendInMode } from '@/chat/modes/send-in-mode';
 import type { SendAction } from '@/chat/composer/SendButton';
 import { useSlashMenu, type SlashMenu, type SlashSession } from '@/chat/composer/slash/useSlashMenu';
 import { useFocusSessionState, type FocusSessionState } from './useFocusSessionState';
@@ -69,18 +72,20 @@ export function useFocusMiniTextComposer({
   readonly onRemoveRemoteQueuedTurn: (id: string) => void;
   readonly chat: UseChat;
 }): FocusMiniTextComposer {
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useSessionDraft(workspaceId ?? '');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const focusInput = useCallback(() => inputRef.current?.focus(), []);
   const localQueuedTurns = useQueuedTurns(workspaceId);
   const {
     attachments,
+    addAttachment,
     removeAttachment,
     clearAttachments,
     attachError,
     dismissAttachError,
     onPaste,
-  } = useComposerAttachments(focusInput);
+  } = useComposerAttachments(workspaceId ?? '', focusInput);
+  useStagedDraft(workspaceId, inputRef, setDraft, addAttachment);
   const attachmentPreviews = useAttachmentImagePreviews(workspaceId ?? undefined, attachments);
   const imagePreview = useImagePreview();
   const session = useFocusSessionState(workspaceId);
@@ -93,12 +98,17 @@ export function useFocusMiniTextComposer({
     !chat.compacting &&
     (trimmedDraft.length > 0 || attachments.length > 0);
 
-  // The mode is awaited before the turn is sent, so the prompt never runs under the previous one.
   const startIn = (mode: string, prompt: string): void => {
-    const staged = attachments.length > 0 ? attachments : undefined;
+    if (!workspaceId) return;
     setDraft('');
     clearAttachments();
-    void session.setMode(mode).then(() => chat.send(prompt, staged));
+    void sendInMode({
+      workspaceId,
+      modes: [mode],
+      prompt,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      onSend: chat.send,
+    });
   };
 
   const slashSource = useMemo(

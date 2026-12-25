@@ -154,7 +154,6 @@ vi.mock('@moxxy/client-core', () => ({
   chatStore: {
     subscribe: () => () => undefined,
     getModel: () => null,
-    getAutoApprove: () => false,
     setActive: vi.fn(),
     dropFromQueue: vi.fn(),
   },
@@ -273,6 +272,7 @@ describe('ChatSurface session readiness', () => {
 
   describe('while the chat starts', () => {
     const history = [{ type: 'user_prompt', text: 'an earlier message' }];
+    const connected = { phase: 'connected', socket: '/tmp/s', sessionId: 's', activeProvider: 'p', activeMode: 'default' } as const;
     const composer = (): HTMLElement => screen.getByTestId('composer-mock');
     beforeEach(() => {
       chatState.send.mockClear();
@@ -313,10 +313,37 @@ describe('ChatSurface session readiness', () => {
       expect(composer()).toHaveAttribute('data-warming', 'false');
     });
 
+    /** It may never come back, so the field must not promise to send anything. */
+    it('does not write ahead in a chat that lost its runner', () => {
+      chatState.events = history;
+      render(<ChatSurface phase={{ phase: 'reconnecting', reason: 'runner closed', attempt: 2 }} workspaceId="old" sessionLoading warmingUp={false} />);
+
+      expect(composer()).toHaveAttribute('data-ready', 'false');
+      expect(composer()).toHaveAttribute('data-warming', 'false');
+    });
+
+    it('does not write ahead while the conversation is still being read', () => {
+      chatState.events = history;
+      chatState.loading = true;
+      render(<ChatSurface phase={loadingPhase} workspaceId="old" sessionLoading warmingUp />);
+
+      expect(composer()).toHaveAttribute('data-warming', 'false');
+    });
+
     it('sends at once when the chat is ready', () => {
       chatState.events = history;
-      const connected = { phase: 'connected', socket: '/tmp/s', sessionId: 's', activeProvider: 'p', activeMode: 'default' } as const;
       render(<ChatSurface phase={connected} workspaceId="old" sessionLoading={false} warmingUp={false} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Send hello' }));
+
+      expect(composer()).toHaveAttribute('data-warming', 'false');
+      expect(chatState.send).toHaveBeenCalledExactlyOnceWith('hello', undefined);
+      expect(chatState.sendWhenReady).not.toHaveBeenCalled();
+    });
+
+    it('sends at once when the chat is ready, even if it still counts as starting', () => {
+      chatState.events = history;
+      render(<ChatSurface phase={connected} workspaceId="old" sessionLoading={false} warmingUp />);
 
       fireEvent.click(screen.getByRole('button', { name: 'Send hello' }));
 

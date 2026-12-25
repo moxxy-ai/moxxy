@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { __setApiOverride } from '@moxxy/client-core';
+import { __setApiOverride, composerDraftStore } from '@moxxy/client-core';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { EventBlockView } from '../blocks/EventBlockView';
 import { ModeTranscriptContext } from './ModeTranscriptContext';
@@ -186,6 +186,20 @@ describe('usePlanNext', () => {
       ['session.setMode', { workspaceId: 'ws', mode: 'default' }],
       ['sent', null],
     ]);
+  });
+
+  it('sends nothing when the chat does not take the mode: the answer goes to the field', async () => {
+    __setApiOverride({
+      invoke: async () => Promise.reject(new Error('refused')),
+      subscribe: () => () => undefined,
+    } as never);
+    const onSend = vi.fn();
+    const { result } = renderHook(() => usePlanNext({ workspaceId: 'ws', ready: true, busy: false, onSend }));
+
+    result.current?.('rewrite', 'use SQLite');
+
+    await waitFor(() => expect(composerDraftStore.takeDraft('ws')?.text).toMatch(/^\/plan Rewrite the plan above.*use SQLite$/s));
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it('runs as a goal that hands back to the default mode, not to planning', async () => {

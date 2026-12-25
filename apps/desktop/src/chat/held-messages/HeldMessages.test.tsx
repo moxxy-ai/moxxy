@@ -6,8 +6,8 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { __setApiOverride, chatStore, connectionStore } from '@moxxy/client-core';
-import type { ConnectionPhase, MoxxyApi } from '@moxxy/desktop-ipc-contract';
+import { __setApiOverride, chatStore, connectionStore, switchAutoApprove } from '@moxxy/client-core';
+import { encodeIpcError, type ConnectionPhase, type MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { setModelPreference } from '../agent-picker/modelPreferences';
 import type { SessionInfo } from '../agent-picker/types';
 import { HeldMessages } from './HeldMessages';
@@ -63,6 +63,14 @@ const phaseIs = (id: string, phase: ConnectionPhase): void =>
   act(() => connectionStore.setSnapshot(id, { phase, cliPath: null, attempts: 0, log: [] }));
 const connect = (id: string): void =>
   phaseIs(id, { phase: 'connected', socket: `/tmp/${id}.sock`, sessionId: id, activeProvider: 'claude-code', activeMode: 'default' });
+/** The chat's process is not there yet, so it does not get the switch. */
+async function switchedWhileStarting(id: string, enabled: boolean): Promise<void> {
+  const connected = answer;
+  answer = async () => Promise.reject(new Error('no active session'));
+  await switchAutoApprove(id, enabled);
+  answer = connected;
+  calls = [];
+}
 const settle = (): Promise<void> => act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
 const turns = (): unknown[] => calls.filter(([cmd]) => cmd === 'session.runTurn').map(([, args]) => args);
 
@@ -101,7 +109,7 @@ describe('HeldMessages', () => {
     const id = newChat();
     setModelPreference(id, 'claude-code', 'small', 200_000);
     localStorage.setItem('moxxy.model.tuning.v2', JSON.stringify({ [id]: { effort: 'low', fast: true } }));
-    chatStore.setAutoApprove(id, true);
+    await switchedWhileStarting(id, true);
     hold(id, 'on the small one');
     render(<HeldMessages />);
 
@@ -114,6 +122,31 @@ describe('HeldMessages', () => {
       ['settings.setFast', { workspaceId: id, enabled: true }],
       ['session.setAutoApprove', { workspaceId: id, enabled: true }],
       ['session.runTurn', { workspaceId: id, prompt: 'on the small one', model: 'small' }],
+    ]);
+  });
+
+  it('waits until a switch to asking first has reached the chat', async () => {
+    const id = newChat();
+    infoOf = () => Object.assign(info(), { autoApprove: true });
+    await switchedWhileStarting(id, false);
+    let takesSwitch = false;
+    answer = async (cmd) => {
+      if (cmd === 'session.setAutoApprove' && !takesSwitch) throw new Error('no active session');
+      return cmd === 'session.runTurn' ? { turnId: 'T' } : undefined;
+    };
+    hold(id, 'ask me first');
+    render(<HeldMessages />);
+    connect(id);
+    await settle();
+    expect(turns()).toEqual([]);
+
+    takesSwitch = true;
+    connect(id);
+
+    await waitFor(() => expect(turns()).toHaveLength(1));
+    expect(calls.slice(-2)).toEqual([
+      ['session.setAutoApprove', { workspaceId: id, enabled: false }],
+      ['session.runTurn', { workspaceId: id, prompt: 'ask me first' }],
     ]);
   });
 
@@ -180,5 +213,45 @@ describe('HeldMessages', () => {
     connect(id);
 
     await waitFor(() => expect(turns()).toHaveLength(1));
+  });
+
+  /** Right after a start the window hears that a chat is connected before the main process hands it turns. */
+  it('tries again on every report of the connection, and sends the message once', async () => {
+    const id = newChat();
+    let takesTurns = false;
+    answer = async (cmd) => {
+      if (cmd !== 'session.runTurn') return undefined;
+      if (!takesTurns) throw new Error(encodeIpcError({ code: 'not-connected', message: 'no active session' }));
+      return { turnId: 'T' };
+    };
+    hold(id, 'hello');
+    render(<HeldMessages />);
+    connect(id);
+    await waitFor(() => expect(turns()).toHaveLength(1));
+    await settle();
+    expect(chatStore.getQueue(id)).toHaveLength(1);
+
+    takesTurns = true;
+    connect(id);
+    await waitFor(() => expect(turns()).toHaveLength(2));
+    connect(id);
+    await settle();
+
+    expect(turns()).toHaveLength(2);
+    expect(chatStore.getQueue(id)).toEqual([]);
+  });
+
+  /** A bot's chat runs the bot's model, which the main process tells the window. */
+  it('leaves the model of a chat nobody picked one in as it is', async () => {
+    const id = newChat();
+    chatStore.setModel(id, 'the model of the bot', null);
+    hold(id, 'hello');
+    render(<HeldMessages />);
+
+    connect(id);
+
+    await waitFor(() => expect(turns()).toHaveLength(1));
+    expect(calls.map(([cmd]) => cmd)).toEqual(['session.runTurn']);
+    expect(chatStore.getModel(id)).toBe('the model of the bot');
   });
 });

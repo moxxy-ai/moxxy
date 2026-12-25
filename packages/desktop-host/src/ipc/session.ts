@@ -182,7 +182,7 @@ export function registerSessionHandlers(
   });
   handle('session.setMode', async ({ workspaceId, mode }) => {
     const { session, supervisor } = resolveCtx(pool, { workspaceId });
-    session.modes.setActive(mode);
+    await session.setActiveMode(mode);
     await waitForSessionState(session, (info) => info.activeMode === mode);
     supervisor.refreshConnectedInfo();
   });
@@ -192,7 +192,11 @@ export function registerSessionHandlers(
     // reset deliberately tears the RemoteSession down — requiring a live one
     // would be self-defeating.
     const sup = resolveSupervisor(pool, workspaceId);
-    if (sup) await sup.resetSession();
+    if (!sup) return;
+    // The other windows show this conversation too, and may hold messages written for it.
+    const id = workspaceId ?? pool.activeWorkspaceId();
+    if (id) broadcastHostEvent('chat.cleared', { workspaceId: id });
+    await sup.resetSession();
   });
   handle('session.setAutoApprove', async ({ workspaceId, enabled }) => {
     const id = workspaceId ?? pool.activeWorkspaceId();

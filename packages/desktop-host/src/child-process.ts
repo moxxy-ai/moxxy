@@ -1,6 +1,9 @@
 import type { ChildProcess } from 'node:child_process';
 
 const SIGKILL_GRACE_MS = 2_000;
+/** A killed process is gone within milliseconds; one the system cannot end is
+ *  not waited for longer than this. */
+const KILLED_GRACE_MS = 1_000;
 
 export function isRunning(child: ChildProcess): boolean {
   return child.exitCode === null && child.signalCode === null;
@@ -18,13 +21,13 @@ export function terminateChild(child: ChildProcess): Promise<void> {
   // anyway reached kill(0, SIGTERM) on Node 22: the app's whole process group.
   if (child.pid === undefined) return Promise.resolve();
   return new Promise<void>((resolve) => {
-    const timer = setTimeout(() => {
+    let timer = setTimeout(() => {
       try {
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       } catch {
         /* already dead */
       }
-      resolve();
+      timer = setTimeout(resolve, KILLED_GRACE_MS);
     }, SIGKILL_GRACE_MS);
     child.once('exit', () => {
       clearTimeout(timer);

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __setApiOverride, chatStore } from '@moxxy/client-core';
+import { __setApiOverride, chatStore, learnAutoApprove, reportAutoApprove } from '@moxxy/client-core';
 import { Composer } from './Composer';
 import { setSessionDraft } from './composer/sessionDrafts';
 import type { AgentSession } from './agent-picker/useAgentSession';
@@ -33,7 +33,7 @@ afterEach(() => {
   setSessionDraft(WORKSPACE, '');
   act(() => {
     chatStore.drop(WORKSPACE);
-    chatStore.setAutoApprove(WORKSPACE, false);
+    reportAutoApprove(WORKSPACE, false);
   });
   __setApiOverride(null);
 });
@@ -112,6 +112,20 @@ describe('Composer while the chat is starting', () => {
     expect(screen.queryByText(HELD_NOTICE)).toBeNull();
   });
 
+  it('does not call a chat that was lost or could not start "still starting"', () => {
+    const { update } = renderComposer({ warmingUp: false });
+    act(() => {
+      chatStore.holdQueue(WORKSPACE);
+      chatStore.enqueue(WORKSPACE, 'hello');
+    });
+
+    expect(screen.queryByText(HELD_NOTICE)).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(/not connected.*waits/i);
+
+    update({ warmingUp: false, ready: true });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('keeps the words, the caret and the keyboard when the chat becomes ready', () => {
     const { input, update } = renderComposer();
     input.focus();
@@ -144,6 +158,46 @@ describe('Composer while the chat is starting', () => {
     expect(screen.queryByText(LATER_NOTICE)).toBeNull();
   });
 
+  it('shows the auto-approve the conversation was left with, and lets it be switched off', async () => {
+    const calls: unknown[] = [];
+    __setApiOverride({
+      invoke: async (cmd: string, args: unknown) => {
+        if (cmd !== 'session.setAutoApprove') return undefined;
+        calls.push(args);
+        throw new Error('no active session');
+      },
+      subscribe: () => () => {},
+    } as never);
+    const workspaceId = 'w-warming-approve';
+    learnAutoApprove(workspaceId, true);
+    renderComposer({ workspaceId });
+    expect(screen.getByTestId('composer-auto-approve')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More tools' }));
+    await act(async () => fireEvent.click(screen.getByText('Auto-approve ON')));
+
+    expect(calls).toEqual([{ workspaceId, enabled: false }]);
+    expect(screen.queryByTestId('composer-auto-approve')).toBeNull();
+  });
+
+  /** A new chat, or one where nobody chose: only its agent's own setup says it, once it runs. */
+  it('says that it cannot tell yet whether tools will ask first, when it cannot', () => {
+    const hold = (workspaceId: string): void =>
+      act(() => {
+        chatStore.holdQueue(workspaceId);
+        chatStore.enqueue(workspaceId, 'hello');
+      });
+    const { update } = renderComposer({ workspaceId: 'w-unknown' });
+    hold('w-unknown');
+    expect(screen.getByRole('status')).toHaveTextContent(/not known yet whether tools will ask/i);
+
+    learnAutoApprove('w-known', false);
+    update({ workspaceId: 'w-known' });
+    hold('w-known');
+    expect(screen.getByRole('status')).toHaveTextContent(HELD_NOTICE);
+    expect(screen.getByRole('status')).not.toHaveTextContent(/whether tools/i);
+  });
+
   /** Half a menu is worse than none: Enter on `/a` would switch auto-approve on. */
   it('opens no slash menu before the commands are known', () => {
     const { input } = renderComposer();
@@ -152,7 +206,7 @@ describe('Composer while the chat is starting', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     enter(input);
 
-    expect(chatStore.getAutoApprove(WORKSPACE)).toBe(false);
+    expect(screen.queryByTestId('composer-auto-approve')).toBeNull();
     expect(input.value).toBe('/a');
   });
 

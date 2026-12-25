@@ -547,6 +547,30 @@ describe('SessionDriver, a turn another client runs', () => {
     expect(driver.activeForegroundTurnId()).toBeNull();
     driver.dispose();
   });
+
+  it('ends the bot’s turn in every window when the chat’s process goes away', async () => {
+    const { session, socketPath } = await serveBlocking();
+    const remote = await connectRemoteSession({ socketPath, role: 'driver-test' });
+    remotes.push(remote);
+    const main = fakeWindow();
+    const mini = fakeWindow();
+    const driver = new SessionDriver(remote, main.win, 'ws-chat');
+    driver.attachWindow(mini.win);
+    const abort = new AbortController();
+    const turn = (async () => {
+      const opts = { turnId: asTurnId('bot-turn'), signal: abort.signal };
+      for await (const _event of session.runTurn('from discord', opts)) void _event;
+    })();
+    await waitFor(() => mini.sent.some((f) => f.channel === 'runner.turn.started'));
+
+    driver.dispose();
+
+    const ended = { channel: 'runner.turn.complete', payload: { workspaceId: 'ws-chat', turnId: 'bot-turn', error: null } };
+    expect(main.sent).toContainEqual(ended);
+    expect(mini.sent).toContainEqual(ended);
+    abort.abort();
+    await turn;
+  });
 });
 
 describe('SessionDriver Computer Use status', () => {
@@ -658,6 +682,32 @@ describe('SessionDriver foreground turn status', () => {
     await waitFor(() => sent.some((frame) => frame.channel === 'runner.turn.complete'));
     expect(status.activeForegroundTurnId()).toBeNull();
     driver.dispose();
+  });
+
+  it('tells every window that a turn ended which the chat’s process took with it', async () => {
+    const { remote } = fakeRemote({
+      runTurn: async function* runTurn(_prompt, opts) {
+        await new Promise<void>((_resolve, reject) => {
+          (opts as { signal: AbortSignal }).signal.addEventListener('abort', () => reject(new Error('the process is gone')), { once: true });
+        });
+      },
+    });
+    const main = fakeWindow();
+    const mini = fakeWindow();
+    const driver = new SessionDriver(remote, main.win, 'ws-lost');
+    driver.attachWindow(mini.win);
+    const { turnId } = await driver.runTurn('a long task');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    driver.dispose();
+
+    const ended = {
+      channel: 'runner.turn.complete',
+      payload: { workspaceId: 'ws-lost', turnId, error: 'the process is gone' },
+    };
+    await waitFor(() => main.sent.some((frame) => frame.channel === 'runner.turn.complete'));
+    expect(main.sent).toContainEqual(ended);
+    expect(mini.sent).toContainEqual(ended);
   });
 
   it('does not expose a background settings task as the active chat turn', async () => {

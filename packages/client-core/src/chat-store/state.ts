@@ -18,13 +18,17 @@ import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
 import { createRuntime, type ChatRuntime, type Extension, type LiveTurnActivity } from '../chatModel.js';
 import { EMPTY_USAGE, type UsageSnapshot } from './usage.js';
 
-/** One queued turn — the user hit Enter while a previous turn was in
- *  flight. Drained automatically when the active turn completes. */
-export interface QueuedTurn {
-  readonly id: string;
+/** What a turn carries, whether it was queued or not. */
+export interface TurnContent {
   readonly prompt: string;
   readonly attachments?: ReadonlyArray<{ path: string; name: string }>;
   readonly inlineAttachments?: ReadonlyArray<UserPromptAttachment>;
+}
+
+/** One queued turn — the user hit Enter while a previous turn was in
+ *  flight. Drained automatically when the active turn completes. */
+export interface QueuedTurn extends TurnContent {
+  readonly id: string;
 }
 
 /** Immutable view handed to the renderer. `events` is reference-stable
@@ -61,9 +65,6 @@ export interface Slot {
   snap: ChatSnapshot | null;
   model: string | null;
   modelContextWindow: number | null;
-  /** Auto-approve ("yolo") on for this workspace — mirrors the runner-side
-   *  driver flag so the composer chip can show ON/OFF and re-apply on connect. */
-  autoApprove: boolean;
   lastSeenRev: number;
   queue: ReadonlyArray<QueuedTurn>;
   /** Monotonic per-slot counter for queued-turn ids. NOT derived from
@@ -123,7 +124,6 @@ export function createSlot(): Slot {
     snap: null,
     model: null,
     modelContextWindow: null,
-    autoApprove: false,
     lastSeenRev: 0,
     queue: EMPTY_QUEUE,
     queueSeq: 0,

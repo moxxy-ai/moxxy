@@ -226,7 +226,7 @@ describe('seedPluginsFromResources', () => {
 
   it('keeps existing target manifest dependencies over seed entries', async () => {
     await makeSeed({ '@moxxy/mode-goal': { version: '1.0.0' } });
-    await fs.mkdir(path.join(home, 'plugins'), { recursive: true });
+    await install('@moxxy/mode-goal', '2.0.0', 'FROM NPM');
     await fs.writeFile(
       path.join(home, 'plugins', 'package.json'),
       JSON.stringify({ name: 'moxxy-user-plugins', dependencies: { '@moxxy/mode-goal': '2.0.0' } }),
@@ -298,6 +298,10 @@ async function install(name: string, version: string, code: string): Promise<voi
 }
 
 const installedCode = (name: string) => fs.readFile(path.join(installedDir(name), 'dist', 'index.js'), 'utf8');
+const writeLedger = (dependencies: Record<string, string>) =>
+  fs.writeFile(path.join(pluginsDir(), 'package.json'), JSON.stringify({ name: 'moxxy-user-plugins', dependencies }));
+const ledger = async (): Promise<Record<string, string>> =>
+  JSON.parse(await fs.readFile(path.join(pluginsDir(), 'package.json'), 'utf8')).dependencies;
 const seedOnce = (managedElsewhere?: ReadonlyArray<string>) =>
   seedPluginsFromResources({ resourcesPath: resources, moxxyHome: home, ...(managedElsewhere ? { managedElsewhere } : {}) });
 
@@ -483,6 +487,71 @@ describe('seedPluginsFromResources over an earlier install', () => {
   });
 });
 
+describe('the npm ledger after seeding version 2.0.0', () => {
+  const name = '@moxxy/mode-goal';
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    { what: 'a newer copy it did not list', installed: '2.5.0', listed: undefined, after: '2.5.0' },
+    { what: 'a newer copy it listed as older', installed: '2.5.0', listed: '2.0.0', after: '2.5.0' },
+    { what: 'a newer copy it listed as an older range', installed: '2.5.0', listed: '^1.0.0', after: '2.5.0' },
+    { what: 'a newer copy the way npm wrote it down', installed: '2.5.0', listed: '^2.5.0', after: '^2.5.0' },
+    { what: "a newer copy from the person's own folder", installed: '2.5.0', listed: 'file:../fork', after: 'file:../fork' },
+    { what: 'an older copy that was replaced', installed: '1.0.0', listed: '^1.0.0', after: '2.0.0' },
+    { what: 'a copy that was gone and came back', installed: undefined, listed: '1.0.0', after: '2.0.0' },
+  ])('says what is on disk for $what', async ({ installed, listed, after }) => {
+    await fs.mkdir(pluginsDir(), { recursive: true });
+    if (installed) await install(name, installed, 'INSTALLED');
+    if (listed) await writeLedger({ [name]: listed });
+    await makeSeed({ [name]: { version: '2.0.0' } });
+
+    await seedOnce();
+
+    expect(await ledger()).toEqual({ [name]: after });
+  });
+
+  it('says what is on disk for a package that could not be replaced', async () => {
+    await install(name, '1.0.0', 'IN USE');
+    await makeSeed({ [name]: { version: '2.0.0' } });
+    vi.spyOn(fs, 'cp').mockRejectedValue(new Error('EBUSY'));
+
+    await seedOnce();
+
+    expect(await installedCode(name)).toBe('IN USE');
+    expect(await ledger()).toEqual({ [name]: '1.0.0' });
+  });
+
+  it('takes the lock along for a copy that came back, so npm does not go looking for that version', async () => {
+    const lockFile = path.join(pluginsDir(), 'package-lock.json');
+    await fs.mkdir(pluginsDir(), { recursive: true });
+    await writeLedger({ [name]: '1.0.0' });
+    await fs.writeFile(
+      lockFile,
+      JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: { [name]: '1.0.0' } }, [`node_modules/${name}`]: { version: '1.0.0' } } }),
+    );
+    await makeSeed({ [name]: { version: '2.0.0' } });
+    await makeSeedLock({ [name]: '2.0.0' }, { [`node_modules/${name}`]: { version: '2.0.0' } });
+
+    await seedOnce();
+
+    expect(JSON.parse(await fs.readFile(lockFile, 'utf8')).packages).toEqual({
+      '': { dependencies: { [name]: '2.0.0' } },
+      [`node_modules/${name}`]: { version: '2.0.0' },
+    });
+  });
+
+  it('moves the entry of a replaced package the seed itself does not list', async () => {
+    await install('zod', '1.0.0', 'OLD ZOD');
+    await writeLedger({ zod: '1.0.0' });
+    await makeSeed({ zod: { version: '2.0.0' } });
+    await fs.writeFile(path.join(resources, 'plugins-seed', 'package.json'), JSON.stringify({ name: 'seed', dependencies: {} }));
+
+    await seedOnce();
+
+    expect(await ledger()).toEqual({ zod: '2.0.0' });
+  });
+});
+
 describe('seedPluginsFromResources after a launch that was cut short', () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -548,6 +617,69 @@ describe('seedPluginsFromResources after a launch that was cut short', () => {
     await seedOnce();
 
     expect(await installedCode('a-new')).toBe('A');
+  });
+
+  it('keeps a package that was updated from npm since, on disk and on the npm ledger', async () => {
+    await install('a-old', '1.0.0', 'OLD A');
+    await writeLedger({ 'a-old': '1.0.0' });
+    await makeSeed({ 'a-old': { version: '2.0.0', extra: 'NEW A' }, 'c-new': { version: '1.0.0' } });
+    await makeSeedLock({ 'a-old': '2.0.0' }, { 'node_modules/a-old': { version: '2.0.0' } });
+    await closedWhileCopying('c-new');
+    await install('a-old', '2.5.0', 'FROM NPM');
+    await writeLedger({ 'a-old': '2.5.0' });
+    await fs.writeFile(
+      path.join(pluginsDir(), 'package-lock.json'),
+      JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: { 'a-old': '2.5.0' } }, 'node_modules/a-old': { version: '2.5.0' } } }),
+    );
+
+    const res = await seedOnce();
+
+    expect(await installedCode('a-old')).toBe('FROM NPM');
+    expect(await ledger()).toMatchObject({ 'a-old': '2.5.0' });
+    expect(JSON.parse(await fs.readFile(path.join(pluginsDir(), 'package-lock.json'), 'utf8')).packages['node_modules/a-old']).toEqual({ version: '2.5.0' });
+    expect(res.skipped).toEqual(['a-old']);
+  });
+
+  it('replaces a package again that npm put back to its old version since', async () => {
+    await install('a-old', '1.0.0', 'OLD A');
+    await writeLedger({ 'a-old': '1.0.0' });
+    await makeSeed({ 'a-old': { version: '2.0.0', extra: 'NEW A' }, 'c-new': { version: '1.0.0' } });
+    await closedWhileCopying('c-new');
+    await install('a-old', '1.0.0', 'OLD A');
+
+    const res = await seedOnce();
+
+    expect(await installedCode('a-old')).toBe('NEW A');
+    expect(await ledger()).toMatchObject({ 'a-old': '2.0.0' });
+    expect(res.replaced).toContain('a-old');
+  });
+
+  it('goes by the later of two installers that were both cut short', async () => {
+    const first = { 'a-new': { version: '1.0.0', extra: 'FIRST' }, 'c-new': { version: '1.0.0' } };
+    await makeSeed(first);
+    await closedWhileCopying('c-new');
+    await makeSeed({ ...first, 'a-new': { version: '1.0.0', extra: 'SECOND' } });
+    await removeDir(installedDir('c-new'));
+    await closedWhileCopying('c-new');
+    await makeSeed(first);
+
+    await seedOnce();
+
+    expect(await installedCode('a-new')).toBe('FIRST');
+  });
+
+  it('keeps the previous copies of both launches when a package changed in between', async () => {
+    await install('a-old', '1.0.0', 'OLD A');
+    await install('d-old', '1.0.0', 'OLD D');
+    await makeSeed({ 'a-old': { version: '2.0.0' }, 'c-new': { version: '1.0.0' }, 'd-old': { version: '2.0.0' } });
+    await closedWhileCopying('c-new');
+    await install('a-old', '2.5.0', 'FROM NPM');
+
+    await seedOnce();
+
+    const [first, second] = await seedBackups();
+    expect(await fs.readFile(path.join(first ?? '', 'a-old', 'dist', 'index.js'), 'utf8')).toBe('OLD A');
+    expect(await fs.readFile(path.join(second ?? '', 'd-old', 'dist', 'index.js'), 'utf8')).toBe('OLD D');
   });
 
   it('leaves no trace of the interruption once it is done', async () => {

@@ -14,6 +14,7 @@ vi.mock('electron', () => ({
 
 const sendState = vi.hoisted(() => ({
   driverPublishedWhenConnectedSent: [] as boolean[],
+  detach: vi.fn(),
 }));
 
 vi.mock('./send-event', () => ({
@@ -29,7 +30,7 @@ vi.mock('./session-driver', () => ({
     return {
       wraps: (candidate: unknown) => candidate === session,
       dispose: vi.fn(),
-      attachWindow: vi.fn(() => vi.fn()),
+      attachWindow: vi.fn(() => sendState.detach),
     };
   }),
 }));
@@ -38,6 +39,7 @@ import { bindWindow } from './ipc';
 import { broadcastHostEvent } from './event-bus';
 import { drivers } from './ipc/shared';
 import { sendEvent } from './send-event';
+import type { ConnectionPhase } from '@moxxy/desktop-ipc-contract';
 import type { RunnerPool } from './runner-pool';
 import type { RunnerSupervisor } from './runner-supervisor';
 
@@ -50,9 +52,10 @@ const connectedPhase = {
 } as const;
 
 class FakePool extends EventEmitter {
+  phase: ConnectionPhase = connectedPhase;
   readonly supervisor = {
     snapshot: () => ({
-      phase: connectedPhase,
+      phase: this.phase,
       cliPath: null,
       attempts: 0,
       log: [],
@@ -102,6 +105,21 @@ describe('bindWindow session readiness ordering', () => {
 
     expect(sendState.driverPublishedWhenConnectedSent).toEqual([true]);
     cleanup();
+  });
+
+  it('leaves the Mini Chat with the driver of a lost chat, which still has to say that its turn ended', () => {
+    const pool = new FakePool();
+    const closeMain = bindWindow(pool as unknown as RunnerPool, fakeWindow);
+    const closeMini = bindWindow(pool as unknown as RunnerPool, fakeWindow, { claimGlobal: false });
+    pool.emit('change', 'fresh-session');
+
+    pool.phase = { phase: 'reconnecting', reason: 'runner disconnected', attempt: 1 };
+    pool.emit('change', 'fresh-session');
+    expect(sendState.detach).not.toHaveBeenCalled();
+
+    closeMini();
+    expect(sendState.detach).toHaveBeenCalledTimes(1);
+    closeMain();
   });
 
   it('forwards host-level events to the bound desktop window until cleanup', () => {

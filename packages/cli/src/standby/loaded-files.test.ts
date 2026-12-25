@@ -8,6 +8,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
 const TRACKER = new URL('./loaded-files.ts', import.meta.url).href;
+/** Makes this Node one of the versions whose `node:module` has no `registerHooks`. */
+const WITHOUT_HOOKS = `data:text/javascript,${encodeURIComponent(`
+  import { registerHooks } from 'node:module';
+  const older = 'data:text/javascript,export default {}';
+  registerHooks({
+    resolve: (name, context, next) => (name === 'node:module' ? { url: older, shortCircuit: true } : next(name, context)),
+  });
+`)}`;
 let dir: string;
 
 beforeEach(async () => {
@@ -23,9 +31,14 @@ beforeEach(async () => {
 
 afterEach(() => removeDir(dir));
 
+async function run(code: string, ...options: string[]): Promise<unknown> {
+  const { stdout } = await promisify(execFile)(process.execPath, [...options, '--input-type=module', '-e', code]);
+  return JSON.parse(stdout) as unknown;
+}
+
 /** Loads `entry.js` while tracking in a process of its own, runs `then`, and says whether anything changed. */
-async function changedAfter(then: string): Promise<boolean> {
-  const code = `
+function changedAfter(then: string): Promise<unknown> {
+  return run(`
     import { rmSync, writeFileSync } from 'node:fs';
     import path from 'node:path';
     const { trackLoadedFiles } = await import(${JSON.stringify(TRACKER)});
@@ -35,9 +48,7 @@ async function changedAfter(then: string): Promise<boolean> {
     await load('entry.js');
     ${then}
     console.log(JSON.stringify(files.changed()));
-  `;
-  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code]);
-  return JSON.parse(stdout) as boolean;
+  `);
 }
 
 describe('trackLoadedFiles', () => {
@@ -55,5 +66,14 @@ describe('trackLoadedFiles', () => {
 
   it('leaves alone what was loaded after it stopped', async () => {
     expect(await changedAfter("files.stop(); await load('later.js'); writeFileSync(file('later.js'), '//');")).toBe(false);
+  });
+
+  it('can be imported on a Node without registerHooks, and refuses to track there', async () => {
+    const code = `
+      const { trackLoadedFiles } = await import(${JSON.stringify(TRACKER)});
+      try { trackLoadedFiles([]); } catch (err) { console.log(JSON.stringify(err.message)); }
+    `;
+
+    expect(await run(code, '--import', WITHOUT_HOOKS)).toContain('module.registerHooks');
   });
 });

@@ -20,6 +20,7 @@ function fakeSession(dropAfterMs: number | null): RemoteSession {
     onClose: (handler: () => void) => {
       if (dropAfterMs !== null) setTimeout(handler, dropAfterMs);
     },
+    onInfoChanged: () => () => undefined,
     close: () => Promise.resolve(),
   } as unknown as RemoteSession;
 }
@@ -75,11 +76,11 @@ afterEach(() => {
   vi.mocked(connectRemoteSession).mockReset();
 });
 
-/** A supervisor whose socket always answers, so no real `moxxy serve` is needed. */
-function supervisor(): RunnerSupervisor {
-  const sup = new RunnerSupervisor(path.join(tmp, 'serve.sock'));
+/** A supervisor whose socket always answers, or never does, so no real `moxxy serve` is needed. */
+function supervisor({ answers = true, spare = null }: { answers?: boolean; spare?: ChildProcess | null } = {}): RunnerSupervisor {
+  const sup = new RunnerSupervisor(path.join(tmp, 'serve.sock'), undefined, { spare: { take: () => spare } });
   const priv = sup as unknown as { probeSocket: () => Promise<boolean> };
-  priv.probeSocket = () => Promise.resolve(true);
+  priv.probeSocket = () => Promise.resolve(answers);
   return sup;
 }
 
@@ -159,6 +160,42 @@ describe('RunnerSupervisor reconnects', () => {
     await sup.setCwd(tmp);
     expect(child.signals).toEqual(['SIGTERM']);
     expect(sup.__childForTest()).not.toBe(child.proc);
+    await sup.stop();
+  });
+});
+
+describe('RunnerSupervisor with a prepared process', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gives it 60 seconds to take the chat, as a slow computer may need them, and no more', async () => {
+    const child = fakeChild();
+    const sup = supervisor({ answers: false, spare: child.proc });
+    void sup.run();
+
+    await vi.advanceTimersByTimeAsync(59_900);
+    expect(child.signals).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(child.signals).toEqual(['SIGTERM']);
+    await sup.stop();
+  });
+
+  it('never ends it once it has the chat', async () => {
+    vi.mocked(connectRemoteSession).mockResolvedValue(fakeSession(null));
+    const child = fakeChild();
+    const sup = supervisor({ spare: child.proc });
+    // With a folder of its own the chat does not adopt what answers on the socket.
+    await sup.setCwd(tmp);
+    void sup.run();
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sup.snapshot().phase.phase).toBe('connected');
+    expect(child.signals).toEqual([]);
     await sup.stop();
   });
 });

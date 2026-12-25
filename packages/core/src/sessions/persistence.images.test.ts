@@ -14,7 +14,7 @@ import { removeDir } from '@moxxy/vitest-preset/fs';
 import { EventLog } from '../events/log.js';
 import type { Logger } from '../logger.js';
 import { isMoxxyEventShape } from './event-shape.js';
-import { SessionPersistence, deleteSession, readEventPage, restoreEvents } from './persistence.js';
+import { SessionPersistence, clearSession, deleteSession, readEventPage, restoreEvents } from './persistence.js';
 
 // Screenshots and pictures are most of a long conversation's log. Old logs keep
 // them inline as base64 and are read without holding them in memory; new ones
@@ -459,6 +459,13 @@ describe('new pictures: a file of their own beside the log', () => {
 
     log.clear();
     await persistence.settleWrites();
+    await expect(fs.stat(mediaDir(dir))).rejects.toThrow();
+
+    await append(screenshot(picture()));
+    await persistence.settleWrites();
+    expect(await fs.readdir(mediaDir(dir))).toHaveLength(1);
+    await persistence.flush();
+    await clearSession(SESSION, {}, dir);
     await expect(fs.stat(mediaDir(dir))).rejects.toThrow();
 
     await append(screenshot(picture()));

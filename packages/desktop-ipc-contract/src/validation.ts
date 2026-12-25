@@ -648,6 +648,7 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
     value: z.string().min(1).max(32_768),
   }),
   'settings.vaultDelete': z.object({ name: vaultKeyName }),
+  'ask.pending': z.undefined(),
   // Permission/approval reply — security-sensitive (it decides a tool call),
   // so the shape is locked down: a known requestId + a strict response.
   'ask.respond': z

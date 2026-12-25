@@ -501,9 +501,11 @@ export class Session implements ClientSession, SessionRuntime {
   }
 
   /** Switch auto-approve for this conversation. Recorded in the log so every
-   *  attached client (desktop, TUI, channel bot) sees the same state. */
+   *  attached client (desktop, TUI, channel bot) sees the same state, and so
+   *  the person's choice stands over the agent's own setup, also when it is
+   *  what the switch already said. */
   async setAutoApprove(enabled: boolean): Promise<void> {
-    if (this.autoApprove === enabled) return;
+    if (this.autoApprove === enabled && this.personChoseAutoApprove()) return;
     await this.log.append({
       type: 'plugin_event',
       sessionId: this.id,
@@ -931,6 +933,7 @@ export class Session implements ClientSession, SessionRuntime {
       hasSynthesizer: this.synthesizers.list().length > 0,
       activeSynthesizer: this.synthesizers.getActiveName(),
       autoApprove: this.autoApprove,
+      autoApproveFromAgent: autoApproveFromAgent(this.log.slice()),
       reasoningEffort: reasoningEffortOf(this.turnReasoning()),
       fast: this.fast,
       ...(defaultModel !== undefined ? { defaultModel } : {}),

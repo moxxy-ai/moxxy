@@ -497,6 +497,11 @@ export class RemoteSession implements ClientSession {
     });
   }
 
+  /** Switch the mode and wait until the runner has it, or return its real error (see {@link setActiveProvider}). */
+  async setActiveMode(name: string): Promise<void> {
+    await this.peer.request(RunnerMethod.ModeSetActive, { name });
+  }
+
   /**
    * Page the runner's AUTHORITATIVE event history (protocol v10). Backs the
    * desktop's dual-history retirement — the renderer reads transcript history

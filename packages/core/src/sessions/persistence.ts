@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { createMutex, isTurnSettled, workingScreenshotFates, type Mutex, type MoxxyEvent, type SessionId } from '@moxxy/sdk';
+import { autoApproveSwitch, createMutex, isTurnSettled, workingScreenshotFates, type Mutex, type MoxxyEvent, type SessionId } from '@moxxy/sdk';
 import type { EventLogLike, EventPage, SessionMeta, SessionSource } from '@moxxy/sdk';
 import {
   ensurePrivateDir,
@@ -415,12 +415,7 @@ export class SessionPersistence {
    * fresh (empty) file — ordering matches the in-memory log exactly.
    */
   private enqueueTruncate(): void {
-    this.meta = {
-      ...this.meta,
-      eventCount: 0,
-      firstPrompt: null,
-      lastActivity: new Date().toISOString(),
-    };
+    this.meta = { ...this.meta, ...emptied() };
     this.scheduleIndexWrite();
     void this.writeQueue
       .run(() =>
@@ -960,8 +955,9 @@ export async function readEventPage(
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const page = await pageOfLines(logPath, opts);
     if (!page) return { events: [], prevCursor: null };
-    const events = await eventsAtLines(logPath, mediaDirOf(dir, sessionId), page.events);
-    if (events) return { events, prevCursor: page.prevCursor };
+    const { events: lines, ...rest } = page;
+    const events = await eventsAtLines(logPath, mediaDirOf(dir, sessionId), lines);
+    if (events) return { events, ...rest };
   }
   throw new Error(`session log ${sessionId} kept changing while a page was read`);
 }
@@ -974,17 +970,21 @@ export async function readEventPage(
  * must not make the rest unreadable), same as restoreEvents. Read-only: we
  * never rewrite the file here. Only where each event's line is kept: the page
  * needs a few events, and holding every event of a long chat, pictures and
- * all, cost as much memory as the log is long.
+ * all, cost as much memory as the log is long. Every line is read anyway, so
+ * the page also says which auto-approve switch came last.
  */
 async function pageOfLines(
   logPath: string,
   opts: { before: number | null; limit: number },
-): Promise<{ events: LineOfEvent[]; prevCursor: number | null } | null> {
+): Promise<(Omit<EventPage, 'events'> & { events: LineOfEvent[] }) | null> {
   const all: LineOfEvent[] = [];
+  let autoApprove: boolean | null = null;
   try {
     for await (const { bytes, offset } of readLineBytes(logPath)) {
       const parsed = parseEventLine(bytes.toString('utf8'));
-      if (isMoxxyEventShape(parsed)) all.push({ seq: parsed.seq, id: parsed.id, offset, length: bytes.length });
+      if (!isMoxxyEventShape(parsed)) continue;
+      all.push({ seq: parsed.seq, id: parsed.id, offset, length: bytes.length });
+      autoApprove = autoApproveSwitch(parsed) ?? autoApprove;
     }
   } catch {
     return null;
@@ -992,7 +992,7 @@ async function pageOfLines(
   // Delegate ALL paging (including the limit/cursor clamping) to pageEvents so
   // the disk and in-memory paths are identical by construction — no separate
   // limit handling here that could diverge from the in-memory page.
-  return pageEvents(all, opts.before, opts.limit);
+  return { ...pageEvents(all, opts.before, opts.limit), ...(autoApprove === null ? {} : { autoApprove }) };
 }
 
 /** Where one event's line is in a log, and what it was when the log was read. */
@@ -1157,6 +1157,30 @@ export async function deleteSession(
   metaCache.delete(metaPath(dir, sessionId));
 }
 
+/**
+ * Empty a session no runner has: its conversation goes, the session stays, with
+ * its name and its workspace, as `log.clear()` leaves a live one. Its metadata
+ * file is there all the time, so no list drops the session on the way. `header`
+ * is what the runner knew and had not written yet.
+ */
+export async function clearSession(
+  sessionId: string,
+  header: Partial<Pick<SessionMeta, 'provider'>> = {},
+  dir = defaultSessionsDir(),
+): Promise<void> {
+  assertSafeSessionId(sessionId);
+  await fs.truncate(path.join(dir, `${sessionId}.jsonl`)).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err;
+  });
+  await fs.rm(mediaDirOf(dir, sessionId), { recursive: true, force: true });
+  await patchSessionMeta(sessionId, { ...header, ...emptied() }, dir);
+}
+
+/** What the metadata says of a session whose conversation is gone. */
+function emptied(): Pick<SessionMeta, 'eventCount' | 'firstPrompt' | 'lastActivity'> {
+  return { eventCount: 0, firstPrompt: null, lastActivity: new Date().toISOString() };
+}
+
 /** Per-session metadata file path: `<id>.json` (one file per session). */
 function metaPath(dir: string, id: string): string {
   return path.join(dir, `${id}.json`);
@@ -1173,14 +1197,15 @@ async function readMetaSidecar(dir: string, id: string): Promise<SessionMeta | n
 }
 
 /**
- * Patch the UI-owned fields of a session's `<id>.json` in place (read-modify-
- * write): the rename (`title`) and move (`groupId`) paths. A live runner adopts
- * and re-merges these on its next write, so this is safe whether or not a runner
- * is attached. No-op if the session has no metadata file yet.
+ * Patch a session's `<id>.json` in place (read-modify-write). The UI-owned
+ * fields, the rename (`title`) and move (`groupId`) paths, may be patched at any
+ * time: a live runner adopts and re-merges them on its next write. The others
+ * are the runner's own, for a session no runner has. No-op if the session has no
+ * metadata file yet.
  */
 async function patchSessionMeta(
   sessionId: string,
-  patch: Partial<Pick<SessionMeta, 'title' | 'groupId'>>,
+  patch: Partial<SessionMeta>,
   dir: string,
 ): Promise<void> {
   assertSafeSessionId(sessionId);

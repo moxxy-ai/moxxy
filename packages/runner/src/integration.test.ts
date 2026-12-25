@@ -624,6 +624,16 @@ describe('runner end-to-end', () => {
     );
   });
 
+  it('has the mode once an awaited switch answers, and rejects one the runner cannot make', async () => {
+    const { socketPath } = await serve(new FakeProvider({ script: [textReply('hi')] }));
+    const remote = await attach(socketPath);
+    const mode = remote.getInfo().activeMode!;
+
+    await remote.setActiveMode(mode);
+    expect(remote.getInfo().activeMode).toBe(mode);
+    await expect(remote.setActiveMode('missing-mode')).rejects.toThrow(/mode not registered/i);
+  });
+
   it('broadcasts a turn started by one client to other attached clients', async () => {
     const { socketPath } = await serve(new FakeProvider({ script: [textReply('shared answer')] }));
     const driver = await attach(socketPath, 'driver');

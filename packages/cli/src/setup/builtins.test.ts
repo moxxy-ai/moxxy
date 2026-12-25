@@ -35,15 +35,14 @@ function buildEntries(session: Session) {
 }
 
 describe('builtin plugin requirement inventory', () => {
-  it('documents a requirement decision for every builtin plugin entry', () => {
+  it('documents a requirement decision for every builtin plugin entry and for no other plugin', () => {
     const session = new Session({ cwd: tmp, logger: silentLogger });
     const built = buildEntries(session);
 
-    const missing = built.entries
-      .map((entry) => entry.name)
-      .filter((name) => BUILTIN_REQUIREMENT_DECISIONS[name] === undefined);
+    // The config plugin manages the other entries, so setup.ts adds it after them.
+    const names = [...built.entries.map((entry) => entry.name), '@moxxy/plugin-config'];
 
-    expect(missing).toEqual([]);
+    expect(Object.keys(BUILTIN_REQUIREMENT_DECISIONS).sort()).toEqual(names.sort());
     expect(built.entries.map((entry) => entry.name)).toContain('@moxxy/mode-plan');
     // Collaborative mode was removed: neither its mode nor its hub ships.
     expect(built.entries.map((entry) => entry.name)).not.toContain('@moxxy/mode-collaborative');

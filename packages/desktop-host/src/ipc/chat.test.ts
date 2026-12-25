@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }));
 
 import type { EventPage } from '@moxxy/core';
-import type { IpcCommandName } from '@moxxy/desktop-ipc-contract';
+import type { IpcCommandName, UnsentMessages } from '@moxxy/desktop-ipc-contract';
 import type { CommandBus } from '@moxxy/desktop-ipc-contract/bus';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import type { DeskStore } from '../desks';
+import { desktopEventBus } from '../event-bus';
 import type { RunnerPool } from '../runner-pool';
 import { UNBOUND_ID } from '../runner-pool';
 import type { RunnerSupervisor } from '../runner-supervisor';
@@ -40,6 +41,7 @@ function setup({
 } = {}): {
   readonly invoke: (workspaceId?: string) => Promise<unknown>;
   readonly readAttachment: (args: { workspaceId?: string; seq: number; index: number; offset: number }) => Promise<unknown>;
+  readonly handOver: (unsent: UnsentMessages) => Promise<unknown>;
   readonly readHistory: ReturnType<typeof vi.fn>;
   readonly deskForSession: ReturnType<typeof vi.fn>;
 } {
@@ -67,7 +69,11 @@ function setup({
   const attachmentHandler = handlers.get('chat.readAttachment');
   if (!attachmentHandler) throw new Error('chat.readAttachment handler was not registered');
 
+  const handOver = handlers.get('chat.handOver');
+  if (!handOver) throw new Error('chat.handOver handler was not registered');
+
   return {
+    handOver,
     invoke: (workspaceId = 'session-1') => handler({ workspaceId, before: null, limit: 50 }),
     readAttachment: ({ workspaceId = 'session-1', ...rest }) => attachmentHandler({ workspaceId, ...rest }),
     readHistory,
@@ -97,6 +103,13 @@ describe('chat.loadHistory cache-first paging', () => {
     await expect(invoke()).resolves.toEqual({ events: [event], prevCursor: null });
     expect(deskForSession).toHaveBeenCalledWith('session-1');
     expect(readHistory).toHaveBeenCalledWith('session-1', { before: null, limit: 50 });
+  });
+
+  it('hands on the auto-approve the log records, which the starting runner cannot tell yet', async () => {
+    const { invoke, readHistory } = setup();
+    readHistory.mockResolvedValueOnce({ events: [event], prevCursor: null, autoApprove: true });
+
+    await expect(invoke()).resolves.toEqual({ events: [event], prevCursor: null, autoApprove: true });
   });
 
   it('falls back to disk when the runner drops during the read', async () => {
@@ -178,5 +191,18 @@ describe('large attachments in chat history', () => {
     const { readAttachment, readHistory } = setup({ known: false });
     await expect(readAttachment({ workspaceId: 'guessed', seq: 4, index: 0, offset: 0 })).resolves.toBeNull();
     expect(readHistory).not.toHaveBeenCalled();
+  });
+});
+
+describe('chat.handOver', () => {
+  it('tells the windows that stay what was not sent in the one that closes', async () => {
+    const events: unknown[] = [];
+    const off = desktopEventBus.addSink({ broadcast: (channel, payload) => void events.push([channel, payload]) });
+    const unsent = { waiting: [{ workspaceId: 'session-1', prompt: 'next' }], written: [] };
+
+    await setup().handOver(unsent);
+    off();
+
+    expect(events).toEqual([['chat.handedOver', unsent]]);
   });
 });

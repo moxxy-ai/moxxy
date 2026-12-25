@@ -376,8 +376,13 @@ export class SessionDriver {
       this.otherTurns.add(turnId);
       this.send('runner.turn.started', { workspaceId: this.workspaceId, turnId, visibility: 'foreground' });
     }
+    this.endOtherTurns(others);
+  }
+
+  /** Say that the shown turns of other clients ended, except those that still run. */
+  private endOtherTurns(running: ReadonlySet<string>): void {
     for (const turnId of [...this.otherTurns]) {
-      if (others.has(turnId)) continue;
+      if (running.has(turnId)) continue;
       this.otherTurns.delete(turnId);
       this.send('runner.turn.complete', { workspaceId: this.workspaceId, turnId, error: null });
     }
@@ -399,15 +404,12 @@ export class SessionDriver {
     this.asker.abortAll('desktop session closed');
     for (const turn of this.turns.values()) turn.controller.abort();
     this.turns.clear();
-    // Drop 'closed' listeners on any still-open attached (secondary) windows
-    // so disposing this driver doesn't leave dangling listeners on them.
-    for (const cleanup of [...this.attachCleanups.values()]) {
-      try {
-        cleanup();
-      } catch {
-        /* ignore */
-      }
-    }
+    // Nobody else says any more when a turn of another client ends.
+    this.endOtherTurns(new Set());
+    // The windows stay: the turns aborted above still have to say in each of
+    // them that they ended. Only the 'closed' listeners go.
+    for (const [win, cleanup] of this.attachCleanups) win.removeListener('closed', cleanup);
+    this.attachCleanups.clear();
     for (const fn of this.disposes) {
       try {
         fn();

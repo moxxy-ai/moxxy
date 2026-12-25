@@ -1,4 +1,4 @@
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ConnectionSnapshot,
@@ -10,6 +10,7 @@ import type { MoxxyEvent } from '@moxxy/sdk';
 
 import { configureTransport } from './transport.js';
 import { ChatStoreBridge } from './useChat.js';
+import { useAutoApprove } from './autoApprove.js';
 import { chatStore } from './chatStore.js';
 import { askStore } from './askStore.js';
 import { ConnectionBridge, connectionStore } from './useConnection.js';
@@ -277,7 +278,7 @@ describe('client bridges after transport replacement', () => {
       });
     });
 
-    await waitFor(() => expect(chatStore.getAutoApprove('auto-sync')).toBe(true));
+    expect(renderHook(() => useAutoApprove('auto-sync')).result.current).toBe(true);
   });
 
   it('mirrors remote chat clears without echoing another persistence clear', async () => {

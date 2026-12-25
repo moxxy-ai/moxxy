@@ -43,18 +43,22 @@ it('reads the bundled, the staged and the replaced copy once each', async () => 
   expect(codeReads).toBe(3);
 });
 
-it('reads a changed file again, even when its size and time say nothing', async () => {
+it('reads a changed file again, even when only its change time gives it away', async () => {
   const { target } = await providerFixture();
-  aMinuteLater();
   const file = join(target, 'dist/index.js');
-  const { atime, mtime } = await fs.stat(file);
+  // Every file system can hold a whole second, so setting it twice gives the very same time.
+  const time = new Date('2026-01-01T00:00:00Z');
+  await fs.utimes(file, time, time);
+  const { dev, ino, size, mtimeNs } = await fs.lstat(file, { bigint: true });
+  aMinuteLater();
   const before = await computerTreeHash(target);
-  // The clock of a Linux file system ticks every few milliseconds.
+  // The clock of a file system ticks every few milliseconds, on Windows every 16.
   await sleep(50);
 
   await fs.writeFile(file, '// OLD locally installed provider');
-  await fs.utimes(file, atime, mtime);
+  await fs.utimes(file, time, time);
 
+  expect(await fs.lstat(file, { bigint: true })).toMatchObject({ dev, ino, size, mtimeNs });
   expect(await computerTreeHash(target)).not.toBe(before);
   expect(codeReads).toBe(2);
 });
@@ -66,4 +70,27 @@ it('reads a file written a moment ago again: a second change could carry the sam
   await computerTreeHash(target);
 
   expect(codeReads).toBe(2);
+});
+
+it('refuses a package over the size limit, also when every file in it was read before', async () => {
+  const { target } = await providerFixture();
+  const file = join(target, 'dist/index.js');
+  await fs.truncate(file, 32_000_000);
+  // Links to one file of 32 MB: sixteen are exactly the limit, and take no more of the disk.
+  const packageOf = async (files: number): Promise<string> => {
+    const root = join(target, '..', `package-of-${files}`);
+    for (let index = 0; index < files; index++) {
+      await fs.mkdir(join(root, `${index}`), { recursive: true });
+      await fs.link(file, join(root, `${index}`, 'index.js'));
+    }
+    return root;
+  };
+  const atTheLimit = await packageOf(16);
+  const overTheLimit = await packageOf(17);
+  aMinuteLater();
+  await computerTreeHash(target);
+
+  await expect(computerTreeHash(atTheLimit)).resolves.toBeTypeOf('string');
+  await expect(computerTreeHash(overTheLimit)).rejects.toThrow('exceeds update limits');
+  expect(codeReads).toBe(1);
 });

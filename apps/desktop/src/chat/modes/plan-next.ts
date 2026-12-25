@@ -1,11 +1,10 @@
 import { createContext, useCallback, useContext, useState } from 'react';
-import { api } from '@moxxy/client-core';
-import { SESSION_INFO_REFRESH_EVENT } from '../agent-picker/types';
 import { DEFAULT_MODE } from './mode-meta';
 import type { ModeOutcome } from './mode-events';
 import type { OutcomeAction, PlanRewrite } from './ModeOutcomeCard';
 import { ModeTranscriptContext } from './ModeTranscriptContext';
 import { usePlanDismissal } from './plan-dismissals';
+import { sendInMode } from './send-in-mode';
 
 /** What a person does with a finished plan: carry it out, or have it written again. */
 export type PlanNext = 'implement' | 'goal' | 'rewrite';
@@ -106,16 +105,8 @@ export function usePlanNext({
 }): AnswerPlan | null {
   const run = useCallback(
     (next: PlanNext, note = ''): void => {
-      const step = STEPS[next];
-      void (async () => {
-        for (const mode of step.modes) {
-          await api()
-            .invoke('session.setMode', { workspaceId, mode })
-            .catch(() => undefined);
-        }
-        window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT));
-        onSend(step.prompt(note));
-      })();
+      const { modes, prompt } = STEPS[next];
+      void sendInMode({ workspaceId, modes, prompt: prompt(note), onSend: (text) => onSend(text) });
     },
     [workspaceId, onSend],
   );

@@ -4,9 +4,19 @@ import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
 import { chatStore, EMPTY_SNAPSHOT } from './chatStore.js';
 import { createIpcPersistence } from './chatPersistence.js';
 import { connectionStore } from './useConnection.js';
+import { owesAutoApprove, reportAutoApprove, settleAutoApprove } from './autoApprove.js';
 import { wireAskBridge } from './askStore.js';
 import { desksStore } from './useDesks.js';
-import { drainQueue, isChatBusy, isEmptyTurn, sendTurn, turnContent } from './turnQueue.js';
+import {
+  drainQueue,
+  giveBackWaiting,
+  isChatBusy,
+  isEmptyTurn,
+  noteTurnEnd,
+  noteTurnPrompt,
+  sendTurn,
+  turnContent,
+} from './turnQueue.js';
 import type { Extension, LiveTurnActivity } from './chatModel.js';
 
 export type { Extension, LiveTurnActivity, RenderNode, FoldedBlock } from './chatModel.js';
@@ -37,8 +47,8 @@ export interface UseChat {
     attachments?: ReadonlyArray<{ path: string; name: string }>,
     inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
   ) => Promise<void>;
-  /** Keep a message for a chat that is still starting; `releaseHeldMessages`
-   *  sends it once the chat can take it. */
+  /** Keep a message for a chat that cannot take it yet; `releaseHeldMessages`
+   *  sends it once the chat can. */
   readonly sendWhenReady: (
     prompt: string,
     attachments?: ReadonlyArray<{ path: string; name: string }>,
@@ -96,7 +106,9 @@ export function ChatStoreBridge(): null {
       'runner.event',
       ({ workspaceId, event }: { workspaceId: string; event: MoxxyEvent }) => {
         chatStore.dispatch(workspaceId, { type: 'event', event });
-        if (event.type === 'user_prompt') scheduleSessionTitleRefresh(workspaceId);
+        if (event.type !== 'user_prompt') return;
+        noteTurnPrompt(event.turnId);
+        scheduleSessionTitleRefresh(workspaceId);
       },
     );
     const offActivity = api().subscribe(
@@ -131,6 +143,7 @@ export function ChatStoreBridge(): null {
         const wasHidden = chatStore.isHidden(turnId);
         chatStore.dispatch(workspaceId, { type: 'turn_complete', turnId, error });
         if (wasHidden) return;
+        noteTurnEnd(workspaceId, turnId, error);
         drainQueue(workspaceId);
       },
     );
@@ -147,12 +160,16 @@ export function ChatStoreBridge(): null {
     const offAutoApprove = api().subscribe(
       'session.autoApprove.changed',
       ({ workspaceId, enabled }: { workspaceId: string; enabled: boolean }) => {
-        chatStore.setAutoApprove(workspaceId, enabled);
+        reportAutoApprove(workspaceId, enabled);
       },
     );
+    const offConnected = connectionStore.onConnected((workspaceId, again) => {
+      if (!again || owesAutoApprove(workspaceId)) void settleAutoApprove(workspaceId);
+    });
     const offChatCleared = api().subscribe(
       'chat.cleared',
       ({ workspaceId }: { workspaceId: string }) => {
+        giveBackWaiting(workspaceId);
         chatStore.clearLocal(workspaceId);
       },
     );
@@ -164,6 +181,7 @@ export function ChatStoreBridge(): null {
       offComplete();
       offModel();
       offAutoApprove();
+      offConnected();
       offChatCleared();
       offAsk();
       // Cancel a pending title-refresh so it can't fire an IPC round-trip after
@@ -276,6 +294,7 @@ export function useChat(workspaceId: string | null): UseChat {
 
   const clear = useCallback((): void => {
     if (!workspaceId) return;
+    giveBackWaiting(workspaceId);
     chatStore.clear(workspaceId);
   }, [workspaceId]);
 

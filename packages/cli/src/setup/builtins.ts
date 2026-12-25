@@ -62,18 +62,12 @@ export const BUILTIN_REQUIREMENT_DECISIONS: Readonly<Record<string, BuiltinRequi
   '@moxxy/project-instructions': { hardRequirements: false, reason: 'reads instruction files from disk; no plugin dependency' },
   '@moxxy/agent-conduct': { hardRequirements: false, reason: 'conduct note is static text; no plugin dependency' },
   '@moxxy/mode-plan': { hardRequirements: false, reason: 'read-only planner owns a mode-local plan_complete contract' },
-  '@moxxy/mode-goal': { hardRequirements: false, reason: 'mode ships its own goal_complete/goal_abandon tools; no hard plugin dependency' },
-  '@moxxy/mode-deep-research': { hardRequirements: false, reason: 'research mode needs @moxxy/plugin-subagents at runtime; surfaced as fatal error if absent' },
   '@moxxy/compactor-summarize': { hardRequirements: false, reason: 'compactor has no plugin dependency' },
   '@moxxy/compactor-segments': { hardRequirements: false, reason: 'compactor has no plugin dependency' },
   '@moxxy/cache-strategy-stable-prefix': { hardRequirements: false, reason: 'cache strategy has no plugin dependency' },
   '@moxxy/plugin-vault': { hardRequirements: false, reason: 'vault is the base secret store' },
   '@moxxy/plugin-cli': { hardRequirements: false, reason: 'TUI channel is standalone' },
-  '@moxxy/plugin-channel-http': { hardRequirements: false, reason: 'HTTP channel is standalone' },
-  '@moxxy/plugin-computer-control': { hardRequirements: false, reason: 'platform constraints are handled by tools' },
-  '@moxxy/plugin-oauth': { hardRequirements: false, reason: 'vault is injected by bootstrap closure' },
   '@moxxy/plugin-commands': { hardRequirements: false, reason: 'slash commands have no plugin dependency' },
-  '@moxxy/plugin-subagents': { hardRequirements: false, reason: 'agent registry is injected by closure' },
   '@moxxy/plugin-plugins-admin': { hardRequirements: false, reason: 'plugin host access is injected by closure' },
   '@moxxy/synthesize-skill': { hardRequirements: false, reason: 'session access is injected by closure' },
   '@moxxy/plugin-scheduler': { hardRequirements: false, reason: 'runner and skills registry are injected by closure' },
@@ -81,8 +75,12 @@ export const BUILTIN_REQUIREMENT_DECISIONS: Readonly<Record<string, BuiltinRequi
   '@moxxy/plugin-workflows': { hardRequirements: false, reason: 'store, runner, and registries are injected by closure' },
   '@moxxy/plugin-security': { hardRequirements: false, reason: 'disabled by default and configured at runtime' },
   '@moxxy/plugin-config': { hardRequirements: false, reason: 'config applier is injected by bootstrap closure' },
-  '@moxxy/plugin-usage-stats': { hardRequirements: false, reason: 'records usage via lifecycle hooks; no plugin dependency' },
 };
+
+/** Whether the CLI brings this plugin itself: a start then never loads an installed copy. */
+export function isBuiltinPlugin(packageName: string): boolean {
+  return Object.hasOwn(BUILTIN_REQUIREMENT_DECISIONS, packageName);
+}
 
 export interface BuildBuiltinsArgs {
   readonly session: Session;

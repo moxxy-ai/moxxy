@@ -25,6 +25,7 @@ import { ConnectionScreen, type UpdateCliResult } from './connection/ConnectionS
 import { Onboarding } from './onboarding/Onboarding';
 import { ChatSurface } from './chat/ChatSurface';
 import { HeldMessages } from './chat/held-messages/HeldMessages';
+import { useTakeOver } from './chat/held-messages/hand-over';
 import { WorkspaceSidebar } from './shell/WorkspaceSidebar';
 import { ShellNavProvider } from './shell/navigation/ShellNav';
 import { useShellNavigation } from './shell/navigation/useShellNavigation';
@@ -271,6 +272,7 @@ function AppWindow({ prefs, prefsLoading, covered, justFinishedOnboarding, onFin
   // composer draft and pulses a request to show the chat view — switch to it so
   // the user lands on the prefilled composer.
   useComposerChatViewRequest(() => go('chat'));
+  useTakeOver();
 
   // One window-level dispatcher for the whole keymap; the bindings themselves
   // live in `useAppHotkeys`, which is also what the help sheet renders from.

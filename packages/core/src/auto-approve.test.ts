@@ -99,8 +99,9 @@ describe('conversation auto-approve', () => {
 
   it('does not record a switch that changes nothing', async () => {
     const { s } = promptingSession();
-    await s.setAutoApprove(false);
-    expect(s.log.length).toBe(0);
+    await s.setAutoApprove(true);
+    await s.setAutoApprove(true);
+    expect(s.log.length).toBe(1);
   });
 });
 
@@ -134,6 +135,18 @@ describe("an agent connection's own setting", () => {
     expect(recorded).toMatchObject({ source: 'system', payload: { enabled: true } });
   });
 
+  /** `/new` keeps the person's switch, never the agent's: the new conversation may run on another connection. */
+  it("is told apart from the person's switch", async () => {
+    const { s } = agentSession(async () => true);
+    expect(s.getInfo().autoApproveFromAgent).toBe(false);
+    s.providers.setActive('claude-agent');
+    await vi.waitFor(() => expect(s.getInfo()).toMatchObject({ autoApprove: true, autoApproveFromAgent: true }));
+
+    await s.setAutoApprove(true);
+
+    expect(s.getInfo()).toMatchObject({ autoApprove: true, autoApproveFromAgent: false });
+  });
+
   it("never overrides a switch the conversation already recorded, even one the person made while it was read", async () => {
     let answer: (own: boolean) => void = () => undefined;
     const { s } = agentSession(() => new Promise((resolve) => (answer = resolve)));
@@ -147,6 +160,19 @@ describe("an agent connection's own setting", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(s.getInfo().autoApprove).toBe(false);
     expect(s.log.length).toBe(2);
+  });
+
+  /** Switched off before the agent's setting was read: the switch already said off, the choice was still made. */
+  it('does not override an off the person chose while it was still off', async () => {
+    let answer: (own: boolean) => void = () => undefined;
+    const { s } = agentSession(() => new Promise((resolve) => (answer = resolve)));
+    s.providers.setActive('claude-agent');
+
+    await s.setAutoApprove(false);
+    answer(true);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(s.getInfo().autoApprove).toBe(false);
   });
 
   it('reads it again for a new conversation, and records nothing when the agent asks anyway', async () => {

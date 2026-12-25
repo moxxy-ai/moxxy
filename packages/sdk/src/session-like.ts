@@ -168,6 +168,8 @@ export interface SessionInfo {
   /** Tool calls run without asking in this conversation (see `auto-approve.ts`).
    *  Absent from runners that predate the shared switch. */
   readonly autoApprove?: boolean;
+  /** `autoApprove` is the agent's own setup Moxxy took on, not the person's switch. Absent from older runners. */
+  readonly autoApproveFromAgent?: boolean;
   /**
    * How deeply the model thinks in this conversation: a set effort, `default` when reasoning is on at the
    * provider's own default effort, null when it is off. Absent from older runners.

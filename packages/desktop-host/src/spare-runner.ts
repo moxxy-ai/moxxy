@@ -2,8 +2,8 @@
  * One chat process prepared ahead: the code is loaded, the chat is not chosen
  * yet. The next chat takes it instead of starting a process from nothing.
  *
- * It only ever saves time. With no spare at hand, or one that no longer fits,
- * the chat starts the normal way.
+ * It only ever saves time. With no spare at hand, or one that no longer fits or
+ * that fails, the chat starts the normal way.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 
@@ -38,7 +38,11 @@ export class SpareRunner {
     if (this.off || this.spare || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.start();
+      try {
+        this.start();
+      } catch (err) {
+        this.refused(err);
+      }
     }, this.delayMs);
     this.timer.unref();
   }
@@ -71,16 +75,24 @@ export class SpareRunner {
     const launch = standbyLaunch(cli);
     const child = spawn(launch.command, launch.args, launch.options);
     // One that ends before a chat took it would only end again.
-    const onEnd = (): void => {
+    child.on('exit', () => {
       if (this.spare?.child !== child) return;
       this.off = true;
       this.spare = null;
-    };
-    child.on('exit', onEnd);
+    });
     // A start that fails reports 'error' and no exit.
-    child.on('error', onEnd);
+    child.on('error', (err) => {
+      if (this.spare?.child === child) this.refused(err);
+    });
     // Writing to a process that has just ended must not crash the app.
     child.stdin?.on('error', () => undefined);
     this.spare = { child, launch: JSON.stringify(launch) };
+  }
+
+  /** The system would not start one, for example because memory ran out. That can
+   *  pass, so the next request tries again. */
+  private refused(err: unknown): void {
+    this.spare = null;
+    console.warn('[moxxy] could not prepare a process for the next chat:', err instanceof Error ? err.message : err);
   }
 }

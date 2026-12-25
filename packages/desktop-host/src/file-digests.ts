@@ -6,9 +6,9 @@ const SETTLED_AFTER_MS = 2000;
 /**
  * What files hashed to, for as long as they stay the same files. A file is
  * known by its place on the disk, its size and its times, the change time
- * among them, which no program can set back; a rename keeps all of them. One
- * changed a moment ago is not remembered, since a second change could carry
- * the same time.
+ * among them, which the system moves on with every change, also when a program
+ * sets the other time back; a rename keeps all of them. One changed a moment
+ * ago is not remembered, since a second change could carry the same time.
  */
 export class FileDigests {
   private readonly known = new Map<string, string>();

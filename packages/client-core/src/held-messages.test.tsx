@@ -12,7 +12,9 @@ import { __setApiOverride } from './transport.js';
 import { chatStore } from './chatStore.js';
 import { createIpcPersistence } from './chatPersistence.js';
 import { ChatStoreBridge, useChat } from './useChat.js';
+import { composerDraftStore } from './composerDraftStore.js';
 import { releaseHeldMessages, useChatsHoldingMessages } from './heldMessages.js';
+import { giveBackWaiting } from './turnQueue.js';
 
 let seq = 0;
 const newChat = (): string => `held-${(seq += 1)}`;
@@ -41,6 +43,14 @@ const complete = (workspaceId: string, turnId: string): void =>
   emit('runner.turn.complete', { workspaceId, turnId, error: null });
 const waiting = (workspaceId: string): string[] => chatStore.getQueue(workspaceId).map((turn) => turn.prompt);
 const prompts = (): string[] => sent.map((turn) => turn.prompt);
+const notConnected = (): Promise<never> =>
+  Promise.reject(new Error(encodeIpcError({ code: 'not-connected', message: 'not connected to a runner' })));
+const refused = (message: string): Promise<never> =>
+  Promise.reject(new Error(encodeIpcError({ code: 'runner-error', message })));
+/** What the chat's field gets back, for the person to send again or drop. */
+const inField = (workspaceId: string) => composerDraftStore.peekDraft(workspaceId);
+const promptEvent = (turnId: string, text: string): MoxxyEvent =>
+  ({ type: 'user_prompt', id: `e-${turnId}`, seq: 1, ts: 1, sessionId: 's', turnId, source: 'user', text }) as unknown as MoxxyEvent;
 
 beforeEach(() => {
   sent = [];
@@ -162,7 +172,7 @@ describe('a message written while its chat is starting', () => {
     const chat = open(id);
     act(() => chat.current.sendWhenReady('one'));
     act(() => chat.current.sendWhenReady('two'));
-    runTurn = () => Promise.reject(new Error(encodeIpcError({ code: 'not-connected', message: 'not connected to a runner' })));
+    runTurn = notConnected;
 
     await release(id);
     expect(prompts()).toEqual(['one']);
@@ -220,37 +230,6 @@ describe('several messages written while a chat is starting', () => {
     complete(id, 'turn of written first');
     await waitFor(() => expect(prompts()).toEqual(['written first', 'written after']));
   });
-
-  it('go on after one that could not be sent', async () => {
-    const id = newChat();
-    const chat = open(id);
-    act(() => chat.current.sendWhenReady('refused'));
-    act(() => chat.current.sendWhenReady('accepted'));
-    runTurn = (turn) => (turn.prompt === 'refused' ? Promise.reject(new Error('Choose a model')) : started(turn));
-
-    await release(id);
-    await waitFor(() => expect(prompts()).toEqual(['refused', 'accepted']));
-    expect(waiting(id)).toEqual([]);
-  });
-
-  it('go on when the first turn is over before its start is confirmed', async () => {
-    const id = newChat();
-    const chat = open(id);
-    act(() => chat.current.sendWhenReady('quick'));
-    act(() => chat.current.sendWhenReady('next'));
-    runTurn = async (turn) => {
-      if (turn.prompt === 'quick') {
-        emit('runner.turn.started', { workspaceId: id, turnId: 'T', visibility: 'foreground' });
-        emit('runner.turn.complete', { workspaceId: id, turnId: 'T', error: null });
-        throw new Error('gone');
-      }
-      return started(turn);
-    };
-
-    await release(id);
-
-    await waitFor(() => expect(prompts()).toEqual(['quick', 'next']));
-  });
 });
 
 describe('a chat that is already working when it becomes ready', () => {
@@ -284,6 +263,34 @@ describe('useChatsHoldingMessages', () => {
   });
 });
 
+describe('a chat removed while a message waits in it', () => {
+  it('is no longer named among the chats with a held message', () => {
+    const id = newChat();
+    const chat = open(id);
+    const holding = renderHook(() => useChatsHoldingMessages()).result;
+    act(() => chat.current.sendWhenReady('too late'));
+    expect(holding.current).toContain(id);
+
+    act(() => chatStore.drop(id));
+
+    expect(holding.current).not.toContain(id);
+  });
+
+  it('holds nothing back in a later chat with the same id', async () => {
+    const id = newChat();
+    const removed = renderHook(() => useChat(id));
+    act(() => removed.result.current.sendWhenReady('for the removed chat'));
+    removed.unmount();
+    act(() => chatStore.drop(id));
+
+    const chat = open(id);
+    await act(() => chat.current.send('for the new chat'));
+
+    expect(prompts()).toEqual(['for the new chat']);
+    expect(waiting(id)).toEqual([]);
+  });
+});
+
 describe('reading the history of a chat that has just connected', () => {
   /** The question "is a turn running?" is older than the turn the held message started. */
   it('does not end a turn that began while it was being read', async () => {
@@ -297,5 +304,211 @@ describe('reading the history of a chat that has just connected', () => {
     await act(() => reading);
 
     expect(chatStore.getChat(id).activeTurnId).toBe('new');
+  });
+});
+
+/** A voice change, a component update or a crash restarts the process of a chat that is already working. */
+describe('messages waiting behind a turn when the chat loses its process', () => {
+  const FILE = { path: '/a.txt', name: 'a.txt' };
+
+  async function lostWhileWorking(): Promise<string> {
+    const id = newChat();
+    const chat = open(id);
+    await act(() => chat.current.send('running'));
+    emit('runner.event', { workspaceId: id, event: promptEvent('turn of running', 'running') });
+    await act(() => chat.current.send('second', [FILE]));
+    await act(() => chat.current.send('third'));
+    runTurn = notConnected;
+    emit('runner.turn.complete', { workspaceId: id, turnId: 'turn of running', error: 'runner closed' });
+    await waitFor(() => expect(prompts()).toEqual(['running', 'second']));
+    return id;
+  }
+
+  it('stay in the queue, in order and with their files', async () => {
+    const id = await lostWhileWorking();
+
+    await waitFor(() => expect(waiting(id)).toEqual(['second', 'third']));
+    expect(chatStore.getQueue(id)[0]!.attachments).toEqual([FILE]);
+    expect(chatStore.isQueueHeld(id)).toBe(true);
+    expect(chatStore.getChat(id).error).toBeNull();
+    expect(inField(id)).toBeNull();
+  });
+
+  it('go out once each when the chat is back', async () => {
+    const id = await lostWhileWorking();
+    await waitFor(() => expect(waiting(id)).toHaveLength(2));
+    sent = [];
+    runTurn = started;
+
+    await release(id);
+    await release(id);
+    complete(id, 'turn of second');
+    await waitFor(() => expect(prompts()).toEqual(['second', 'third']));
+    complete(id, 'turn of third');
+
+    expect(prompts()).toEqual(['second', 'third']);
+    expect(waiting(id)).toEqual([]);
+  });
+});
+
+describe('a message sent at the moment the chat is lost', () => {
+  it('waits for the chat instead of leaving an error', async () => {
+    const id = newChat();
+    const chat = open(id);
+    runTurn = notConnected;
+
+    await act(() => chat.current.send('hello'));
+
+    expect(waiting(id)).toEqual(['hello']);
+    expect(chat.current.error).toBeNull();
+    runTurn = started;
+    await release(id);
+    expect(prompts()).toEqual(['hello', 'hello']);
+    expect(waiting(id)).toEqual([]);
+  });
+
+  /** The main process answers with a turn id before the chat's process has the prompt. */
+  it('comes back to the field when its turn failed before the chat had the message', async () => {
+    const id = newChat();
+    const chat = open(id);
+    await act(() => chat.current.send('never arrived', [{ path: '/a.txt', name: 'a.txt' }]));
+
+    emit('runner.turn.complete', { workspaceId: id, turnId: 'turn of never arrived', error: 'runner closed' });
+
+    expect(inField(id)).toEqual({ text: 'never arrived', attachments: [{ path: '/a.txt', name: 'a.txt' }] });
+    expect(prompts()).toEqual(['never arrived']);
+  });
+
+  it('is not offered again when the chat had it, or when the person stopped it', async () => {
+    const [arrived, stopped] = [newChat(), newChat()];
+    const [first, second] = [open(arrived), open(stopped)];
+    await act(() => first.current.send('one'));
+    await act(() => second.current.send('two'));
+
+    emit('runner.event', { workspaceId: arrived, event: promptEvent('turn of one', 'one') });
+    emit('runner.turn.complete', { workspaceId: arrived, turnId: 'turn of one', error: 'model overloaded' });
+    complete(stopped, 'turn of two');
+
+    expect(inField(arrived)).toBeNull();
+    expect(inField(stopped)).toBeNull();
+  });
+});
+
+/** The turn's own events and the answer that names it take different ways to the window. */
+describe('a turn that is heard of before the answer to its message', () => {
+  /** Sends `prompt`; the main process answers when the returned function is called. */
+  function sendAnsweredLater(id: string, prompt: string) {
+    let answer = (): void => undefined;
+    runTurn = (turn) => new Promise((resolve) => (answer = () => resolve({ turnId: `turn of ${turn.prompt}` })));
+    const chat = open(id);
+    let sending = Promise.resolve();
+    act(() => {
+      sending = chat.current.send(prompt);
+    });
+    return { chat, answer: () => act(async () => (answer(), sending)) };
+  }
+
+  it('gives the message back when the turn is already over and the chat never had it, and is not left working', async () => {
+    const id = newChat();
+    const { chat, answer } = sendAnsweredLater(id, 'lost');
+
+    emit('runner.turn.complete', { workspaceId: id, turnId: 'turn of lost', error: 'runner closed' });
+    await answer();
+
+    expect(inField(id)?.text).toBe('lost');
+    expect(chat.current.activeTurnId).toBeNull();
+    expect(chat.current.sending).toBe(false);
+  });
+
+  it('is over too when it was answered at once, and the next message goes out', async () => {
+    const id = newChat();
+    const { chat, answer } = sendAnsweredLater(id, 'quick');
+
+    emit('runner.event', { workspaceId: id, event: promptEvent('turn of quick', 'quick') });
+    complete(id, 'turn of quick');
+    await answer();
+    runTurn = started;
+    await act(() => chat.current.send('next'));
+
+    expect(prompts()).toEqual(['quick', 'next']);
+    expect(inField(id)).toBeNull();
+  });
+
+  it('does not offer again a message the conversation showed first', async () => {
+    const id = newChat();
+    const { chat, answer } = sendAnsweredLater(id, 'shown');
+
+    emit('runner.event', { workspaceId: id, event: promptEvent('turn of shown', 'shown') });
+    await answer();
+    expect(chat.current.activeTurnId).toBe('turn of shown');
+    emit('runner.turn.complete', { workspaceId: id, turnId: 'turn of shown', error: 'model overloaded' });
+
+    expect(inField(id)).toBeNull();
+  });
+});
+
+/** For example no local model server: asking again by itself would only be refused again. */
+describe('a message the chat refuses', () => {
+  it('comes back to the field with everything that waited behind it, and the reason is said', async () => {
+    const id = newChat();
+    const chat = open(id);
+    await act(() => chat.current.send('running'));
+    await act(() => chat.current.send('second', [{ path: '/a.txt', name: 'a.txt' }]));
+    await act(() => chat.current.send('third'));
+    runTurn = () => refused('The local model server is off');
+
+    complete(id, 'turn of running');
+
+    await waitFor(() => expect(chat.current.error).toBe('The local model server is off'));
+    expect(inField(id)).toEqual({ text: 'second\n\nthird', attachments: [{ path: '/a.txt', name: 'a.txt' }] });
+    expect(waiting(id)).toEqual([]);
+    expect(prompts()).toEqual(['running', 'second']);
+  });
+
+  it('comes back also when it was held, and the chat takes new messages again', async () => {
+    const id = newChat();
+    const chat = open(id);
+    act(() => chat.current.sendWhenReady('held one'));
+    act(() => chat.current.sendWhenReady('held two'));
+    runTurn = () => refused('Choose a model');
+
+    await release(id);
+
+    expect(inField(id)?.text).toBe('held one\n\nheld two');
+    expect(chatStore.isQueueHeld(id)).toBe(false);
+    runTurn = started;
+    await act(() => chat.current.send('a new one'));
+    expect(prompts()).toEqual(['held one', 'a new one']);
+  });
+});
+
+/** They were written for the conversation that ends. */
+describe('messages still waiting when the conversation is cleared', () => {
+  it('come back to the field, and never reach the new conversation', async () => {
+    const id = newChat();
+    const chat = open(id);
+    await act(() => chat.current.send('running'));
+    await act(() => chat.current.send('for the old one'));
+
+    act(() => giveBackWaiting(id));
+    act(() => chatStore.clear(id));
+    complete(id, 'turn of running');
+
+    expect(inField(id)?.text).toBe('for the old one');
+    expect(prompts()).toEqual(['running']);
+  });
+
+  it('come back too when another surface cleared it', async () => {
+    const id = newChat();
+    const chat = open(id);
+    await act(() => chat.current.send('running'));
+    await act(() => chat.current.send('for the old one'));
+
+    emit('chat.cleared', { workspaceId: id });
+    complete(id, 'turn of running');
+
+    expect(inField(id)?.text).toBe('for the old one');
+    expect(waiting(id)).toEqual([]);
+    expect(prompts()).toEqual(['running']);
   });
 });
