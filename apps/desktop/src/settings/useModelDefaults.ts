@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@moxxy/client-core';
 import type { ModelDefaultsChange, StoredModelDefaults } from '@moxxy/desktop-ipc-contract';
+import type { SessionInfo } from '@moxxy/sdk';
 import { startingModel } from '@moxxy/sdk/starting-model';
 import {
   effortLevelsFor,
@@ -8,6 +9,7 @@ import {
   isSettableEffort,
   type EffortLevel,
 } from '../chat/agent-picker/useModelTuning';
+import { watchModelCatalog } from '../chat/agent-picker/watchModelCatalog';
 
 interface ModelOffer {
   readonly id: string;
@@ -49,43 +51,55 @@ export interface ModelDefaultsState {
 const NOTHING_SET: StoredModelDefaults = { provider: null, model: null, effort: 'off', fast: false };
 const NOTHING_OFFERED: Offer = { active: null, providers: [] };
 
+function offerOf(info: SessionInfo): Offer {
+  const ready = new Set(info.readyProviders);
+  return {
+    active: info.activeProvider,
+    providers: info.providers
+      .filter((p) => ready.has(p.name))
+      .map((p) => ({ name: p.name, models: p.models, ...(p.starterModel ? { starterModel: p.starterModel } : {}) })),
+  };
+}
+
 /**
  * Owns IPC and async state for Settings → Providers → Default model. The
  * defaults live in the config every surface starts a conversation from, so the
  * app, the terminal and the channels begin with the same model.
  */
 export function useModelDefaults(): ModelDefaultsState {
-  const [loading, setLoading] = useState(true);
+  const [readingDefaults, setReadingDefaults] = useState(true);
   const [stored, setStored] = useState<StoredModelDefaults>(NOTHING_SET);
-  const [offer, setOffer] = useState<Offer>(NOTHING_OFFERED);
+  const [answer, setAnswer] = useState<Offer | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
-    void Promise.all([api().invoke('settings.modelDefaults'), api().invoke('session.info')])
-      .then(([defaults, info]) => {
-        if (!current) return;
-        setStored(defaults);
-        if (!info) return;
-        const ready = new Set(info.readyProviders);
-        setOffer({
-          active: info.activeProvider,
-          providers: info.providers
-            .filter((p) => ready.has(p.name))
-            .map((p) => ({ name: p.name, models: p.models, ...(p.starterModel ? { starterModel: p.starterModel } : {}) })),
-        });
+    void api().invoke('settings.modelDefaults')
+      .then((defaults) => {
+        if (current) setStored(defaults);
       })
       .catch((reason: unknown) => {
         if (current) setError(errorMessage(reason));
       })
       .finally(() => {
-        if (current) setLoading(false);
+        if (current) setReadingDefaults(false);
       });
     return () => {
       current = false;
     };
   }, []);
+
+  // Read again on every change: a chat opens before its runner knows which of
+  // the other providers are signed in. No answer keeps what is on screen.
+  useEffect(() => watchModelCatalog(
+    () => api().invoke('session.info'),
+    (info) => setAnswer((before) => (info ? offerOf(info) : before ?? NOTHING_OFFERED)),
+    (reason) => {
+      setError(errorMessage(reason));
+      setAnswer((before) => before ?? NOTHING_OFFERED);
+    },
+  ), []);
 
   const save = useCallback(async (change: ModelDefaultsChange) => {
     setBusy(true);
@@ -106,6 +120,7 @@ export function useModelDefaults(): ModelDefaultsState {
     }
   }, []);
 
+  const offer = answer ?? NOTHING_OFFERED;
   const provider = stored.provider ?? offer.active;
   const offered = offer.providers.find((p) => p.name === provider);
   const model = stored.model ?? (offered ? startingModel(offered) : undefined) ?? null;
@@ -114,7 +129,7 @@ export function useModelDefaults(): ModelDefaultsState {
   const like = descriptor ? [descriptor] : (offered?.models ?? []);
 
   return {
-    loading,
+    loading: readingDefaults || answer === null,
     providers: offer.providers.map((p) => ({
       name: p.name,
       models: [

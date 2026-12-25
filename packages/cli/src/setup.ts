@@ -318,6 +318,7 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
     skipKeyPrompt,
     skipProviderActivation: opts.skipProviderActivation,
     tolerateNoProvider: opts.tolerateNoProvider,
+    deferReadiness: opts.deferProviderReadiness,
     onProgress: opts.onProgress,
     progress,
     logger,

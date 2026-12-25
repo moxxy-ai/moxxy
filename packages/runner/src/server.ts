@@ -93,6 +93,9 @@ import {
  */
 const CLIENT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
+/** The role the desktop app attaches with. */
+const DESKTOP_ROLE = 'desktop';
+
 /** How long an approval stays unanswered before the turn is said to wait for the person. */
 const WAIT_NOTICE_DELAY_MS = 150;
 
@@ -170,6 +173,8 @@ export class RunnerServer {
    * needs this lock.
    */
   private readonly prefsMutex = createMutex();
+  /** The first look at every provider's sign-in, while it runs (see {@link checkProviders}). */
+  private checkingProviders: Promise<void> = Promise.resolve();
   /**
    * The shared context handed to every per-domain handler module under
    * `handlers/`. The handlers used to be private methods on this class closing
@@ -248,6 +253,16 @@ export class RunnerServer {
 
   get address(): string {
     return this.transport.address;
+  }
+
+  /**
+   * Check every provider's sign-in with the socket already open, for a host
+   * that did not wait for it while booting. Until it is done only the active
+   * provider counts as ready; the result reaches every client as `info.changed`.
+   */
+  async checkProviders(): Promise<void> {
+    this.checkingProviders = handleProviderRefreshReady(this.handlerCtx).then(() => undefined);
+    await this.checkingProviders;
   }
 
   async close(): Promise<void> {
@@ -364,7 +379,7 @@ export class RunnerServer {
 
   // --- request handlers ----------------------------------------------------
 
-  private handleAttach(client: ConnectedClient, raw: unknown, reply: (result: AttachResult) => void): Promise<void> {
+  private async handleAttach(client: ConnectedClient, raw: unknown, reply: (result: AttachResult) => void): Promise<void> {
     const params = attachParamsSchema.parse(raw);
     // Tolerant negotiation: accept any client whose version is compatible with
     // our core session protocol (>= MIN_COMPATIBLE). All skew through v4 is
@@ -379,6 +394,10 @@ export class RunnerServer {
         `runner protocol mismatch: server v${RUNNER_PROTOCOL_VERSION}, client v${params.protocolVersion}`,
       );
     }
+    // The desktop reads the sign-ins again on every `info.changed`, so it may
+    // come in before they are known. Others decide on what they get here: a bot
+    // told "not connected" would answer on the default model instead of its own.
+    if (params.role !== DESKTOP_ROLE) await this.checkingProviders.catch(() => undefined);
     if (client.peer.isClosed) throw new Error('connection closed');
     client.role = params.role;
     client.attached = true;

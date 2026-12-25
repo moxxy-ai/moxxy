@@ -2,8 +2,8 @@
  * Electron entry point. Owns the lifecycle of:
  *
  *   - the main window (single, for now — multi-window is deferred)
- *   - the [`RunnerSupervisor`] (prepared after first paint; connection changes
- *     stream into the already-mounted renderer)
+ *   - the [`RunnerSupervisor`] (started beside the window, see ./launch;
+ *     connection changes stream into the renderer)
  *   - the IPC wiring
  */
 
@@ -92,6 +92,7 @@ import {
 } from '@moxxy/desktop-host/app-update';
 import { finishFullAppUpdate, installFullAppUpdate } from './shell-updater.js';
 import { DeepLinkRouter } from './deep-link.js';
+import { launch } from './launch.js';
 import { makeCertVerifyProc, makeCertificateErrorHandler } from './loopback-tls.js';
 import { armBootProbe } from './boot-probe.js';
 import { installApplicationMenu } from './menus.js';
@@ -252,8 +253,8 @@ const BUNDLED_PROVIDER_UPDATES = ['@moxxy/plugin-provider-openai'] as const;
 /** Computer Use goes the same way on Windows x64, where its helper is replaced in place. */
 const MANAGED_COMPUTER_UPDATE = process.platform === 'win32' && process.arch === 'x64';
 
-/** Expensive runner-only boot work. RunnerPool invokes this once, lazily, so
- *  the renderer can paint persisted desks/history before any runner spawns. */
+/** Expensive runner-only boot work. RunnerPool invokes this once, for whichever
+ *  runner comes first; the window never waits for it (see ./launch). */
 async function prepareRunnerEnvironment(): Promise<void> {
   if (SHELL_BEHIND) throw new Error('Moxxy is finishing an update and starts no agent until it has.');
   if (app.isPackaged) {
@@ -304,6 +305,21 @@ async function prepareRunnerEnvironment(): Promise<void> {
   }
 }
 
+/** Every runner started from here on inherits the bridge's address. Failure is
+ *  not fatal: the plugin simply falls back to its own Playwright sidecar, which
+ *  is the same path the CLI always takes. */
+async function publishBrowserBridge(): Promise<void> {
+  try {
+    const address = await browserBridge.start();
+    setRunnerExtraEnv({
+      MOXXY_BROWSER_BRIDGE_SOCKET: address.socketPath,
+      MOXXY_BROWSER_BRIDGE_TOKEN: address.token,
+    });
+  } catch (err) {
+    console.warn('[moxxy] browser bridge unavailable:', err instanceof Error ? err.message : err);
+  }
+}
+
 async function primeInitialRunner(runnerPool: RunnerPool, desks: DeskStore): Promise<void> {
   const { id, cwd } = await initialRunnerTarget(desks);
   await runnerPool.getOrCreate(id, cwd);
@@ -350,19 +366,6 @@ async function createWindow(): Promise<void> {
       webviewTag: true,
     },
   });
-  // Publish the bridge before any runner spawns, so the first one already
-  // inherits its address. Failure is not fatal: the plugin simply falls back to
-  // its own Playwright sidecar, which is the same path the CLI always takes.
-  try {
-    const address = await browserBridge.start();
-    setRunnerExtraEnv({
-      MOXXY_BROWSER_BRIDGE_SOCKET: address.socketPath,
-      MOXXY_BROWSER_BRIDGE_TOKEN: address.token,
-    });
-  } catch (err) {
-    console.warn('[moxxy] browser bridge unavailable:', err instanceof Error ? err.message : err);
-  }
-
   // Main cannot create a <webview> — the element is the renderer's. When the
   // agent asks for a tab, forward the request and let the pane make one.
   browserHost.setFocuser((req) => {
@@ -857,9 +860,9 @@ app.whenReady().then(async () => {
     });
   }
 
-  // The pool exists before the window so IPC can bind immediately, but its
-  // expensive preparation + first supervisor are lazy and run after first
-  // paint. Every user-triggered getOrCreate shares the same preparation gate.
+  // The pool exists before the window so IPC can bind immediately. Its expensive
+  // preparation runs beside the window, and every user-triggered getOrCreate
+  // shares the same preparation gate.
   pool = new RunnerPool({ beforeStart: prepareRunnerEnvironment });
   // No boot-time import step: each runner writes its session's single metadata
   // file directly, and the registry derives the workspace list from those files.
@@ -914,7 +917,14 @@ app.whenReady().then(async () => {
   ipcMain.removeHandler('deepLink:drain');
   ipcMain.handle('deepLink:drain', (): DeepLinkPayload[] => deepLinks.drain());
 
-  await createWindow();
+  const runnerPool = pool;
+  await launch({
+    publishBrowserBridge,
+    openWindow: createWindow,
+    startFirstRunner: () => primeInitialRunner(runnerPool, desks),
+    startChannels: autostartConfiguredChannels,
+    startsAgents: !SHELL_BEHIND,
+  });
   if (mainWindow) {
     armBootProbe(mainWindow, {
       version: process.env.MOXXY_APP_BUNDLE_VERSION,
@@ -927,23 +937,6 @@ app.whenReady().then(async () => {
       relaunch: () => app.relaunch(),
       quit: () => app.quit(),
     });
-  }
-
-  // First paint is complete. Seed plugins, sweep stale sockets, and connect the
-  // active runner in the background while the renderer shows the persisted
-  // shell/transcript. User-triggered runner creation shares this same gate.
-  // Not while the installed app is behind: the window shows the installer only.
-  if (!SHELL_BEHIND) {
-    void primeInitialRunner(pool, desks)
-      .catch((err) => {
-        console.error('[moxxy] initial runner startup failed:', err);
-      })
-      // After the first runner so bundled plugins are seeded before a channel
-      // (e.g. Discord, run mode "with the app") boots its own runner.
-      .then(() => autostartConfiguredChannels())
-      .catch((err) => {
-        console.error('[moxxy] channel autostart failed:', err);
-      });
   }
 
   // Cold-start deep-link: Windows/Linux pass a `moxxy://` URL as an argv

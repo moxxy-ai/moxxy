@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 
 import { nativePnpm } from './pnpm-command.mjs';
 import { writeSeedFingerprints } from './seed-fingerprints.mjs';
+import { trimSeed } from './trim-seed.mjs';
 
 import {
   execExecutableTargetSync,
@@ -154,6 +155,8 @@ for (const [name, spec] of Object.entries(seedManifest.dependencies ?? {})) {
 writeFileAtomicSync(seedManifestPath, `${JSON.stringify(seedManifest, null, 2)}\n`);
 
 rmSync(tarDir, { recursive: true, force: true });
+const { removed } = await trimSeed(seedDir);
+console.log(`plugins-seed: left out ${removed} files only developer tools read`);
 // Last, after every change to the tree: the desktop replaces an installed
 // package whose fingerprint differs from the one it copied before.
 await writeSeedFingerprints(seedDir);

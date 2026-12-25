@@ -430,6 +430,7 @@ export {
   estimateTextTokens,
   type StopReason,
 } from './provider-utils.js';
+export { loadOnce } from './load-once.js';
 export {
   resolveProviderTools,
   type ResolvedProviderTools,

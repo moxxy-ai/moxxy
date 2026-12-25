@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -480,6 +480,85 @@ describe('seedPluginsFromResources over an earlier install', () => {
 
     expect((await seedOnce()).replaced).toEqual([]);
     expect(await installedCode('@moxxy/mode-goal')).toBe('OLD');
+  });
+});
+
+describe('seedPluginsFromResources after a launch that was cut short', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** The app is closed while it copies `entry`, part of which is already there. */
+  async function closedWhileCopying(entry: string): Promise<void> {
+    const cp = fs.cp;
+    const spy = vi.spyOn(fs, 'cp').mockImplementation(async (from, to, options) => {
+      if (!String(from).endsWith(path.join('node_modules', entry))) return cp(from, to, options);
+      await fs.mkdir(String(to), { recursive: true });
+      await fs.writeFile(path.join(String(to), 'package.json'), '{"name":');
+      throw new Error('the app was closed');
+    });
+    await expect(seedOnce()).rejects.toThrow('the app was closed');
+    spy.mockRestore();
+  }
+
+  it('goes on with the package it stopped at instead of copying everything again', async () => {
+    await install('a-old', '1.0.0', 'OLD A');
+    await fs.writeFile(path.join(pluginsDir(), 'package.json'), JSON.stringify({ name: 'moxxy-user-plugins', dependencies: { 'a-old': '1.0.0' } }));
+    await makeSeed({ 'a-old': { version: '2.0.0', extra: 'NEW A' }, 'b-new': { version: '1.0.0', extra: 'B' }, 'c-new': { version: '1.0.0', extra: 'C' } });
+    await closedWhileCopying('c-new');
+    const copies = vi.spyOn(fs, 'cp');
+
+    const res = await seedOnce();
+
+    expect(copies.mock.calls.map(([from]) => path.basename(String(from)))).toEqual(['c-new']);
+    expect(await Promise.all(['a-old', 'b-new', 'c-new'].map(installedCode))).toEqual(['NEW A', 'B', 'C']);
+    // What the first launch did still counts: its ledger entry and "newly copied".
+    expect(res.copied).toContain('b-new');
+    expect(res.replaced).toContain('a-old');
+    expect(JSON.parse(await fs.readFile(path.join(pluginsDir(), 'package.json'), 'utf8')).dependencies['a-old']).toBe('2.0.0');
+  });
+
+  it('keeps the previous copies both launches replaced', async () => {
+    await install('a-old', '1.0.0', 'OLD A');
+    await install('d-old', '1.0.0', 'OLD D');
+    await makeSeed({ 'a-old': { version: '1.0.0', extra: 'NEW A' }, 'c-new': { version: '1.0.0' }, 'd-old': { version: '1.0.0', extra: 'NEW D' } });
+    await closedWhileCopying('c-new');
+
+    await seedOnce();
+
+    const kept = await Promise.all(
+      (await seedBackups()).flatMap((dir) => ['a-old', 'd-old'].map((name) => fs.readFile(path.join(dir, name, 'dist', 'index.js'), 'utf8').catch(() => null))),
+    );
+    expect(kept.filter(Boolean).sort()).toEqual(['OLD A', 'OLD D']);
+  });
+
+  it('does not take the word of the earlier launch for a package another installer changed', async () => {
+    await makeSeed({ 'a-new': { version: '1.0.0', extra: 'FIRST' }, 'c-new': { version: '1.0.0' } });
+    await closedWhileCopying('c-new');
+    await makeSeed({ 'a-new': { version: '1.0.0', extra: 'SECOND' }, 'c-new': { version: '1.0.0' } });
+
+    await seedOnce();
+
+    expect(await installedCode('a-new')).toBe('SECOND');
+  });
+
+  it('copies a package again that is gone since', async () => {
+    await makeSeed({ 'a-new': { version: '1.0.0', extra: 'A' }, 'c-new': { version: '1.0.0' } });
+    await closedWhileCopying('c-new');
+    await removeDir(installedDir('a-new'));
+
+    await seedOnce();
+
+    expect(await installedCode('a-new')).toBe('A');
+  });
+
+  it('leaves no trace of the interruption once it is done', async () => {
+    await makeSeed({ 'a-new': { version: '1.0.0' }, 'c-new': { version: '1.0.0' } });
+    await closedWhileCopying('c-new');
+
+    await seedOnce();
+    const res = await seedOnce();
+
+    expect(res.copied).toEqual([]);
+    expect(res.replaced).toEqual([]);
   });
 });
 

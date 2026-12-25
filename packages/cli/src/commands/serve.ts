@@ -1,11 +1,12 @@
 import { startChannelWith } from '@moxxy/sdk';
 import type { Channel, ChannelDef, ChannelHandle } from '@moxxy/sdk';
-import { startRunnerServer, runnerSocketPath, type RunnerServer } from '@moxxy/runner';
+import { runnerSocketPath, type RunnerServer } from '@moxxy/runner';
 import type { ParsedArgv } from '../argv.js';
 import { coAttachWebSurface } from './web-surface.js';
 import { bootSessionWithConfig, hasBoolFlag, helpRequested, stringFlag } from '../argv-helpers.js';
 import { colors } from '../colors.js';
 import { formatHelp } from './help-format.js';
+import { openRunner } from './open-runner.js';
 import {
   getServiceStatus,
   installAndStartService,
@@ -236,6 +237,7 @@ async function runServeForeground(
   const setup = await bootSessionWithConfig(argv, {
     skipKeyPrompt: true,
     tolerateNoProvider: true,
+    deferProviderReadiness: true,
     ...(stickySessionId ? { sessionId: stickySessionId } : {}),
     ...(transient ? { disableSessionPersistence: true, disableBackgroundDaemons: true } : {}),
   });
@@ -247,7 +249,7 @@ async function runServeForeground(
   // there's no point continuing (we'd be a second, unreachable session).
   let runnerServer: RunnerServer;
   try {
-    runnerServer = await startRunnerServer(session);
+    runnerServer = await openRunner(session, { channelsInProcess: all });
   } catch (err) {
     process.stderr.write(
       colors.red(`failed to open the runner socket at ${runnerSocketPath()}: ${errMsg(err)}\n`),
@@ -260,8 +262,6 @@ async function runServeForeground(
     );
     return 1;
   }
-  // Agent connections' CLIs: checked now and every hour, pushed to attached clients when one changes.
-  session.agentClis.start();
 
   const allBackgroundIds = new Set(BACKGROUND_UNITS.map((u) => u.id));
   const allChannelDefs = session.channels.list();

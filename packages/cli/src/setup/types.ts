@@ -46,6 +46,13 @@ export interface SetupOptions {
    */
   readonly skipProviderActivation?: boolean;
   /**
+   * Boot without asking the providers this session does not start on whether
+   * they are signed in: each agent's check starts its CLI, which is slow. The
+   * caller must ask later (`openRunner` does); until then only the active
+   * provider counts as ready.
+   */
+  readonly deferProviderReadiness?: boolean;
+  /**
    * Optional progress callback fired after each discrete boot phase. The
    * TUI uses this to render the live checklist on the bootstrap screen.
    * When set, `skipKeyPrompt` is forced true — Ink owns raw mode while

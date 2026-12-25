@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import { loadOpenAI } from './library.js';
 
 export type ValidationResult = { ok: true } | { ok: false; message: string };
 
@@ -25,9 +25,8 @@ export async function validateKey(key: string, deps: ValidateKeyDeps = {}): Prom
   if (!key || key.trim().length < 8) {
     return { ok: false, message: 'key looks too short' };
   }
-  const make = deps.client ?? ((k: string) => defaultMaker(k, deps.baseURL));
   try {
-    const client = make(key);
+    const client = deps.client ? deps.client(key) : await defaultClient(key, deps.baseURL);
     await client.models.list();
     return { ok: true };
   } catch (err) {
@@ -52,8 +51,7 @@ function sanitizeErrorMessage(err: unknown): string {
     : stripped;
 }
 
-function defaultMaker(apiKey: string, baseURL?: string): { models: { list: () => Promise<unknown> } } {
-  return new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) }) as unknown as {
-    models: { list: () => Promise<unknown> };
-  };
+async function defaultClient(apiKey: string, baseURL?: string): Promise<{ models: { list: () => Promise<unknown> } }> {
+  const { default: OpenAI } = await loadOpenAI();
+  return new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
 }

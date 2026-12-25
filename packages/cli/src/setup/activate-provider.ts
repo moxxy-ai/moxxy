@@ -2,6 +2,7 @@ import type { Session } from '@moxxy/core';
 import type { MoxxyConfig } from '@moxxy/config';
 import type { VaultStore } from '@moxxy/plugin-vault';
 import { MoxxyError, type CredentialResolver } from '@moxxy/sdk';
+import { refreshProviderReadiness } from '@moxxy/runner';
 import { resolveProviderCredentials } from '../provider-credentials.js';
 import { providerDefault, providerItem, providerSlot } from './resolve-plugins-tree.js';
 import {
@@ -27,6 +28,7 @@ export interface ActivateProviderArgs {
   readonly skipKeyPrompt: boolean;
   readonly skipProviderActivation?: boolean;
   readonly tolerateNoProvider?: boolean;
+  readonly deferReadiness?: boolean;
   readonly onProgress?: (step: BootStep) => void;
   readonly progress: (step: BootStep) => void;
   readonly logger: Logger;
@@ -45,9 +47,10 @@ export interface ActivateProviderResult {
  * `skipProviderActivation` (init flow), `tolerateNoProvider` (diagnostic
  * commands), and the TUI's progress callback for failure surfacing.
  *
- * On success, also installs `credentialResolver` + `readyProviders` on
- * the session so runtime provider switches can re-resolve credentials
- * before calling setActive.
+ * Also installs `credentialResolver` + `readyProviders` on the session so
+ * runtime provider switches can re-resolve credentials before calling
+ * setActive. `deferReadiness` leaves `readyProviders` unset for a caller that
+ * checks the other providers itself, once it can already be used.
  */
 export async function activateProvider(args: ActivateProviderArgs): Promise<ActivateProviderResult> {
   const { session, config, vault, providerConfig, skipKeyPrompt, logger, progress, onProgress } = args;
@@ -143,31 +146,6 @@ export async function activateProvider(args: ActivateProviderArgs): Promise<Acti
     progress({ kind: 'provider-activated', name: activated.name });
   }
 
-  // Probe each registered provider for credential readiness so the TUI
-  // /model picker can flag unconfigured ones. Non-interactive — silent
-  // failures leave the provider out of the ready set. The currently
-  // activated provider is auto-included.
-  const readyProviders = new Set<string>();
-  if (activated) {
-    readyProviders.add(activated.name);
-    session.requirements.setRuntime(`auth:provider:${activated.name}`, 'ready');
-  }
-  for (const p of session.providers.list()) {
-    if (readyProviders.has(p.name)) continue;
-    try {
-      await resolveProviderCredentials(p, vault, { cwd: session.cwd }, {
-        interactive: false,
-        providerConfig: effectiveProviderConfig(p.name),
-      });
-      readyProviders.add(p.name);
-      session.requirements.setRuntime(`auth:provider:${p.name}`, 'ready');
-    } catch {
-      // not ready — leave out
-      session.requirements.clearRuntime(`auth:provider:${p.name}`);
-    }
-  }
-  session.readyProviders = readyProviders;
-
   // Expose a credential resolver so runtime provider switches (TUI
   // /model picker, preference re-apply below) can re-resolve credentials
   // before calling setActive — otherwise the new provider gets
@@ -182,6 +160,12 @@ export async function activateProvider(args: ActivateProviderArgs): Promise<Acti
     });
   };
   session.credentialResolver = credentialResolver;
+
+  // Probe each registered provider for credential readiness so the TUI
+  // /model picker can flag unconfigured ones. Non-interactive: a failure
+  // leaves the provider out of the ready set.
+  if (activated) session.requirements.setRuntime(`auth:provider:${activated.name}`, 'ready');
+  if (!args.deferReadiness) await refreshProviderReadiness(session);
 
   return { activated, credentialResolver, retiredReplaced: retired.replaced };
 }

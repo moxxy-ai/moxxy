@@ -204,18 +204,18 @@ describe('OpenAIEmbedder', () => {
     await expect(new OpenAIEmbedder({ client: oob }).embed(['a'])).rejects.toThrow(/out-of-range/);
   });
 
-  it('bounds the real client with a finite per-request timeout (no 10-min hang on a slow baseURL)', () => {
+  it('bounds the real client with a finite per-request timeout (no 10-min hang on a slow baseURL)', async () => {
     // Construct WITHOUT an injected client so the real OpenAI client is built.
     const e = new OpenAIEmbedder({ apiKey: 'sk-test' });
-    const client = (e as unknown as { client: { timeout: number; maxRetries: number } }).client;
+    const client = await (e as unknown as { connect: () => Promise<{ timeout: number; maxRetries: number }> }).connect();
     // Default bound is 30s, well under the SDK's 10-minute default.
     expect(client.timeout).toBe(30_000);
     expect(client.maxRetries).toBe(2);
   });
 
-  it('honors an explicit timeoutMs / maxRetries override on the real client', () => {
+  it('honors an explicit timeoutMs / maxRetries override on the real client', async () => {
     const e = new OpenAIEmbedder({ apiKey: 'sk-test', timeoutMs: 5_000, maxRetries: 0 });
-    const client = (e as unknown as { client: { timeout: number; maxRetries: number } }).client;
+    const client = await (e as unknown as { connect: () => Promise<{ timeout: number; maxRetries: number }> }).connect();
     expect(client.timeout).toBe(5_000);
     expect(client.maxRetries).toBe(0);
   });

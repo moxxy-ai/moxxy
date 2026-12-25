@@ -20,6 +20,8 @@ import { writeFileAtomic } from '@moxxy/sdk/server';
  *   names each package's content, and `.moxxy-seed-state.json` in the target
  *   records the content last copied, so one installer replaces a package once
  *   and a later launch leaves it alone.
+ * - A launch cut short (the app closed meanwhile) leaves a line per finished
+ *   package in `.moxxy-seed-progress.jsonl`; the next one goes on from there.
  * - A package installed newer than the seed (updated from npm since) is kept,
  *   and so is one another updater manages (`managedElsewhere`).
  * - The replaced copies, with the npm ledger as it was, go to
@@ -57,6 +59,7 @@ export interface SeedManifestRepairResult {
 const NOOP: SeedPluginsResult = { copied: [], replaced: [], skipped: [] };
 const FINGERPRINTS_FILE = 'seed-fingerprints.json';
 const STATE_FILE = '.moxxy-seed-state.json';
+const PROGRESS_FILE = '.moxxy-seed-progress.jsonl';
 /** Swap space beside node_modules, so plugin discovery never sees a half-swapped copy. */
 const STAGING_DIR = '.seed-staging';
 const BACKUP_DIR = 'plugins-backup';
@@ -67,6 +70,13 @@ const fingerprintsSchema = z.object({
   packages: z.record(z.string(), z.string().min(1)),
 });
 const stateSchema = fingerprintsSchema;
+/** One package an unfinished seeding had put in place. */
+const progressSchema = z.object({
+  entry: z.string().min(1),
+  fingerprint: z.string().min(1),
+  how: z.enum(['copied', 'replaced']),
+});
+type SeedProgress = z.infer<typeof progressSchema>;
 const NO_REPAIR: SeedManifestRepairResult = { replaced: [], removed: [] };
 const MOXXY_PACKAGE_NAME = /^@moxxy\/[a-z0-9][a-z0-9._-]*$/i;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?$/i;
@@ -108,15 +118,30 @@ export async function seedPluginsFromResources(
   const replaced: string[] = [];
   const skipped: string[] = [];
   let backup: string | null = null;
+  const progressFile = path.join(targetDir, PROGRESS_FILE);
+  const inPlace = (how: SeedProgress['how'], entry: string, fingerprint: string | undefined): void => {
+    (how === 'copied' ? copied : replaced).push(entry);
+    if (fingerprint) applied[entry] = fingerprint;
+  };
+  const finish = async (how: SeedProgress['how'], entry: string, fingerprint: string | undefined): Promise<void> => {
+    inPlace(how, entry, fingerprint);
+    if (fingerprint) await fs.appendFile(progressFile, `${JSON.stringify({ entry, fingerprint, how } satisfies SeedProgress)}\n`);
+  };
+  const resumed = new Set<string>();
+  for (const { entry, fingerprint, how } of await readProgress(progressFile)) {
+    if (fingerprints?.[entry] !== fingerprint || resumed.has(entry) || !(await exists(path.join(targetModules, entry)))) continue;
+    resumed.add(entry);
+    inPlace(how, entry, fingerprint);
+  }
   for (const entry of await listModuleEntries(seedModules)) {
+    if (resumed.has(entry)) continue;
     const from = path.join(seedModules, entry);
     const to = path.join(targetModules, entry);
     const fingerprint = fingerprints?.[entry];
     if (!(await exists(to))) {
       await fs.mkdir(path.dirname(to), { recursive: true });
       await fs.cp(from, to, { recursive: true, force: false, errorOnExist: false });
-      copied.push(entry);
-      if (fingerprint) applied[entry] = fingerprint;
+      await finish('copied', entry, fingerprint);
       continue;
     }
     if (!fingerprint || managed.has(entry) || applied[entry] === fingerprint) {
@@ -138,11 +163,11 @@ export async function seedPluginsFromResources(
       skipped.push(entry);
       continue;
     }
-    replaced.push(entry);
-    applied[entry] = fingerprint;
+    await finish('replaced', entry, fingerprint);
   }
   await fs.rm(staging, { recursive: true, force: true });
-  if (backup) await pruneBackups(path.dirname(backup), backup);
+  // After an interruption the previous copies are in two backups; both stay.
+  if (backup && resumed.size === 0) await pruneBackups(path.dirname(backup), backup);
 
   if (fingerprints) {
     await writeFileAtomic(
@@ -151,6 +176,7 @@ export async function seedPluginsFromResources(
     );
   }
   await mergeManifest(seedDir, targetDir, replaced);
+  await fs.rm(progressFile, { force: true });
   opts.log?.(
     `plugins-seed: copied ${copied.length} and replaced ${replaced.length} package(s) in ${targetDir}` +
       (skipped.length > 0 ? ` (${skipped.length} kept as installed)` : ''),
@@ -287,13 +313,32 @@ async function readFingerprints(
   }
 }
 
-/** Top-level module names, descending one level into @scopes. */
+/** What an unfinished seeding noted; a line cut short with the app is no package. */
+async function readProgress(file: string): Promise<SeedProgress[]> {
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch (error) {
+    if (isMissingFileError(error)) return [];
+    throw error;
+  }
+  return text.split('\n').flatMap((line) => {
+    try {
+      const parsed = progressSchema.safeParse(JSON.parse(line));
+      return parsed.success ? [parsed.data] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Top-level module names, descending one level into @scopes, always in the same order. */
 async function listModuleEntries(modulesDir: string): Promise<string[]> {
   const out: string[] = [];
-  for (const name of await fs.readdir(modulesDir)) {
+  for (const name of (await fs.readdir(modulesDir)).sort()) {
     if (name.startsWith('.')) continue;
     if (name.startsWith('@')) {
-      for (const sub of await fs.readdir(path.join(modulesDir, name))) {
+      for (const sub of (await fs.readdir(path.join(modulesDir, name))).sort()) {
         if (!sub.startsWith('.')) out.push(`${name}/${sub}`);
       }
     } else {

@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { __setApiOverride } from '@moxxy/client-core';
-import type { ModelDefaultsChange, StoredModelDefaults } from '@moxxy/desktop-ipc-contract';
+import { SESSION_INFO_REFRESH_EVENT, type ModelDefaultsChange, type StoredModelDefaults } from '@moxxy/desktop-ipc-contract';
 import { useModelDefaults } from './useModelDefaults';
 
 const luna = { id: 'gpt-6-luna', supportsReasoning: true, supportsFast: true };
@@ -22,7 +22,7 @@ function installHost(stored: Partial<StoredModelDefaults> = {}, opts: { readonly
   let defaults: StoredModelDefaults = { provider: null, model: null, effort: 'off', fast: false, ...stored };
   const invoke = vi.fn(async (command: string, args?: ModelDefaultsChange) => {
     if (command === 'settings.modelDefaults') return defaults;
-    if (command === 'session.info') return 'info' in opts ? opts.info : info;
+    if (command === 'session.info') return typeof opts.info === 'function' ? opts.info() : 'info' in opts ? opts.info : info;
     if (command === 'settings.setModelDefaults' && args) {
       if (opts.fail) throw new Error('config is read-only');
       defaults = {
@@ -68,6 +68,21 @@ describe('useModelDefaults', () => {
       { name: 'anthropic', models: ['claude-sonnet-5-5'] },
       { name: 'codex-agent', models: ['gpt-plain', 'gpt-6-luna'] },
     ]);
+  });
+
+  it('offers a provider the runner finds signed in after the settings were opened', async () => {
+    let answer = { ...info, readyProviders: ['anthropic'] };
+    const { result, invoke } = await loaded({}, { info: () => answer });
+    expect(result.current.providers.map((p) => p.name)).toEqual(['anthropic']);
+    await act(() => result.current.setModel('anthropic', 'claude-sonnet-5-5'));
+
+    answer = info;
+    act(() => void window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT)));
+
+    await waitFor(() => expect(result.current.providers.map((p) => p.name)).toEqual(['anthropic', 'codex-agent']));
+    // Only what is offered is read again; the defaults on screen stay the person's.
+    expect(result.current).toMatchObject({ loading: false, provider: 'anthropic', model: 'claude-sonnet-5-5' });
+    expect(invoke.mock.calls.filter(([command]) => command === 'settings.modelDefaults')).toHaveLength(1);
   });
 
   it('shows the set default, and offers a model the provider does not list (a custom one)', async () => {

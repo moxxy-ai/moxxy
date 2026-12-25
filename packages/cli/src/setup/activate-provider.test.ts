@@ -85,6 +85,51 @@ describe('activateProvider', () => {
   });
 });
 
+describe('activateProvider and the providers a session does not start on', () => {
+  function withOthers() {
+    const asked: string[] = [];
+    const provider = (name: string, signedIn: boolean) => defineProvider({
+      ...testProvider(name),
+      resolveCredentials: async ({ providerConfig }) => {
+        asked.push(name);
+        if (!signedIn) throw new Error('signed out');
+        return { ...providerConfig };
+      },
+    });
+    const session = makeSession([provider('chosen', true), provider('signed-in', true), provider('signed-out', false)]);
+    const activate = (deferReadiness?: boolean) => activateProvider({
+      ...baseArgs,
+      session,
+      config: { plugins: { provider: { default: 'chosen' } } },
+      providerConfig: {},
+      ...(deferReadiness === undefined ? {} : { deferReadiness }),
+    });
+    return { session, asked, activate };
+  }
+
+  it('asks each of them once and reports the signed-in ones', async () => {
+    const { session, asked, activate } = withOthers();
+
+    await activate();
+
+    expect(asked).toEqual(['chosen', 'signed-in', 'signed-out']);
+    expect([...(session.readyProviders ?? [])]).toEqual(['chosen', 'signed-in']);
+  });
+
+  it('asks none of them when the caller checks them later, and keeps the active one ready', async () => {
+    const { session, asked, activate } = withOthers();
+
+    const { activated } = await activate(true);
+
+    expect(activated?.name).toBe('chosen');
+    expect(asked).toEqual(['chosen']);
+    // Not checked yet: the session reports the active provider alone, whichever it is by then.
+    expect(session.readyProviders).toBeUndefined();
+    expect(session.getInfo().readyProviders).toEqual(['chosen']);
+    expect(await session.credentialResolver?.('signed-in')).toEqual({});
+  });
+});
+
 describe('activateProvider after ChatGPT sign-in was removed', () => {
   it('moves a configured ChatGPT sign-in to the Codex agent and says why', async () => {
     const codexAgent = defineProvider({

@@ -14,6 +14,7 @@ export { OutboundBacklogGuard } from './backlog-guard.js';
 export { runnerSocketPath, isRunnerUp, platformSocket, isNamedPipe } from './socket-path.js';
 export { channelRunnerSocket, channelSessionId } from './channel-runner.js';
 export { RunnerServer, startRunnerServer } from './server.js';
+export { refreshProviderReadiness } from './provider-readiness.js';
 export {
   RemoteSession,
   connectRemoteSession,

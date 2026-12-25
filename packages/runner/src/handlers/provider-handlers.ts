@@ -5,6 +5,7 @@ import {
   providerSetActiveParamsSchema,
   providerSetEnabledParamsSchema,
 } from '../protocol.js';
+import { refreshProviderReadiness } from '../provider-readiness.js';
 import type { HandlerContext } from './context.js';
 
 export async function handleProviderSetActive(
@@ -57,35 +58,12 @@ export async function handleProviderRefreshReady(
   ctx: HandlerContext,
 ): Promise<Record<string, never>> {
   const { session, prefsMutex, broadcastInfo } = ctx;
-  // Re-probe every registered provider's credentials (vault keys / env /
-  // OAuth tokens) so a key the user just saved flips readiness without a
-  // runner restart. The resolver is the same non-interactive probe boot
-  // uses; absent resolver (bare test sessions) → leave the set untouched.
-  const resolver = session.credentialResolver;
-  if (resolver) {
-    // Run the read-await-loop-then-replace under the SAME mutex that serializes
-    // setActive/setEnabled. The body sequentially awaits a credential probe per
-    // provider, then assigns `session.readyProviders` in one shot — a multi-await
-    // critical section. Without serialization, two overlapping refreshReady calls
-    // (or a setActive landing mid-probe) can have the slower one's STALE set
-    // clobber the newer state (last-writer-wins). The mutex makes overlapping
-    // readiness recomputes serialize, matching setEnabled/setActive (invariant #5).
-    await prefsMutex.run(async () => {
-      const ready = new Set<string>();
-      const active = session.providers.getActiveName();
-      if (active) ready.add(active);
-      for (const p of session.providers.list()) {
-        if (ready.has(p.name)) continue;
-        try {
-          await resolver(p.name);
-          ready.add(p.name);
-        } catch {
-          // not ready — leave out
-        }
-      }
-      session.readyProviders = ready;
-    });
-  }
+  // Re-probe every registered provider so a key the user just saved flips
+  // readiness without a runner restart. Under a mutex: the probe awaits each
+  // provider and then replaces the whole set, so of two overlapping ones (the
+  // runner's first check and a key saved meanwhile) the slower could otherwise
+  // put back its STALE answer (invariant #5).
+  await prefsMutex.run(() => refreshProviderReadiness(session));
   broadcastInfo();
   return {};
 }

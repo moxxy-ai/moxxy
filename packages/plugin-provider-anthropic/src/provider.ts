@@ -12,7 +12,7 @@ import { resolveProviderTools } from '@moxxy/sdk';
 type MessageStreamParams = Anthropic.Messages.MessageStreamParams;
 type MessageCountTokensParams = Anthropic.Messages.MessageCountTokensParams;
 import { toFriendlyError } from '@moxxy/sdk';
-import { createAnthropicClient, isCompatibleServer } from './client.js';
+import { anthropicConnection, isCompatibleServer } from './client.js';
 import { anthropicEffort } from './effort.js';
 import type { AnthropicContentBlock } from './translate.js';
 import { toAnthropicMessages, toAnthropicTools } from './translate.js';
@@ -90,7 +90,7 @@ export class AnthropicProvider implements LLMProvider {
   readonly models: ReadonlyArray<ModelDescriptor>;
   // Mutable so OAuth-mode refresh can swap in a client carrying the new
   // bearer token; the plain apiKey client never changes after construction.
-  private client: Anthropic;
+  private connect: () => Promise<Anthropic>;
   private readonly defaultModel: string;
   private readonly baseURL?: string;
   // Present only in OAuth (Claude subscription) mode.
@@ -112,6 +112,7 @@ export class AnthropicProvider implements LLMProvider {
     this.models = config.models ?? anthropicModels;
     this.defaultModel = config.defaultModel ?? 'claude-sonnet-5-5';
     if (config.baseURL) this.baseURL = config.baseURL;
+    const own = config.client;
 
     if (config.oauthToken) {
       this.oauthToken = config.oauthToken;
@@ -121,17 +122,17 @@ export class AnthropicProvider implements LLMProvider {
         ...(config.systemPreamble ? { systemPreamble: config.systemPreamble } : {}),
         ...(config.oauthRefresh ? { refresh: config.oauthRefresh } : {}),
       };
-      this.client = config.client ?? this.makeOauthClient(config.oauthToken);
+      this.connect = own ? async () => own : this.connectWithToken(config.oauthToken);
     } else {
-      this.client =
-        config.client ??
-        createAnthropicClient({ apiKey: config.apiKey ?? process.env.ANTHROPIC_API_KEY }, config.baseURL);
+      this.connect = own
+        ? async () => own
+        : anthropicConnection({ apiKey: config.apiKey ?? process.env.ANTHROPIC_API_KEY }, config.baseURL);
     }
   }
 
   /** A client that sends only `Authorization: Bearer <token>`, plus the beta header. */
-  private makeOauthClient(token: string): Anthropic {
-    return createAnthropicClient({ oauthToken: token, beta: this.oauth?.beta ?? [] }, this.baseURL);
+  private connectWithToken(token: string): () => Promise<Anthropic> {
+    return anthropicConnection({ oauthToken: token, beta: this.oauth?.beta ?? [] }, this.baseURL);
   }
 
   /** Proactively refresh the bearer token when it's within the skew window. */
@@ -155,7 +156,7 @@ export class AnthropicProvider implements LLMProvider {
       const next = await refresh();
       this.oauthToken = next.token;
       this.oauthExpiresAt = next.expiresAt;
-      this.client = this.makeOauthClient(next.token);
+      this.connect = this.connectWithToken(next.token);
     })().finally(() => {
       this.refreshing = undefined;
     });
@@ -347,7 +348,8 @@ export class AnthropicProvider implements LLMProvider {
     // duplicate text/tool calls). Optional so the replay attempt can omit it.
     progress?: { produced: boolean },
   ): AsyncIterable<ProviderEvent> {
-    const stream = this.client.messages.stream(
+    const client = await this.connect();
+    const stream = client.messages.stream(
       requestBody,
       // Pass the AbortSignal into the SDK request options so cancelling
       // tears down the underlying HTTP request. Without this, Esc only
@@ -581,7 +583,8 @@ export class AnthropicProvider implements LLMProvider {
       // request so a token we already knew was about to die doesn't 401 us
       // straight into the (less accurate) text-estimate fallback below.
       if (this.oauth) await this.ensureFreshOauth();
-      const result = await this.client.messages.countTokens({
+      const client = await this.connect();
+      const result = await client.messages.countTokens({
         model: req.model || this.defaultModel,
         ...(systemForCount !== undefined ? { system: systemForCount } : {}),
         // NARROW cast: our hand-rolled message/tool shapes carry `media_type:

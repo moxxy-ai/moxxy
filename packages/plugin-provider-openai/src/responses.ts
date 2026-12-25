@@ -1,5 +1,6 @@
-import OpenAI from 'openai';
+import type OpenAI from 'openai';
 import type { ProviderEvent, ProviderRequest, TokenUsage } from '@moxxy/sdk';
+import { loadOpenAI } from './library.js';
 import { toResponsesInput, toResponsesTools } from './responses-input.js';
 import { toFriendlyError } from '@moxxy/sdk';
 
@@ -34,8 +35,9 @@ export async function openResponses(
  * A server without the Responses route (404/405, but not a missing model),
  * which Chat Completions may still serve.
  */
-export function isResponsesRouteMissing(error: unknown): boolean {
-  if (!(error instanceof OpenAI.APIError)) return false;
+export async function isResponsesRouteMissing(error: unknown): Promise<boolean> {
+  const { APIError } = await loadOpenAI();
+  if (!(error instanceof APIError)) return false;
   if (error.status === 405) return true;
   return error.status === 404 && error.code !== 'model_not_found';
 }

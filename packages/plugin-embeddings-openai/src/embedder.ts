@@ -1,5 +1,5 @@
-import OpenAI from 'openai';
-import type { EmbeddingProvider } from '@moxxy/sdk';
+import type OpenAI from 'openai';
+import { loadOnce, type EmbeddingProvider } from '@moxxy/sdk';
 
 export type OpenAIEmbeddingModel =
   | 'text-embedding-3-small'
@@ -45,7 +45,8 @@ export interface OpenAIEmbedderOptions {
 
 export class OpenAIEmbedder implements EmbeddingProvider {
   readonly model: OpenAIEmbeddingModel;
-  private readonly client: OpenAI;
+  /** Loads the library (about 250 files) with the first text to embed. */
+  private readonly connect: () => Promise<OpenAI>;
   private readonly batchSize: number;
   private readonly explicitDim: number | undefined;
 
@@ -118,14 +119,23 @@ export class OpenAIEmbedder implements EmbeddingProvider {
           'integer between 0 and 10.',
       );
     }
-    this.client =
-      opts.client ??
-      new OpenAI({
-        apiKey: opts.apiKey ?? process.env.OPENAI_API_KEY,
+    const { client } = opts;
+    if (client) {
+      this.connect = async () => client;
+      return;
+    }
+    const apiKey = opts.apiKey ?? process.env.OPENAI_API_KEY;
+    // Refused here, not on the first text, so that memory falls back to TF-IDF.
+    if (!apiKey) throw new Error("@moxxy/plugin-embeddings-openai: no OpenAI API key is set.");
+    this.connect = loadOnce(async () => {
+      const { default: Client } = await import('openai');
+      return new Client({
+        apiKey,
         timeout: timeoutMs,
         maxRetries,
         ...(opts.baseURL ? { baseURL: opts.baseURL } : {}),
       });
+    });
   }
 
   /**
@@ -145,10 +155,11 @@ export class OpenAIEmbedder implements EmbeddingProvider {
 
   async embed(texts: ReadonlyArray<string>): Promise<ReadonlyArray<ReadonlyArray<number>>> {
     if (texts.length === 0) return [];
+    const client = await this.connect();
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += this.batchSize) {
       const chunk = texts.slice(i, i + this.batchSize);
-      const response = await this.client.embeddings.create({
+      const response = await client.embeddings.create({
         model: this.model,
         input: [...chunk],
         ...(this.explicitDim !== undefined ? { dimensions: this.explicitDim } : {}),

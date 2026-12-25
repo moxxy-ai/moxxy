@@ -578,7 +578,7 @@ export async function readSessionMeta(
 }
 
 async function hydrateMetaFirstPrompt(meta: SessionMeta, dir: string): Promise<SessionMeta> {
-  const stats = await matchingSessionStatsFromLog(meta.id, path.join(dir, `${meta.id}.jsonl`));
+  const stats = await sessionStatsOf(meta.id, path.join(dir, `${meta.id}.jsonl`));
   if (!stats) return meta;
   if (stats.parsedEvents === 0) return meta;
   return {
@@ -636,6 +636,28 @@ function statsFromEventLogLike(sessionId: string, log: EventLogLike): SessionLog
   const snapshot = log as { slice?: (from?: number, to?: number) => ReadonlyArray<MoxxyEvent> };
   if (typeof snapshot.slice !== 'function') return null;
   return statsFromEvents(sessionId, snapshot.slice());
+}
+
+/**
+ * What each event log said when it was last read, keyed by its path. Naming a
+ * chat whose metadata never learned its first message takes its whole log, and
+ * the app asks for the list many times while it starts, so a log is read again
+ * only when its mtime or size changes. The read itself is kept, not just its
+ * result: lists asked for at the same moment then share one read.
+ */
+const logStatsCache = new Map<string, { mtimeMs: number; size: number; stats: Promise<SessionLogStats | null> }>();
+
+async function sessionStatsOf(sessionId: string, logPath: string): Promise<SessionLogStats | null> {
+  const stat = await fs.stat(logPath).catch(() => null);
+  if (!stat) return null;
+  const known = logStatsCache.get(logPath);
+  if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) return known.stats;
+  const entry = { mtimeMs: stat.mtimeMs, size: stat.size, stats: matchingSessionStatsFromLog(sessionId, logPath) };
+  logStatsCache.set(logPath, entry);
+  const stats = await entry.stats;
+  // A log another program held open is not what the log says: ask again next time.
+  if (!stats && logStatsCache.get(logPath) === entry) logStatsCache.delete(logPath);
+  return stats;
 }
 
 async function matchingSessionStatsFromLog(
@@ -1229,6 +1251,7 @@ async function readSessionsDir(dir: string): Promise<{ metas: SessionMeta[]; log
   }
   const live = new Set(files.map((d) => path.join(dir, d.name)));
   for (const key of metaCache.keys()) if (!live.has(key)) metaCache.delete(key);
+  for (const key of logStatsCache.keys()) if (!logs.has(path.basename(key, '.jsonl'))) logStatsCache.delete(key);
   const parsedFiles = await mapWithConcurrency(files, READ_INDEX_CONCURRENCY, async (d) => {
     const file = path.join(dir, d.name);
     let handle: import('node:fs/promises').FileHandle | null = null;
