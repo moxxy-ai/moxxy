@@ -624,6 +624,11 @@ export function browserSidecarCall(
   return getSidecar(deps).call(method, params, signal);
 }
 
+/** Whether this process has a browser of its own open. */
+export function browserSidecarRuns(): boolean {
+  return SIDECAR_INSTANCE !== null;
+}
+
 /** Closes the singleton sidecar — wired to plugin `onShutdown`. */
 export async function closeBrowserSidecar(): Promise<void> {
   if (SIDECAR_INSTANCE) {

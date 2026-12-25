@@ -3,6 +3,11 @@ import { waitFor, type AgentActivity, type AgentTurnStart } from '@moxxy/sdk';
 /** A running vendor agent session (a process, a thread on an app-server). */
 export interface LiveSession {
   close(): void | Promise<void>;
+  /**
+   * What the agent still does, or set itself to do, with no Moxxy turn running; `undefined` when it rests.
+   * An agent that does not say counts as in use: its chat keeps its process.
+   */
+  inUse?(): string | undefined;
 }
 
 export interface AgentSessionPoolOptions<T extends LiveSession> {
@@ -105,6 +110,15 @@ export class AgentSessionPool<T extends LiveSession> {
   /** The conversation's running agent, without taking it: Stop of a background work reaches it mid-turn too. */
   running(conversation: string): T | undefined {
     return this.entries.get(conversation)?.session;
+  }
+
+  /** What the conversation needs its running agent for now; `undefined` when the agent rests or none runs. */
+  inUse(conversation: string): string | undefined {
+    const entry = this.entries.get(conversation);
+    if (!entry) return undefined;
+    if (entry.busy) return 'its agent is in a turn';
+    const { session } = entry;
+    return session?.inUse ? session.inUse() : 'its agent does not say whether it works';
   }
 
   /** The conversation ended: close its agent, even mid-turn. */

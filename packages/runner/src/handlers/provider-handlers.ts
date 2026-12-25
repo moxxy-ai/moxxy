@@ -1,26 +1,35 @@
 import { setCategoryDefault, setProviderEnabled } from '@moxxy/config';
+import type { Session } from '@moxxy/core';
 import {
   providerCloseAgentSessionsParamsSchema,
   providerConfigureParamsSchema,
   providerSetActiveParamsSchema,
   providerSetEnabledParamsSchema,
 } from '../protocol.js';
-import { refreshProviderReadiness } from '../provider-readiness.js';
+import { providerSignIns } from '../provider-readiness.js';
+import { waitUpTo } from '../wait-up-to.js';
 import type { HandlerContext } from './context.js';
+
+/** How many switches each session was asked for. One can wait for a sign-in while a later one is already done. */
+const switches = new WeakMap<Session, number>();
 
 export async function handleProviderSetActive(
   ctx: HandlerContext,
   raw: unknown,
 ): Promise<Record<string, never>> {
-  const { session, broadcastInfo } = ctx;
+  const { session, signInCheckLimitMs, broadcastInfo } = ctx;
   const { name, config } = providerSetActiveParamsSchema.parse(raw);
+  const turn = (switches.get(session) ?? 0) + 1;
+  switches.set(session, turn);
   // Mirror the in-process picker: resolve credentials (the CLI stashes a
   // resolver on the session at boot), drop any cached instance, re-activate.
-  const resolver = session.credentialResolver;
-  const cfg = config ?? (resolver ? await resolver(name) : {});
+  const signIns = providerSignIns(session);
+  const cfg = config ?? (await signIns.credentials(name, signInCheckLimitMs));
+  if (switches.get(session) !== turn) throw new Error('Another provider was picked meanwhile.');
   const def = session.providers.list().find((p) => p.name === name);
   if (def) session.providers.replace(def);
   session.providers.setActive(name, cfg);
+  signIns.markReady(name);
   // Persist the pick to the unified manifest (`plugins.provider.default` in
   // ~/.moxxy/config.yaml) so it survives to the NEXT freshly-spawned runner.
   // Without this, a remote client (e.g. the desktop) that switches provider
@@ -57,14 +66,9 @@ export async function handleProviderSetEnabled(
 export async function handleProviderRefreshReady(
   ctx: HandlerContext,
 ): Promise<Record<string, never>> {
-  const { session, prefsMutex, broadcastInfo } = ctx;
   // Re-probe every registered provider so a key the user just saved flips
-  // readiness without a runner restart. Under a mutex: the probe awaits each
-  // provider and then replaces the whole set, so of two overlapping ones (the
-  // runner's first check and a key saved meanwhile) the slower could otherwise
-  // put back its STALE answer (invariant #5).
-  await prefsMutex.run(() => refreshProviderReadiness(session));
-  broadcastInfo();
+  // readiness without a runner restart. The server broadcasts what changes.
+  await providerSignIns(ctx.session).refresh(ctx.signInCheckLimitMs);
   return {};
 }
 
@@ -92,6 +96,6 @@ export async function handleProviderCloseAgentSessions(
 
 export async function handleProviderCheckAgents(ctx: HandlerContext): Promise<Record<string, never>> {
   // The session's watch pushes info itself when a CLI changed.
-  await ctx.session.agentClis.check({ refresh: true });
+  await waitUpTo(ctx.signInCheckLimitMs, ctx.session.agentClis.check({ refresh: true }), ctx.session.signal);
   return {};
 }

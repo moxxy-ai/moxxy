@@ -20,6 +20,7 @@ import type {
   GovernanceInfo,
   LLMProvider,
   TurnActivity,
+  TurnId,
 } from '@moxxy/sdk';
 import { newSessionId, newTurnId } from './events/factory.js';
 import { runTurn as runTurnImpl } from './run-turn.js';
@@ -90,7 +91,7 @@ import type {
   PermissionRule,
 } from '@moxxy/sdk';
 import { createLogger, silentLogger, type Logger } from './logger.js';
-import { clearRetainedChildren } from './subagents/registry.js';
+import { clearRetainedChildren, hasRetainedChildren } from './subagents/registry.js';
 import { AgentCliWatch } from './agent-cli-watch.js';
 
 export interface SessionOptions {
@@ -653,6 +654,26 @@ export class Session implements ClientSession, SessionRuntime {
     return { turnId: newTurnId() };
   }
 
+  readonly runningTurns = new Set<TurnId>();
+
+  /**
+   * What still needs the process this conversation runs in, each in a few
+   * words; empty when it can end without losing anything. One step from the
+   * question to the answer, so a host that is told "nothing" can end it before
+   * anything else starts.
+   */
+  inUse(): ReadonlyArray<string> {
+    return [
+      ...(this.runningTurns.size > 0 ? ['a turn runs'] : []),
+      ...(this.questions.anyOpen ? ['a question waits for the person'] : []),
+      ...(this.surfaces.anyOpen ? ['a pane is open'] : []),
+      ...(this.runningWork.length > 0 ? ['the agent works in the background'] : []),
+      ...(this.scheduledWakeups.length > 0 ? ['the agent set itself to come back'] : []),
+      ...(hasRetainedChildren(this.id) ? ['a sub-agent waits to go on'] : []),
+      ...this.dispatcher.idleCheck(this.appContext()),
+    ];
+  }
+
   subscribe(fn: (e: MoxxyEvent) => void | Promise<void>): () => void {
     return this.log.subscribe(fn);
   }
@@ -716,13 +737,15 @@ export class Session implements ClientSession, SessionRuntime {
    */
   private takeUpAgentTurn(start: AgentTurnStart): void {
     if (this.closed || start.sessionId !== String(this.id)) return;
+    const { turnId } = this.startTurn();
+    this.runningTurns.add(turnId);
     // What the agent reported of its background work before taking the turn up goes in the log first.
-    void this.recordingActivity.then(() => this.runAgentTurn(start));
+    void this.recordingActivity.then(() => this.runAgentTurn(start, turnId));
   }
 
-  private runAgentTurn(start: AgentTurnStart): void {
+  private runAgentTurn(start: AgentTurnStart, turnId: TurnId): void {
     if (this.closed) return;
-    const turn = this.runTurn(start.name, { origin: { kind: 'agent', name: start.name, ...(start.workId ? { workId: start.workId } : {}) } });
+    const turn = this.runTurn(start.name, { turnId, origin: { kind: 'agent', name: start.name, ...(start.workId ? { workId: start.workId } : {}) } });
     void (async () => {
       try {
         for await (const _event of turn) {
@@ -730,6 +753,8 @@ export class Session implements ClientSession, SessionRuntime {
         }
       } catch (err) {
         this.logger.error('a turn the agent started by itself failed', { error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        this.runningTurns.delete(turnId);
       }
     })();
   }

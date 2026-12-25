@@ -51,6 +51,7 @@ import type {
   RunTurnArgs,
   RunTurnResult,
   UnsentMessages,
+  WindowChats,
 } from './chat.js';
 import type { ChatMediaImageChunk, ChatMediaImageData, ChatMediaLibrary } from './chat-media.js';
 import type {
@@ -808,6 +809,10 @@ export interface IpcCommands {
    *  chat being read from one that needs a chime or a banner. Local desktop
    *  IPC only. */
   'window.presence': () => Promise<AppPresence>;
+  /** A window says what it does with chats, each time that changes. The host takes
+   *  no process from a chat a window needs, and starts one again for a chat that gave
+   *  its own back. */
+  'window.chats': (args: WindowChats) => Promise<void>;
   'focus.close': () => Promise<void>;
   'focus.restoreMain': () => Promise<void>;
   /** Resize the focus window. Keeps the nearer screen edge pinned so the

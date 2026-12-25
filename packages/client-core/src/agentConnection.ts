@@ -113,16 +113,26 @@ export function agentConnectionView(
 }
 
 /**
- * Whether a provider shows as connected in Settings → Providers, and so can be
- * picked: an agent that is installed, new enough and signed in, a local server
- * that answers, or a provider whose key resolved. Never one turned off.
+ * Whether a provider can be picked, as Settings → Providers shows it: an agent
+ * that is installed, new enough and signed in, a local server that answers, or a
+ * provider whose key resolved. Never one turned off. An agent's CLI is looked at
+ * after the sign-ins; until then its sign-in, which that CLI answered, is enough.
  */
 export function isProviderConnected(entry: ProviderEntry): boolean {
   if (!entry.enabled) return false;
-  if (entry.agentName !== undefined) {
+  if (entry.agentName !== undefined && entry.agentCli) {
     const { state } = agentConnectionView(entry, { job: null, checking: false });
     return state === 'connected' || state === 'update-available';
   }
   if (entry.name === 'local') return entry.connected === true;
   return entry.ready;
+}
+
+/**
+ * Whether a provider has yet to say if it is signed in: an agent with no answer
+ * about its sign-in or its CLI, the row Settings → Providers shows as "Checking…".
+ * The others only read a key, so they always have one.
+ */
+export function isProviderChecking(entry: ProviderEntry): boolean {
+  return entry.enabled && entry.agentName !== undefined && !entry.agentCli && !entry.ready;
 }

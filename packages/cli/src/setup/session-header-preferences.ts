@@ -1,5 +1,6 @@
 import { readSessionMeta, type Session, type SessionMeta } from '@moxxy/core';
 import type { CredentialResolver } from './activate-provider.js';
+import { signInAtStart } from './start-sign-in.js';
 import { RETIRED_PROVIDER, RETIRED_PROVIDER_REPLACEMENT, RETIRED_PROVIDER_NOTICE, RETIRED_PROVIDER_NO_CODEX } from './retired-provider.js';
 
 type Logger = {
@@ -11,8 +12,11 @@ export async function applySessionHeaderPreferences(
   sessionId: string | undefined,
   credentialResolver: CredentialResolver,
   logger: Logger,
+  { openSoon = false }: { readonly openSoon?: boolean } = {},
 ): Promise<void> {
   if (!sessionId) return;
+  const activate = async (name: string): Promise<void> =>
+    (await signInAtStart(session, name, credentialResolver(name), openSoon)).activate();
 
   let meta: SessionMeta | null = null;
   try {
@@ -28,8 +32,7 @@ export async function applySessionHeaderPreferences(
 
   if (meta.provider === RETIRED_PROVIDER) {
     try {
-      const cfg = await credentialResolver(RETIRED_PROVIDER_REPLACEMENT);
-      session.providers.setActive(RETIRED_PROVIDER_REPLACEMENT, cfg);
+      await activate(RETIRED_PROVIDER_REPLACEMENT);
       logger.warn(RETIRED_PROVIDER_NOTICE);
     } catch {
       logger.warn(RETIRED_PROVIDER_NO_CODEX);
@@ -43,10 +46,7 @@ export async function applySessionHeaderPreferences(
 
   if (meta.provider && session.providers.list().some((p) => p.name === meta.provider)) {
     try {
-      if (session.providers.getActiveName() !== meta.provider) {
-        const cfg = await credentialResolver(meta.provider);
-        session.providers.setActive(meta.provider, cfg);
-      }
+      if (session.providers.getActiveName() !== meta.provider) await activate(meta.provider);
     } catch (err) {
       logger.warn('failed to restore sticky session provider', {
         sessionId,

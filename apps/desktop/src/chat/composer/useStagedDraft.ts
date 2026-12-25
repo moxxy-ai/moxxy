@@ -1,7 +1,7 @@
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { composerDraftStore, joinTexts, usePendingComposerDraft } from '@moxxy/client-core';
 import { isEditableTarget } from '@/hotkeys/chord';
-import type { ComposerAttachment } from './useComposerAttachments';
+import type { ComposerAttachment } from './composer-attachment';
 
 /**
  * Puts what was staged for a chat in its field, for the person to review and

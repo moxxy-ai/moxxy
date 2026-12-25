@@ -334,6 +334,7 @@ function buildSchedulerSlice(
   const { plugin, store, poller } = buildSchedulerPlugin({
     runner: schedulerRunner,
     skills: session.skills,
+    signal: session.signal,
     logger,
     ...(ownerSessionId ? { ownerSessionId } : {}),
   });
@@ -342,6 +343,7 @@ function buildSchedulerSlice(
 
 /** Webhooks — generic external-event triggers on their own port. */
 function buildWebhooksSlice(
+  session: Session,
   webhookRunner: WebhookPromptRunner,
   logger: BuildBuiltinsArgs['logger'],
 ): {
@@ -364,6 +366,7 @@ function buildWebhooksSlice(
   const ownerSessionId = process.env.MOXXY_SESSION_ID?.trim() || undefined;
   const { plugin, store, config, stop } = buildWebhooksPlugin({
     runner: webhookRunner,
+    signal: session.signal,
     logger,
     ...(ownerSessionId ? { ownerSessionId } : {}),
   });
@@ -477,7 +480,7 @@ export function buildBuiltinsCore(args: BuildBuiltinsArgs): BuiltBuiltinsCore {
   });
   entries.push({ name: '@moxxy/plugin-workflows', plugin: workflows.plugin });
 
-  const webhooks = buildWebhooksSlice(webhookRunner, logger);
+  const webhooks = buildWebhooksSlice(session, webhookRunner, logger);
   entries.push(webhooks.entry);
 
   const security = buildSecuritySlice(session, rawConfig, logger);

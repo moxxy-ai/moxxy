@@ -984,7 +984,7 @@ describe('subagents OpenCode runs in the background', () => {
   async function leaveRunning(task: Partial<FakeBackgroundTask> = {}) {
     const finish = gate();
     let childId = '';
-    const { opencode, session } = connect(
+    const { opencode, session, pool } = connect(
       async (turn) => {
         if (turn.text === '2+2?') return turn.say('4');
         childId = await turn.background({
@@ -1004,7 +1004,7 @@ describe('subagents OpenCode runs in the background', () => {
     );
     session.setPermissionResolver(allowAll);
     const first = await collectTurn(session, 'Start a helper in the background');
-    return { opencode, session, first, finish, childId: () => childId };
+    return { opencode, session, pool, first, finish, childId: () => childId };
   }
 
   const opened = (session: Session) => session.log.ofType('user_prompt').filter((e) => e.origin?.kind === 'agent');
@@ -1039,6 +1039,21 @@ describe('subagents OpenCode runs in the background', () => {
     expect(opencode.last.childEnds.get(childId())).toBe('completed');
 
     expect(said(await collectTurn(session, '2+2?'))).toEqual(['4']);
+  });
+
+  it('counts as in use while a subagent works and while it answers its result, and rests after', async () => {
+    const answer = gate();
+    const { session, pool, finish } = await leaveRunning({ then: async (turn) => (await answer.opened, turn.say('It is done.')) });
+    const agent = () => pool.inUse(String(session.id));
+    // In use from the moment the turn ended, also before OpenCode's events named the subagent.
+    expect(agent()).toBeDefined();
+    await vi.waitFor(() => expect(agent()).toBe('its agent works in the background'));
+
+    finish.open();
+    await vi.waitFor(() => expect(agent()).toBe('its agent is in a turn'));
+    answer.open();
+    await vi.waitFor(() => expect(said(session.log.slice())).toContain('It is done.'));
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
   });
 
   it('reads OpenCode HTTP API with the password it was started with', async () => {
@@ -1126,6 +1141,28 @@ describe('subagents OpenCode runs in the background', () => {
 
     expect(session.getInfo().backgroundWork).toEqual([]);
     expect(opened(session)).toHaveLength(0);
+  });
+});
+
+describe('an agent that does not say what it runs in the background', () => {
+  const inUseAfter = async (scene: OpenCodeScene, agent = OPENCODE_AGENT) => {
+    const { session, pool } = connect(scene, {}, undefined, agent);
+    await collectTurn(session, 'go');
+    return pool.inUse(String(session.id));
+  };
+
+  it('counts as in use once it started a subagent whose end nobody reports, and rests before that', async () => {
+    expect(await inUseAfter(async (turn) => turn.say('hi'))).toBeUndefined();
+    expect(
+      await inUseAfter(async (turn) => {
+        await turn.background({ description: 'inspect folder', prompt: 'List.', work: async () => 'DONE' });
+        turn.say('STARTED');
+      }),
+    ).toBe('its agent may still work in the background');
+  });
+
+  it('counts as in use as long as it runs when it never lists its background jobs', async () => {
+    expect(await inUseAfter(async (turn) => turn.say('hi'), { ...OPENCODE_AGENT, hidesBackgroundWork: true })).toBe('its agent may still work in the background');
   });
 });
 

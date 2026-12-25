@@ -24,14 +24,16 @@ import { EventEmitter } from 'node:events';
 import { Socket } from 'node:net';
 
 import { clearSession } from '@moxxy/core';
-import { sleepWithAbort, type SessionInfo } from '@moxxy/sdk';
+import { createSessionGrants, sleepWithAbort, type SessionGrants, type SessionInfo } from '@moxxy/sdk';
 import {
+  askToEnd,
   connectRemoteSession,
   isNamedPipe,
   isProtocolMismatchError,
   runnerSocketPath,
   RUNNER_PROTOCOL_VERSION,
   STANDBY_OUTDATED_EXIT_CODE,
+  type ReleaseAnswer,
   type RemoteSession,
 } from '@moxxy/runner';
 
@@ -59,8 +61,22 @@ const STABLE_CONNECTION_MS = 30_000;
 /** Failed attempts in a row after which the loop stops and says so, instead of
  *  spinning "Reconnecting…" forever. Retry starts it again. */
 const MAX_UNSTABLE_ATTEMPTS = 5;
+/** What a process that agreed to end gets for it. More than `moxxy serve` gives itself. */
+const RELEASED_GRACE_MS = 6_000;
 const WAITING_FOR_EXTERNAL_RUNNER = 'waiting for the channel bot to start';
 const LOG_RING_SIZE = 200;
+
+/** What a chat that gave its process back starts its next one with. */
+export interface ReleasedChat {
+  readonly cwd: string | null;
+  /** The mode it worked in, as a new process starts in the default one. */
+  readonly mode: string | null;
+  /** The connection picked for it; its file knows only one that was used. */
+  readonly provider: string | null;
+  readonly grants: SessionGrants;
+  /** Settles once the old process is gone: one chat never has two. */
+  readonly gone: Promise<void>;
+}
 
 export class RunnerSupervisor extends EventEmitter {
   private currentPhase: ConnectionPhase = { phase: 'idle' };
@@ -86,9 +102,13 @@ export class RunnerSupervisor extends EventEmitter {
    */
   private mismatchRecoveries = 0;
   /** The mode the chat works in, as its runner said last; null in a new conversation. */
-  private mode: string | null = null;
+  private mode: string | null;
+  /** What the person allowed for the rest of the conversation. */
+  readonly grants: SessionGrants;
   /** The mode a process started for this chat has yet to be put in. */
   private modeToRestore: string | null = null;
+  /** The connection the first process of a returning chat has yet to be put on. */
+  private providerToRestore: string | null;
   /**
    * Currently active desk's cwd. The supervisor passes this as the
    * spawned moxxy serve's cwd so moxxy's config loader picks up the
@@ -115,15 +135,20 @@ export class RunnerSupervisor extends EventEmitter {
      * delete its log: attach while it is up, wait while it is down.
      * `spare`: where a process prepared ahead may be waiting for this chat;
      * `spareHandoverMs`: how long that one has to take the chat over.
+     * `returning`: what the chat left behind when it gave its process back.
      */
     private readonly options: {
       readonly attachOnly?: boolean;
       readonly transient?: boolean;
       readonly spare?: Pick<SpareRunner, 'take'>;
       readonly spareHandoverMs?: number;
+      readonly returning?: ReleasedChat;
     } = {},
   ) {
     super();
+    this.mode = options.returning?.mode ?? null;
+    this.providerToRestore = options.returning?.provider ?? null;
+    this.grants = options.returning?.grants ?? createSessionGrants();
   }
 
   /**
@@ -186,6 +211,7 @@ export class RunnerSupervisor extends EventEmitter {
       }
     }
     this.mode = null;
+    this.grants.forget();
     if (this.child) {
       // Wait for the child to release its socket before clearing + respawning,
       // mirroring setCwd — a bare kill races the respawn into EADDRINUSE.
@@ -372,6 +398,43 @@ export class RunnerSupervisor extends EventEmitter {
       await terminateChild(this.child);
       this.child = null;
     }
+    await this.options.returning?.gone;
+  }
+
+  /**
+   * Ask the process of a chat nobody uses to end itself. Only it knows what still
+   * runs in it, so a no, or no answer, changes nothing. After a yes this supervisor
+   * is done, and says nothing more about the connection: it was not lost.
+   */
+  async release(): Promise<
+    { readonly kind: 'ending'; readonly chat: ReleasedChat } | Extract<ReleaseAnswer, { kind: 'stays' }>
+  > {
+    const { session, child } = this;
+    if (!session || !child) return { kind: 'stays', why: 'it has no process of its own' };
+    const answer = await askToEnd(session);
+    if (answer.kind === 'stays') return answer;
+    // A restart, a reset or the end of the app was faster, and takes care of the process.
+    if (this.stopped || this.session !== session) return { kind: 'stays', why: 'its process was ended meanwhile' };
+    const { cwd, mode, grants } = this;
+    const provider = session.getInfo().activeProvider;
+    this.stopped = true;
+    this.session = null;
+    void session.close().catch(() => undefined);
+    return { kind: 'ending', chat: { cwd, mode, provider, grants, gone: this.endedByItself(child) } };
+  }
+
+  private async endedByItself(child: ChildProcess): Promise<void> {
+    if (isRunning(child)) {
+      await new Promise<void>((resolve) => {
+        const tooLong = setTimeout(resolve, RELEASED_GRACE_MS);
+        child.once('exit', () => {
+          clearTimeout(tooLong);
+          resolve();
+        });
+      });
+    }
+    await terminateChild(child);
+    this.child = null;
   }
 
   // ------- internals -------
@@ -390,6 +453,8 @@ export class RunnerSupervisor extends EventEmitter {
       throw new Error('cli missing');
     }
     this.cliPath = displayPath(cli);
+    await this.options.returning?.gone;
+    if (this.stopped) return;
 
     // If a workspace is bound, we MUST own the runner so its cwd is
     // the workspace directory — adopting whatever serve is already on
@@ -584,6 +649,7 @@ export class RunnerSupervisor extends EventEmitter {
     // daemon still gets its one recovery attempt.
     this.mismatchRecoveries = 0;
 
+    await this.keepProvider(session);
     await this.keepMode(session);
     // A restart or a reset took the session back meanwhile, and closed it.
     if (this.session === session) this.setPhase(this.connectedPhase(session));
@@ -594,6 +660,7 @@ export class RunnerSupervisor extends EventEmitter {
     await new Promise<void>((resolve) => {
       session.onClose(() => resolve());
     });
+    if (this.stopped) return;
 
     this.attemptWasStable = Date.now() - connectedAt >= STABLE_CONNECTION_MS;
     this.attempts += 1;
@@ -638,6 +705,19 @@ export class RunnerSupervisor extends EventEmitter {
     };
     note(session.getInfo());
     session.onInfoChanged(note);
+  }
+
+  private async keepProvider(session: RemoteSession): Promise<void> {
+    const provider = this.providerToRestore;
+    this.providerToRestore = null;
+    const { activeProvider, providers } = session.getInfo();
+    if (provider === null || provider === activeProvider || !providers.some(({ name }) => name === provider)) return;
+    try {
+      await session.setActiveProvider(provider);
+      await waitForSessionState(session, (info) => info.activeProvider === provider);
+    } catch {
+      // It cannot be used any more; the chat shows the one it is on.
+    }
   }
 
   private probeSocket(): Promise<boolean> {

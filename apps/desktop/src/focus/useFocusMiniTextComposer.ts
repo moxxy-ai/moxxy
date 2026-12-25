@@ -8,10 +8,8 @@ import {
   type RefObject,
 } from 'react';
 import { chatStore, useQueuedTurns, type UseChat } from '@moxxy/client-core';
-import {
-  useComposerAttachments,
-  type ComposerAttachment,
-} from '@/chat/composer/useComposerAttachments';
+import type { ComposerAttachment } from '@/chat/composer/composer-attachment';
+import { useComposerAttachments } from '@/chat/composer/useComposerAttachments';
 import { useSessionDraft } from '@/chat/composer/sessionDrafts';
 import { useStagedDraft } from '@/chat/composer/useStagedDraft';
 import { useAttachmentImagePreviews } from '@/chat/image-preview/useAttachmentImagePreviews';

@@ -121,6 +121,9 @@ describe('createMcpPlugin', () => {
     });
     const hooks = plugin.hooks;
     assertDefined(hooks, 'plugin.hooks registered by createMcpPlugin');
+    // A connected server only waits for calls: it does not keep its chat in use.
+    assertDefined(hooks.onIdleCheck, 'the plugin says whether it is in use');
+    expect(hooks.onIdleCheck({} as never)).toBeUndefined();
     await hooks.onShutdown?.({} as never);
     expect(closed).toBe(2);
   });

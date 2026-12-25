@@ -12,12 +12,15 @@
  */
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { api, chatStore, useConnection } from '@moxxy/client-core';
+import { api, chatStore, toErrorMessage, useConnection } from '@moxxy/client-core';
 import { startingModel } from '@moxxy/sdk/starting-model';
 import { SESSION_INFO_REFRESH_EVENT, type SessionInfo } from './types';
+import { useOwnAgentAnswer, type AwaitedAnswer } from './useOwnAgentAnswer';
 import { useWorkspaceModelCatalog } from './useWorkspaceModelCatalog';
 import { isSessionInfoReady } from '../../app-session-readiness';
 import { applyModelPreference, setModelPreference } from './modelPreferences';
+import { isSwitchingProvider, switchProvider, useAwaitedProvider } from './providerSwitch';
+import { pushToast } from '../../notices/toast-store';
 
 const SESSION_INFO_RETRY_MS = 250;
 
@@ -27,11 +30,15 @@ export interface AgentSession {
   readonly info: SessionInfo | null;
   /** Shared per-session model override (null = runner's default). */
   readonly selectedModel: string | null;
+  /** The provider a switch waits for: Moxxy asks it whether it is signed in. Null when none does. */
+  readonly awaitedProvider?: string | null;
+  /** Set while the agent the chat runs on has not said whether it is signed in. */
+  readonly ownAgentAnswer?: AwaitedAnswer | null;
   /** Selectable modes. */
   readonly modes: ReadonlyArray<string>;
   /** Optimistically switch the active mode (fire-and-forget RPC + refresh). */
   readonly onMode: (next: string) => void;
-  /** Commit a provider (if changed) + model selection. */
+  /** Commit a provider (if changed) + model selection; a refusal is shown as a toast. */
   readonly onPickProviderModel: (
     provider: string,
     model: string | null,
@@ -68,6 +75,8 @@ export function useAgentSession(
   const selectedModel = useSyncExternalStore(chatStore.subscribe, () =>
     chatStore.getModel(workspaceId),
   );
+  const awaitedProvider = useAwaitedProvider(workspaceId);
+  const ownAgentAnswer = useOwnAgentAnswer(workspaceId, sessionInfo);
 
   const refresh = (): void => {
     void api()
@@ -150,20 +159,23 @@ export function useAgentSession(
       if (modelId) await modelOwner.pick(provider, modelId);
       return;
     }
-    if (info && provider !== info.activeProvider) {
-      try {
-        await api().invoke('session.setProvider', { workspaceId, provider });
-      } catch {
-        return;
-      }
-    }
     try {
+      // A switch that still waits would count after this pick, so the runner has to hear of it, also of one back to
+      // the provider the chat runs on.
+      const switches = info !== null && (provider !== info.activeProvider || isSwitchingProvider(workspaceId));
+      if (switches && !(await switchProvider(workspaceId, provider))) return;
       await api().invoke('session.setModel', {
         workspaceId,
         model,
         contextWindow: contextWindow ?? null,
       });
-    } catch {
+    } catch (error) {
+      pushToast({
+        id: `model-pick:${workspaceId}`,
+        tone: 'error',
+        title: 'The model was not changed',
+        body: toErrorMessage(error),
+      });
       return;
     }
     chatStore.setModel(workspaceId, model, contextWindow ?? null);
@@ -177,6 +189,8 @@ export function useAgentSession(
     info,
     catalogWorkspaceId: catalogWorkspaceId ?? workspaceId,
     selectedModel,
+    awaitedProvider,
+    ownAgentAnswer,
     modes,
     onMode,
     onPickProviderModel,

@@ -18,6 +18,8 @@ export interface AcpAgentSpec {
    * that does not put the instructions of an MCP server in its prompt.
    */
   readonly rulesWithFirstMessage?: boolean;
+  /** The agent can leave commands running and never lists them, so its chat counts as in use as long as it runs. */
+  readonly hidesBackgroundWork?: boolean;
   /** A mode in which the agent delegates permissions to its ACP client. */
   readonly interactiveMode?: string;
   /** Moxxy tools the agent has its own of, so they are not lent over MCP; the person's Moxxy skills come as a `load_skill` of their own. */

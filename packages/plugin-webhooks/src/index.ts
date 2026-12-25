@@ -158,6 +158,8 @@ export interface BuildWebhooksPluginOptions {
   readonly queue?: WebhookDeliveryQueue;
   /** Drain poll cadence in ms (multi-runner only). Default 1500ms. */
   readonly drainIntervalMs?: number;
+  /** Aborted when this process ends: from then on queued deliveries wait for the chat's next process. */
+  readonly signal?: AbortSignal;
   /**
    * Re-open the proxy tunnel on boot when the stored public URL came from the
    * proxy (`publicUrlSource: 'proxy'`). Default true. The tunnel only lives in
@@ -225,6 +227,7 @@ export function buildWebhooksPlugin(opts: BuildWebhooksPluginOptions): BuiltWebh
         dispatcher,
         ownerSessionId: opts.ownerSessionId,
         ...(opts.drainIntervalMs !== undefined ? { intervalMs: opts.drainIntervalMs } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.logger ? { logger: opts.logger } : {}),
       })
     : null;
@@ -337,6 +340,12 @@ export function buildWebhooksPlugin(opts: BuildWebhooksPluginOptions): BuiltWebh
         }
       },
       onShutdown: () => stopAll(),
+      onIdleCheck: () => {
+        // Nobody else takes the port over, so its holder receives the deliveries of every chat.
+        if (serverHandle) return 'it listens for webhooks';
+        if (tunnelHandle.current) return 'a webhook tunnel is open';
+        return drain?.busy ? 'a webhook is being handled' : undefined;
+      },
     },
   });
 

@@ -1545,6 +1545,33 @@ describe('work Codex leaves running when its turn ends', () => {
     await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
   });
 
+  it('counts as in use while a command it started runs, also one a failed turn left behind that Moxxy does not list', async () => {
+    const command = { type: 'commandExecution', id: 'bg-1', command: "/bin/zsh -lc 'npm run dev'", cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
+    const { codex, session, pool } = connect(async (turn) => {
+      turn.started(command);
+      return { status: 'failed', error: 'the model is overloaded' };
+    });
+    const agent = () => pool.inUse(String(session.id));
+    await collectTurn(session, 'start the dev server');
+    expect(session.getInfo().backgroundWork).toEqual([]);
+    expect(agent()).toBe('its agent works in the background');
+
+    codex.last.notify('item/completed', { threadId: codex.last.thread.id, turnId: 'turn-1', item: { ...command, status: 'completed', aggregatedOutput: '', exitCode: 0 } });
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
+  });
+
+  it('counts as in use while a subagent goes on after the turn, and not once it ended and that was shown', async () => {
+    const activity = (kind: string) => ({ type: 'subAgentActivity', id: `act-${kind}`, kind, agentThreadId: 'thread-child', agentPath: '/root/check_later' });
+    const { session, pool, ids, later } = await leaveRunning((turn) => turn.server.notify('item/started', { threadId: turn.threadId, turnId: turn.id, item: activity('started') }));
+    const agent = () => pool.inUse(String(session.id));
+    expect(agent()).toBe('its agent works in the background');
+
+    later('item/started', { ...ids, turnId: 'turn-x', item: activity('completed') });
+
+    await vi.waitFor(() => expect(opened(session)).toHaveLength(1));
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
+  });
+
   it('stops a command Codex left running, and says when it runs no such command', async () => {
     const command = { type: 'commandExecution', id: 'bg-1', command: "/bin/zsh -lc 'npm run dev'", cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
     const { codex, session, ids, later } = await leaveRunning((turn) => turn.started(command));

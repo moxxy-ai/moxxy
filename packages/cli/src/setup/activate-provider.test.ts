@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Session, silentLogger } from '@moxxy/core';
 import {
   definePlugin,
@@ -77,7 +77,7 @@ describe('activateProvider', () => {
       providerConfig: {},
     });
     const expected = { option: true, credential: 'ready', cwd: session.cwd };
-    expect(result.activated).toEqual({ name: 'custom', cfg: expected });
+    expect(result.activated?.name).toBe('custom');
     expect(resolveCredentials).toHaveBeenCalledWith(expect.objectContaining({
       providerConfig: { option: true }, host: { cwd: session.cwd },
     }));
@@ -127,6 +127,74 @@ describe('activateProvider and the providers a session does not start on', () =>
     expect(session.readyProviders).toBeUndefined();
     expect(session.getInfo().readyProviders).toEqual(['chosen']);
     expect(await session.credentialResolver?.('signed-in')).toEqual({});
+  });
+});
+
+describe('activateProvider on an agent that does not say whether it is signed in', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function withAgent(signIn: () => Promise<Record<string, unknown>>) {
+    vi.useFakeTimers();
+    const session = makeSession([
+      defineProvider({ ...testProvider('claude-code'), agentName: 'Claude', resolveCredentials: signIn }),
+      testProvider('fallback'),
+    ]);
+    let done = false;
+    const activate = (deferReadiness: boolean) => {
+      const activation = activateProvider({
+        ...baseArgs,
+        session,
+        config: {
+          plugins: { provider: { default: 'claude-code', fallbacks: ['fallback'], items: { fallback: { config: { apiKey: 'sk-test' } } } } },
+        },
+        providerConfig: {},
+        deferReadiness,
+      });
+      void activation.then(() => (done = true));
+      return activation;
+    };
+    return { session, activate, isDone: () => done };
+  }
+
+  it('starts on it after 10 seconds, and not on a fallback the person did not pick', async () => {
+    const { session, activate, isDone } = withAgent(() => new Promise(() => undefined));
+
+    const activation = activate(true);
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(isDone()).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect((await activation).activated?.name).toBe('claude-code');
+    expect(session.providers.getActiveName()).toBe('claude-code');
+    expect(session.getInfo().readyProviders).toEqual([]);
+    expect(
+      session.requirements.check([{ kind: 'runtime', name: 'auth:provider:claude-code', state: 'ready' }]).ready,
+    ).toBe(false);
+  });
+
+  it('takes the fallback, as before, when the agent says in time that it is signed out', async () => {
+    const { session, activate } = withAgent(async () => {
+      throw new Error('signed out');
+    });
+
+    await activate(true);
+
+    expect(session.providers.getActiveName()).toBe('fallback');
+  });
+
+  it('waits for the answer when the start is for one request, which needs the agent anyway', async () => {
+    let signedIn = (_config: Record<string, unknown>): void => undefined;
+    const { session, activate, isDone } = withAgent(() => new Promise((resolve) => (signedIn = resolve)));
+
+    const activation = activate(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(isDone()).toBe(false);
+    signedIn({});
+    await activation;
+
+    expect(session.getInfo().readyProviders).toContain('claude-code');
   });
 });
 

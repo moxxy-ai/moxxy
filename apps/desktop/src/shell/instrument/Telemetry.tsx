@@ -4,6 +4,7 @@ import { chatStore, useContextUsage, type TokenSummary } from '@moxxy/client-cor
 import { accountLimitText } from '@moxxy/chat-model';
 import type { SessionInfo } from '../../chat/agent-picker/types';
 import { ProviderModelGrid } from '../../chat/agent-picker/ProviderModelGrid';
+import type { AwaitedAnswer } from '../../chat/agent-picker/useOwnAgentAnswer';
 import { ModelTuning } from '../../chat/agent-picker/ModelTuning';
 import { useModelTuning } from '../../chat/agent-picker/useModelTuning';
 import { UsagePanel } from '../../chat/composer/UsagePanel';
@@ -45,6 +46,8 @@ export function Telemetry({
   catalogWorkspaceId = workspaceId,
   info,
   selectedModel,
+  awaitedProvider = null,
+  ownAgentAnswer = null,
   disabled,
   onPick,
 }: {
@@ -52,6 +55,10 @@ export function Telemetry({
   readonly catalogWorkspaceId?: string;
   readonly info: SessionInfo;
   readonly selectedModel: string | null;
+  /** The provider a switch waits for; the chat stays on its model until that one answers. */
+  readonly awaitedProvider?: string | null;
+  /** Set while the agent the chat runs on has not said whether it is signed in. */
+  readonly ownAgentAnswer?: AwaitedAnswer | null;
   readonly disabled: boolean;
   readonly onPick: (provider: string, model: string | null, contextWindow?: number) => void;
 }): JSX.Element {
@@ -66,6 +73,7 @@ export function Telemetry({
   // A runner too old to name that model is shown by its provider.
   const model = running ?? info.activeProvider ?? 'model';
   const mode = info.activeMode ?? null;
+  const wait = waitNotice(info, awaitedProvider, ownAgentAnswer, model);
   const fraction = usage.fraction;
   const prompt = usage.summary.totalPrompt;
   const output = usage.summary.totalOutput;
@@ -80,9 +88,9 @@ export function Telemetry({
         disabled={disabled}
         onClick={() => setOpen(true)}
         aria-label={
-          fraction != null
-            ? `Context ${Math.round(fraction * 100)}% used, model ${model} — open model and usage`
-            : `Model ${model} — open model and usage`
+          (fraction != null ? `Context ${Math.round(fraction * 100)}% used, model ${model}` : `Model ${model}`) +
+          (wait ? `, ${wait.spoken}` : '') +
+          ' — open model and usage'
         }
       >
         {fraction != null && (
@@ -127,6 +135,17 @@ export function Telemetry({
             {mode && <small> · {mode}</small>}
           </span>
         </span>
+        {wait && (
+          <span
+            className="tele__cell anim-fade-in tip"
+            data-cell="wait"
+            data-tip-side="bottom"
+            data-tip={wait.tip}
+          >
+            {wait.loading && <span className="wait-ring" aria-hidden />}
+            <span className="tele__v">{wait.text}</span>
+          </span>
+        )}
       </button>
       {open && (
         <Modal title="Model & usage" width={620} onClose={() => setOpen(false)}>
@@ -146,6 +165,7 @@ export function Telemetry({
                 providers={info.providers}
                 activeProvider={info.activeProvider}
                 activeModel={selectedModel}
+                activeAnswer={ownAgentAnswer}
                 onPick={(p, m) => {
                   onPick(p, m);
                   setOpen(false);
@@ -164,6 +184,42 @@ export function Telemetry({
       )}
     </>
   );
+}
+
+interface WaitNotice {
+  readonly text: string;
+  /** The same inside the button's accessible name. */
+  readonly spoken: string;
+  readonly tip: string;
+  readonly loading: boolean;
+}
+
+/** What the chat waits for: the provider a switch was asked for, else the agent it runs on. */
+function waitNotice(
+  info: SessionInfo,
+  awaitedProvider: string | null,
+  ownAgentAnswer: AwaitedAnswer | null,
+  model: string,
+): WaitNotice | null {
+  const provider = awaitedProvider ?? (ownAgentAnswer ? info.activeProvider : null);
+  if (!provider) return null;
+  const name = info.providers.find((p) => p.name === provider)?.agentName ?? provider;
+  if (!awaitedProvider && ownAgentAnswer === 'silent') {
+    return {
+      text: `No answer from ${name}`,
+      spoken: `no answer from ${name}`,
+      tip: `${name} has not said yet whether it is signed in. You can pick another model meanwhile.`,
+      loading: false,
+    };
+  }
+  return {
+    text: `Checking ${name}…`,
+    spoken: `checking ${name}`,
+    tip: `Checking whether ${name} is signed in. ${
+      awaitedProvider ? `The chat stays on ${model} until then.` : 'A message you send now waits for the answer.'
+    }`,
+    loading: true,
+  };
 }
 
 /** The precise reading, for the hover. The ticks are the glanceable form; this

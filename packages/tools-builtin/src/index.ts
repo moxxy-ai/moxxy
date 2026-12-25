@@ -39,6 +39,8 @@ export const builtinToolsPlugin = definePlugin({
   hooks: {
     // A background job belongs to its conversation; it must not outlive it.
     onShutdown: (ctx) => backgroundJobs.stopSession(String(ctx.sessionId)),
+    onIdleCheck: (ctx) =>
+      backgroundJobs.running(String(ctx.sessionId)).length > 0 ? 'a background command runs' : undefined,
   },
 });
 

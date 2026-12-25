@@ -45,6 +45,11 @@ export class SessionQuestionsImpl implements SessionQuestions {
     return this.surfaces;
   }
 
+  /** Someone in this process waits for the person's answer, or it is being saved. */
+  get anyOpen(): boolean {
+    return this.waiting.size > 0 || this.saving.size > 0;
+  }
+
   attachSurface({ envShare = false } = {}): () => void {
     this.surfaces += 1;
     if (envShare) this.envSurfaces += 1;

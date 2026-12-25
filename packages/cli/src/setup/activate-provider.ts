@@ -5,6 +5,7 @@ import { MoxxyError, type CredentialResolver } from '@moxxy/sdk';
 import { refreshProviderReadiness } from '@moxxy/runner';
 import { resolveProviderCredentials } from '../provider-credentials.js';
 import { providerDefault, providerItem, providerSlot } from './resolve-plugins-tree.js';
+import { signInAtStart, type StartSignIn } from './start-sign-in.js';
 import {
   RETIRED_PROVIDER_NO_CODEX,
   RETIRED_PROVIDER_NOTICE,
@@ -35,7 +36,7 @@ export interface ActivateProviderArgs {
 }
 
 export interface ActivateProviderResult {
-  readonly activated: { name: string; cfg: Record<string, unknown> } | null;
+  readonly activated: { readonly name: string } | null;
   readonly credentialResolver: CredentialResolver;
   /** The config still named the retired ChatGPT sign-in, replaced at boot. */
   readonly retiredReplaced: boolean;
@@ -49,8 +50,10 @@ export interface ActivateProviderResult {
  *
  * Also installs `credentialResolver` + `readyProviders` on the session so
  * runtime provider switches can re-resolve credentials before calling
- * setActive. `deferReadiness` leaves `readyProviders` unset for a caller that
- * checks the other providers itself, once it can already be used.
+ * setActive. `deferReadiness` is for a caller that checks the other providers
+ * itself, once it can already be used: it leaves `readyProviders` unset, and an
+ * agent that takes too long to answer is activated before it has (see
+ * {@link signInAtStart}). That agent did not refuse, so no fallback replaces it.
  */
 export async function activateProvider(args: ActivateProviderArgs): Promise<ActivateProviderResult> {
   const { session, config, vault, providerConfig, skipKeyPrompt, logger, progress, onProgress } = args;
@@ -79,7 +82,7 @@ export async function activateProvider(args: ActivateProviderArgs): Promise<Acti
     return effective;
   };
 
-  let activated: { name: string; cfg: Record<string, unknown> } | null = null;
+  let activated: (StartSignIn & { readonly name: string }) | null = null;
   let lastErr: unknown = null;
 
   if (args.skipProviderActivation) {
@@ -99,11 +102,11 @@ export async function activateProvider(args: ActivateProviderArgs): Promise<Acti
       try {
         const def = session.providers.list().find((provider) => provider.name === candidate);
         if (!def) throw new Error(`Provider "${candidate}" is not registered.`);
-        const resolved = await resolveProviderCredentials(def, vault, { cwd: session.cwd }, {
+        const credentials = resolveProviderCredentials(def, vault, { cwd: session.cwd }, {
           providerConfig: effectiveProviderConfig(candidate),
           interactive,
         });
-        activated = { name: candidate, cfg: resolved };
+        activated = { name: candidate, ...(await signInAtStart(session, candidate, credentials, args.deferReadiness === true)) };
         break;
       } catch (err) {
         lastErr = err;
@@ -139,7 +142,10 @@ export async function activateProvider(args: ActivateProviderArgs): Promise<Acti
       throw noProviderError(candidates, lastErr);
     }
   } else {
-    session.providers.setActive(activated.name, activated.cfg);
+    activated.activate();
+    if (!activated.answered) {
+      logger.warn('starting before the agent has said whether it is signed in', { provider: activated.name });
+    }
     if (activated.name !== primaryProvider) {
       logger.warn('using fallback provider', { primary: primaryProvider, active: activated.name });
     }
@@ -164,7 +170,7 @@ export async function activateProvider(args: ActivateProviderArgs): Promise<Acti
   // Probe each registered provider for credential readiness so the TUI
   // /model picker can flag unconfigured ones. Non-interactive: a failure
   // leaves the provider out of the ready set.
-  if (activated) session.requirements.setRuntime(`auth:provider:${activated.name}`, 'ready');
+  if (activated?.answered) session.requirements.setRuntime(`auth:provider:${activated.name}`, 'ready');
   if (!args.deferReadiness) await refreshProviderReadiness(session);
 
   return { activated, credentialResolver, retiredReplaced: retired.replaced };

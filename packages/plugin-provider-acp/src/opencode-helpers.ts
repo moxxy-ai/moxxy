@@ -80,6 +80,11 @@ export class OpenCodeHelpers {
     return [...this.helpers.values()].flatMap((helper) => (helper.background && !helper.done ? [{ id: helper.callId, kind: 'agent' as const, label: helper.label }] : []));
   }
 
+  /** Whether OpenCode's events named the subagent of the `task` call `callId`, so its end is heard. */
+  knows(callId: string): boolean {
+    return [...this.helpers.values()].some((helper) => helper.callId === callId);
+  }
+
   /** Whether the subagent of the `task` call `callId` works in the background. */
   inBackground(callId: string): boolean {
     for (const helper of this.helpers.values()) if (helper.callId === callId) return helper.background;

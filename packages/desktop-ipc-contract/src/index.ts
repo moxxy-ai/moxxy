@@ -134,6 +134,7 @@ export type {
   ActiveTurnSnapshot,
   UnsentMessage,
   UnsentMessages,
+  WindowChats,
 } from './chat.js';
 export type {
   ChatMediaFile,

@@ -22,6 +22,7 @@ import { ClientHistory } from './history-replay.js';
 import { JsonRpcPeer } from './jsonrpc.js';
 import type { Transport, TransportServer } from './transport.js';
 import { createUnixSocketServer } from './unix-socket.js';
+import { SIGN_IN_CHECK_LIMIT_MS, providerSignIns } from './provider-readiness.js';
 import { SpokenExchanges } from './spoken-exchanges.js';
 import { runnerSocketPath } from './socket-path.js';
 import { handleComputerApprovalFocus, handleComputerControl, handleComputerSnapshot } from './handlers/computer-handlers.js';
@@ -150,6 +151,7 @@ export class RunnerServer {
   private readonly infoUnsub: () => void;
   private readonly activityUnsub: () => void;
   private readonly surfacesUnsub: () => void;
+  private readonly signInsUnsub: () => void;
   /** The Computer Use service this runner pushes changes from; a plugin reload may replace it. */
   private computerService: ComputerControlService | undefined;
   private computerUnsub: () => void = () => undefined;
@@ -162,23 +164,12 @@ export class RunnerServer {
   private fallbackPermission: PermissionResolver;
   private fallbackApproval: ApprovalResolver | null;
   private closed = false;
-  /**
-   * Serializes this runner's multi-await readiness recompute
-   * ({@link handleProviderRefreshReady}): it sequentially probes each
-   * provider's credentials then assigns `session.readyProviders` in one shot,
-   * so without a per-instance mutex two overlapping refreshes (or a setActive
-   * landing mid-probe) could let the slower one's stale set clobber the newer
-   * state. Provider/mode persistence now writes single fields through
-   * @moxxy/config's own mutexed writers (no whole-file RMW), so it no longer
-   * needs this lock.
-   */
-  private readonly prefsMutex = createMutex();
   /** The first look at every provider's sign-in, while it runs (see {@link checkProviders}). */
   private checkingProviders: Promise<void> = Promise.resolve();
   /**
    * The shared context handed to every per-domain handler module under
    * `handlers/`. The handlers used to be private methods on this class closing
-   * over `this`; they now take this slice (session + prefs mutex + the
+   * over `this`; they now take this slice (session + the
    * broadcast-snapshot helper) so each domain lives in its own file while this
    * class keeps the dispatch wiring + turn/attach/resolver logic.
    */
@@ -187,10 +178,11 @@ export class RunnerServer {
   constructor(
     private readonly session: Session,
     private readonly transport: TransportServer,
+    signInCheckLimitMs = SIGN_IN_CHECK_LIMIT_MS,
   ) {
     this.handlerCtx = {
       session,
-      prefsMutex: this.prefsMutex,
+      signInCheckLimitMs,
       broadcastInfo: () => this.broadcastInfo(),
       spokenExchanges: new SpokenExchanges(session, () => this.turnControllers.size > 0),
     };
@@ -235,6 +227,8 @@ export class RunnerServer {
     this.surfacesUnsub = session.surfaces.onData((data) =>
       this.broadcast(RunnerNotification.SurfaceData, { data }),
     );
+    // What a provider says about its sign-in reaches every client when it says it.
+    this.signInsUnsub = providerSignIns(session).onChange(() => this.broadcastInfo());
     this.watchComputerControl();
   }
 
@@ -257,12 +251,31 @@ export class RunnerServer {
 
   /**
    * Check every provider's sign-in with the socket already open, for a host
-   * that did not wait for it while booting. Until it is done only the active
-   * provider counts as ready; the result reaches every client as `info.changed`.
+   * that did not wait for it while booting. Until a provider has answered, it
+   * does not count as ready; each answer that changes something reaches every
+   * client as `info.changed`.
    */
   async checkProviders(): Promise<void> {
     this.checkingProviders = handleProviderRefreshReady(this.handlerCtx).then(() => undefined);
     await this.checkingProviders;
+  }
+
+  /** Tell every attached client what this process offers by now, such as a command registered since they attached. */
+  announce(): void {
+    this.broadcastInfo();
+  }
+
+  /**
+   * What only the server sees still needs this process, when a client asks
+   * whether it may end (see `release.ts`): clients besides the one that asks,
+   * and calls besides the question itself.
+   */
+  inUse(): ReadonlyArray<string> {
+    const answering = [...this.clients].reduce((sum, client) => sum + client.peer.answering, 0);
+    return [
+      ...(this.clients.size > 1 ? ['another client is attached'] : []),
+      ...(answering > 1 ? ['a call is being answered'] : []),
+    ];
   }
 
   async close(): Promise<void> {
@@ -274,6 +287,7 @@ export class RunnerServer {
     this.infoUnsub();
     this.activityUnsub();
     this.surfacesUnsub();
+    this.signInsUnsub();
     this.computerUnsub();
     abortActiveSyntheses();
     void this.session.surfaces.closeAll();
@@ -395,8 +409,9 @@ export class RunnerServer {
       );
     }
     // The desktop reads the sign-ins again on every `info.changed`, so it may
-    // come in before they are known. Others decide on what they get here: a bot
-    // told "not connected" would answer on the default model instead of its own.
+    // come in before they are known. Others wait for them, up to the limit, as
+    // they decide on what they get here: a bot told "not connected" would answer
+    // on the default model instead of its own.
     if (params.role !== DESKTOP_ROLE) await this.checkingProviders.catch(() => undefined);
     if (client.peer.isClosed) throw new Error('connection closed');
     client.role = params.role;
@@ -800,7 +815,11 @@ function defaultApproval(request: ApprovalRequest): ApprovalDecision {
  */
 export async function startRunnerServer(
   session: Session,
-  opts: { readonly socketPath?: string; readonly transport?: TransportServer } = {},
+  opts: {
+    readonly socketPath?: string;
+    readonly transport?: TransportServer;
+    readonly signInCheckLimitMs?: number;
+  } = {},
 ): Promise<RunnerServer> {
   const transport =
     opts.transport ??
@@ -811,5 +830,5 @@ export async function startRunnerServer(
   // first. Active-transcriber selection is a per-client / per-flow
   // concern; the runner's handleTranscribe handles fallback at
   // request time instead.
-  return new RunnerServer(session, transport);
+  return new RunnerServer(session, transport, opts.signInCheckLimitMs);
 }

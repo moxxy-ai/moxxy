@@ -118,6 +118,29 @@ describe('AgentCliWatch', () => {
     expect(watch.report('opencode')).toMatchObject({ state: 'current' });
   });
 
+  it('says what an agent answered though another never does, and still checks it an hour later', async () => {
+    vi.useFakeTimers();
+    let installed = '0.155.1';
+    const hangs = vi.fn(() => new Promise<AgentCliReport>(() => undefined));
+    const watch = new AgentCliWatch(
+      () => [agent('claude-code', hangs), agent('codex-agent', async () => report('update-available', installed))],
+      silentLogger,
+    );
+    const heard: Array<string | null | undefined> = [];
+    watch.onChange(() => heard.push(watch.report('codex-agent')?.installed));
+
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard).toEqual(['0.155.1']);
+    installed = '0.162.1';
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+
+    expect(heard).toEqual(['0.155.1', '0.162.1']);
+    // Its first check still runs, so no second one is started beside it.
+    expect(hangs).toHaveBeenCalledTimes(1);
+    watch.stop();
+  });
+
   it('asks the registry again only when told to', async () => {
     const seen: Array<boolean | undefined> = [];
     const watch = new AgentCliWatch(

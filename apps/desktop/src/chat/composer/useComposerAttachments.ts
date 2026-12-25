@@ -16,13 +16,9 @@ import { useCallback, useEffect, useState, type ClipboardEvent } from 'react';
 import { api, toErrorMessage } from '@moxxy/client-core';
 import { attachmentSizeProblem, isImageFileName } from '@moxxy/desktop-ipc-contract';
 import { FILE_INSERT_EVENT, type FileInsertDetail } from '@/shell/WorkspaceFiles';
+import type { ComposerAttachment } from './composer-attachment';
 import { FILES_DROP_EVENT, type DroppedFiles } from './dropped-files';
 import { useSessionFiles } from './sessionDrafts';
-
-export interface ComposerAttachment {
-  readonly path: string;
-  readonly name: string;
-}
 
 export type ComposerPasteTarget = HTMLInputElement | HTMLTextAreaElement;
 

@@ -8,6 +8,7 @@ import {
 import type { MoxxyConfig } from '@moxxy/config';
 import type { VaultStore } from '@moxxy/plugin-vault';
 import { installPluginPackagePinned, setPluginEnabled } from '@moxxy/plugin-plugins-admin';
+import { providerSignIns } from '@moxxy/runner';
 import { resolveProvider } from '../provision/provider-catalog.js';
 import { validateProviderKey } from '../validate-key.js';
 import { canonicalKey } from '../provider-keys.js';
@@ -40,11 +41,6 @@ export function buildProviderSetupView(opts: BuildProviderSetupOptions): Provide
 
   const registered = (providerId: string) =>
     session.providers.list().find((p) => p.name === providerId);
-
-  const markReady = (providerId: string): void => {
-    session.requirements.setRuntime(`auth:provider:${providerId}`, 'ready');
-    session.readyProviders?.add(providerId);
-  };
 
   return {
     authKind: (providerId) => {
@@ -81,7 +77,7 @@ export function buildProviderSetupView(opts: BuildProviderSetupOptions): Provide
 
     saveKey: async (providerId, key) => {
       await vault.set(canonicalKey(providerId), key, [providerId]);
-      markReady(providerId);
+      providerSignIns(session).markReady(providerId);
     },
 
     loginOAuth: async (providerId, io, opts) => {
@@ -106,7 +102,7 @@ export function buildProviderSetupView(opts: BuildProviderSetupOptions): Provide
         ? channelAuthContext(vault, io, headless, effectiveProviderConfig)
         : buildProviderAuthContext(vault, { headless, providerConfig: effectiveProviderConfig });
       const result = await def.auth.login(ctx);
-      markReady(providerId);
+      providerSignIns(session).markReady(providerId);
       return result;
     },
   };

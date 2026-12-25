@@ -23,7 +23,7 @@ export async function openRunner(session: Session, opts: OpenRunnerOptions): Pro
  * Which other providers are signed in, and after that where the agent
  * connections' CLIs stand (now and every hour). In that order, not together:
  * both start every agent's CLI. Settles, never rejecting, once the sign-ins
- * are known.
+ * are known or nobody waits for them any longer.
  */
 export async function checkAgents(
   session: Session,

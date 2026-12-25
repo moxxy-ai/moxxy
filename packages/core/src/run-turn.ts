@@ -57,6 +57,7 @@ export async function* runTurn(
   // Sub-agents the turn starts get the same tools: a withheld one is off for the whole request.
   const tools = withheld.length > 0 ? withoutTools(session.tools, withheld) : session.tools;
 
+  session.runningTurns?.add(turnId);
   try {
     await session.log.append({
       type: 'user_prompt',
@@ -254,6 +255,7 @@ export async function* runTurn(
         /* unregistered target — leave the active mode unchanged */
       }
     }
+    session.runningTurns?.delete(turnId);
   }
 
   if (strategyError) throw strategyError;

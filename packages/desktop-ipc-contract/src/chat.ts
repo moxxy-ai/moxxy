@@ -56,3 +56,13 @@ export interface UnsentMessages {
   /** In the field of its chat, not sent by the person. */
   readonly written: ReadonlyArray<UnsentMessage>;
 }
+
+/** What one window does with chats. Each window has its own queue and its own
+ *  chat on screen, so nobody else can tell. */
+export interface WindowChats {
+  readonly window: 'main' | 'focus';
+  /** The chat it shows. */
+  readonly shown: string | null;
+  /** The chats whose messages wait in it. */
+  readonly waiting: ReadonlyArray<string>;
+}

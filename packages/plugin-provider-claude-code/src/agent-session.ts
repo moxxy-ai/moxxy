@@ -152,6 +152,8 @@ type Item =
   | { readonly kind: 'moxxy-tool'; readonly call: AgentToolCall; readonly resolve: (outcome: AgentToolOutcome) => void };
 
 const NOT_IN_A_TURN = 'Nobody is in the Moxxy conversation right now to answer this.';
+/** Claude's tools that set it to come back to the session (`/loop` uses them too). */
+const COMES_BACK_TOOLS: ReadonlySet<string> = new Set(['ScheduleWakeup', 'CronCreate']);
 const NO_RULES_YET = 'Moxxy could not check this call against its rules: no turn has run in this conversation yet.';
 /** Moxxy's record of the conversation goes first, on its own (and `/goal` must start the person's message). */
 /** Claude Code reads `.claude/skills` itself (project and home), never `.agents/skills`. */
@@ -198,6 +200,8 @@ export class ClaudeAgentSession implements LiveSession {
   private agentTurnPending = false;
   /** When Claude set itself to come back, as its last `Stop` said. */
   private wakeups: AgentScheduledWakeup[] = [];
+  /** Claude set itself a time to come back and no `Stop` has said when (it was stopped, or is too old to say). */
+  private wakeupUnsaid = false;
   /** Claude's tasks by id, named as they started, to say which one finished. */
   private readonly taskNames = new Map<string, string>();
   /** The task whose end Claude takes up next, once it finished in the background. */
@@ -425,6 +429,14 @@ export class ClaudeAgentSession implements LiveSession {
     if (task === undefined || !this.alive) return false;
     await this.query.stopTask(task);
     return true;
+  }
+
+  /** What Claude still does, or set itself to do, with no Moxxy turn running. */
+  inUse(): string | undefined {
+    if (!this.alive) return undefined;
+    if (this.owesResult || this.agentTurnPending) return 'its agent is in a turn';
+    if (this.background.running) return 'its agent works in the background';
+    return this.wakeupUnsaid || this.wakeups.length > 0 ? 'its agent set itself to come back' : undefined;
   }
 
   async close(): Promise<void> {
@@ -678,7 +690,10 @@ export class ClaudeAgentSession implements LiveSession {
   /** Claude ended a turn: what it set itself to come back for is said again, whenever it changed. */
   private async onStop(input: ClaudeStopInput): Promise<Record<string, never>> {
     // An older Claude does not say; nothing is listed rather than a guess.
-    if (input.session_crons) this.setWakeups(wakeupsOf(input.session_crons, Date.now()));
+    if (input.session_crons) {
+      this.wakeupUnsaid = false;
+      this.setWakeups(wakeupsOf(input.session_crons, Date.now()));
+    }
     return {};
   }
 
@@ -690,6 +705,7 @@ export class ClaudeAgentSession implements LiveSession {
 
   private onPreToolUse(name: string, input: unknown, callId: string, inSubagent: boolean): Promise<ClaudePreToolUseOutput> {
     if (name.startsWith(MOXXY_TOOL_PREFIX)) return Promise.resolve({});
+    if (COMES_BACK_TOOLS.has(name)) this.wakeupUnsaid = true;
     if (!this.inTurn) return this.checkRulesBetweenTurns(name, input, callId);
     return new Promise((resolve) => this.inbox.push({ kind: 'hook', callId, name, input, inSubagent, resolve }));
   }

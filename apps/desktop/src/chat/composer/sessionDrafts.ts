@@ -6,7 +6,7 @@
  */
 import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import type { UnsentMessage } from '@moxxy/desktop-ipc-contract';
-import type { ComposerAttachment } from './useComposerAttachments';
+import type { ComposerAttachment } from './composer-attachment';
 
 function keptPerSession<T extends { readonly length: number }>(empty: T) {
   const kept = new Map<string, T>();

@@ -1,5 +1,5 @@
 import { definePlugin } from '@moxxy/sdk';
-import { buildTerminalSurface, buildTerminalTool, closeAllTerminals } from './terminal.js';
+import { anyTerminalInUse, buildTerminalSurface, buildTerminalTool, closeAllTerminals } from './terminal.js';
 
 export {
   buildTerminalSurface,
@@ -19,6 +19,7 @@ export function buildTerminalPlugin() {
         // Kill the shared shell(s) with the session so no orphan PTY lingers.
         closeAllTerminals();
       },
+      onIdleCheck: () => (anyTerminalInUse() ? 'a terminal runs' : undefined),
     },
   });
 }

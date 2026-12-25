@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { readSessionIndex, Session, silentLogger } from '@moxxy/core';
 import { definePlugin, defineProvider } from '@moxxy/sdk';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { removeDirSync } from '@moxxy/vitest-preset/fs';
 
 import { applySessionHeaderPreferences } from './session-header-preferences';
@@ -122,6 +122,62 @@ describe('applySessionHeaderPreferences in a conversation nothing happened in', 
       if (originalMoxxyHome === undefined) delete process.env.MOXXY_HOME;
       else process.env.MOXXY_HOME = originalMoxxyHome;
     }
+  });
+});
+
+describe('applySessionHeaderPreferences on an agent that does not say whether it is signed in', () => {
+  const sessionId = '01SESSIONHEADERSILENT00000';
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(path.join(os.tmpdir(), 'moxxy-session-header-'));
+    vi.stubEnv('MOXXY_HOME', home);
+    mkdirSync(path.join(home, 'sessions'));
+    const header = {
+      id: sessionId, cwd: home, startedAt: '2026-06-16T00:00:00.000Z', lastActivity: '2026-06-16T00:00:01.000Z',
+      eventCount: 3, firstPrompt: 'hello', provider: 'claude-code', model: 'haiku',
+    };
+    writeFileSync(path.join(home, 'sessions', `${sessionId}.meta.json`), JSON.stringify(header));
+    writeFileSync(path.join(home, 'sessions', `${sessionId}.jsonl`), '');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    removeDirSync(home);
+  });
+
+  it("opens the conversation on its own agent and model after 10 seconds, not on the default provider's", async () => {
+    const session = new Session({ cwd: home, logger: silentLogger });
+    session.pluginHost.registerStatic(
+      definePlugin({
+        name: '@test/silent-agent',
+        providers: [defineProvider({ ...providerDef('claude-code', ['haiku']), agentName: 'Claude' }), providerDef('default', ['other'])],
+      }),
+    );
+    session.providers.setActive('default');
+    let asked = false;
+    const restored = applySessionHeaderPreferences(
+      session,
+      sessionId,
+      () => {
+        asked = true;
+        return new Promise(() => undefined);
+      },
+      silentLogger,
+      { openSoon: true },
+    );
+    await vi.waitUntil(() => asked);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await restored;
+
+    expect(session.providers.getActiveName()).toBe('claude-code');
+    expect(session.lastResolvedModel).toBe('haiku');
+    // The default provider answered before, so it can be switched to.
+    expect(session.getInfo().readyProviders).toEqual(['default']);
+    await session.close();
   });
 });
 

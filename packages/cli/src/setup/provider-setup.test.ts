@@ -10,7 +10,10 @@ vi.mock('@moxxy/plugin-plugins-admin', async (importOriginal) => {
   };
 });
 
+import { Session, silentLogger } from '@moxxy/core';
 import { installPluginPackagePinned } from '@moxxy/plugin-plugins-admin';
+import { refreshProviderReadiness } from '@moxxy/runner';
+import { defineProvider } from '@moxxy/sdk';
 import { buildProviderSetupView } from './provider-setup.js';
 
 interface FakeDef {
@@ -23,7 +26,8 @@ interface FakeDef {
 function fakeSession(defs: FakeDef[]) {
   const runtime = new Map<string, string>();
   return {
-    providers: { list: () => defs },
+    providers: { list: () => defs, getActiveName: () => null },
+    signal: new AbortController().signal,
     readyProviders: new Set<string>(),
     requirements: { setRuntime: (k: string, v: string) => runtime.set(k, v) },
     pluginHost: { reload: vi.fn(async () => undefined) },
@@ -86,6 +90,23 @@ describe('buildProviderSetupView', () => {
     expect(vault.set).toHaveBeenCalledWith('ANTHROPIC_API_KEY', 'sk-ant-123', ['anthropic']);
     expect(session.readyProviders.has('anthropic')).toBe(true);
     expect(session._runtime.get('auth:provider:anthropic')).toBe('ready');
+  });
+
+  it('saveKey outlasts a sign-in check from before it that says "signed out" only now', async () => {
+    const session = new Session({ cwd: process.cwd(), logger: silentLogger });
+    session.providers.register(defineProvider({ name: 'anthropic', models: [], createClient: () => ({}) as never }));
+    let sayNoKey = (): void => undefined;
+    session.credentialResolver = () =>
+      new Promise((_resolve, reject) => (sayNoKey = () => reject(new Error('no key'))));
+    await refreshProviderReadiness(session, 1);
+    const view = buildProviderSetupView({ session, vault: fakeVault() as never });
+
+    await view.saveKey('anthropic', 'sk-ant-123');
+    sayNoKey();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(session.getInfo().readyProviders).toEqual(['anthropic']);
+    await session.close();
   });
 
   it('loginOAuth rejects a non-OAuth provider and routes io into the auth context', async () => {

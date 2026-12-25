@@ -91,7 +91,8 @@ export function ConnectionBridge(): null {
       workspaceId: string,
       phase: ConnectionPhase,
     ): void => {
-      const prev = connectionStore.get(workspaceId);
+      // The next start of a chat that gave its process back is a first one, not a repair.
+      const prev = phase.phase === 'idle' ? null : connectionStore.get(workspaceId);
       connectionStore.setSnapshot(workspaceId, {
         phase,
         // Prefer values carried by the fresh phase over the previous

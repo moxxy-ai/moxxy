@@ -12,6 +12,7 @@ export const agent: AcpAgentSpec = {
   loginCommand: 'agy acp --login',
   mcpServerName: 'moxxy',
   catalog: true,
+  hidesBackgroundWork: true,
   // agy saves an MCP server's instructions to a file the model opens only when it looks up a tool.
   rulesWithFirstMessage: true,
   interactiveMode: 'default',
@@ -96,5 +97,8 @@ export default definePlugin({
   name: '@moxxy/plugin-provider-antigravity',
   version: '0.0.0',
   providers: [antigravityProvider],
-  hooks: { onShutdown: (ctx) => sessions().close(String(ctx.sessionId)) },
+  hooks: {
+    onShutdown: (ctx) => sessions().close(String(ctx.sessionId)),
+    onIdleCheck: (ctx) => sessions().inUse(String(ctx.sessionId)),
+  },
 });

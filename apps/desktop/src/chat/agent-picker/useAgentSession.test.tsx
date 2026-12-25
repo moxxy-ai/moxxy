@@ -4,7 +4,9 @@ import { __setApiOverride, chatStore, connectionStore } from '@moxxy/client-core
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { useAgentSession, type ModelOwner } from './useAgentSession';
 import { setModelPreference } from './modelPreferences';
-import type { SessionInfo } from './types';
+import { __resetToastsForTests, getToasts } from '../../notices/toast-store';
+import type { AgentCliReport } from '@moxxy/sdk';
+import { SESSION_INFO_REFRESH_EVENT, type SessionInfo } from './types';
 
 const info: SessionInfo = {
   providers: [{ name: 'codex-agent', models: [{ id: 'gpt-5' }] }],
@@ -31,6 +33,11 @@ function Probe({
       <span>{agent.info.activeProvider}</span>
       <span data-testid="mode">{agent.info.activeMode}</span>
       <span data-testid="selected-model">{agent.selectedModel ?? 'default'}</span>
+      <span data-testid="waiting-for">{agent.awaitedProvider ?? 'nobody'}</span>
+      <span data-testid="own-agent">{agent.ownAgentAnswer ?? 'ready'}</span>
+      <button type="button" onClick={() => void agent.onPickProviderModel('openai', 'gpt-6-luna')}>
+        pick openai
+      </button>
       <button type="button" onClick={() => void agent.onPickProviderModel('codex-agent', 'gpt-5')}>
         pick
       </button>
@@ -64,6 +71,7 @@ afterEach(() => {
   __setApiOverride(null);
   connectionStore.setActive(null);
   localStorage.clear();
+  __resetToastsForTests();
 });
 
 describe('useAgentSession', () => {
@@ -188,6 +196,160 @@ describe('useAgentSession', () => {
       contextWindow: 200_000,
     }));
     expect(chatStore.getModelContextWindow('custom-model-context')).toBe(200_000);
+  });
+
+  it('says why when a switch to another provider is refused, and keeps the model the chat is on', async () => {
+    const refusal = 'Codex has not said yet whether it is signed in. Try again in a moment.';
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === 'session.info') return { ...info, activeProvider: 'openai' };
+      if (cmd === 'session.setProvider') throw new Error(refusal);
+      if (cmd === 'session.setModel') return undefined;
+      throw new Error(`unexpected ${cmd}`);
+    });
+    __setApiOverride({ invoke, subscribe: () => () => {} } as unknown as MoxxyApi);
+
+    render(<Probe workspaceId="refused-switch" disabled={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pick' }));
+
+    await waitFor(() =>
+      expect(getToasts()).toMatchObject([{ tone: 'error', title: 'The model was not changed', body: refusal }]),
+    );
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('session.setModel');
+    expect(chatStore.getModel('refused-switch')).toBeNull();
+  });
+
+  /** The chat runs on openai; a switch to the agent waits until the test answers it. */
+  function holdAgentSwitch() {
+    let answer: { readonly signedIn: () => void; readonly refused: (why: string) => void } | null = null;
+    const invoke = vi.fn(async (cmd: string, args?: unknown) => {
+      if (cmd === 'session.info') return { ...info, activeProvider: 'openai' };
+      if (cmd === 'session.setModel') return undefined;
+      if (cmd !== 'session.setProvider') throw new Error(`unexpected ${cmd}`);
+      if ((args as { provider: string }).provider === 'openai') return undefined;
+      return new Promise<void>((resolve, reject) => {
+        answer = { signedIn: resolve, refused: (why) => reject(new Error(why)) };
+      });
+    });
+    __setApiOverride({ invoke, subscribe: () => () => {} } as unknown as MoxxyApi);
+    return { invoke, answer: () => answer! };
+  }
+
+  it('names the provider a switch waits for, only when it takes a moment, and until it answers', async () => {
+    const held = holdAgentSwitch();
+    render(<Probe workspaceId="waiting-switch" disabled={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pick' }));
+    // An answer that comes at once must not flash anything.
+    expect(screen.getByTestId('waiting-for')).toHaveTextContent('nobody');
+    await waitFor(() => expect(screen.getByTestId('waiting-for')).toHaveTextContent('codex-agent'));
+
+    await act(async () => held.answer().signedIn());
+
+    expect(screen.getByTestId('waiting-for')).toHaveTextContent('nobody');
+    await waitFor(() => expect(chatStore.getModel('waiting-switch')).toBe('gpt-5'));
+  });
+
+  it('stops naming it when the switch is refused', async () => {
+    const held = holdAgentSwitch();
+    render(<Probe workspaceId="waiting-refused" disabled={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pick' }));
+    await waitFor(() => expect(screen.getByTestId('waiting-for')).toHaveTextContent('codex-agent'));
+
+    await act(async () => held.answer().refused('Codex has not said yet whether it is signed in.'));
+
+    expect(screen.getByTestId('waiting-for')).toHaveTextContent('nobody');
+    expect(getToasts()).toHaveLength(1);
+  });
+
+  it('shows the wait only in the chat that waits, also after leaving it and coming back', async () => {
+    const held = holdAgentSwitch();
+    const { rerender } = render(<Probe workspaceId="waiting-here" disabled={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pick' }));
+    await waitFor(() => expect(screen.getByTestId('waiting-for')).toHaveTextContent('codex-agent'));
+
+    rerender(<Probe workspaceId="another-chat" disabled={false} />);
+    expect(await screen.findByTestId('waiting-for')).toHaveTextContent('nobody');
+
+    rerender(<Probe workspaceId="waiting-here" disabled={false} />);
+    expect(await screen.findByTestId('waiting-for')).toHaveTextContent('codex-agent');
+    await act(async () => held.answer().signedIn());
+  });
+
+  it('keeps the model picked last when an earlier switch is answered after it, without a word about that one', async () => {
+    const held = holdAgentSwitch();
+    render(<Probe workspaceId="two-picks" disabled={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pick' }));
+    await waitFor(() => expect(screen.getByTestId('waiting-for')).toHaveTextContent('codex-agent'));
+
+    // Back to the provider the chat still runs on: the runner has to hear it, or the first switch would still count.
+    fireEvent.click(screen.getByRole('button', { name: 'pick openai' }));
+    await waitFor(() => expect(chatStore.getModel('two-picks')).toBe('gpt-6-luna'));
+    expect(held.invoke).toHaveBeenCalledWith('session.setProvider', { workspaceId: 'two-picks', provider: 'openai' });
+    expect(screen.getByTestId('waiting-for')).toHaveTextContent('nobody');
+
+    await act(async () => held.answer().refused('Another provider was picked meanwhile.'));
+
+    expect(chatStore.getModel('two-picks')).toBe('gpt-6-luna');
+    expect(getToasts()).toEqual([]);
+  });
+
+  describe('whether the agent the chat runs on has said that it is signed in', () => {
+    const claude = { name: 'claude-code', agentName: 'Claude', models: [{ id: 'claude-haiku-5-5' }] };
+    const onClaude: SessionInfo = { ...info, providers: [claude], activeProvider: 'claude-code', readyProviders: [] };
+
+    it('is being checked until it answers, and after 30 seconds without an answer it is silent', async () => {
+      vi.useFakeTimers();
+      installInfoSequence([onClaude]);
+      render(<Probe workspaceId="own-silent" disabled={false} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByTestId('own-agent')).toHaveTextContent('checking');
+
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+      expect(screen.getByTestId('own-agent')).toHaveTextContent('silent');
+    });
+
+    it('counts the 30 seconds once, also when the chat is read again after a message or was left meanwhile', async () => {
+      vi.useFakeTimers();
+      const invoke = vi.fn(async (_cmd: string, args: { workspaceId: string }) =>
+        args.workspaceId === 'own-counted' ? { ...onClaude, sessionId: 'run-1' } : info,
+      );
+      __setApiOverride({ invoke, subscribe: () => () => {} } as unknown as MoxxyApi);
+      const { rerender } = render(<Probe workspaceId="own-counted" disabled={false} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+
+      rerender(<Probe workspaceId="own-counted" disabled />);
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(screen.getByTestId('own-agent')).toHaveTextContent('checking');
+      rerender(<Probe workspaceId="another-chat" disabled={false} />);
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(screen.getByTestId('own-agent')).toHaveTextContent('ready');
+
+      rerender(<Probe workspaceId="own-counted" disabled={false} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByTestId('own-agent')).toHaveTextContent('silent');
+    });
+
+    it('is ready as soon as the runner says so', async () => {
+      installInfoSequence([onClaude, { ...onClaude, readyProviders: ['claude-code'] }]);
+      render(<Probe workspaceId="own-late" disabled={false} />);
+      await waitFor(() => expect(screen.getByTestId('own-agent')).toHaveTextContent('checking'));
+
+      act(() => void window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT)));
+
+      await waitFor(() => expect(screen.getByTestId('own-agent')).toHaveTextContent('ready'));
+    });
+
+    const report = { agent: 'claude', name: 'Claude', update: { kind: 'none' } } as unknown as AgentCliReport;
+    it.each<[string, SessionInfo]>([
+      ['it is signed out, which the chat says elsewhere', { ...onClaude, providers: [{ ...claude, agentCli: { ...report, signedIn: false } }] }],
+      ['the chat runs on a provider that needs only a key', { ...info, readyProviders: [] }],
+      ['the runner is too old to say', { ...onClaude, readyProviders: undefined }],
+    ])('is not waited for when %s', async (_why, answer) => {
+      installInfoSequence([answer]);
+      render(<Probe workspaceId="own-none" disabled={false} />);
+      expect(await screen.findByTestId('own-agent')).toHaveTextContent('ready');
+    });
   });
 
   it('restores the exact provider model after the desktop restarts', async () => {

@@ -14,7 +14,7 @@
  */
 import { useCallback } from 'react';
 import { sendInMode } from '../modes/send-in-mode';
-import type { ComposerAttachment } from './useComposerAttachments';
+import type { ComposerAttachment } from './composer-attachment';
 
 export interface UseComposerSubmitArgs {
   readonly ready: boolean;

@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   RunnerPool,
+  IdleChats,
   initialRunnerTarget,
   bindWindow,
   registerIpcHandlers,
@@ -157,6 +158,7 @@ const CLERK_PUBLISHABLE_KEY =
   typeof __CLERK_PUBLISHABLE_KEY__ === 'string' ? __CLERK_PUBLISHABLE_KEY__ : '';
 
 let pool: RunnerPool | null = null;
+let idleChats: IdleChats | undefined;
 let mainWindow: BrowserWindow | null = null;
 const realtimeCapture = new RealtimeCaptureController();
 /**
@@ -466,7 +468,7 @@ async function createWindow(): Promise<void> {
   }
 
   if (pool) {
-    const unbind = bindWindow(pool, mainWindow);
+    const unbind = bindWindow(pool, mainWindow, { idleChats });
     mainWindow.on('closed', () => {
       unbind();
       mainWindow = null;
@@ -489,7 +491,7 @@ async function createWindow(): Promise<void> {
      *  abortTurn / …) still goes through the main window's driver. */
     attach: (win: BrowserWindow) => {
       if (!pool) return () => undefined;
-      return bindWindow(pool, win, { claimGlobal: false });
+      return bindWindow(pool, win, { claimGlobal: false, idleChats });
     },
   };
   bindMainWindowFocusDismissal(mainWindow);
@@ -864,6 +866,8 @@ app.whenReady().then(async () => {
   // preparation runs beside the window, and every user-triggered getOrCreate
   // shares the same preparation gate.
   pool = new RunnerPool({ beforeStart: prepareRunnerEnvironment });
+  idleChats = new IdleChats(pool);
+  idleChats.start();
   // No boot-time import step: each runner writes its session's single metadata
   // file directly, and the registry derives the workspace list from those files.
   const desks = new DeskStore();
@@ -907,6 +911,7 @@ app.whenReady().then(async () => {
       setRealtimeCaptureActive: (active) => realtimeCapture.setActive(active),
     },
     browser: browserHost,
+    idleChats,
   });
 
   // The renderer's DeepLinkBridge calls this once on mount: it returns +

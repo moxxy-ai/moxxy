@@ -24,6 +24,8 @@ interface PluginEntry {
   readonly hooks: LifecycleHooks;
 }
 
+const UNKNOWN_USE = 'does not say whether it is in use';
+
 export class HookDispatcherImpl implements HookDispatcher {
   private entries: PluginEntry[] = [];
   private readonly timeoutMs: number;
@@ -102,6 +104,30 @@ export class HookDispatcherImpl implements HookDispatcher {
 
   async dispatchShutdown(ctx: AppContext): Promise<void> {
     for (const e of this.entries) await this.safe(e, 'onShutdown', () => e.hooks.onShutdown?.(ctx));
+  }
+
+  /**
+   * What the plugins still need the process for, asked and answered in one
+   * step, so the caller can act on it before anything else starts.
+   */
+  idleCheck(ctx: AppContext): ReadonlyArray<string> {
+    return this.entries.flatMap((entry) => {
+      const use = this.useOf(entry, ctx);
+      return use === undefined ? [] : [`${entry.plugin.name}: ${use}`];
+    });
+  }
+
+  private useOf({ plugin, hooks }: PluginEntry, ctx: AppContext): string | undefined {
+    if (!hooks.onIdleCheck) return hooks.onShutdown ? UNKNOWN_USE : undefined;
+    try {
+      const use: unknown = hooks.onIdleCheck(ctx);
+      if (use === undefined || typeof use === 'string') return use;
+      // An answer that comes later is none, and its failure must not end the process either.
+      void Promise.resolve(use).catch(() => undefined);
+    } catch (err) {
+      this.logger.warn('hook failed', { plugin: plugin.name, hook: 'onIdleCheck', err: err instanceof Error ? err.message : String(err) });
+    }
+    return UNKNOWN_USE;
   }
 
   private async safe<T>(

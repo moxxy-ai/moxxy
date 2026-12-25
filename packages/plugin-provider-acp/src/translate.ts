@@ -38,11 +38,13 @@ export class AcpTurnTranslator {
   /**
    * `cwd`: the project folder, which the paths of file diffs are shown relative to.
    * `lent`: the working screenshots Moxxy's tools lent the agent, so a copy its own tool reports is working too.
+   * `leftWorking`: gets the call of each subagent the agent started in the background.
    */
   constructor(
     private readonly moxxyToolPrefix: string,
     private readonly cwd = '',
     private readonly lent?: LentWorkingPictures,
+    private readonly leftWorking?: Set<string>,
   ) {}
 
   /** An enclosing execute may echo pixels after recall already recorded their reference. */
@@ -146,9 +148,13 @@ export class AcpTurnTranslator {
       const output = toolOutput(update);
       if (SUBAGENT_TOOLS.has(state.tool)) {
         // A subagent started in the background works on: its end comes later, from OpenCode's HTTP API.
-        if (update.status === 'completed' && BACKGROUND_TASK.test(output)) return events;
+        if (update.status === 'completed' && BACKGROUND_TASK.test(output)) {
+          this.leftWorking?.add(update.toolCallId);
+          return events;
+        }
         // OpenCode 2's `acp` serves no such API: nothing else would ever close it.
         if (update.status === 'completed' && BACKGROUND_TASK_V2.test(output)) {
+          this.leftWorking?.add(update.toolCallId);
           events.push({ type: 'subagent_completed', id: update.toolCallId, text: BACKGROUND_UNSEEN });
           return events;
         }

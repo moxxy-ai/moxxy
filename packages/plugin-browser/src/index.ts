@@ -1,7 +1,12 @@
 import { definePlugin } from '@moxxy/sdk';
 import { webFetchTool } from './web-fetch.js';
 import { buildWebSearchTool, type BuildWebSearchToolOptions } from './web-search.js';
-import { buildBrowserSessionTool, closeBrowserSidecar, type BrowserSessionDeps } from './browser-session.js';
+import {
+  browserSidecarRuns,
+  buildBrowserSessionTool,
+  closeBrowserSidecar,
+  type BrowserSessionDeps,
+} from './browser-session.js';
 import { buildAgentTools } from './agent-tools.js';
 import { buildBrowserCommand } from './browser-command.js';
 import { buildBrowserSurface } from './browser-surface.js';
@@ -108,6 +113,8 @@ export function buildBrowserPlugin(opts: BuildBrowserPluginOptions = {}) {
         // Make sure the sidecar process exits with the session.
         await closeBrowserSidecar();
       },
+      // In the desktop the pages belong to the app and stay open without this process.
+      onIdleCheck: () => (browserSidecarRuns() ? 'a browser session is open' : undefined),
     },
   });
 }

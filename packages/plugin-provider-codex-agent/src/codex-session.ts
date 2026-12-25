@@ -527,6 +527,14 @@ export class CodexAgentSession implements LiveSession {
     return true;
   }
 
+  /** What Codex still does with no Moxxy turn running. */
+  inUse(): string | undefined {
+    if (!this.alive) return undefined;
+    if (this.activeTurn !== undefined || this.agentTurnPending) return 'its agent is in a turn';
+    // Every command still running counts, also one a failed or stopped turn left, which the background work does not list.
+    return this.commandTurns.size > 0 || this.workNow().length > 0 ? 'its agent works in the background' : undefined;
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;

@@ -94,6 +94,8 @@ export interface SessionRuntime {
   lastResolvedProvider: string | null;
   /** The model each provider runs when a turn names none and the conversation has not run yet. */
   readonly defaultModels?: Readonly<Record<string, string>>;
+  /** The turns that run now, whoever drives them. One set for every view of the session. */
+  readonly runningTurns?: Set<TurnId>;
   startTurn(): { turnId: TurnId };
   appContext(): AppContext;
   /** Broadcast ephemeral turn progress/heartbeat without writing to the event log. */

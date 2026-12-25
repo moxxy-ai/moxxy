@@ -42,6 +42,12 @@ afterEach(async () => {
   await shutdown('other-session');
 });
 
+const inUse = (sessionId: string) => {
+  const { onIdleCheck } = builtinToolsPlugin.hooks ?? {};
+  invariant(onIdleCheck, 'the plugin says whether it is in use');
+  return onIdleCheck({ sessionId: asSessionId(sessionId) } as AppContext);
+};
+
 async function startJob(command: string, sessionId = 'jobs-session'): Promise<string> {
   const started = String(await bashTool.handler({ command, background: true, timeoutMs: 120_000 }, ctx(sessionId)));
   const id = /job (bg-\d+)/u.exec(started)?.[1];
@@ -60,6 +66,15 @@ describe('background jobs', () => {
     expect(Date.now() - startedAt).toBeLessThan(2_000);
     expect(out).toMatch(/Started background job bg-\d+/u);
     expect(out).toContain('Wait');
+  });
+
+  it('a conversation is in use while its job runs, and only that conversation', async () => {
+    const id = await startJob('sleep 20');
+    expect(inUse('jobs-session')).toBe('a background command runs');
+    expect(inUse('other-session')).toBeUndefined();
+
+    await stopJobTool.handler({ jobId: id }, ctx());
+    expect(inUse('jobs-session')).toBeUndefined();
   });
 
   it.skipIf(!shCommands)('Wait wakes the moment the job exits instead of sleeping out its timeout', async () => {

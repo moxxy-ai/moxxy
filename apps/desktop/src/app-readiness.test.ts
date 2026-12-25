@@ -188,6 +188,14 @@ describe('resolveActiveSessionShell, warming up', () => {
     expect(warmingUp(null, { lastConnected: { workspaceId: 'b', phase: connectedPhase('b') } })).toBe(true);
   });
 
+  it('holds for one that gave its process back, which opens like one not opened since the app started', () => {
+    const look = (snapshot_: ConnectionSnapshot | null): unknown => {
+      const { phase: _phase, ...rest } = resolveActiveSessionShell({ activeWorkspaceId: 'a', snapshot: snapshot_, lastConnected: null });
+      return rest;
+    };
+    expect(look(snapshot({ phase: 'idle' }))).toEqual(look(null));
+  });
+
   it('is over for a chat that failed to start or lost its runner, and stays over', () => {
     const lost = (phase: ConnectionPhase): ConnectionSnapshot => ({ ...snapshot(phase), attempts: 1 });
     expect(warmingUp(lost({ phase: 'reconnecting', reason: 'runner disconnected', attempt: 1 }))).toBe(false);

@@ -296,8 +296,10 @@ describe("OpenCode 2's subagents", () => {
 
   // OpenCode 2's `acp` reports neither what it does next nor its end, and cannot stop it: nothing would ever close it.
   it('close a subagent OpenCode 2 started in the background, saying it works on there', () => {
-    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    const leftWorking = new Set<string>();
+    const t = new AcpTurnTranslator('moxxy_', '/repo', undefined, leftWorking);
     launched(t);
+    expect([...leftWorking]).toEqual([]);
     const output = 'The subagent is working in the background (sessionID: ses_child). You will be notified automatically when it finishes.';
 
     expect(
@@ -309,6 +311,7 @@ describe("OpenCode 2's subagents", () => {
         rawOutput: { metadata: { sessionID: 'ses_child', status: 'running', truncated: false } },
       }),
     ).toEqual([{ type: 'subagent_completed', id: 'call_1', text: 'Started in the background. OpenCode 2 does not report what it does there or when it ends.' }]);
+    expect([...leftWorking]).toEqual(['call_1']);
   });
 });
 

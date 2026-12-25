@@ -53,6 +53,9 @@ export interface DeferredPermissionResolverOptions {
   readonly prompt: PermissionPromptHandler;
   readonly name?: string;
   readonly sessionAllows?: Set<string>;
+  /** Where the answers that hold for the conversation are kept, when they have to
+   *  outlive this resolver. */
+  readonly grants?: SessionGrants;
 }
 
 export interface DeferredPermissionResolver extends PermissionResolver {
@@ -78,7 +81,7 @@ export function createDeferredPermissionResolver(
   opts: DeferredPermissionResolverOptions,
 ): DeferredPermissionResolver {
   const sessionAllows = opts.sessionAllows ?? new Set<string>();
-  const grants = createSessionGrants();
+  const grants = opts.grants ?? createSessionGrants();
   const pending = new Set<(d: PermissionDecision) => void>();
   return {
     name: opts.name ?? 'deferred',
@@ -116,6 +119,8 @@ export interface SessionGrants {
   covers(call: PendingToolCall): boolean;
   /** Remember an answer: the same request only when the answer or the tool narrows it, else the whole tool. */
   remember(call: PendingToolCall, decision: PermissionDecision, ctx: PermissionContext): void;
+  /** Drop them all: a new conversation starts with none. */
+  forget(): void;
 }
 
 export function createSessionGrants(): SessionGrants {
@@ -129,6 +134,10 @@ export function createSessionGrants(): SessionGrants {
       const scope = decision.sessionScope ?? ctx.toolPermission?.sessionScope;
       if (scope) requests.push({ inputKeys: scope.inputKeys, key: scopedGrantKey(call, scope.inputKeys) });
       else tools.add(call.name);
+    },
+    forget() {
+      tools.clear();
+      requests.length = 0;
     },
   };
 }

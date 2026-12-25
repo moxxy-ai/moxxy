@@ -53,6 +53,8 @@ const connectedPhase = {
 
 class FakePool extends EventEmitter {
   phase: ConnectionPhase = connectedPhase;
+  /** The chat gave its process back: the pool does not know it any more. */
+  released = false;
   readonly supervisor = {
     snapshot: () => ({
       phase: this.phase,
@@ -64,7 +66,7 @@ class FakePool extends EventEmitter {
   } as unknown as RunnerSupervisor;
 
   get(id: string): RunnerSupervisor | null {
-    return id === 'fresh-session' ? this.supervisor : null;
+    return id === 'fresh-session' && !this.released ? this.supervisor : null;
   }
 
   list(): ReadonlyArray<{ id: string; supervisor: RunnerSupervisor }> {
@@ -119,6 +121,29 @@ describe('bindWindow session readiness ordering', () => {
 
     closeMini();
     expect(sendState.detach).toHaveBeenCalledTimes(1);
+    closeMain();
+  });
+
+  it('tells every window that a chat which gave its process back has none, not that it was lost', () => {
+    const miniChat = { isDestroyed: () => false, name: 'mini' } as never;
+    const pool = new FakePool();
+    const closeMain = bindWindow(pool as unknown as RunnerPool, fakeWindow);
+    const closeMini = bindWindow(pool as unknown as RunnerPool, miniChat, { claimGlobal: false });
+    pool.emit('change', 'fresh-session');
+    const driver = drivers.get('fresh-session');
+    vi.mocked(sendEvent).mockClear();
+
+    pool.released = true;
+    pool.emit('change', 'fresh-session');
+
+    const none = { workspaceId: 'fresh-session', phase: { phase: 'idle' } };
+    expect(vi.mocked(sendEvent).mock.calls).toEqual([
+      [fakeWindow, 'connection.changed', none],
+      [miniChat, 'connection.changed', none],
+    ]);
+    expect(driver?.dispose).toHaveBeenCalledTimes(1);
+    expect(drivers.has('fresh-session')).toBe(false);
+    closeMini();
     closeMain();
   });
 

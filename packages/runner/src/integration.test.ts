@@ -1392,6 +1392,22 @@ describe('provider management (protocol v7)', () => {
     await waitFor(() => cliOf()?.state === 'current');
   });
 
+  it('provider.checkAgents answers though one agent never does', async () => {
+    const socketPath = tmpSocket();
+    const provider = new FakeProvider({ script: [textReply('hi')] });
+    const session = buildSession(provider);
+    session.providers.register({
+      name: 'codex-agent',
+      models: [],
+      createClient: () => provider,
+      agentCli: { check: () => new Promise(() => undefined) },
+    });
+    servers.push(await startRunnerServer(session, { socketPath, signInCheckLimitMs: 50 }));
+    const remote = await attach(socketPath);
+
+    await expect(remote.providerAdmin.checkAgents()).resolves.toBeUndefined();
+  }, 3_000);
+
   it("provider.closeAgentSessions ends the live sessions of one agent connection, and only its", async () => {
     const socketPath = tmpSocket();
     const provider = new FakeProvider({ script: [textReply('hi')] });

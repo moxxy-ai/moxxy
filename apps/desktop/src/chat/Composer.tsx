@@ -35,10 +35,8 @@ import { useComposerMentions } from './composer/useComposerMentions';
 import { useAutoGrow } from './composer/useAutoGrow';
 import { useSessionDraft } from './composer/sessionDrafts';
 import { useDictation } from './composer/useDictation';
-import {
-  useComposerAttachments,
-  type ComposerAttachment,
-} from './composer/useComposerAttachments';
+import type { ComposerAttachment } from './composer/composer-attachment';
+import { useComposerAttachments } from './composer/useComposerAttachments';
 import { useComposerSubmit } from './composer/useComposerSubmit';
 import { useStagedDraft } from './composer/useStagedDraft';
 import { waitingNotice } from './composer/waiting-notice';

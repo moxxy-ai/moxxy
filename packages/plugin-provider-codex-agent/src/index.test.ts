@@ -36,6 +36,24 @@ describe('the Codex plugin', () => {
     await session.close();
   });
 
+  it('says what the conversation running Codex is needed for, before the chat gives its process back', async () => {
+    const { onIdleCheck } = codexAgentPlugin.hooks ?? {};
+    assertDefined(onIdleCheck, 'the plugin says whether it is in use');
+    let asked: string | undefined;
+    const codex = new FakeCodex(async (turn) => {
+      asked = onIdleCheck(session.appContext());
+      await turn.say('hi');
+    });
+    const session = createFakeSession({ provider: new CodexAgentProvider({ startAppServer: codex.start }), plugins: [defaultModePlugin] });
+
+    await collectTurn(session, 'hello');
+
+    expect(asked).toBe('its agent is in a turn');
+    expect(onIdleCheck(session.appContext())).toBeUndefined();
+    await codexSessions().close(String(session.id));
+    await session.close();
+  });
+
   it("lists the models the person's Codex offers, and still knows its newest when Codex is not asked", async () => {
     const { codexAgentProviderDef, codexAgentModels } = await import('./index.js');
 

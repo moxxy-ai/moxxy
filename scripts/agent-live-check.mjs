@@ -49,6 +49,7 @@ const AGENTS = {
   claude: {
     provider: claude.CLAUDE_CODE_PROVIDER_ID,
     plugin: 'plugin-provider-claude-code',
+    dependencies: ['plugin-browser', 'jev'],
     command: 'claude',
     model: process.env.MOXXY_LIVE_CLAUDE_MODEL?.trim() || 'claude-haiku-5-5',
     signIn: async () => claude.checkClaudeCliAuth(),

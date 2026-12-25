@@ -697,6 +697,28 @@ describe('turns Claude takes up by itself', () => {
     await vi.waitFor(() => expect(session.getInfo().scheduledWakeups).toEqual([]));
   });
 
+  it('counts as in use while it is to come back, also when it set that and its turn ended without saying when', async () => {
+    const { claude, session, pool } = connect(async function* (turn) {
+      if (turn.text === 'check CI later') await turn.preToolUse('ScheduleWakeup', { delaySeconds: 60 }, 'toolu_wake');
+      yield assistantText('ok');
+    });
+    session.setPermissionResolver(allowAll);
+    const agent = () => pool.inUse(String(session.id));
+    await collectTurn(session, 'hi');
+    expect(agent()).toBeUndefined();
+
+    claude.last.crons = undefined;
+    await collectTurn(session, 'check CI later');
+    expect(agent()).toBe('its agent set itself to come back');
+
+    claude.last.crons = [{ id: 'c1', schedule: '0 9 * * *', recurring: true, prompt: 'check CI' }];
+    await collectTurn(session, 'every day, please');
+    expect(agent()).toBe('its agent set itself to come back');
+    claude.last.crons = [];
+    await collectTurn(session, 'stop checking');
+    expect(agent()).toBeUndefined();
+  });
+
   it('lists nothing from a Claude too old to report what it set itself to come back for', async () => {
     const { session } = connect(async function* (turn) {
       turn.query.crons = undefined;
@@ -857,6 +879,21 @@ describe("Claude's work in the background", () => {
     await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
     const ended = session.log.ofType('plugin_event').find((e) => e.subtype === 'subagent_completed');
     expect(ended?.payload).toMatchObject({ childSessionId: 'toolu_agent', stopReason: 'stopped' });
+  });
+
+  it('counts as in use while it runs something in the background, a helper it has not named yet too, and rests once that ended', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    const agent = () => pool.inUse(String(session.id));
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(agent()).toBe('its agent works in the background'));
+
+    claude.last.sendBetweenTurns([system({ subtype: 'task_notification', task_id: 't2', tool_use_id: 'toolu_bg', status: 'completed', output_file: '', summary: '' }), tasks()]);
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
+
+    claude.last.sendBetweenTurns([tasks({ task_id: 't9', task_type: 'local_agent', description: 'Not named yet' })]);
+    await vi.waitFor(() => expect(agent()).toBe('its agent works in the background'));
+    expect(session.getInfo().backgroundWork).toEqual([]);
   });
 
   it("lists nothing running once the conversation's Claude is closed, as its work ends with it", async () => {

@@ -1,6 +1,6 @@
 import { api, chatStore, composerDraftStore, toErrorMessage } from '@moxxy/client-core';
 import { SESSION_INFO_REFRESH_EVENT } from '../agent-picker/types';
-import type { ComposerAttachment } from '../composer/useComposerAttachments';
+import type { ComposerAttachment } from '../composer/composer-attachment';
 
 export interface ModeSend {
   readonly workspaceId: string;

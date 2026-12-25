@@ -23,6 +23,7 @@ import {
   asPluginId,
   asTurnId,
   assertDefined,
+  createSessionGrants,
   defineMode,
   definePlugin,
   defineProvider,
@@ -951,6 +952,24 @@ describe('SessionDriver permission answers through a real tool loop', () => {
     driver.dispose();
   });
 
+  it('a session grant is still there when the conversation is connected again, until /new', async () => {
+    const write = [toolUseReply('Write', { file_path: 'a.txt', content: 'a' }), textReply('done')];
+    const { session, remote } = await serveTools([...write, ...write, ...write]);
+    const grants = createSessionGrants();
+    const first = fakeWindow();
+    const lost = new SessionDriver(remote, first.win, 'ws-back', grants);
+    expect(await runAnswering(remote, first.sent, 'allow_session')).toEqual(['Write']);
+    lost.dispose();
+
+    const { win, sent } = fakeWindow();
+    const driver = new SessionDriver(remote, win, 'ws-back', grants);
+    expect(await runAnswering(remote, sent, 'allow_session')).toEqual([]);
+    await session.reset();
+    await waitFor(() => sent.some((f) => f.channel === 'chat.cleared'));
+    expect(await runAnswering(remote, sent, 'allow_session')).toEqual(['Write']);
+    driver.dispose();
+  });
+
   it('a new conversation (/new) forgets the session grant and asks again', async () => {
     const { session, remote } = await serveTools([
       toolUseReply('Write', { file_path: 'a.txt', content: 'a' }),
@@ -965,6 +984,25 @@ describe('SessionDriver permission answers through a real tool loop', () => {
     await session.reset();
     await waitFor(() => sent.some((f) => f.channel === 'chat.cleared'));
     expect(await runAnswering(remote, sent, 'allow_session')).toEqual(['Write']);
+    driver.dispose();
+  });
+
+  it('an answer to a sheet from before /new is not a grant for the new conversation', async () => {
+    const write = [toolUseReply('Write', { file_path: 'a.txt', content: 'a' }), textReply('done')];
+    const { session, remote } = await serveTools([...write, ...write]);
+    const { win, sent } = fakeWindow();
+    const driver = new SessionDriver(remote, win, 'ws-late');
+    const turn = (async () => {
+      for await (const event of remote.runTurn('go')) void event;
+    })();
+    await waitFor(() => sent.some((f) => f.channel === 'ask.request'));
+
+    await session.reset();
+    await waitFor(() => sent.some((f) => f.channel === 'chat.cleared'));
+    answerAsk((sent.find((f) => f.channel === 'ask.request')?.payload as AskRequest).requestId, { mode: 'allow_session' });
+    await turn;
+
+    expect(await runAnswering(remote, sent, 'deny')).toEqual(['Write']);
     driver.dispose();
   });
 

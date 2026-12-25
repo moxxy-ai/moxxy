@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import type { BrowserWindow } from 'electron';
 
 import type { RemoteSession } from '@moxxy/runner';
-import { alwaysAllowRule, asTurnId, createDeferredPermissionResolver } from '@moxxy/sdk';
+import { alwaysAllowRule, asTurnId, createDeferredPermissionResolver, createSessionGrants } from '@moxxy/sdk';
 import type {
   DeferredPermissionResolver,
   PendingToolCall,
@@ -24,6 +24,7 @@ import type {
   PermissionDecision,
   QuestionAnswers,
   RunTurnOptions,
+  SessionGrants,
   UserPromptAttachment,
 } from '@moxxy/sdk';
 
@@ -64,9 +65,8 @@ export class SessionDriver {
    *  another 'closed' listener (which a re-bound focus widget would leak). */
   private readonly attachCleanups = new Map<BrowserWindow, () => void>();
   /** Asks the person through the renderer's sheet and remembers an "Allow for
-   *  this session" answer for the rest of the conversation. Replaced on `/new`,
-   *  so a new conversation starts with no session grants. */
-  private asker: DeferredPermissionResolver;
+   *  this session" answer in {@link grants}. */
+  private readonly asker: DeferredPermissionResolver;
 
   constructor(
     private readonly session: RemoteSession,
@@ -75,6 +75,9 @@ export class SessionDriver {
      *  event so the renderer can route it to the right per-workspace
      *  chat state. */
     private readonly workspaceId: string,
+    /** What the person allowed for the rest of the conversation, which outlives
+     *  this connection to it. */
+    private readonly grants: SessionGrants = createSessionGrants(),
   ) {
     if ('broadcast' in surface) this.eventSink = surface;
     else this.windows.add(surface);
@@ -122,7 +125,9 @@ export class SessionDriver {
     // `/new` from another client of the conversation (a channel bot, the TUI)
     // wiped the runner's log: clear this chat too, or it keeps the old one.
     this.disposes.push(this.session.onReset(() => {
-      this.asker = this.createAsker();
+      // An answer still to come was asked for in the old one.
+      this.asker.abortAll('a new conversation started');
+      this.grants.forget();
       this.send('chat.cleared', { workspaceId });
     }));
 
@@ -195,6 +200,7 @@ export class SessionDriver {
     return createDeferredPermissionResolver({
       name: 'desktop-ask',
       prompt: (call, ctx) => this.askPerson(call, ctx),
+      grants: this.grants,
     });
   }
 

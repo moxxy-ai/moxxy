@@ -230,6 +230,13 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   'app.bootHeartbeatFailed': z.object({ error: z.string().max(2048) }),
   'focus.toggle': z.undefined(),
   'window.presence': z.undefined(),
+  'window.chats': z
+    .object({
+      window: z.enum(['main', 'focus']),
+      shown: z.string().min(1).max(256).nullable(),
+      waiting: z.array(z.string().min(1).max(256)).max(10_000),
+    })
+    .strict(),
   'focus.moveBy': z.object({ dx: focusDelta, dy: focusDelta }).strict(),
   'focus.dragStart': z.object({ screenX: focusScreenPoint, screenY: focusScreenPoint }).strict(),
   'focus.dragMove': z.object({ screenX: focusScreenPoint, screenY: focusScreenPoint }).strict(),

@@ -478,6 +478,15 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('window.presence', undefined)).not.toThrow();
     expect(() => validateIpcInput('window.presence', { sneaky: true })).toThrow();
   });
+  it('takes what a window does with chats only in the shape the host decides by', () => {
+    const report = { window: 'focus', shown: 'a', waiting: ['a', 'b'] };
+    expect(() => validateIpcInput('window.chats', report)).not.toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, shown: null, waiting: [] })).not.toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, window: 'other' })).toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, shown: undefined })).toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, waiting: [''] })).toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, sneaky: true })).toThrow();
+  });
 
   it('rejects the removed mobileGatewayEnabled in prefs.update', () => {
     expect(() => validateIpcInput('prefs.update', { mobileGatewayEnabled: true })).toThrow();

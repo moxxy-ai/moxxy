@@ -36,12 +36,15 @@ const answers = new Map<string, unknown>([
 ]);
 
 const handlers = new Map<string, Set<(payload: unknown) => void>>();
+let calls: Array<[string, unknown]> = [];
 const emit = (event: string, payload: unknown): void =>
   act(() => handlers.get(event)?.forEach((handler) => handler(payload)));
 
 beforeEach(() => {
+  calls = [];
   __setApiOverride({
-    invoke: async (command: string) => {
+    invoke: async (command: string, args?: unknown) => {
+      calls.push([command, args]);
       if (answers.has(command)) return answers.get(command);
       throw new Error(`no answer to ${command} yet`);
     },
@@ -93,4 +96,9 @@ describe('the field of a chat that is still starting', () => {
 
     expect(field()).toBeDisabled();
   });
+});
+
+it('tells the host which chat it shows, so that chat keeps its process', async () => {
+  render(<App />);
+  await waitFor(() => expect(calls).toContainEqual(['window.chats', { window: 'main', shown: 'chat', waiting: [] }]));
 });

@@ -1,6 +1,6 @@
 import { startChannelWith } from '@moxxy/sdk';
 import type { Channel, ChannelDef, ChannelHandle } from '@moxxy/sdk';
-import { runnerSocketPath, type RunnerServer } from '@moxxy/runner';
+import { acceptRelease, runnerSocketPath, type RunnerServer } from '@moxxy/runner';
 import type { ParsedArgv } from '../argv.js';
 import { coAttachWebSurface } from './web-surface.js';
 import { bootSessionWithConfig, hasBoolFlag, helpRequested, stringFlag } from '../argv-helpers.js';
@@ -489,6 +489,10 @@ async function runUntilSignal(
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  acceptRelease(setup.session, runnerServer, {
+    alsoInUse: () => (started.length > 0 ? ['a channel runs here'] : []),
+    end: () => void shutdown('RELEASED'),
+  });
 
   // Keep the loop alive even if every channel returns a never-settling
   // promise — setInterval at a long cadence costs ~nothing.

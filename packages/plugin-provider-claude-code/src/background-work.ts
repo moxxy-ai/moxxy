@@ -92,6 +92,11 @@ export class ClaudeBackgroundWork {
     return taskId;
   }
 
+  /** Whether Claude runs anything in the background now, a helper not listed yet too. */
+  get running(): boolean {
+    return this.live.length > 0;
+  }
+
   /** The Claude task running the work, if Claude runs it now. */
   taskOf(workId: string): string | undefined {
     return this.live.find((taskId) => this.workIdOf(taskId) === workId);

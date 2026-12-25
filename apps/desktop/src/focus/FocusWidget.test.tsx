@@ -1547,6 +1547,13 @@ describe('FocusWidget bidirectional sync', () => {
     });
   });
 
+  it('tells the host which chat it shows, so that chat keeps its process', async () => {
+    const spy = installFakeApi();
+    render(<FocusWidget />);
+    const report = { channel: 'window.chats', args: { window: 'focus', shown: 'ws-test', waiting: [] } };
+    await waitFor(() => expect(spy.invokes).toContainEqual(report));
+  });
+
   it('recovers a main-chat task that started before Focus mounted', async () => {
     const turnId = asTurnId('turn-started-in-main-before-focus');
     const spy = installFakeApi({

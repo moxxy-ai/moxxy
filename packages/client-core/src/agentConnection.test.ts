@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentCliReport } from '@moxxy/sdk';
 import type { ProviderEntry } from '@moxxy/desktop-ipc-contract';
-import { agentConnectionView, isProviderConnected, type AgentCliJob } from './agentConnection.js';
+import { agentConnectionView, isProviderChecking, isProviderConnected, type AgentCliJob } from './agentConnection.js';
 
 const report = (over: Partial<AgentCliReport> = {}): AgentCliReport => ({
   state: 'current',
@@ -192,6 +192,11 @@ describe('whether a provider can be picked', () => {
     expect(isProviderConnected(api())).toBe(true);
   });
 
+  it('takes an agent as soon as it says it is signed in, before its CLI is looked at', () => {
+    expect(isProviderConnected(entry())).toBe(true);
+    expect(isProviderConnected(entry(undefined, { ready: false }))).toBe(false);
+  });
+
   it('leaves out a provider with no key, and one turned off', () => {
     expect(isProviderConnected(api({ ready: false }))).toBe(false);
     expect(isProviderConnected(api({ enabled: false }))).toBe(false);
@@ -207,10 +212,26 @@ describe('whether a provider can be picked', () => {
     expect(isProviderConnected(entry(report({ state: 'update-available', latest: '0.163.0' })))).toBe(true);
   });
 
-  it('leaves out an agent that is missing, signed out, too old or not checked yet', () => {
+  it('leaves out an agent that is missing, signed out or too old', () => {
     expect(isProviderConnected(entry(report({ state: 'missing', installed: null, signedIn: undefined })))).toBe(false);
     expect(isProviderConnected(entry(report({ signedIn: false })))).toBe(false);
     expect(isProviderConnected(entry(report({ state: 'update-required', installed: '0.150.0' })))).toBe(false);
-    expect(isProviderConnected(entry())).toBe(false);
+  });
+});
+
+describe('a provider still being asked whether it is signed in', () => {
+  it('is an agent that has said nothing yet, neither about its sign-in nor about its CLI', () => {
+    expect(isProviderChecking(entry(undefined, { ready: false }))).toBe(true);
+  });
+
+  it('is no longer asked once it answered: signed in, signed out or missing', () => {
+    expect(isProviderChecking(entry())).toBe(false);
+    expect(isProviderChecking(entry(report({ signedIn: false }), { ready: false }))).toBe(false);
+    expect(isProviderChecking(entry(report({ state: 'missing', installed: null }), { ready: false }))).toBe(false);
+  });
+
+  it('is never one turned off, nor one that only needs a key, which is read at once', () => {
+    expect(isProviderChecking(entry(undefined, { ready: false, enabled: false }))).toBe(false);
+    expect(isProviderChecking({ ...entry(undefined, { ready: false }), name: 'openai', agentName: undefined })).toBe(false);
   });
 });

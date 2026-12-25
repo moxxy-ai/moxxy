@@ -182,6 +182,8 @@ export class AcpAgentSession implements LiveSession {
   private watch: OpenCodeEventWatch | undefined;
   /** The subagents OpenCode runs, read from its events. */
   private readonly helpers = new OpenCodeHelpers(() => this.sessionId);
+  /** The calls that started a subagent in the background; `helpers` follows each its events name. */
+  private readonly startedInBackground = new Set<string>();
   /** Subagents whose start the conversation has seen; the steps of others wait for it. */
   private readonly shownHelpers = new Set<string>();
   private readonly heldSteps = new Map<string, AgentStepEvent[]>();
@@ -402,6 +404,15 @@ export class AcpAgentSession implements LiveSession {
     return stopped;
   }
 
+  /** What the agent still does with no Moxxy turn running, as far as it says. */
+  inUse(): string | undefined {
+    if (!this.alive) return undefined;
+    if (this.agentTurnPending || this.agentBusy) return 'its agent is in a turn';
+    if (this.helpers.running().length > 0) return 'its agent works in the background';
+    const unseen = [...this.startedInBackground].some((callId) => !this.helpers.knows(callId));
+    return unseen || this.settings.agent.hidesBackgroundWork ? 'its agent may still work in the background' : undefined;
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -580,7 +591,7 @@ export class AcpAgentSession implements LiveSession {
 
   /** One prompt, read until the agent answers it. False when the turn is over without it (stopped, failed). */
   private async *prompt(input: ReadonlyArray<AcpContentBlock>, req: AgentStepRequest, declines: string[]): AsyncGenerator<AgentStepEvent, boolean> {
-    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures);
+    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures, this.startedInBackground);
     this.client.request<AcpPromptResponse>('session/prompt', { sessionId: this.sessionId, prompt: input }).then(
       (result) => this.inbox.push({ kind: 'done', result }),
       (error: unknown) => this.inbox.push({ kind: 'failed', error }),
@@ -684,7 +695,7 @@ export class AcpAgentSession implements LiveSession {
         { lentPictures: this.lentPictures, catalog: this.settings.agent.catalog === true },
       ),
     );
-    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures);
+    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures, this.startedInBackground);
     // Already over (OpenCode's ACP lags its events), it is read to the end of what came.
     if (!this.agentBusy) this.settleSoon();
     try {
@@ -771,6 +782,7 @@ export class AcpAgentSession implements LiveSession {
     this.watch = undefined;
     this.clearSettle();
     this.helpers.clear();
+    this.startedInBackground.clear();
     this.shownHelpers.clear();
     this.heldSteps.clear();
     this.agentBusy = false;

@@ -17,7 +17,8 @@ export class AgentCliWatch {
   private readonly offered = new Map<string, ReadonlyArray<ModelDescriptor>>();
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
-  private running: Promise<void> | null = null;
+  /** The check of each agent that still runs. */
+  private readonly running = new Map<string, Promise<void>>();
   private stopped = false;
 
   constructor(
@@ -48,13 +49,21 @@ export class AgentCliWatch {
     };
   }
 
-  /** Check every connection's CLI; `refresh` asks the vendors' registry again. Overlapping plain checks share one run. */
-  check(opts: { readonly refresh?: boolean } = {}): Promise<void> {
-    if (this.running && !opts.refresh) return this.running;
-    const run = this.checkAll(opts.refresh === true).finally(() => {
-      if (this.running === run) this.running = null;
+  /**
+   * Check every connection's CLI; `refresh` asks the vendors' registry again.
+   * Each agent on its own: one that never answers holds up neither what the
+   * others say nor their next check. Overlapping plain checks share one run.
+   */
+  async check(opts: { readonly refresh?: boolean } = {}): Promise<void> {
+    const refresh = opts.refresh === true;
+    await Promise.all(this.providers().map((def) => (refresh ? undefined : this.running.get(def.name)) ?? this.begin(def, refresh)));
+  }
+
+  private begin(def: ProviderDef, refresh: boolean): Promise<void> {
+    const run = this.checkOne(def, refresh).finally(() => {
+      if (this.running.get(def.name) === run) this.running.delete(def.name);
     });
-    this.running = run;
+    this.running.set(def.name, run);
     return run;
   }
 
@@ -72,25 +81,21 @@ export class AgentCliWatch {
     this.timer = null;
   }
 
-  private async checkAll(refresh: boolean): Promise<void> {
+  private async checkOne(def: ProviderDef, refresh: boolean): Promise<void> {
+    if (!def.agentCli) return;
     let changed = false;
-    await Promise.all(
-      this.providers().map(async (def) => {
-        if (!def.agentCli) return;
-        try {
-          const next = await def.agentCli.check({ refresh });
-          const before = this.reports.get(def.name);
-          this.reports.set(def.name, next);
-          if (!before || differs(before, next)) changed = true;
-          if (await this.listModels(def, next)) changed = true;
-        } catch (err) {
-          this.logger.warn('could not check an agent CLI', {
-            provider: def.name,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }),
-    );
+    try {
+      const next = await def.agentCli.check({ refresh });
+      const before = this.reports.get(def.name);
+      this.reports.set(def.name, next);
+      changed = !before || differs(before, next);
+      if (await this.listModels(def, next)) changed = true;
+    } catch (err) {
+      this.logger.warn('could not check an agent CLI', {
+        provider: def.name,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     if (!changed) return;
     for (const listener of this.listeners) listener();
   }

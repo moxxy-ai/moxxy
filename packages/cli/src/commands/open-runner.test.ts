@@ -124,6 +124,16 @@ describe('checkAgents, for a session nobody can attach to', () => {
     await vi.waitFor(() => expect(order).toEqual(['sign-in', 'version']));
   });
 
+  it('looks at the versions even when a sign-in is never known, once the limit is up', async () => {
+    vi.useFakeTimers();
+    const checked = checkAgents(session);
+    await vi.advanceTimersByTimeAsync(30_000);
+    vi.useRealTimers();
+    await checked;
+
+    await vi.waitFor(() => expect(order).toEqual(['version']));
+  }, 2_000);
+
   it('leaves a session alone that was closed meanwhile, as when the terminal switches to another one', async () => {
     const checked = checkAgents(session);
     await session.close('switch');

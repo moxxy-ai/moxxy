@@ -26,6 +26,7 @@ import { Onboarding } from './onboarding/Onboarding';
 import { ChatSurface } from './chat/ChatSurface';
 import { HeldMessages } from './chat/held-messages/HeldMessages';
 import { useTakeOver } from './chat/held-messages/hand-over';
+import { useReportChats } from './chat/held-messages/report-chats';
 import { WorkspaceSidebar } from './shell/WorkspaceSidebar';
 import { ShellNavProvider } from './shell/navigation/ShellNav';
 import { useShellNavigation } from './shell/navigation/useShellNavigation';
@@ -273,6 +274,7 @@ function AppWindow({ prefs, prefsLoading, covered, justFinishedOnboarding, onFin
   // the user lands on the prefilled composer.
   useComposerChatViewRequest(() => go('chat'));
   useTakeOver();
+  useReportChats('main');
 
   // One window-level dispatcher for the whole keymap; the bindings themselves
   // live in `useAppHotkeys`, which is also what the help sheet renders from.
