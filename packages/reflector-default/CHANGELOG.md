@@ -1,5 +1,12 @@
 # @moxxy/reflector-default
 
+## 0.27.53
+
+### Patch Changes
+
+- Updated dependencies [a82e594]
+  - @moxxy/sdk@0.54.1
+
 ## 0.27.52
 
 ### Patch Changes

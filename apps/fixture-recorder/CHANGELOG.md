@@ -1,5 +1,17 @@
 # fixture-recorder
 
+## 0.0.98
+
+### Patch Changes
+
+- Updated dependencies [a82e594]
+  - @moxxy/plugin-provider-anthropic@0.54.1
+  - @moxxy/sdk@0.54.1
+  - @moxxy/core@0.54.1
+  - @moxxy/mode-default@0.54.1
+  - @moxxy/testing@0.0.98
+  - @moxxy/tools-builtin@0.1.45
+
 ## 0.0.97
 
 ### Patch Changes
