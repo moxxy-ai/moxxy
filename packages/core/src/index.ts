@@ -47,6 +47,7 @@ export {
   parseSkillFile,
   parseFrontmatter,
   discoverSkills,
+  startSkillDiscovery,
   defaultUserSkillsDir,
   defaultProjectSkillsDir,
   defaultSharedUserSkillsDirs,

@@ -29,6 +29,7 @@ import {
   writeFileAtomic,
 } from '@moxxy/sdk/server';
 import { createLogger, type Logger } from '../logger.js';
+import { mapWithConcurrency } from '../util/map-with-concurrency.js';
 import { isMoxxyEventShape } from './event-shape.js';
 import { readLineBytes, readLines } from './jsonl-lines.js';
 import { diskForm, eventFromLogLine, mediaDirOf, storedFilesOf, storePictures } from './stored-images.js';
@@ -96,29 +97,6 @@ function assertSafeSessionId(sessionId: string): void {
 /** Max concurrent fs operations in `readIndex` — bounds open file handles so a
  *  user with thousands of sessions can't hit EMFILE on the list/resume path. */
 const READ_INDEX_CONCURRENCY = 32;
-
-/**
- * Map `fn` over `items` with at most `limit` calls in flight at once, preserving
- * input order in the returned array. A small dependency-free concurrency limiter
- * (the framework avoids extra deps for this).
- */
-async function mapWithConcurrency<T, R>(
-  items: ReadonlyArray<T>,
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
-    for (;;) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      results[index] = await fn(items[index]!);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
 
 /**
  * Attaches a listener that streams every appended event to disk and

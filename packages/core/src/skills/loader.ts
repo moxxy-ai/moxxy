@@ -5,6 +5,7 @@ import { moxxyPath } from '@moxxy/sdk/server';
 import { skillFrontmatterSchema, asSkillId, type SharedSkillFolder, type Skill, type SkillScope } from '@moxxy/sdk';
 import { parseSkillFile } from './parse.js';
 import type { Logger } from '../logger.js';
+import { mapWithConcurrency } from '../util/map-with-concurrency.js';
 
 export interface SkillLoadOptions {
   readonly projectDir?: string;
@@ -33,43 +34,60 @@ export interface DiscoveredSkill extends Skill {
   readonly scope: SkillScope;
 }
 
-export async function discoverSkills(opts: SkillLoadOptions = {}): Promise<ReadonlyArray<DiscoveredSkill>> {
-  // Later sources win a name clash: Moxxy's own folder beats the shared one at the same level.
-  const sources: SkillSource[] = [];
-  if (opts.builtinDir) sources.push({ dir: opts.builtinDir, scope: 'builtin' });
-  for (const dir of opts.pluginDirs ?? []) sources.push({ dir, scope: 'plugin' });
-  for (const { dir, folder } of opts.sharedUserDirs ?? []) sources.push({ dir, scope: 'user', sharedFolder: folder });
-  const userDir = opts.userDir ?? defaultUserSkillsDir();
-  sources.push({ dir: userDir, scope: 'user' });
-  for (const { dir, folder } of opts.sharedProjectDirs ?? []) sources.push({ dir, scope: 'project', sharedFolder: folder });
-  if (opts.projectDir) sources.push({ dir: opts.projectDir, scope: 'project' });
+/** Skill files of one source read at the same time. Windows checks each file it has not seen before, one read at a time. */
+const SKILL_READ_CONCURRENCY = 16;
 
-  const seenNames = new Map<string, DiscoveredSkill>();
-  for (const source of sources) {
-    const skills = source.sharedFolder
-      ? await loadSharedDir(source.dir, source.scope, source.sharedFolder, opts.logger)
-      : await loadDir(source.dir, source.scope, opts.logger);
-    for (const skill of skills) seenNames.set(skill.frontmatter.name, skill);
-  }
-  return [...seenNames.values()];
+export async function discoverSkills(opts: SkillLoadOptions = {}): Promise<ReadonlyArray<DiscoveredSkill>> {
+  return startSkillDiscovery(opts)(opts.pluginDirs ?? []);
+}
+
+/**
+ * Begin reading every skill whose folder is known, and take the plugins' folders
+ * later: a chat reads its skills while its plugins still load. The result is the
+ * one `discoverSkills` gives for the same folders.
+ */
+export function startSkillDiscovery(
+  opts: Omit<SkillLoadOptions, 'pluginDirs'>,
+): (pluginDirs: ReadonlyArray<string>) => Promise<ReadonlyArray<DiscoveredSkill>> {
+  const read = (sources: ReadonlyArray<SkillSource>): Promise<ReadonlyArray<DiscoveredSkill>[]> =>
+    Promise.all(sources.map((source) => loadSource(source, opts.logger)));
+
+  const before = read(opts.builtinDir ? [{ dir: opts.builtinDir, scope: 'builtin' }] : []);
+  const after = read([
+    ...(opts.sharedUserDirs ?? []).map(({ dir, folder }) => ({ dir, scope: 'user' as const, sharedFolder: folder })),
+    { dir: opts.userDir ?? defaultUserSkillsDir(), scope: 'user' },
+    ...(opts.sharedProjectDirs ?? []).map(({ dir, folder }) => ({ dir, scope: 'project' as const, sharedFolder: folder })),
+    ...(opts.projectDir ? [{ dir: opts.projectDir, scope: 'project' as const }] : []),
+  ]);
+  // A failure belongs to whoever asks for the skills; a start that ends sooner has nobody to tell.
+  for (const reading of [before, after]) reading.catch(() => undefined);
+
+  return async (pluginDirs) => {
+    const plugins = read(pluginDirs.map((dir) => ({ dir, scope: 'plugin' })));
+    // Later sources win a name clash: Moxxy's own folder beats the shared one at the same level.
+    const seenNames = new Map<string, DiscoveredSkill>();
+    for (const skill of (await Promise.all([before, plugins, after])).flat(2)) seenNames.set(skill.frontmatter.name, skill);
+    return [...seenNames.values()];
+  };
+}
+
+async function loadSource(source: SkillSource, logger?: Logger): Promise<ReadonlyArray<DiscoveredSkill>> {
+  const files = source.sharedFolder ? await listSharedDir(source.dir) : await listDir(source.dir, logger);
+  const skills = await mapWithConcurrency(files, SKILL_READ_CONCURRENCY, (file) => loadFile(file, source, logger));
+  return skills.filter((skill) => skill !== undefined);
 }
 
 /** Cap directory recursion so a pathologically deep (or hostile) skills tree can't blow the stack at boot. */
 const MAX_SKILL_DIR_DEPTH = 8;
 
-async function loadDir(
-  dir: string,
-  scope: SkillScope,
-  logger?: Logger,
-  depth = 0,
-): Promise<ReadonlyArray<DiscoveredSkill>> {
+async function listDir(dir: string, logger?: Logger, depth = 0): Promise<string[]> {
   let entries: import('node:fs').Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }
-  const out: DiscoveredSkill[] = [];
+  const out: string[] = [];
   for (const entry of entries) {
     if (entry.isDirectory()) {
       if (depth >= MAX_SKILL_DIR_DEPTH) {
@@ -79,50 +97,41 @@ async function loadDir(
         });
         continue;
       }
-      out.push(...(await loadDir(path.join(dir, entry.name), scope, logger, depth + 1)));
+      out.push(...(await listDir(path.join(dir, entry.name), logger, depth + 1)));
       continue;
     }
     // macOS may copy AppleDouble metadata alongside the Markdown file.
     if (!entry.isFile() || entry.name.startsWith('._') || !entry.name.endsWith('.md')) continue;
-    const skill = await loadFile(path.join(dir, entry.name), scope, logger);
-    if (skill) out.push(skill);
+    out.push(path.join(dir, entry.name));
   }
   return out;
 }
 
 /** The Agent Skills layout: each skill is `<dir>/<name>/SKILL.md`; other files are the skill's own references. */
-async function loadSharedDir(
-  dir: string,
-  scope: SkillScope,
-  folder: SharedSkillFolder,
-  logger?: Logger,
-): Promise<ReadonlyArray<DiscoveredSkill>> {
+async function listSharedDir(dir: string): Promise<string[]> {
   let entries: import('node:fs').Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }
-  const out: DiscoveredSkill[] = [];
+  const out: string[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const file = path.join(dir, entry.name, 'SKILL.md');
     try {
-      if (!(await fs.stat(file)).isFile()) continue;
+      if ((await fs.stat(file)).isFile()) out.push(file);
     } catch {
       continue;
     }
-    const skill = await loadFile(file, scope, logger, folder);
-    if (skill) out.push(skill);
   }
   return out;
 }
 
 async function loadFile(
   full: string,
-  scope: SkillScope,
+  { scope, sharedFolder }: SkillSource,
   logger?: Logger,
-  sharedFolder?: SharedSkillFolder,
 ): Promise<DiscoveredSkill | undefined> {
   let raw: string;
   try {

@@ -1,6 +1,7 @@
 export { parseSkillFile, parseFrontmatter } from './parse.js';
 export {
   discoverSkills,
+  startSkillDiscovery,
   defaultUserSkillsDir,
   defaultProjectSkillsDir,
   defaultSharedUserSkillsDirs,

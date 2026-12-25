@@ -8,6 +8,7 @@ import {
   defaultSharedUserSkillsDirs,
   defaultUserSkillsDir,
   discoverSkills,
+  startSkillDiscovery,
 } from './loader.js';
 import { createLogger, silentLogger } from '../logger.js';
 import { removeDir } from '@moxxy/vitest-preset/fs';
@@ -248,5 +249,98 @@ describe('discoverSkills: folders other agents share (.agents/skills, .claude/sk
         projectDir: path.join(tmp, 'project'),
       }),
     ).toBe('project');
+  });
+});
+
+describe('reading many skills', () => {
+  /** Counts how many skill files are open at once; every read still goes to the disk. */
+  const watchReads = () => {
+    const readFile = fs.readFile.bind(fs);
+    const seen = { open: 0, most: 0, files: [] as string[] };
+    const spy = vi.spyOn(fs, 'readFile').mockImplementation((async (...args: Parameters<typeof fs.readFile>) => {
+      seen.files.push(path.basename(String(args[0])));
+      seen.most = Math.max(seen.most, ++seen.open);
+      try {
+        return await readFile(...args);
+      } finally {
+        seen.open -= 1;
+      }
+    }) as typeof fs.readFile);
+    return { seen, stop: () => spy.mockRestore() };
+  };
+  const names = (skills: ReadonlyArray<{ frontmatter: { name: string } }>) => skills.map((skill) => skill.frontmatter.name);
+  const numbered = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, i) => `${prefix}-${String(i).padStart(3, '0')}`);
+
+  it('opens several files at once, never all of them', async () => {
+    const dir = path.join(tmp, 'user');
+    for (const name of numbered('skill', 120)) await writeSkill(dir, name);
+    const { seen, stop } = watchReads();
+    try {
+      expect(await discoverSkills({ userDir: dir, logger: silentLogger })).toHaveLength(120);
+    } finally {
+      stop();
+    }
+    expect(seen.most).toBeGreaterThan(1);
+    expect(seen.most).toBeLessThanOrEqual(16);
+  });
+
+  it('lists them in the same order every time: by source, then as the folder lists them', async () => {
+    const user = numbered('user', 40);
+    const project = numbered('project', 40);
+    for (const name of user) await writeSkill(path.join(tmp, 'user', name), name, 'x'.repeat(name.endsWith('0') ? 200_000 : 1));
+    for (const name of project) await writeSkill(path.join(tmp, 'project'), name);
+    const listed = async (dir: string) => (await fs.readdir(dir)).map((entry) => path.basename(entry, '.md'));
+
+    const skills = await discoverSkills({
+      userDir: path.join(tmp, 'user'),
+      projectDir: path.join(tmp, 'project'),
+      logger: silentLogger,
+    });
+
+    expect(names(skills)).toEqual([...(await listed(path.join(tmp, 'user'))), ...(await listed(path.join(tmp, 'project')))]);
+  });
+
+  it('starts before the plugins say where theirs are, and the order of the sources stays', async () => {
+    const read = async (dir: string, name: string, body: string) => writeSkill(path.join(tmp, dir), name, body);
+    await read('builtin', 'one', 'builtin');
+    await read('plugin', 'one', 'plugin');
+    await read('plugin', 'two', 'plugin');
+    await read('user', 'two', 'user');
+    const { seen, stop } = watchReads();
+    try {
+      const withPlugins = startSkillDiscovery({
+        builtinDir: path.join(tmp, 'builtin'),
+        userDir: path.join(tmp, 'user'),
+        logger: silentLogger,
+      });
+      await vi.waitFor(() => expect(seen.files.sort()).toEqual(['one.md', 'two.md']));
+
+      const skills = await withPlugins([path.join(tmp, 'plugin')]);
+
+      expect(skills.map((skill) => [skill.frontmatter.name, skill.body, skill.scope])).toEqual([
+        ['one', 'plugin', 'plugin'],
+        ['two', 'user', 'user'],
+      ]);
+      expect(seen.files.filter((file) => file === 'two.md')).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it('keeps a failure for whoever asks for the skills; a start that ends before that is not torn down', async () => {
+    await writeSkill(path.join(tmp, 'user'), 'one');
+    const broken = { ...silentLogger, warn: () => { throw new Error('the log is gone'); } };
+    await fs.writeFile(path.join(tmp, 'user', 'bad.md'), 'Missing frontmatter');
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const withPlugins = startSkillDiscovery({ userDir: path.join(tmp, 'user'), logger: broken });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(unhandled).not.toHaveBeenCalled();
+      await expect(withPlugins([])).rejects.toThrow('the log is gone');
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
   });
 });

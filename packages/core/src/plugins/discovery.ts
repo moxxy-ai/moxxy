@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { moxxyPackageSchema, type ResolvedPluginManifest } from '@moxxy/sdk';
 import type { Logger } from '../logger.js';
+import { mapWithConcurrency } from '../util/map-with-concurrency.js';
 
 /**
  * Maximum number of directory levels to climb when collecting `node_modules`
@@ -19,27 +20,6 @@ const MAX_NODE_MODULES_WALK_DEPTH = 8;
  * deterministic.
  */
 const DISCOVERY_CONCURRENCY = 32;
-
-/** Map `items` through `fn` with at most `limit` in flight, preserving order. */
-async function mapWithConcurrency<T, R>(
-  items: ReadonlyArray<T>,
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (true) {
-      const i = next++;
-      if (i >= items.length) return;
-      const item = items[i]!;
-      out[i] = await fn(item, i);
-    }
-  };
-  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
-  await Promise.all(workers);
-  return out;
-}
 
 /**
  * Plugins Moxxy no longer loads, though an older install may have left them in
