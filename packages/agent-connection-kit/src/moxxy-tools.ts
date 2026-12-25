@@ -9,7 +9,7 @@ import {
   type Skill,
   type ToolDef,
 } from '@moxxy/sdk';
-import { LOAD_SKILL, readSkill, skillTool } from './agent-skills.js';
+import { LOAD_SKILL, readSkill, skillsNote, skillTool } from './agent-skills.js';
 import type { LentWorkingPictures } from './lent-pictures.js';
 import type { McpCallResult, McpContent, McpTool, McpToolHandler } from './mcp-server.js';
 import { CALL_TOOL, DESCRIBE_TOOLS, FIND_TOOLS, callCatalogTool, catalogTools, isCatalogTool } from './tool-catalog.js';
@@ -70,6 +70,10 @@ export interface MoxxyToolsOptions {
   readonly catalog?: boolean;
   /** Told about every working screenshot a tool returns, for an agent that reports them again (see lent-pictures.ts). */
   readonly lentPictures?: LentWorkingPictures;
+  /** Name the skills in the server's instructions too, for an agent whose prompt holds those but not the tools of an MCP server. */
+  readonly skillsInInstructions?: boolean;
+  /** The skills the agent has itself and Moxxy too: not listed, read out when it asks for one here (see agent-skills.ts). */
+  readonly leftToAgent?: ReadonlyArray<Skill>;
 }
 
 /**
@@ -93,11 +97,13 @@ export function moxxyToolsHandler(
     if (outcome.ok) options.lentPictures?.note(outcome.output);
     return outcome;
   };
+  const about = moxxyInstructions([...tools.map((tool) => tool.name), ...(skill ? [skill.name] : [])], options.catalog && lent.length > 0);
+  const note = options.skillsInInstructions ? skillsNote(skills) : undefined;
   return {
-    instructions: moxxyInstructions([...tools.map((tool) => tool.name), ...(skill ? [skill.name] : [])], options.catalog && lent.length > 0),
+    instructions: note ? `${about}\n\n${note}` : about,
     list: () => listed,
     call: async (name, input) => {
-      if (skill && name === LOAD_SKILL) return readSkill(skills, input, (skillName) => run(LOAD_SKILL, { name: skillName }));
+      if (skill && name === LOAD_SKILL) return readSkill(skills, input, (skillName) => run(LOAD_SKILL, { name: skillName }), options.leftToAgent);
       if (options.catalog && isCatalogTool(name)) return callCatalogTool(tools, name, input, run, toMcpResult);
       return toMcpResult(await run(name, input));
     },

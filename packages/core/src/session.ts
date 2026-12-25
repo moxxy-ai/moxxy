@@ -656,6 +656,9 @@ export class Session implements ClientSession, SessionRuntime {
 
   readonly runningTurns = new Set<TurnId>();
 
+  /** Set by the skills plugin when the host wants the skill folders read again before each turn. */
+  refreshSkills?: () => Promise<void>;
+
   /**
    * What still needs the process this conversation runs in, each in a few
    * words; empty when it can end without losing anything. One step from the

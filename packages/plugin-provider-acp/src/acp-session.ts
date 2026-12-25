@@ -14,11 +14,13 @@ import {
   resumeAgentSession,
   sameToolNames,
   skillsForAgent,
+  skillsLeftToAgent,
   startMoxxyMcpServer,
   untilStopped,
   type AgentMode,
   type LiveSession,
   type MoxxyMcpServer,
+  type MoxxyToolsOptions,
   type NewSessionReason,
   withoutOwnMcpServers,
   loadMcpSourceChoices,
@@ -42,6 +44,7 @@ import {
   type AcpSessionUpdate,
 } from './protocol.js';
 import { AcpTurnTranslator, toAcpPrompt, toTokenUsage, type AcpShownCall } from './translate.js';
+import type { ReadAgentSkillNames } from './opencode-skills.js';
 import { abortOpenCodeSession, watchOpenCodeEvents, type OpenCodeApi, type OpenCodeEvent, type OpenCodeEventWatch } from './opencode-api.js';
 import { OpenCodeHelpers } from './opencode-helpers.js';
 import { askingConfig, asksOutsideProject, runsWithoutAsking, type OpenCodeRule, type ReadAgentMcpServers, type ReadAgentRules } from './rules.js';
@@ -68,6 +71,8 @@ export interface AcpSessionSettings {
   readonly readRules?: ReadAgentRules;
   /** The agent's own MCP servers: Moxxy's server of the same name is left to the agent's. */
   readonly readMcpServers?: ReadAgentMcpServers;
+  /** The names of the agent's own skills, for what it reads before it announces them itself. */
+  readonly readSkillNames?: ReadAgentSkillNames;
   /** Every Moxxy tool of the conversation: the agent reads the list as the session opens, and again on a notice. */
   readonly tools?: ReadonlyArray<ToolDef>;
   /** The conversation's Moxxy skills: the agent reads those meant for it through one more Moxxy tool. */
@@ -156,8 +161,10 @@ export class AcpAgentSession implements LiveSession {
   private listed: ToolDef[];
   /** The Moxxy skills the agent is offered. */
   private offered: Skill[];
-  /** Names of the agent's own commands and skills, as it last announced them. */
-  private ownCommands: ReadonlyArray<string> = [];
+  /** The skills the agent has itself and Moxxy too: not listed, read out when it asks for one through Moxxy. */
+  private leftToAgent: Skill[] = [];
+  /** Names of the agent's own commands and skills, as it last announced them; before that, of the skills in the folders it reads. */
+  private ownCommands: ReadonlyArray<string>;
   private commandsHeard = false;
   private commandsAwaited = false;
   private readonly commandWakers = new Set<() => void>();
@@ -201,14 +208,14 @@ export class AcpAgentSession implements LiveSession {
 
   static async start(settings: AcpSessionSettings): Promise<AcpAgentSession> {
     // The agent's own servers and the person's picks are read before it starts: a server moved to Moxxy's copy is off from its start.
-    const own = await ownMcpServersOf(settings);
+    const [own, ownSkills] = await Promise.all([ownMcpServersOf(settings), settings.readSkillNames?.({ cwd: settings.cwd })]);
     const hidden = routeMcpServers(own, toolsLentTo(settings.agent, settings.tools ?? []), await loadMcpSourceChoices()).hidden;
     const inline = withHiddenMcpServers(process.env[CONFIG_CONTENT_ENV], hidden);
     const env = hidden.length > 0 && inline ? { [CONFIG_CONTENT_ENV]: inline } : undefined;
     const mcp = await startMoxxyMcpServer({ name: settings.agent.mcpServerName });
     let session: AcpAgentSession | undefined;
     try {
-      session = new AcpAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd, ...(env ? { env } : {}) }), own, hidden);
+      session = new AcpAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd, ...(env ? { env } : {}) }), own, hidden, ownSkills);
       await session.open();
       return session;
     } catch (err) {
@@ -226,11 +233,14 @@ export class AcpAgentSession implements LiveSession {
     private readonly ownMcpServers: ReadonlyArray<AgentMcpServer> = [],
     /** Those of them that are off in this agent, as the person moved them to Moxxy's copy. */
     private readonly hiddenMcpServers: ReadonlyArray<string> = [],
+    /** The agent's own skills by their folders, until it announces them. */
+    ownSkills: ReadonlyArray<string> = [],
   ) {
     this.connection = connection;
+    this.ownCommands = ownSkills;
     this.listed = toolsLentTo(settings.agent, settings.tools ?? []);
     this.offered = this.skillsFor(settings.skills);
-    this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, { catalog: this.settings.agent.catalog === true }));
+    this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, this.lentAs));
     this.client = this.listen(connection);
   }
 
@@ -293,6 +303,12 @@ export class AcpAgentSession implements LiveSession {
     });
   }
 
+  /** How this agent is shown Moxxy's tools and skills. */
+  private get lentAs(): Pick<MoxxyToolsOptions, 'catalog' | 'skillsInInstructions'> {
+    const { catalog = false, skillsInInstructions = false } = this.settings.agent;
+    return { catalog, skillsInInstructions };
+  }
+
   /** A Moxxy skill named like one of the agent's own commands or skills is left to the agent's. */
   private skillsFor(skills: ReadonlyArray<Skill> | undefined): Skill[] {
     return skillsForAgent(skills ?? [], this.listed.map((tool) => tool.name), this.ownCommands, this.settings.agent.skillFolders);
@@ -352,12 +368,13 @@ export class AcpAgentSession implements LiveSession {
       // list: when the conversation gained or lost a tool or a skill, it reads them again first.
       await this.hearCommands(req.signal);
       this.offered = this.skillsFor(req.skills);
+      this.leftToAgent = skillsLeftToAgent(req.skills ?? [], this.listed.map((tool) => tool.name), this.offered);
       this.mcp.setHandler(
         moxxyToolsHandler(
           this.listed,
           { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
           this.offered,
-          { lentPictures: this.lentPictures, catalog: this.settings.agent.catalog === true },
+          { ...this.lentAs, lentPictures: this.lentPictures, leftToAgent: this.leftToAgent },
         ),
       );
       await this.mcp.announceTools({ signal: req.signal });
@@ -388,7 +405,7 @@ export class AcpAgentSession implements LiveSession {
       if (!req.signal.aborted) yield { type: 'error', message: this.alive ? this.failureMessage(err) : this.endedMessage(), retryable: false };
     } finally {
       req.signal.removeEventListener('abort', onAbort);
-      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, { catalog: this.settings.agent.catalog === true }));
+      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, this.lentAs));
       this.inTurn = false;
       this.dismissQueued();
     }
@@ -692,7 +709,7 @@ export class AcpAgentSession implements LiveSession {
         this.listed,
         { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
         this.offered,
-        { lentPictures: this.lentPictures, catalog: this.settings.agent.catalog === true },
+        { ...this.lentAs, lentPictures: this.lentPictures, leftToAgent: this.leftToAgent },
       ),
     );
     const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures, this.startedInBackground);
@@ -731,7 +748,7 @@ export class AcpAgentSession implements LiveSession {
       }
     } finally {
       req.signal.removeEventListener('abort', onAbort);
-      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, { catalog: this.settings.agent.catalog === true }));
+      this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, this.lentAs));
       this.agentTurnPending = false;
       this.readingOwnTurn = false;
       this.inTurn = false;

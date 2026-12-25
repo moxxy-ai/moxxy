@@ -805,6 +805,7 @@ describe("the person's Moxxy skills on Codex", () => {
       async (turn) => {
         read.push(await turn.callMoxxyTool('load_skill', { name: 'monthly-invoices' }));
         read.push(await turn.callMoxxyTool('load_skill', { name: 'deploy-staging' }));
+        read.push(await turn.callMoxxyTool('load_skill', {}));
         turn.say('ok');
       },
       { ownSkills: ['deploy-staging'] },
@@ -815,7 +816,9 @@ describe("the person's Moxxy skills on Codex", () => {
     const events = await collectTurn(session, 'do the invoices');
 
     expect(read[0]).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for monthly-invoices.') }] });
-    expect(read[1]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('No Moxxy skill is named "deploy-staging"') }] });
+    // Not listed, yet handed over when the agent looks for it in the wrong place.
+    expect(read[1]).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for deploy-staging.') }] });
+    expect(read[2]).toEqual({ content: [{ type: 'text', text: expect.not.stringContaining('deploy-staging') }] });
     expect(events).toContainEqual(expect.objectContaining({ type: 'skill_invoked', name: 'monthly-invoices' }));
   });
 

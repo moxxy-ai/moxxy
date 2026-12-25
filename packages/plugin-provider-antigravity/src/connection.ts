@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { rmdirSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, readdir, rm, rmdir } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnExecutableTarget } from '@moxxy/sdk/server';
 import { ANTIGRAVITY_CLI, agentCliTargetAt, findAgentCli, JsonRpcError, JsonRpcLineClient, stopAgentProcess } from '@moxxy/agent-connection-kit';
@@ -71,6 +71,51 @@ export async function outsideWorkspace<T>(run: (cwd: string) => Promise<T>): Pro
   }
 }
 
+/** Runs an agy command to its end. False when it failed or took longer than 15 seconds. */
+export function runCli(args: string[]): Promise<boolean> {
+  return outsideWorkspace(async (cwd) => {
+    const child = startCli(args, cwd);
+    child.writable.end();
+    child.readable.resume();
+    child.stderr.resume();
+    const timer = setTimeout(child.close, 15000);
+    try {
+      return await child.closed;
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+
+const chatId = z.string().uuid();
+const removals = new Set<Promise<void>>();
+
+// agy saves every chat it opens, also one opened only to read the models. Nobody waits for the removal,
+// which starts once agy has ended: Windows does not delete an open file.
+function removeSavedChat(sessionId: unknown, agentEnded: Promise<boolean>): void {
+  const id = chatId.safeParse(sessionId);
+  if (!id.success) return;
+  const removal = agentEnded
+    .then(async () => {
+      if (await runCli(['conversations', 'clean', '--yes', id.data])) await removeEmptyChatFolder(id.data);
+    })
+    .catch(() => undefined)
+    .finally(() => removals.delete(removal));
+  removals.add(removal);
+}
+
+// `agy conversations clean` leaves this folder behind. rmdir refuses a folder that holds a file.
+async function removeEmptyChatFolder(id: string): Promise<void> {
+  const folder = join(homedir(), '.gemini', 'antigravity-cli', 'brain', id);
+  for (const name of await readdir(folder)) await rmdir(join(folder, name));
+  await rmdir(folder);
+}
+
+/** Resolves once the chats of finished account checks are removed. */
+export async function savedChatsRemoved(): Promise<void> {
+  await Promise.all(removals);
+}
+
 const choice = z.object({ value: z.string().min(1) });
 const modelOption = z.object({
   id: z.string(), category: z.string().optional(), currentValue: z.string().min(1),
@@ -99,6 +144,7 @@ export function discover() {
     connection.stderr.resume();
     const client = new JsonRpcLineClient({ ...connection, jsonrpc: true });
     const signal = AbortSignal.timeout(15000);
+    let sessionId: unknown;
     try {
       const init = await client.request<{ protocolVersion: number; authMethods?: { id: string }[] }>(
         'initialize', { protocolVersion: 1, clientCapabilities: {} }, signal);
@@ -106,7 +152,8 @@ export function discover() {
         throw new Error('Update Antigravity CLI to use Google sign-in over ACP.');
       }
       const session = await client.request<{ sessionId?: string; configOptions?: unknown[] }>('session/new', { cwd, mcpServers: [] }, signal);
-      if (!session.sessionId) throw new Error('Antigravity started no session.');
+      ({ sessionId } = session);
+      if (!sessionId) throw new Error('Antigravity started no session.');
       return modelChoices(session);
     } catch (error) {
       if (error instanceof JsonRpcError && error.code === -32000) throw new SignInRequired();
@@ -114,6 +161,7 @@ export function discover() {
       throw error;
     } finally {
       connection.close();
+      removeSavedChat(sessionId, connection.closed);
     }
   });
 }

@@ -6,6 +6,7 @@ export {
   defaultProjectSkillsDir,
   defaultSharedUserSkillsDirs,
   defaultSharedProjectSkillsDirs,
+  type PluginSkillDir,
   type SharedSkillDir,
   type SkillLoadOptions,
   type DiscoveredSkill,

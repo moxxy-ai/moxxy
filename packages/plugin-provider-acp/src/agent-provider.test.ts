@@ -3,7 +3,10 @@
  * drive `agentStep`, and OpenCode itself is the stand-in at the `opencode acp`
  * boundary (fake-opencode.testkit.ts). Nothing between them is replaced.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v3';
 import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, autoApproveFromEvents, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type Skill, type ToolDef } from '@moxxy/sdk';
 import { buildSynthesizeSkillPlugin, collectTurn, newTurnId, type Session } from '@moxxy/core';
@@ -12,9 +15,11 @@ import { defaultModePlugin } from '@moxxy/mode-default';
 import { planModePlugin } from '@moxxy/mode-plan';
 import { goalModePlugin } from '@moxxy/mode-goal';
 import { AgentSessionPool } from '@moxxy/agent-connection-kit';
+import { removeDir } from '@moxxy/vitest-preset/fs';
 import { AcpAgentProvider } from './agent-provider.js';
 import { toolsLentTo, type AcpAgentSession } from './acp-session.js';
 import { OPENCODE_AGENT } from './agents.js';
+import { readOpenCodeSkillNames } from './opencode-skills.js';
 import { FakeOpenCode, OPENCODE_DEFAULT_RULES, type FakeBackgroundTask, type FakeOpenCodeDefaults, type OpenCodeScene } from './fake-opencode.testkit.js';
 
 const sessions: Session[] = [];
@@ -28,7 +33,15 @@ function connect(scene: OpenCodeScene, defaults: FakeOpenCodeDefaults = {}, mode
   const opencode = new FakeOpenCode(scene, defaults);
   const pool = new AgentSessionPool<AcpAgentSession>({ limit: 4 });
   pools.push(pool);
-  const provider = new AcpAgentProvider({ agent, startAgent: opencode.start, readRules: opencode.readRules, readMcpServers: opencode.readMcpServers, sessions: pool, model });
+  const provider = new AcpAgentProvider({
+    agent,
+    startAgent: opencode.start,
+    readRules: opencode.readRules,
+    readMcpServers: opencode.readMcpServers,
+    readSkillNames: readOpenCodeSkillNames({ home: defaults.home ?? '/home/nobody' }),
+    sessions: pool,
+    model,
+  });
   const session = createFakeSession({ provider, cwd: '/work/app' });
   sessions.push(session);
   session.pluginHost.registerStatic(defaultModePlugin);
@@ -749,6 +762,7 @@ describe("the person's Moxxy skills on OpenCode", () => {
       async (turn) => {
         read.push(await turn.callMoxxyTool('load_skill', { name: 'monthly-invoices' }));
         read.push(await turn.callMoxxyTool('load_skill', { name: 'deploy-staging' }));
+        read.push(await turn.callMoxxyTool('load_skill', {}));
         turn.say('ok');
       },
       { ownSkills: ['deploy-staging'] },
@@ -759,8 +773,51 @@ describe("the person's Moxxy skills on OpenCode", () => {
     const events = await collectTurn(session, 'do the invoices');
 
     expect(read[0]).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for monthly-invoices.') }] });
-    expect(read[1]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('No Moxxy skill is named "deploy-staging"') }] });
+    // Not listed, yet handed over when the agent looks for it in the wrong place.
+    expect(read[1]).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for deploy-staging.') }] });
+    expect(read[2]).toEqual({ content: [{ type: 'text', text: expect.not.stringContaining('deploy-staging') }] });
     expect(events).toContainEqual(expect.objectContaining({ type: 'skill_invoked', name: 'monthly-invoices' }));
+  });
+
+  it("are in what OpenCode puts in its prompt, since OpenCode 2 keeps the tools of an MCP server out of it", async () => {
+    const { opencode, session } = withSkills(async (turn) => turn.say('ok'), { ownSkills: ['deploy-staging'] });
+    session.skills.register(skill('monthly-invoices'));
+
+    await collectTurn(session, 'do the invoices');
+
+    expect(opencode.last.session?.moxxyInstructions).toContain('- monthly-invoices: About monthly-invoices');
+  });
+
+  describe('with a skill of the same name in a folder OpenCode reads itself', () => {
+    let home: string;
+    beforeEach(async () => {
+      home = await mkdtemp(path.join(tmpdir(), 'opencode-home-'));
+      await mkdir(path.join(home, '.claude', 'skills', 'deploy-staging'), { recursive: true });
+      await writeFile(path.join(home, '.claude', 'skills', 'deploy-staging', 'SKILL.md'), '---\ndescription: Deploys\n---\n');
+    });
+    afterEach(() => removeDir(home));
+
+    it("names it only once in the prompt, though OpenCode says which skills it has only after it read Moxxy's list", async () => {
+      const { opencode, session } = withSkills(async (turn) => turn.say('ok'), { ownSkills: ['deploy-staging'], home });
+      session.skills.register(skill('monthly-invoices'));
+      session.skills.register(skill('deploy-staging'));
+
+      await collectTurn(session, 'do the invoices');
+
+      const instructions = opencode.last.session.moxxyInstructions;
+      expect(instructions).toContain('- monthly-invoices: About monthly-invoices');
+      expect(instructions).not.toContain('deploy-staging');
+    });
+
+    it("goes by OpenCode's own word once it is out: a skill it does not have after all is offered", async () => {
+      const read: Array<{ content: unknown; isError?: boolean }> = [];
+      const { session } = withSkills(async (turn) => void read.push(await turn.callMoxxyTool('load_skill', {})), { ownSkills: [], home });
+      session.skills.register(skill('deploy-staging'));
+
+      await collectTurn(session, 'deploy');
+
+      expect(read).toEqual([{ content: [{ type: 'text', text: expect.stringContaining('- deploy-staging: About deploy-staging') }] }]);
+    });
   });
 
   it('reach OpenCode at its next turn when one is saved during the conversation', async () => {

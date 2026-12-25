@@ -225,6 +225,7 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
     projectDir: config.skills?.projectDir ?? defaultProjectSkillsDir(opts.cwd),
     userDir: config.skills?.userDir ?? defaultUserSkillsDir(),
     builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
+    ...(config.skills?.extraDirs ? { extraDirs: config.skills.extraDirs } : {}),
     // The Agent Skills folders Claude Code, Codex and OpenCode read too.
     sharedUserDirs: homeSharedSkillDirs(config.skills),
     sharedProjectDirs: defaultSharedProjectSkillsDirs(opts.cwd),
@@ -373,7 +374,7 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
   progress({ kind: 'prefs-applied' });
 
   // Plugins ship skills too (Computer Use, the browser, OAuth, sub-agents).
-  const discovered = await skillsWithPlugins([...session.pluginHost.skillDirs(), ...(config.skills?.extraDirs ?? [])]);
+  const discovered = await skillsWithPlugins(session.pluginHost.skillDirs());
   for (const skill of discovered) session.skills.register(skill);
   progress({ kind: 'skills-loaded', count: discovered.length });
 

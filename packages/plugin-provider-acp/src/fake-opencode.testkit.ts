@@ -36,6 +36,8 @@ export interface FakeOpenCodeDefaults {
   readonly rules?: Readonly<Record<string, ReadonlyArray<OpenCodeRule>>> | null;
   /** Names of the person's own OpenCode skills, announced with its commands as a session opens. */
   readonly ownSkills?: ReadonlyArray<string>;
+  /** The person's home folder, whose skill folders OpenCode reads itself; none by default. */
+  readonly home?: string;
   /** The person's own MCP servers that are on, as `opencode debug config` reports them. */
   readonly mcpServers?: ReadonlyArray<string>;
   /**
@@ -77,6 +79,8 @@ export interface FakeSession {
    * only when Moxxy says the list changed. The model can call nothing else.
    */
   moxxyTools: ReadonlyArray<string>;
+  /** What Moxxy's MCP server says of itself, which OpenCode puts in its prompt. */
+  moxxyInstructions?: string;
   /** The read of the Moxxy tools in flight, if any. */
   reading?: Promise<void>;
   /** What a later `session/load` replays: the updates this session sent. */
@@ -726,6 +730,7 @@ export class FakeOpenCodeServer {
     await client.connect(new StreamableHTTPClientTransport(new URL(session.mcp.url), { requestInit: { headers: session.mcp.headers } }));
     this.mcpClients.push(client);
     this.moxxyClients.set(session.id, client);
+    session.moxxyInstructions = client.getInstructions();
     const read = () =>
       (session.reading = client.listTools().then(({ tools }) => {
         session.moxxyTools = tools.map((tool) => tool.name);

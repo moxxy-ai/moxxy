@@ -14,6 +14,8 @@ import { createLogger, silentLogger } from '../logger.js';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
 let tmp: string;
+/** Windows lets only an administrator link a file; a folder link is a junction there. */
+const symlinkedFiles = process.platform !== 'win32';
 
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mox-skills-'));
@@ -149,6 +151,79 @@ describe('discoverSkills', () => {
     const names = skills.map((s) => s.frontmatter.name);
     expect(names).toContain('shallow');
     expect(names).not.toContain('too-deep');
+  });
+});
+
+describe("discoverSkills: what the person's own skill folder holds", () => {
+  const user = () => path.join(tmp, 'user');
+  const load = async (opts: Parameters<typeof discoverSkills>[0] = {}) =>
+    (await discoverSkills({ userDir: user(), logger: silentLogger, ...opts })).map((s) => s.frontmatter.name).sort();
+
+  it('loads a skill folder and a skill file that are links, as the Skills view shows them', async () => {
+    await fs.mkdir(user(), { recursive: true });
+    await fs.mkdir(path.join(tmp, 'elsewhere', 'linked'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'elsewhere', 'linked', 'SKILL.md'), '---\nname: linked\ndescription: d\n---\nbody');
+    await fs.symlink(path.join(tmp, 'elsewhere', 'linked'), path.join(user(), 'linked'), 'junction');
+    await writeSkill(path.join(tmp, 'elsewhere'), 'linked-file');
+    if (symlinkedFiles) await fs.symlink(path.join(tmp, 'elsewhere', 'linked-file.md'), path.join(user(), 'linked-file.md'));
+
+    expect(await load()).toEqual(symlinkedFiles ? ['linked', 'linked-file'] : ['linked']);
+  });
+
+  it('goes round no circle of links, and a link to nothing takes no other skill with it', async () => {
+    await writeSkill(user(), 'present');
+    await fs.symlink(user(), path.join(user(), 'round'), 'junction');
+    await fs.symlink(path.join(tmp, 'gone'), path.join(user(), 'broken'), 'junction');
+    const read = vi.spyOn(fs, 'readFile');
+    try {
+      expect(await load()).toEqual(['present']);
+      expect(read.mock.calls.filter(([file]) => String(file).endsWith('present.md'))).toHaveLength(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('loads a skill whose version is a number, or whose lists are written as text', async () => {
+    await fs.mkdir(user(), { recursive: true });
+    await fs.writeFile(path.join(user(), 'a.md'), '---\nname: numbered\ndescription: d\nversion: 1.0\n---\nbody');
+    await fs.writeFile(path.join(user(), 'b.md'), '---\nname: texts\ndescription: d\ntriggers: ship it, deploy now\ntags: ops, web\n---\nbody');
+
+    const skills = await discoverSkills({ userDir: user(), logger: silentLogger });
+
+    expect(skills.map((s) => s.frontmatter.name).sort()).toEqual(['numbered', 'texts']);
+    expect(skills.find((s) => s.frontmatter.name === 'texts')?.frontmatter).toMatchObject({ triggers: ['ship it', 'deploy now'], tags: ['ops', 'web'] });
+  });
+
+  it("counts the folders added in the config as the person's own, below ~/.moxxy/skills", async () => {
+    await writeSkill(path.join(tmp, 'extra'), 'team');
+    await writeSkill(path.join(tmp, 'extra'), 'both', 'extra');
+    await writeSkill(user(), 'both', 'home');
+
+    const skills = await discoverSkills({ userDir: user(), extraDirs: [path.join(tmp, 'extra')], logger: silentLogger });
+
+    expect(skills.map((s) => [s.frontmatter.name, s.scope, s.body]).sort()).toEqual([['both', 'user', 'home'], ['team', 'user', '...']]);
+  });
+
+  it('takes `~` in an added folder as the home folder', async () => {
+    vi.stubEnv('HOME', tmp);
+    vi.stubEnv('USERPROFILE', tmp);
+    try {
+      await writeSkill(path.join(tmp, 'team-skills'), 'team');
+
+      const skills = await discoverSkills({ userDir: user(), extraDirs: ['~/team-skills'], logger: silentLogger });
+
+      expect(skills.map((s) => s.frontmatter.name)).toEqual(['team']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('says which plugin a skill came with', async () => {
+    await writeSkill(path.join(tmp, 'plugin'), 'stock');
+
+    const [stock] = await discoverSkills({ userDir: user(), pluginDirs: [{ dir: path.join(tmp, 'plugin'), plugin: '@acme/stock' }], logger: silentLogger });
+
+    expect(stock).toMatchObject({ scope: 'plugin', plugin: '@acme/stock' });
   });
 });
 

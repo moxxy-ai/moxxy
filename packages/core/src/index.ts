@@ -54,6 +54,7 @@ export {
   defaultSharedProjectSkillsDirs,
   synthesizeSkill,
   buildSynthesizeSkillPlugin,
+  type PluginSkillDir,
   type SharedSkillDir,
   type SkillLoadOptions,
   type DiscoveredSkill,

@@ -10,7 +10,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { deleteSkill, listSkills, readSkill, writeSkill } from './skills';
@@ -136,6 +136,15 @@ describe('skills', () => {
       expect(list.map((s) => s.name)).toEqual(['animate/SKILL.md', 'flat.md']);
       expect(list[0]).toMatchObject({ editable: true, description: 'Build an animation.' });
       expect(list[0]?.problem).toBeUndefined();
+    });
+
+    it.skipIf(process.platform === 'win32')('lists a skill file that is a link, as the agent loads it', async () => {
+      const elsewhere = path.join(tmpHome, 'elsewhere.md');
+      writeFileSync(elsewhere, '---\nname: elsewhere\ndescription: d\n---\nbody');
+      mkdirSync(skillsRoot(), { recursive: true });
+      symlinkSync(elsewhere, path.join(skillsRoot(), 'elsewhere.md'));
+
+      expect((await listSkills()).map((skill) => skill.name)).toContain('elsewhere.md');
     });
 
     it('marks a skill the agent cannot load and says why', async () => {

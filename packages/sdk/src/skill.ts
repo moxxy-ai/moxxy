@@ -37,6 +37,8 @@ export interface Skill {
   readonly body: string;
   /** Set when loaded from a folder other agents read too, so an agent that reads that folder is not offered it again. */
   readonly sharedFolder?: SharedSkillFolder;
+  /** The plugin a `plugin` skill came with, by its package name. */
+  readonly plugin?: string;
 }
 
 export interface SkillDef {

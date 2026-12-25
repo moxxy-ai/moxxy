@@ -49,16 +49,19 @@ export async function* runTurn(
   const turnController = new AbortController();
   let strategyPromise: Promise<void> | null = null;
 
-  // A skill the user calls with an @ mention rides on the prompt itself, so every
-  // surface and every replay sees it; a prompt a trigger wrote calls nothing.
-  const called = opts.origin ? [] : mentionedSkills(prompt, session.skills.list());
-  const attachments = [...(opts.attachments ?? []), ...called.map(skillAttachment)];
-  const withheld = called.flatMap((skill) => skill.frontmatter['disallowed-tools'] ?? []);
-  // Sub-agents the turn starts get the same tools: a withheld one is off for the whole request.
-  const tools = withheld.length > 0 ? withoutTools(session.tools, withheld) : session.tools;
-
   session.runningTurns?.add(turnId);
   try {
+    // Before the mentions are read: a skill saved while the chat was open counts already. If the folders cannot be read now, the known skills stay.
+    await session.refreshSkills?.().catch(() => undefined);
+
+    // A skill the user calls with an @ mention rides on the prompt itself, so every
+    // surface and every replay sees it; a prompt a trigger wrote calls nothing.
+    const called = opts.origin ? [] : mentionedSkills(prompt, session.skills.list());
+    const attachments = [...(opts.attachments ?? []), ...called.map(skillAttachment)];
+    const withheld = called.flatMap((skill) => skill.frontmatter['disallowed-tools'] ?? []);
+    // Sub-agents the turn starts get the same tools: a withheld one is off for the whole request.
+    const tools = withheld.length > 0 ? withoutTools(session.tools, withheld) : session.tools;
+
     await session.log.append({
       type: 'user_prompt',
       sessionId: session.id,

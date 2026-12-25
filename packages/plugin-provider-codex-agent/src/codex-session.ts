@@ -35,6 +35,7 @@ import {
   sameSkills,
   sameToolNames,
   skillsForAgent,
+  skillsLeftToAgent,
   startMoxxyMcpServer,
   untilStopped,
   type AgentMode,
@@ -337,6 +338,8 @@ export class CodexAgentSession implements LiveSession {
   private turnHost: Pick<AgentStepHost, 'runTool'> | undefined;
   /** The Moxxy skills Codex listed with the tools; their instructions are read fresh at each call. */
   private offered: Skill[] = [];
+  /** The skills Codex has itself and Moxxy too: not listed, read out when Codex asks for one through Moxxy. */
+  private leftToCodex: Skill[] = [];
   private activeTurn: string | undefined;
   private lastError: string | undefined;
   private lastErrorInfo: unknown;
@@ -431,7 +434,9 @@ export class CodexAgentSession implements LiveSession {
   /** Serve the tools Codex is lent: runnable in a turn, refused between turns. */
   private serveTools(): void {
     this.mcp.setHandler(
-      this.turnHost ? moxxyToolsHandler(this.listed, this.turnHost, this.offered, LENT_AS) : idleToolsHandler(this.listed, this.offered, LENT_AS),
+      this.turnHost
+        ? moxxyToolsHandler(this.listed, this.turnHost, this.offered, { ...LENT_AS, leftToAgent: this.leftToCodex })
+        : idleToolsHandler(this.listed, this.offered, LENT_AS),
     );
   }
 
@@ -461,6 +466,7 @@ export class CodexAgentSession implements LiveSession {
     req.signal.addEventListener('abort', onAbort, { once: true });
     // The same skills Codex listed (`fits`), with their instructions as they are now.
     this.offered = this.skillsFor(req.skills);
+    this.leftToCodex = skillsLeftToAgent(req.skills ?? [], this.listed.map((tool) => tool.name), this.offered);
     this.turnHost = { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) };
     this.serveTools();
     try {

@@ -1,11 +1,11 @@
 /**
  * Skill file CRUD against the user skills directory
  * (`~/.moxxy/skills/*.md` and `~/.moxxy/skills/<name>/SKILL.md`), and the
- * read-only listing of the other folders the runner's loader reads. The runner picks up changes the next time
- * skills are scanned; for now we don't try to hot-reload.
+ * read-only listing of the other folders the runner's loader reads. The runner
+ * reads the folders again before each turn, so a change counts from the next message.
  */
 
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { readFile, readdir, rm, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -107,6 +107,10 @@ function skillsDirAt({ source, workspaceCwd }: SkillLocation): string {
   return path.join(workspaceCwd ?? os.homedir(), source === 'claude' ? '.claude' : '.agents', 'skills');
 }
 
+/** A file, or a link to one: the runner's loader follows links too. */
+const isFile = (entry: import('node:fs').Dirent, dir: string): boolean =>
+  entry.isFile() || (entry.isSymbolicLink() && (statSync(path.join(dir, entry.name), { throwIfNoEntry: false })?.isFile() ?? false));
+
 /** One folder's skills; flat `.md` files only where Moxxy's own loader reads them (`.moxxy/skills`). */
 async function listDir(dir: string, meta: Omit<SkillFile, 'name'>, flatFiles = false): Promise<ListedSkill[]> {
   let entries: import('node:fs').Dirent[];
@@ -118,7 +122,7 @@ async function listDir(dir: string, meta: Omit<SkillFile, 'name'>, flatFiles = f
   const names: string[] = [];
   for (const entry of entries) {
     // Skip AppleDouble metadata just as the runner does.
-    if (flatFiles && entry.isFile() && !entry.name.startsWith('._') && entry.name.endsWith('.md')) {
+    if (flatFiles && !entry.name.startsWith('._') && entry.name.endsWith('.md') && isFile(entry, dir)) {
       names.push(entry.name);
     } else if ((entry.isDirectory() || entry.isSymbolicLink()) && existsSync(path.join(dir, entry.name, FOLDER_SKILL_FILE))) {
       names.push(`${entry.name}/${FOLDER_SKILL_FILE}`);

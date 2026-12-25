@@ -724,6 +724,28 @@ describe('runTurn with a skill called by an @ mention', () => {
     });
   });
 
+  it('reads the skill folders again first, so a skill saved while the chat is open can be called at once', async () => {
+    const seen: { tools?: string[]; reached?: string; prompt?: MoxxyEvent } = {};
+    const session = buildMentionSession(seen);
+    session.refreshSkills = async () => {
+      session.skills.replaceAll([
+        { id: asSkillId('user/fresh'), path: '/skills/fresh.md', scope: 'user', frontmatter: { name: 'fresh', description: 'd' }, body: 'Just saved.' },
+      ]);
+    };
+    await collectTurn(session, '@fresh do it');
+
+    expect(seen.prompt).toMatchObject({ attachments: [{ name: 'fresh skill', content: expect.stringContaining('Just saved.') }] });
+  });
+
+  it('goes on with the skills it has when the folders cannot be read again', async () => {
+    const seen: { tools?: string[]; reached?: string; prompt?: MoxxyEvent } = {};
+    const session = buildMentionSession(seen);
+    session.refreshSkills = () => Promise.reject(new Error('disk gone'));
+    await collectTurn(session, '@computer_use open Arc');
+
+    expect(seen.prompt).toMatchObject({ attachments: [{ name: 'computer-control skill' }] });
+  });
+
   it('leaves a prompt without the mention, and the next turn, as they were', async () => {
     const seen: { tools?: string[]; reached?: string; prompt?: MoxxyEvent } = {};
     const session = buildMentionSession(seen);

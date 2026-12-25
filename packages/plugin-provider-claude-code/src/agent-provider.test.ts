@@ -1178,10 +1178,12 @@ describe("the person's Moxxy skills on Claude", () => {
   it("lists them in one tool Claude reads a skill with, leaving one Claude has itself to Claude's", async () => {
     let listed: string | undefined;
     let read: { content: unknown; isError?: boolean } | undefined;
+    let misplaced: { content: unknown; isError?: boolean } | undefined;
     const { session } = withSkills(async function* (turn) {
       const { tools } = await (await turn.query.moxxyClient()).listTools();
       listed = tools.find((tool) => tool.name === 'load_skill')?.description;
       read = await turn.callMoxxyTool('load_skill', { name: 'monthly-invoices' });
+      misplaced = await turn.callMoxxyTool('load_skill', { name: 'deploy-staging' });
       yield assistantText('ok');
     }, ['deploy-staging']);
     session.skills.register(skill('monthly-invoices'));
@@ -1192,6 +1194,8 @@ describe("the person's Moxxy skills on Claude", () => {
     expect(listed).toContain('- monthly-invoices: About monthly-invoices');
     expect(listed).not.toContain('deploy-staging');
     expect(read).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for monthly-invoices.') }] });
+    // Not listed, yet handed over when Claude looks for it in the wrong place.
+    expect(misplaced).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for deploy-staging.') }] });
     expect(events).toContainEqual(expect.objectContaining({ type: 'skill_invoked', name: 'monthly-invoices' }));
   });
 
@@ -1220,7 +1224,7 @@ describe("the person's Moxxy skills on Claude", () => {
         yield assistantText('ok');
       });
       connected.session.pluginHost.registerStatic(
-        buildSynthesizeSkillPlugin(connected.session, { userDir: join(root, 'user-skills'), projectDir, rescanBeforeAgentTurns: true }),
+        buildSynthesizeSkillPlugin(connected.session, { userDir: join(root, 'user-skills'), projectDir, rescanBeforeTurns: true }),
       );
       connected.session.setPermissionResolver(allowAll);
       await collectTurn(connected.session, 'hello');

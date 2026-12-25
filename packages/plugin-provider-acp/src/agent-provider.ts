@@ -15,6 +15,7 @@ import { AcpAgentSession, CLIENT_CAPABILITIES, type AcpConnection, type StartAcp
 import { OPENCODE_AGENT, type AcpAgentSpec } from './agents.js';
 import { spawnOpenCodeAcp } from './executable.js';
 import { readOpenCodeMcpServers, readOpenCodeRules } from './login.js';
+import { readOpenCodeSkillNames, type ReadAgentSkillNames } from './opencode-skills.js';
 import type { ReadAgentMcpServers, ReadAgentRules } from './rules.js';
 import { ACP_PROTOCOL_VERSION, type AcpPromptResponse, type AcpSessionResponse } from './protocol.js';
 import { toTokenUsage } from './translate.js';
@@ -55,6 +56,8 @@ export interface AcpAgentProviderConfig {
   readonly readRules?: ReadAgentRules;
   /** The person's own MCP servers; reads `opencode debug config` by default. */
   readonly readMcpServers?: ReadAgentMcpServers;
+  /** The names of the person's own skills; read from OpenCode's skill folders by default. */
+  readonly readSkillNames?: ReadAgentSkillNames;
   /** The live agent sessions; shared across the process by default. */
   readonly sessions?: AgentSessionPool<AcpAgentSession>;
 }
@@ -87,6 +90,7 @@ export class AcpAgentProvider implements LLMProvider {
   private readonly start: StartAcpAgent;
   private readonly readRules: ReadAgentRules | undefined;
   private readonly readMcpServers: ReadAgentMcpServers | undefined;
+  private readonly readSkillNames: ReadAgentSkillNames | undefined;
 
   constructor(private readonly config: AcpAgentProviderConfig = {}) {
     this.agent = config.agent ?? OPENCODE_AGENT;
@@ -100,11 +104,13 @@ export class AcpAgentProvider implements LLMProvider {
       this.start = config.startAgent ?? spawnOpenCodeAcp(executable);
       this.readRules = config.readRules ?? readOpenCodeRules(executable);
       this.readMcpServers = config.readMcpServers ?? readOpenCodeMcpServers(executable);
+      this.readSkillNames = config.readSkillNames ?? readOpenCodeSkillNames();
     } else {
       if (!config.startAgent) throw new Error(`${this.agentName} requires an ACP launcher.`);
       this.start = config.startAgent;
       this.readRules = config.readRules;
       this.readMcpServers = config.readMcpServers;
+      this.readSkillNames = config.readSkillNames;
     }
   }
 
@@ -220,6 +226,7 @@ export class AcpAgentProvider implements LLMProvider {
       start: this.start,
       ...(this.readRules ? { readRules: this.readRules } : {}),
       ...(this.readMcpServers ? { readMcpServers: this.readMcpServers } : {}),
+      ...(this.readSkillNames ? { readSkillNames: this.readSkillNames } : {}),
       cwd: req.cwd,
       tools: req.allTools ?? req.tools,
       ...(req.skills ? { skills: req.skills } : {}),

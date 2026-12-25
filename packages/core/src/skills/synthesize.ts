@@ -10,6 +10,7 @@ import {
   type SkillScope,
   type TurnId,
   matchLoadableTools,
+  skillInstructions,
 } from '@moxxy/sdk';
 import { z } from 'zod/v3';
 import { defaultProjectSkillsDir, defaultUserSkillsDir, type SharedSkillDir } from './loader.js';
@@ -29,18 +30,17 @@ export interface SynthesizeOptions {
    * a session called `reload_skills` and lost every shipped skill.
    */
   readonly builtinDir?: string;
-  /** Extra plugin-supplied skill directories. Same boot-vs-reload story. */
-  readonly pluginDirs?: ReadonlyArray<string>;
+  /** The folders the person added in the config (`skills.extraDirs`). Same boot-vs-reload story. */
+  readonly extraDirs?: ReadonlyArray<string>;
   /** The shared `.agents/skills` / `.claude/skills` folders the boot loader read. Same boot-vs-reload story. */
   readonly sharedUserDirs?: ReadonlyArray<SharedSkillDir>;
   readonly sharedProjectDirs?: ReadonlyArray<SharedSkillDir>;
   /**
-   * Read the skill folders again before each turn on an agent connection. The
-   * vendor agent has a `reload_skills` of its own, so a skill file saved while
-   * the conversation runs would otherwise reach it only after a restart. Off
-   * by default: the rescan replaces skills registered in memory alone.
+   * Read the skill folders again before each turn, so a skill the person saves
+   * or changes while the conversation runs counts from the next message. Off by
+   * default: the rescan replaces skills registered in memory alone.
    */
-  readonly rescanBeforeAgentTurns?: boolean;
+  readonly rescanBeforeTurns?: boolean;
 }
 
 export interface SynthesizedSkill {
@@ -235,8 +235,8 @@ export function buildSynthesizeSkillPlugin(
   // Discover first, swap second: never empty the registry while the fs scan
   // is in flight, because concurrent skill lookups would observe an empty
   // registry mid-reload. Pass the SAME source set the boot loader used
-  // (builtin + pluginDirs + user + project); a previous version omitted
-  // builtinDir/pluginDirs and reload silently nuked the builtin skill set.
+  // (builtin + plugins + user + project); a previous version omitted
+  // the builtin and plugin folders and reload silently nuked the builtin skill set.
   const rescan = async (): Promise<number> => {
     const { discoverSkills } = await import('./loader.js');
     const discovered = await discoverSkills({
@@ -244,25 +244,18 @@ export function buildSynthesizeSkillPlugin(
       userDir: opts.userDir ?? defaultUserSkillsDir(),
       ...(opts.builtinDir ? { builtinDir: opts.builtinDir } : {}),
       // Read at call time: plugins load after this plugin is built.
-      pluginDirs: [...session.pluginHost.skillDirs(), ...(opts.pluginDirs ?? [])],
+      pluginDirs: session.pluginHost.skillDirs(),
+      ...(opts.extraDirs ? { extraDirs: opts.extraDirs } : {}),
       ...(opts.sharedUserDirs ? { sharedUserDirs: opts.sharedUserDirs } : {}),
       ...(opts.sharedProjectDirs ? { sharedProjectDirs: opts.sharedProjectDirs } : {}),
     });
     session.skills.replaceAll(discovered);
     return discovered.length;
   };
+  if (opts.rescanBeforeTurns) session.refreshSkills = async () => void (await rescan());
   return definePlugin({
     name: '@moxxy/synthesize-skill',
     version: '0.0.0',
-    ...(opts.rescanBeforeAgentTurns
-      ? {
-          hooks: {
-            onTurnStart: async () => {
-              if (session.providers.getActive().agentStep) await rescan();
-            },
-          },
-        }
-      : {}),
     tools: [
       defineTool({
         name: 'synthesize_skill',
@@ -358,7 +351,7 @@ export function buildSynthesizeSkillPlugin(
             description: skill.frontmatter.description,
             scope: skill.scope,
             allowedTools: skill.frontmatter['allowed-tools'] ?? null,
-            body: skill.body,
+            body: skillInstructions(skill),
           };
         },
       }),
@@ -382,7 +375,7 @@ export function buildSynthesizeSkillPlugin(
                 userSkillsGlob,
                 projectSkillsGlob,
                 ...(opts.builtinDir ? [`${opts.builtinDir}/**`] : []),
-                ...(opts.pluginDirs ?? []).map((d) => `${d}/**`),
+                ...(opts.extraDirs ?? []).map((d) => `${d}/**`),
               ],
             },
             net: { mode: 'none' },

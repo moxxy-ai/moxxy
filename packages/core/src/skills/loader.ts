@@ -10,8 +10,10 @@ import { mapWithConcurrency } from '../util/map-with-concurrency.js';
 export interface SkillLoadOptions {
   readonly projectDir?: string;
   readonly userDir?: string;
-  readonly pluginDirs?: ReadonlyArray<string>;
+  readonly pluginDirs?: ReadonlyArray<string | PluginSkillDir>;
   readonly builtinDir?: string;
+  /** Folders the person added in the config (`skills.extraDirs`): theirs, just below `~/.moxxy/skills` and the shared ones. */
+  readonly extraDirs?: ReadonlyArray<string>;
   /** Folders under the home other agents read too (`~/.claude/skills`, `~/.agents/skills`); `<name>/SKILL.md` only. */
   readonly sharedUserDirs?: ReadonlyArray<SharedSkillDir>;
   /** The same folders in the working folder (`.claude/skills`, `.agents/skills`). */
@@ -24,10 +26,17 @@ export interface SharedSkillDir {
   readonly folder: SharedSkillFolder;
 }
 
+/** A plugin's skills folder, and the package name of that plugin. */
+export interface PluginSkillDir {
+  readonly dir: string;
+  readonly plugin: string;
+}
+
 interface SkillSource {
   readonly dir: string;
   readonly scope: SkillScope;
   readonly sharedFolder?: SharedSkillFolder;
+  readonly plugin?: string;
 }
 
 export interface DiscoveredSkill extends Skill {
@@ -48,12 +57,13 @@ export async function discoverSkills(opts: SkillLoadOptions = {}): Promise<Reado
  */
 export function startSkillDiscovery(
   opts: Omit<SkillLoadOptions, 'pluginDirs'>,
-): (pluginDirs: ReadonlyArray<string>) => Promise<ReadonlyArray<DiscoveredSkill>> {
+): (pluginDirs: ReadonlyArray<string | PluginSkillDir>) => Promise<ReadonlyArray<DiscoveredSkill>> {
   const read = (sources: ReadonlyArray<SkillSource>): Promise<ReadonlyArray<DiscoveredSkill>[]> =>
     Promise.all(sources.map((source) => loadSource(source, opts.logger)));
 
   const before = read(opts.builtinDir ? [{ dir: opts.builtinDir, scope: 'builtin' }] : []);
   const after = read([
+    ...(opts.extraDirs ?? []).map((dir) => ({ dir: dir.replace(/^~(?=$|[\\/])/, os.homedir()), scope: 'user' as const })),
     ...(opts.sharedUserDirs ?? []).map(({ dir, folder }) => ({ dir, scope: 'user' as const, sharedFolder: folder })),
     { dir: opts.userDir ?? defaultUserSkillsDir(), scope: 'user' },
     ...(opts.sharedProjectDirs ?? []).map(({ dir, folder }) => ({ dir, scope: 'project' as const, sharedFolder: folder })),
@@ -63,7 +73,7 @@ export function startSkillDiscovery(
   for (const reading of [before, after]) reading.catch(() => undefined);
 
   return async (pluginDirs) => {
-    const plugins = read(pluginDirs.map((dir) => ({ dir, scope: 'plugin' })));
+    const plugins = read(pluginDirs.map((from) => ({ ...(typeof from === 'string' ? { dir: from } : from), scope: 'plugin' })));
     // Later sources win a name clash: Moxxy's own folder beats the shared one at the same level.
     const seenNames = new Map<string, DiscoveredSkill>();
     for (const skill of (await Promise.all([before, plugins, after])).flat(2)) seenNames.set(skill.frontmatter.name, skill);
@@ -80,7 +90,8 @@ async function loadSource(source: SkillSource, logger?: Logger): Promise<Readonl
 /** Cap directory recursion so a pathologically deep (or hostile) skills tree can't blow the stack at boot. */
 const MAX_SKILL_DIR_DEPTH = 8;
 
-async function listDir(dir: string, logger?: Logger, depth = 0): Promise<string[]> {
+/** Every skill file under `dir`. Links are followed, though not again inside a linked folder, so no circle of them is walked. */
+async function listDir(dir: string, logger?: Logger, depth = 0, followLinks = true): Promise<string[]> {
   let entries: import('node:fs').Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
@@ -89,7 +100,12 @@ async function listDir(dir: string, logger?: Logger, depth = 0): Promise<string[
   }
   const out: string[] = [];
   for (const entry of entries) {
-    if (entry.isDirectory()) {
+    // macOS may copy AppleDouble metadata alongside the Markdown file.
+    if (entry.name.startsWith('._')) continue;
+    const linked = entry.isSymbolicLink();
+    if (linked && !followLinks) continue;
+    const target = linked ? await linkTarget(dir, entry.name) : entry;
+    if (target?.isDirectory()) {
       if (depth >= MAX_SKILL_DIR_DEPTH) {
         logger?.warn('skill: directory too deep, not recursing', {
           path: path.join(dir, entry.name),
@@ -97,14 +113,23 @@ async function listDir(dir: string, logger?: Logger, depth = 0): Promise<string[
         });
         continue;
       }
-      out.push(...(await listDir(path.join(dir, entry.name), logger, depth + 1)));
+      out.push(...(await listDir(path.join(dir, entry.name), logger, depth + 1, followLinks && !linked)));
       continue;
     }
-    // macOS may copy AppleDouble metadata alongside the Markdown file.
-    if (!entry.isFile() || entry.name.startsWith('._') || !entry.name.endsWith('.md')) continue;
-    out.push(path.join(dir, entry.name));
+    if (target?.isFile() && entry.name.endsWith('.md')) out.push(path.join(dir, entry.name));
   }
   return out;
+}
+
+/** What a link in `dir` leads to; nothing for a broken one, or one that leads back to a folder `dir` is in. */
+async function linkTarget(dir: string, name: string): Promise<import('node:fs').Stats | undefined> {
+  try {
+    const link = path.join(dir, name);
+    const [target, here, stats] = await Promise.all([fs.realpath(link), fs.realpath(dir), fs.stat(link)]);
+    return here === target || here.startsWith(target + path.sep) ? undefined : stats;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The Agent Skills layout: each skill is `<dir>/<name>/SKILL.md`; other files are the skill's own references. */
@@ -130,7 +155,7 @@ async function listSharedDir(dir: string): Promise<string[]> {
 
 async function loadFile(
   full: string,
-  { scope, sharedFolder }: SkillSource,
+  { scope, sharedFolder, plugin }: SkillSource,
   logger?: Logger,
 ): Promise<DiscoveredSkill | undefined> {
   let raw: string;
@@ -169,6 +194,7 @@ async function loadFile(
     frontmatter: { ...fm, triggers: finalTriggers },
     body: body.trimEnd(),
     ...(sharedFolder ? { sharedFolder } : {}),
+    ...(plugin ? { plugin } : {}),
   };
 }
 

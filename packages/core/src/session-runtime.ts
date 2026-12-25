@@ -96,6 +96,8 @@ export interface SessionRuntime {
   readonly defaultModels?: Readonly<Record<string, string>>;
   /** The turns that run now, whoever drives them. One set for every view of the session. */
   readonly runningTurns?: Set<TurnId>;
+  /** Reads the skill folders again; a turn does so first, so a skill saved while the chat was open counts. */
+  refreshSkills?: () => Promise<void>;
   startTurn(): { turnId: TurnId };
   appContext(): AppContext;
   /** Broadcast ephemeral turn progress/heartbeat without writing to the event log. */

@@ -10,6 +10,7 @@ import {
   resumeAgentSession,
   sameToolNames,
   skillsForAgent,
+  skillsLeftToAgent,
   startMoxxyMcpServer,
   type AgentMode,
   type LiveSession,
@@ -328,7 +329,7 @@ export class ClaudeAgentSession implements LiveSession {
           this.listed,
           { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
           this.offered,
-          LENT_AS,
+          { ...LENT_AS, leftToAgent: skillsLeftToAgent(req.skills ?? [], toolNames(this.listed), this.offered) },
         ),
       );
       // The conversation gained or lost a tool or a skill since Claude read the list: it reads it again on this notice.
