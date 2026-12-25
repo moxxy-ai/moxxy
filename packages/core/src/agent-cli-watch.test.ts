@@ -156,6 +156,18 @@ describe('AgentCliWatch', () => {
     await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
     expect(check).toHaveBeenCalledTimes(2);
   });
+
+  it('does not begin for a session that is already over', async () => {
+    vi.useFakeTimers();
+    const check = vi.fn(async () => report('current', '0.162.1'));
+    const watch = new AgentCliWatch(() => [agent('codex-agent', check)], silentLogger);
+
+    watch.stop();
+    watch.start();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+
+    expect(check).not.toHaveBeenCalled();
+  });
 });
 
 const model = (id: string): ModelDescriptor => ({ id, contextWindow: 200_000, maxOutputTokens: 64_000, supportsTools: true });

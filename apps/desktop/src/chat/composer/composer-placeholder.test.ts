@@ -29,6 +29,11 @@ describe('composerPlaceholder', () => {
     expect(composerPlaceholder({ ...idle, hasAttachments: true })).toBe('Ask about the attached file…');
   });
 
+  it('invites a message while the chat is still starting', () => {
+    expect(composerPlaceholder({ ...idle, ready: false, warmingUp: true })).toBe('Moxxy is starting. You can already write…');
+    expect(composerPlaceholder({ ...idle, warmingUp: true })).toBe('Message Moxxy…');
+  });
+
   it('asks for the objective while a goal is armed', () => {
     expect(composerPlaceholder({ ...idle, goalArmed: true, inFlight: true })).toMatch(/goal/i);
   });

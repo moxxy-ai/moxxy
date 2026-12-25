@@ -11,7 +11,7 @@ import {
 import { Button, Icon, IconButton } from '@moxxy/desktop-ui';
 import { useShellNav } from '../shell/navigation/ShellNav';
 import { api } from '@moxxy/client-core';
-import { useQueuedTurns } from '@moxxy/client-core';
+import { useHoldsMessages, useQueuedTurns } from '@moxxy/client-core';
 import { chatStore } from '@moxxy/client-core';
 import { composerDraftStore, usePendingComposerDraft } from '@moxxy/client-core';
 import { focusComposerPulse } from '@/lib/chatPulses';
@@ -58,6 +58,9 @@ interface ComposerProps {
    *  instrument bar's telemetry and this composer share one fetch. */
   readonly agent: AgentSession;
   readonly ready: boolean;
+  /** Not ready yet, but starting for the first time with its conversation on
+   *  screen: a message can be written and handed over ahead of the runner. */
+  readonly warmingUp?: boolean;
   readonly sending: boolean;
   /** Runner is compacting the context — lock the composer entirely. */
   readonly compacting: boolean;
@@ -84,7 +87,7 @@ interface ComposerProps {
  *
  *   [+]  the field                         [mic] [send]
  *
- *   Enter         send, or queue while a turn is in flight
+ *   Enter         send, or queue while a turn is in flight or the chat starts
  *   Shift+Enter   newline
  *   ⌘↵ / Ctrl+↵   send (kept for terminal muscle memory)
  *   Esc           stand down an armed goal, else clear the draft
@@ -102,6 +105,7 @@ interface ComposerProps {
 export function Composer({
   agent,
   ready,
+  warmingUp = false,
   sending,
   compacting,
   activeTurnId,
@@ -167,9 +171,14 @@ export function Composer({
   // send() call queues it; the drainer ships it the moment the
   // current turn completes. A compaction is the one exception: the
   // composer locks fully until the runner finishes summarizing.
+  const writable = (ready || warmingUp) && !compacting;
+  // Only the runner knows what a slash line means and how a goal starts, so
+  // while it is not there both stay in the field instead of going out as words.
+  const needsRunner = warmingUp && (goalArmed || draft.startsWith('/'));
   const canSubmit =
-    ready && !compacting && (draft.trim().length > 0 || attachments.length > 0);
+    writable && !needsRunner && (draft.trim().length > 0 || attachments.length > 0);
   const queued = useQueuedTurns(workspaceId);
+  const held = useHoldsMessages(workspaceId) && queued.length > 0;
   const backgroundWork = useBackgroundWorkBar(workspaceId);
   // Auto-approve ("yolo") for this workspace — mirrored to the runner-side
   // driver so tool calls skip the approval sheet. Goal mode turns it on.
@@ -229,15 +238,18 @@ export function Composer({
 
   const modeBusy = !ready || inFlight;
   const slashSource = useMemo(
-    (): SlashSession => ({
-      modes: agent.modes,
-      activeMode: mode,
-      modeBusy,
-      autoApprove,
-      skills: agent.info?.skills ?? [],
-      commands: agent.info?.commands ?? [],
-    }),
-    [agent.modes, agent.info, mode, modeBusy, autoApprove],
+    (): SlashSession | null =>
+      ready
+        ? {
+            modes: agent.modes,
+            activeMode: mode,
+            modeBusy,
+            autoApprove,
+            skills: agent.info?.skills ?? [],
+            commands: agent.info?.commands ?? [],
+          }
+        : null,
+    [ready, agent.modes, agent.info, mode, modeBusy, autoApprove],
   );
   const slash = useSlashMenu(slashSource, draft, setDraft, {
     setMode: agent.onMode,
@@ -275,6 +287,7 @@ export function Composer({
    *  the draft. Both consume the same draft, which is the point of arming rather
    *  than opening a dialog. */
   const send = (): void => {
+    if (needsRunner) return;
     if (goalArmed) {
       const objective = draft.trim();
       if (objective.length === 0) return;
@@ -337,7 +350,7 @@ export function Composer({
 
   const nav = useShellNav();
   const notice = dictation.notice;
-  const sendAction = goalArmed ? 'Start goal' : queued.length > 0 ? 'Queue' : 'Send';
+  const sendAction = goalArmed ? 'Start goal' : queued.length > 0 || warmingUp ? 'Queue' : 'Send';
 
   return (
     <form
@@ -377,6 +390,7 @@ export function Composer({
               <QueuedChip
                 key={q.id}
                 text={q.prompt}
+                {...(held ? { sendsWhen: 'the chat is ready' } : {})}
                 onForceSend={() => chatStore.forceSendNext(workspaceId, q.id)}
                 onRemove={() => chatStore.dropFromQueue(workspaceId, q.id)}
               />
@@ -388,6 +402,14 @@ export function Composer({
           <div className="cmdbar__notice" role="status">
             <span className="spinner" aria-hidden />
             Compacting context — summarizing older turns to free up the window…
+          </div>
+        )}
+        {(held || needsRunner) && (
+          <div className="cmdbar__notice" role="status">
+            <span className="spinner" aria-hidden />
+            {needsRunner
+              ? 'Commands and goals can start once Moxxy is ready.'
+              : 'This chat is still starting. Your message will be sent as soon as it is ready.'}
           </div>
         )}
         <div className="cmdbar__in">
@@ -411,13 +433,14 @@ export function Composer({
             onPaste={onPaste}
             placeholder={composerPlaceholder({
               ready,
+              warmingUp,
               compacting,
               goalArmed,
               inFlight,
               hasAttachments: attachments.length > 0,
               mode,
             })}
-            disabled={!ready || compacting}
+            disabled={!writable}
             rows={1}
             className="cmdbar__ta"
           />

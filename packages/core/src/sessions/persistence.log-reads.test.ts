@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { removeDir } from '@moxxy/vitest-preset/fs';
-import { listSessionMetas, readSessionMeta } from './persistence.js';
+import { hasConversations, listSessionMetas, readSessionMeta } from './persistence.js';
 
 // A chat whose metadata file never learned its first message is named from its
 // event log. The app asks for the list many times while it starts, so what
@@ -98,5 +98,37 @@ describe('how often the chat list reads the event logs', () => {
     locked = false;
 
     expect(await list(dir)).toEqual({ A: ['question in A', 1] });
+  });
+});
+
+describe('whether Moxxy was used before', () => {
+  const counted = async (dir: string, id: string, eventCount: number): Promise<void> => {
+    const file = path.join(dir, `${id}.json`);
+    await fs.writeFile(file, JSON.stringify({ ...(JSON.parse(await fs.readFile(file, 'utf8')) as object), eventCount }));
+  };
+
+  it('is known from the metadata alone, however long the logs are', async () => {
+    const dir = await sessionsDir(['A', 'B', 'C']);
+    await counted(dir, 'C', 12);
+
+    expect(await hasConversations(dir)).toBe(true);
+    expect(logsRead).toEqual([]);
+  });
+
+  it('asks the logs when no metadata counted its messages, and stops at the first one that has any', async () => {
+    const dir = await sessionsDir(['A', 'B', 'C']);
+
+    expect(await hasConversations(dir)).toBe(true);
+    expect(logsRead).toHaveLength(1);
+  });
+
+  it('is no with nothing but empty records, a record whose log is gone, or no folder at all', async () => {
+    const dir = await sessionsDir(['empty', 'gone']);
+    await fs.writeFile(logOf(dir, 'empty'), '');
+    await counted(dir, 'gone', 5);
+    await fs.rm(logOf(dir, 'gone'));
+
+    expect(await hasConversations(dir)).toBe(false);
+    expect(await hasConversations(path.join(dir, 'missing'))).toBe(false);
   });
 });

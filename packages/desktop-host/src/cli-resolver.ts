@@ -267,8 +267,31 @@ export function electronNodeBinary(
 export function spawnCli(
   cli: CliInvocation,
   args: ReadonlyArray<string>,
-  opts: { env?: NodeJS.ProcessEnv; stdio?: SpawnOptions['stdio']; cwd?: string } = {},
+  opts: CliSpawnOptions = {},
 ): ChildProcess {
+  const launch = cliLaunch(cli, args, opts);
+  return spawn(launch.command, launch.args, launch.options);
+}
+
+export interface CliSpawnOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly stdio?: SpawnOptions['stdio'];
+  readonly cwd?: string;
+}
+
+/** Everything `spawn` is given for one start of the CLI. */
+export interface CliLaunch {
+  readonly command: string;
+  readonly args: string[];
+  readonly options: SpawnOptions;
+}
+
+/** What {@link spawnCli} runs, as data. */
+export function cliLaunch(
+  cli: CliInvocation,
+  args: ReadonlyArray<string>,
+  opts: CliSpawnOptions = {},
+): CliLaunch {
   const cliDir = cli.kind === 'direct' ? path.dirname(cli.bin) : path.dirname(cli.entry);
   const env = {
     ...process.env,
@@ -277,15 +300,13 @@ export function spawnCli(
     // An agent CLI in these is found after the copy its vendor's installer put in place.
     [PATH_FALLBACK_ENV]: fallbackPathDirs().join(delimiter),
   };
-  const spawnOpts: SpawnOptions = { env, stdio: opts.stdio ?? ['ignore', 'pipe', 'pipe'] };
-  if (opts.cwd) spawnOpts.cwd = opts.cwd;
-  if (cli.kind === 'direct') {
-    return spawn(cli.bin, [...args], spawnOpts);
-  }
+  const options: SpawnOptions = { env, stdio: opts.stdio ?? ['ignore', 'pipe', 'pipe'] };
+  if (opts.cwd) options.cwd = opts.cwd;
+  if (cli.kind === 'direct') return { command: cli.bin, args: [...args], options };
   // No system `node` on a GUI launch — run the bundled CLI with Electron's own
   // Node (ELECTRON_RUN_AS_NODE), merged onto the PATH env above.
   const { command, env: nodeEnv } = nodeLauncher();
-  return spawn(command, [cli.entry, ...args], { ...spawnOpts, env: { ...env, ...nodeEnv } });
+  return { command, args: [cli.entry, ...args], options: { ...options, env: { ...env, ...nodeEnv } } };
 }
 
 function isReadableFile(p: string): boolean {

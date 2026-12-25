@@ -31,6 +31,7 @@ import {
   isProtocolMismatchError,
   runnerSocketPath,
   RUNNER_PROTOCOL_VERSION,
+  STANDBY_OUTDATED_EXIT_CODE,
   type RemoteSession,
 } from '@moxxy/runner';
 
@@ -38,13 +39,15 @@ import type {
   ConnectionPhase,
   ConnectionSnapshot,
 } from '@moxxy/desktop-ipc-contract';
-import { augmentedPaths, resolveMoxxyCli, spawnCli, type CliInvocation } from './cli-resolver';
+import { isRunning, terminateChild } from './child-process';
+import { augmentedPaths, resolveMoxxyCli, type CliInvocation } from './cli-resolver';
+import { spawnRunner, type RunnerIdentity } from './runner-process';
 import { redactSecrets } from './security';
-import { runnerExtraEnv } from './runner-env';
+import type { SpareRunner } from './spare-runner';
 
 const PROBE_TIMEOUT_MS = 250;
 const SOCKET_WAIT_MS = 45_000;
-const SOCKET_POLL_MS = 200;
+const SOCKET_POLL_MS = 50;
 const SOCKET_POLL_MAX_MS = 500;
 const RECONNECT_BACKOFF_MS = 2_000;
 /** A connection that lasted this long counts as working; a shorter one as a failed attempt. */
@@ -102,8 +105,13 @@ export class RunnerSupervisor extends EventEmitter {
      * `attachOnly`: the runner belongs to someone else — a channel bot's own
      * runner (`channelRunnerSocket`). Never spawn one, never kill it, never
      * delete its log: attach while it is up, wait while it is down.
+     * `spare`: where a process prepared ahead may be waiting for this chat.
      */
-    private readonly options: { readonly attachOnly?: boolean; readonly transient?: boolean } = {},
+    private readonly options: {
+      readonly attachOnly?: boolean;
+      readonly transient?: boolean;
+      readonly spare?: Pick<SpareRunner, 'take'>;
+    } = {},
   ) {
     super();
   }
@@ -411,31 +419,56 @@ export class RunnerSupervisor extends EventEmitter {
         );
       }
       if (this.stopped) return;
-      this.ensureSocketDir();
-      this.cleanupStaleSocket();
-      const child = this.spawnServe(cli);
-      this.child = child;
-      const pid = child.pid;
-      this.setPhase({
-        phase: 'spawning',
-        cliPath: this.cliPath,
-        socket: this.socketPath,
-        ...(typeof pid === 'number' ? { pid } : {}),
-      });
-      child.on('exit', (code, signal) => {
-        this.pushLog('stderr', `child exited code=${code} signal=${signal}`);
-      });
+      await this.startOwnRunner(cli);
     } else {
       this.setPhase({
         phase: 'adopting',
         socket: this.socketPath,
       });
+      await this.waitForSocket(this.child);
     }
-
-    // Pass the spawned child (null when adopting) so a serve that dies
-    // before binding fails fast instead of waiting out the 20 s poll.
-    await this.waitForSocket(this.child);
     await this.attachAndHold({ recoverMismatch: true });
+  }
+
+  /** Start this chat's process and wait until its socket answers. */
+  private async startOwnRunner(cli: CliInvocation): Promise<void> {
+    this.ensureSocketDir();
+    this.cleanupStaleSocket();
+    const spare = this.takeSpare(cli);
+    if (spare) {
+      this.superviseChild(spare, cli);
+      try {
+        return await this.waitForSocket(spare);
+      } catch (err) {
+        // Only one that ended by itself. A restart, a reset and a new folder end
+        // it too and let go of it (`this.child`): the run loop follows those.
+        if (this.stopped || this.child !== spare || isRunning(spare)) throw err;
+        const why = spare.exitCode === STANDBY_OUTDATED_EXIT_CODE ? 'had loaded older code' : 'ended';
+        this.pushLog('stderr', `the prepared process ${why}; starting a new one`);
+      }
+    }
+    const child = spawnRunner(cli, this.identity(), { transient: this.options.transient });
+    this.superviseChild(child, cli);
+    // Pass the spawned child so a serve that dies before binding fails fast
+    // instead of waiting out the whole poll.
+    await this.waitForSocket(child);
+  }
+
+  /** Only a first start takes the spare: after a failure or a restart a process
+   *  that carries nothing over is the safer choice. */
+  private takeSpare(cli: CliInvocation): ChildProcess | null {
+    return this.attempts === 0 ? (this.options.spare?.take(cli, this.identity()) ?? null) : null;
+  }
+
+  private identity(): RunnerIdentity {
+    return {
+      cwd: this.cwd,
+      env: {
+        MOXXY_RUNNER_SOCKET: this.socketPath,
+        // Resume this workspace's conversation across restarts (see ctor).
+        ...(this.sessionId ? { MOXXY_SESSION_ID: this.sessionId } : {}),
+      },
+    };
   }
 
   /** Attach to an external runner if it is up; otherwise report the wait and
@@ -582,42 +615,23 @@ export class RunnerSupervisor extends EventEmitter {
     }
   }
 
-  private spawnServe(cli: CliInvocation): ChildProcess {
-    const proc = spawnCli(cli, ['serve'], {
-      env: {
-        MOXXY_RUNNER_SOCKET: this.socketPath,
-        // Anything the host wants every runner to inherit — today the browser
-        // bridge address, so the agent's browser tools drive the page the user
-        // is watching instead of launching a second one. Spread first so a
-        // named var below always wins.
-        ...runnerExtraEnv(),
-        // Desktop owns the UI; we don't need the co-attached web
-        // surface, and binding its fixed port (4040) breaks the moment
-        // a second workspace runner spawns.
-        MOXXY_NO_WEB_SURFACE: '1',
-        // Hide the Tier-2 self_update_core_* tools: patching @moxxy/core
-        // (git clone + build + dist overlay + restart) can't work inside a
-        // read-only packaged .app. Tier-1 (author/swap plugins + skills under
-        // ~/.moxxy) stays fully available — that's how the desktop "patches"
-        // itself.
-        MOXXY_NO_CORE_UPDATE: '1',
-        // Stamp the session's single metadata file with its originating channel
-        // so the workspace list (derived from those files on every surface) keeps
-        // showing this desktop session even before it has a first prompt.
-        MOXXY_SESSION_SOURCE: 'desktop',
-        // Resume this workspace's conversation across restarts (see ctor).
-        ...(this.sessionId ? { MOXXY_SESSION_ID: this.sessionId } : {}),
-        ...(this.options.transient ? { MOXXY_TRANSIENT_RUNNER: '1' } : {}),
-      },
-      ...(this.cwd ? { cwd: this.cwd } : {}),
-    });
-    proc.stdout?.on('data', (chunk) => this.consumeLog('stdout', chunk));
-    proc.stderr?.on('data', (chunk) => this.consumeLog('stderr', chunk));
+  private superviseChild(child: ChildProcess, cli: CliInvocation): void {
+    this.child = child;
+    child.stdout?.on('data', (chunk) => this.consumeLog('stdout', chunk));
+    child.stderr?.on('data', (chunk) => this.consumeLog('stderr', chunk));
     // A start that fails (no `node`, a missing folder) is reported as an
     // 'error' event, and one nobody listens to crashes the whole app. The wait
     // for the socket listens only while it waits, which can end first.
-    proc.on('error', (err) => this.pushLog('stderr', `child spawn error: ${err.message}`));
-    return proc;
+    child.on('error', (err) => this.pushLog('stderr', `child spawn error: ${err.message}`));
+    child.on('exit', (code, signal) => {
+      this.pushLog('stderr', `child exited code=${code} signal=${signal}`);
+    });
+    this.setPhase({
+      phase: 'spawning',
+      cliPath: displayPath(cli),
+      socket: this.socketPath,
+      ...(typeof child.pid === 'number' ? { pid: child.pid } : {}),
+    });
   }
 
   /** Find and SIGTERM whatever process is bound to our socket, then
@@ -685,7 +699,7 @@ export class RunnerSupervisor extends EventEmitter {
     child?.once('error', onError);
     try {
       const deadline = Date.now() + SOCKET_WAIT_MS;
-      // Back off the poll interval (200ms → 500ms) so a reachable-but-slow-to-
+      // Back off the poll interval (50ms → 500ms) so a reachable-but-slow-to-
       // bind serve — especially the adopt path, where there's no child 'exit'
       // fast-fail — doesn't churn through ~100 connect/destroy cycles.
       let pollMs = SOCKET_POLL_MS;
@@ -701,7 +715,7 @@ export class RunnerSupervisor extends EventEmitter {
           );
         }
         await sleepWithAbort(pollMs);
-        pollMs = Math.min(pollMs + 100, SOCKET_POLL_MAX_MS);
+        pollMs = Math.min(pollMs + SOCKET_POLL_MS, SOCKET_POLL_MAX_MS);
       }
       throw new Error(
         `moxxy serve did not bind ${this.socketPath} within ${SOCKET_WAIT_MS} ms`,
@@ -787,43 +801,4 @@ function protocolIncompatiblePhase(msg: string): ConnectionPhase {
     detail: msg,
     hint: 'This app version needs a newer moxxy CLI. Update the CLI (or reinstall the app) to continue.',
   };
-}
-
-const SIGKILL_GRACE_MS = 2_000;
-
-function isRunning(child: ChildProcess): boolean {
-  return child.exitCode === null && child.signalCode === null;
-}
-
-/**
- * SIGTERM the child, then SIGKILL if it hasn't exited within the grace
- * window — so a wedged `moxxy serve` can't survive as a zombie holding
- * the socket after the desktop quits. Resolves once the child is gone or
- * the grace elapses.
- */
-function terminateChild(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  // A child whose start failed has no pid and no process to stop. Signalling it
-  // anyway reached kill(0, SIGTERM) on Node 22: the app's whole process group.
-  if (child.pid === undefined) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(() => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      } catch {
-        /* already dead */
-      }
-      resolve();
-    }, SIGKILL_GRACE_MS);
-    child.once('exit', () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      clearTimeout(timer);
-      resolve();
-    }
-  });
 }

@@ -577,6 +577,42 @@ export async function readSessionMeta(
   return hydrateMetaFirstPrompt(meta, dir);
 }
 
+/**
+ * Whether any conversation was ever held here. The small metadata files say so
+ * for all but the oldest builds' sessions, one after another until the first
+ * that does; the logs, gigabytes on a well used computer, are opened only when
+ * none of them counted a message. Records without a log or without messages do
+ * not count.
+ */
+export async function hasConversations(dir = defaultSessionsDir()): Promise<boolean> {
+  const names = await fs.readdir(dir).catch((): string[] => []);
+  const uncounted: string[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.jsonl')) continue;
+    const id = name.slice(0, -'.jsonl'.length);
+    const meta = await readMetaSidecar(dir, id);
+    if (!meta) continue;
+    if (meta.eventCount > 0) return true;
+    uncounted.push(id);
+  }
+  for (const id of uncounted) {
+    if (await logHasEvents(id, path.join(dir, `${id}.jsonl`))) return true;
+  }
+  return false;
+}
+
+async function logHasEvents(sessionId: string, logPath: string): Promise<boolean> {
+  try {
+    for await (const line of readLines(logPath)) {
+      const parsed = parseEventLine(line);
+      if (isMoxxyEventShape(parsed) && eventBelongsToSession(parsed, sessionId)) return true;
+    }
+  } catch {
+    // Not readable now: nothing to go by.
+  }
+  return false;
+}
+
 async function hydrateMetaFirstPrompt(meta: SessionMeta, dir: string): Promise<SessionMeta> {
   const stats = await sessionStatsOf(meta.id, path.join(dir, `${meta.id}.jsonl`));
   if (!stats) return meta;

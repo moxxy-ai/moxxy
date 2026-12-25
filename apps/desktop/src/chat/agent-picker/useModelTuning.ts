@@ -69,6 +69,28 @@ function readChoice(workspaceId: string): Choice | null {
   return choiceOf(readChoices()[workspaceId]) ?? choiceOf(readStored(SHARED_CHOICE_KEY));
 }
 
+/** What was chosen in `workspaceId` and differs from what its runner reports. */
+function choiceMissingFrom(workspaceId: string, reported: Shown): Partial<Choice> {
+  const choice = readChoice(workspaceId);
+  if (!choice) return {};
+  return {
+    ...(choice.effort !== undefined && choice.effort !== reported.effort ? { effort: choice.effort } : {}),
+    ...(choice.fast !== reported.fast ? { fast: choice.fast } : {}),
+  };
+}
+
+const reportedBy = (info: SessionInfo): Shown => ({ effort: info.reasoningEffort ?? 'off', fast: info.fast === true });
+
+async function sendChoice(workspaceId: string, change: Partial<Choice>): Promise<void> {
+  if (change.effort !== undefined) await api().invoke('settings.setReasoning', { workspaceId, effort: change.effort });
+  if (change.fast !== undefined) await api().invoke('settings.setFast', { workspaceId, enabled: change.fast });
+}
+
+/** Hand a new runner the effort and fast mode chosen in its workspace; what it refuses stays as it was. */
+export async function restoreTuning(workspaceId: string, info: SessionInfo): Promise<void> {
+  await sendChoice(workspaceId, choiceMissingFrom(workspaceId, reportedBy(info))).catch(() => undefined);
+}
+
 function saveChoice(workspaceId: string, { effort, fast }: Shown): void {
   try {
     const choice: Choice = { ...(isSettableEffort(effort) ? { effort } : {}), fast };
@@ -122,7 +144,7 @@ function offers(info: SessionInfo, model: string | null): { reasoning: boolean; 
 }
 
 export function useModelTuning(workspaceId: string, info: SessionInfo, model: string | null): ModelTuning {
-  const reported: Shown = { effort: info.reasoningEffort ?? 'off', fast: info.fast === true };
+  const reported = reportedBy(info);
   const [pending, setPending] = useState<Partial<Choice>>({});
   const [inFlight, setInFlight] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -144,8 +166,7 @@ export function useModelTuning(workspaceId: string, info: SessionInfo, model: st
     const done = queue.current.then(async () => {
       setError(null);
       try {
-        if (change.effort !== undefined) await api().invoke('settings.setReasoning', { workspaceId, effort: change.effort });
-        if (change.fast !== undefined) await api().invoke('settings.setFast', { workspaceId, enabled: change.fast });
+        await sendChoice(workspaceId, change);
         const now = { ...latest.current.pending, ...change };
         latest.current.pending = now;
         setPending(now);
@@ -165,12 +186,7 @@ export function useModelTuning(workspaceId: string, info: SessionInfo, model: st
   useEffect(() => {
     if (info.sessionId === undefined || restored.current === info.sessionId) return;
     restored.current = info.sessionId;
-    const choice = readChoice(workspaceId);
-    if (!choice) return;
-    const change: Partial<Choice> = {
-      ...(choice.effort !== undefined && choice.effort !== reported.effort ? { effort: choice.effort } : {}),
-      ...(choice.fast !== reported.fast ? { fast: choice.fast } : {}),
-    };
+    const change = choiceMissingFrom(workspaceId, reported);
     if (Object.keys(change).length > 0) void apply(change);
     // Only a new runner restores; the values themselves are read when it does.
   }, [info.sessionId]);

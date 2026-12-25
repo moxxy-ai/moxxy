@@ -5,8 +5,8 @@ import { chatStore, EMPTY_SNAPSHOT } from './chatStore.js';
 import { createIpcPersistence } from './chatPersistence.js';
 import { connectionStore } from './useConnection.js';
 import { wireAskBridge } from './askStore.js';
-import { toErrorMessage } from './errors.js';
 import { desksStore } from './useDesks.js';
+import { drainQueue, isChatBusy, isEmptyTurn, sendTurn, turnContent } from './turnQueue.js';
 import type { Extension, LiveTurnActivity } from './chatModel.js';
 
 export type { Extension, LiveTurnActivity, RenderNode, FoldedBlock } from './chatModel.js';
@@ -37,6 +37,12 @@ export interface UseChat {
     attachments?: ReadonlyArray<{ path: string; name: string }>,
     inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
   ) => Promise<void>;
+  /** Keep a message for a chat that is still starting; `releaseHeldMessages`
+   *  sends it once the chat can take it. */
+  readonly sendWhenReady: (
+    prompt: string,
+    attachments?: ReadonlyArray<{ path: string; name: string }>,
+  ) => void;
   readonly abort: () => Promise<void>;
   readonly clear: () => void;
   /** More history exists on disk; call {@link loadOlder} to page it in. */
@@ -45,45 +51,6 @@ export interface UseChat {
   readonly loadingOlder: boolean;
   /** Fetch the page of events preceding the in-memory window (scroll-up). */
   readonly loadOlder: () => void;
-}
-
-/** Fire a turn against the runner without queueing checks. Shared by the
- *  public `useChat().send` and the queue drainer. The runner echoes a
- *  `user_prompt` event back to every window, so we no longer add an
- *  optimistic transcript block here — the event log is the single
- *  source of truth. */
-async function sendImmediate(
-  workspaceId: string,
-  prompt: string,
-  attachments?: ReadonlyArray<{ path: string; name: string }>,
-  inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
-): Promise<void> {
-  const model = chatStore.getModel(workspaceId);
-  try {
-    const { turnId } = await api().invoke('session.runTurn', {
-      workspaceId,
-      prompt,
-      ...(model ? { model } : {}),
-      ...(attachments && attachments.length > 0 ? { attachments } : {}),
-      ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
-    });
-    chatStore.dispatch(workspaceId, { type: 'send_started', turnId });
-  } catch (e) {
-    chatStore.dispatch(workspaceId, {
-      type: 'send_failed',
-      message: toErrorMessage(e),
-    });
-    // A failed send produces NO turn_complete, so the queue drainer would never
-    // fire — keep the queue moving by sending the next item now. Otherwise every
-    // remaining queued message strands behind the failure with no retry.
-    drainNext(workspaceId);
-  }
-}
-
-/** Pop the next queued turn for a workspace and fire it (no-op when empty). */
-function drainNext(workspaceId: string): void {
-  const next = chatStore.shiftQueue(workspaceId);
-  if (next) void sendImmediate(workspaceId, next.prompt, next.attachments, next.inlineAttachments);
 }
 
 /** Sessions the desk registry auto-named — the ones whose sidebar title is
@@ -164,7 +131,7 @@ export function ChatStoreBridge(): null {
         const wasHidden = chatStore.isHidden(turnId);
         chatStore.dispatch(workspaceId, { type: 'turn_complete', turnId, error });
         if (wasHidden) return;
-        drainNext(workspaceId);
+        drainQueue(workspaceId);
       },
     );
     const offModel = api().subscribe(
@@ -273,22 +240,27 @@ export function useChat(workspaceId: string | null): UseChat {
       inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
     ): Promise<void> => {
       if (!workspaceId) return;
-      const trimmed = prompt.trim();
-      if (
-        !trimmed &&
-        (!attachments || attachments.length === 0) &&
-        (!inlineAttachments || inlineAttachments.length === 0)
-      ) {
-        return;
-      }
-      const cur = chatStore.getChat(workspaceId);
+      const turn = turnContent(prompt.trim(), attachments, inlineAttachments);
+      if (isEmptyTurn(turn)) return;
       // Locked while the runner is compacting — don't send or even queue.
-      if (cur.compacting) return;
-      if (cur.activeTurnId !== null || cur.sending) {
-        chatStore.enqueue(workspaceId, trimmed, attachments, inlineAttachments);
+      if (chatStore.getChat(workspaceId).compacting) return;
+      // Behind a running turn, or behind messages that wait for the chat to be ready.
+      if (isChatBusy(workspaceId) || chatStore.isQueueHeld(workspaceId)) {
+        chatStore.enqueue(workspaceId, turn.prompt, turn.attachments, turn.inlineAttachments);
         return;
       }
-      await sendImmediate(workspaceId, trimmed, attachments, inlineAttachments);
+      await sendTurn(workspaceId, turn);
+    },
+    [workspaceId],
+  );
+
+  const sendWhenReady = useCallback(
+    (prompt: string, attachments?: ReadonlyArray<{ path: string; name: string }>): void => {
+      if (!workspaceId) return;
+      const turn = turnContent(prompt.trim(), attachments);
+      if (isEmptyTurn(turn)) return;
+      chatStore.holdQueue(workspaceId);
+      chatStore.enqueue(workspaceId, turn.prompt, turn.attachments);
     },
     [workspaceId],
   );
@@ -321,6 +293,7 @@ export function useChat(workspaceId: string | null): UseChat {
     loading: snap.loading,
     compacting: snap.compacting,
     send,
+    sendWhenReady,
     abort,
     clear,
     hasOlder: snap.hasOlder,

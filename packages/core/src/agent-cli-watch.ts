@@ -18,6 +18,7 @@ export class AgentCliWatch {
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private running: Promise<void> | null = null;
+  private stopped = false;
 
   constructor(
     private readonly providers: () => ReadonlyArray<ProviderDef>,
@@ -58,13 +59,15 @@ export class AgentCliWatch {
   }
 
   start(intervalMs = HOUR_MS): void {
-    if (this.timer) return;
+    if (this.timer || this.stopped) return;
     void this.check();
     this.timer = setInterval(() => void this.check(), intervalMs);
     this.timer.unref?.();
   }
 
+  /** The session is over; a start() that comes after it (a host still finishing its own checks) does nothing. */
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }

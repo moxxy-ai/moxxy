@@ -17,11 +17,7 @@ import { startingModel } from '@moxxy/sdk/starting-model';
 import { SESSION_INFO_REFRESH_EVENT, type SessionInfo } from './types';
 import { useWorkspaceModelCatalog } from './useWorkspaceModelCatalog';
 import { isSessionInfoReady } from '../../app-session-readiness';
-import {
-  getModelContextWindowPreference,
-  getModelPreference,
-  setModelPreference,
-} from './modelPreferences';
+import { applyModelPreference, setModelPreference } from './modelPreferences';
 
 const SESSION_INFO_RETRY_MS = 250;
 
@@ -120,18 +116,7 @@ export function useAgentSession(
     // The owner's model arrives from the host; the app's saved pick must not
     // overwrite it.
     if (!provider || ownsModel) return;
-    const persisted = getModelPreference(workspaceId, provider);
-    const contextWindow = getModelContextWindowPreference(workspaceId, provider);
-    if (
-      chatStore.getModel(workspaceId) === persisted
-      && chatStore.getModelContextWindow(workspaceId) === contextWindow
-    ) return;
-    chatStore.setModel(workspaceId, persisted, contextWindow);
-    void api().invoke('session.setModel', {
-      workspaceId,
-      model: persisted,
-      contextWindow,
-    }).catch(() => {});
+    void applyModelPreference(workspaceId, provider);
   }, [info?.activeProvider, workspaceId, ownsModel]);
 
   const onMode = (next: string): void => {

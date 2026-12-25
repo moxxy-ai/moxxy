@@ -10,16 +10,19 @@ export function QueuedChip({
   onRemove,
   onForceSend,
   compact = false,
+  sendsWhen = 'the current turn finishes',
 }: {
   readonly text: string;
   readonly onRemove: () => void;
   readonly onForceSend?: () => void;
   /** Dense, single-row treatment used by constrained surfaces such as Mini Chat. */
   readonly compact?: boolean;
+  /** What the message waits for, as its tooltip says it. */
+  readonly sendsWhen?: string;
 }): JSX.Element {
   return (
     <span
-      title={`Queued · sends when the current turn finishes\n${text}`}
+      title={`Queued · sends when ${sendsWhen}\n${text}`}
       style={{
         display: 'inline-flex',
         alignItems: 'center',

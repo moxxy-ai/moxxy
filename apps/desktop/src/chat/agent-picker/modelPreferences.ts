@@ -1,3 +1,4 @@
+import { api, chatStore } from '@moxxy/client-core';
 import { z } from 'zod/v3';
 
 const STORAGE_KEY = 'moxxy.model-preferences.v1';
@@ -37,6 +38,18 @@ export function getModelContextWindowPreference(workspaceId: string, provider: s
     (entry) => entry.workspaceId === workspaceId && entry.provider === provider,
   );
   return matches.at(-1)?.contextWindow ?? null;
+}
+
+/** Make the model last picked in this chat for `provider` the one its next turn runs on. */
+export async function applyModelPreference(workspaceId: string, provider: string): Promise<void> {
+  const model = getModelPreference(workspaceId, provider);
+  const contextWindow = getModelContextWindowPreference(workspaceId, provider);
+  if (
+    chatStore.getModel(workspaceId) === model
+    && chatStore.getModelContextWindow(workspaceId) === contextWindow
+  ) return;
+  chatStore.setModel(workspaceId, model, contextWindow);
+  await api().invoke('session.setModel', { workspaceId, model, contextWindow }).catch(() => undefined);
 }
 
 export function setModelPreference(

@@ -3,6 +3,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { ChatSurface } from './ChatSurface';
 
 const chatState = vi.hoisted(() => ({
+  send: vi.fn(),
+  sendWhenReady: vi.fn(),
   loading: false,
   events: [] as Array<{ type: string; text?: string; content?: string }>,
 }));
@@ -62,12 +64,17 @@ vi.mock('./chat-surface/useFocusModeToggle', () => ({
 vi.mock('./Composer', () => ({
   Composer: ({
     ready,
+    warmingUp,
+    onSend,
     onOpenVoiceCall,
   }: {
     readonly ready: boolean;
+    readonly warmingUp?: boolean;
+    readonly onSend: (prompt: string) => void;
     readonly onOpenVoiceCall: () => void;
   }) => (
-    <div data-testid="composer-mock" data-ready={String(ready)}>
+    <div data-testid="composer-mock" data-ready={String(ready)} data-warming={String(warmingUp)}>
+      <button type="button" onClick={() => onSend('hello')}>Send hello</button>
       <span>Model: fake</span>
       <span>Attach</span>
       <button type="button" onClick={onOpenVoiceCall}>Voice mode</button>
@@ -110,7 +117,8 @@ vi.mock('@moxxy/client-core', () => ({
     isEmpty: chatState.events.length === 0,
     loading: chatState.loading,
     compacting: false,
-    send: vi.fn(),
+    send: chatState.send,
+    sendWhenReady: chatState.sendWhenReady,
     abort: vi.fn(),
     clear: vi.fn(),
     hasOlder: false,
@@ -261,6 +269,61 @@ describe('ChatSurface session readiness', () => {
       'cached answer from a huge session',
     );
     expect(screen.getByTestId('composer-mock')).toHaveAttribute('data-ready', 'false');
+  });
+
+  describe('while the chat starts', () => {
+    const history = [{ type: 'user_prompt', text: 'an earlier message' }];
+    const composer = (): HTMLElement => screen.getByTestId('composer-mock');
+    beforeEach(() => {
+      chatState.send.mockClear();
+      chatState.sendWhenReady.mockClear();
+    });
+
+    it('lets a message be written once the conversation is on screen, and holds it for the chat', () => {
+      chatState.events = history;
+      render(<ChatSurface phase={loadingPhase} workspaceId="old" sessionLoading warmingUp />);
+
+      expect(composer()).toHaveAttribute('data-warming', 'true');
+      fireEvent.click(screen.getByRole('button', { name: 'Send hello' }));
+
+      expect(chatState.sendWhenReady).toHaveBeenCalledExactlyOnceWith('hello', undefined);
+      expect(chatState.send).not.toHaveBeenCalled();
+    });
+
+    it('lets a message be written in a brand-new session at once', () => {
+      deskState.desk = { id: 'desk', name: 'Moxxy', activeSessionId: 'new', sessions: [{ id: 'new', name: 'New session', eventCount: 0 }] };
+      chatState.loading = true;
+      render(<ChatSurface phase={loadingPhase} workspaceId="new" sessionLoading warmingUp />);
+
+      expect(composer()).toHaveAttribute('data-warming', 'true');
+    });
+
+    it('keeps the loading screen, with no field to write in, until the conversation is there', () => {
+      render(<ChatSurface phase={loadingPhase} workspaceId="old" sessionLoading warmingUp />);
+
+      expect(screen.getByText('Moxxy is loading this session…')).toBeInTheDocument();
+      expect(screen.queryByTestId('composer-mock')).not.toBeInTheDocument();
+    });
+
+    /** A bot's chat runs in the bot's process, which this window does not start. */
+    it("does not write ahead in a bot's chat", () => {
+      chatState.events = history;
+      render(<ChatSurface phase={loadingPhase} workspaceId="bot" sessionLoading warmingUp modelOwner={{ pick: async () => {} }} />);
+
+      expect(composer()).toHaveAttribute('data-warming', 'false');
+    });
+
+    it('sends at once when the chat is ready', () => {
+      chatState.events = history;
+      const connected = { phase: 'connected', socket: '/tmp/s', sessionId: 's', activeProvider: 'p', activeMode: 'default' } as const;
+      render(<ChatSurface phase={connected} workspaceId="old" sessionLoading={false} warmingUp={false} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Send hello' }));
+
+      expect(composer()).toHaveAttribute('data-warming', 'false');
+      expect(chatState.send).toHaveBeenCalledExactlyOnceWith('hello', undefined);
+      expect(chatState.sendWhenReady).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps the whole chat surface mounted when a voice conversation starts', () => {

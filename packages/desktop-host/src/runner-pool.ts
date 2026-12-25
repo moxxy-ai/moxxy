@@ -18,6 +18,7 @@ import { platformSocket } from '@moxxy/runner';
 import { moxxyPath } from '@moxxy/sdk/server';
 
 import { RunnerSupervisor } from './runner-supervisor';
+import { SpareRunner } from './spare-runner';
 
 /** Workspace id used for the "no workspace bound" runner. Stable across
  *  runs so the same socket is reused. */
@@ -32,6 +33,8 @@ export interface RunnerPoolOptions {
   /** One-time host preparation that must finish before any runner starts (the
    *  desktop uses it for plugin seeding + stale-socket cleanup). */
   readonly beforeStart?: () => Promise<void>;
+  /** How long after a chat opened the process for the next one is prepared. */
+  readonly spareDelayMs?: number;
 }
 
 export class RunnerPool extends EventEmitter {
@@ -44,9 +47,11 @@ export class RunnerPool extends EventEmitter {
   private activeId: string | null = null;
   private preparation: Promise<void> | null = null;
   private stopped = false;
+  private readonly spare: SpareRunner;
 
   constructor(private readonly options: RunnerPoolOptions = {}) {
     super();
+    this.spare = new SpareRunner({ delayMs: options.spareDelayMs });
   }
 
   /**
@@ -123,7 +128,11 @@ export class RunnerPool extends EventEmitter {
     // workspace resumes its own conversation + model context across app
     // restarts (the runner persists to ~/.moxxy/sessions/<id>.jsonl and
     // resumes it next launch) instead of booting an empty session every time.
-    const supervisor = new RunnerSupervisor(socketPath, id);
+    const supervisor = new RunnerSupervisor(socketPath, id, { spare: this.spare });
+    // Only once a chat is open: before that it would slow that chat down.
+    supervisor.on('change', () => {
+      if (supervisor.remote()) this.spare.prepare();
+    });
     if (cwd) await supervisor.setCwd(cwd);
     if (this.stopped) {
       await supervisor.stop();
@@ -219,6 +228,7 @@ export class RunnerPool extends EventEmitter {
             .finally(() => e.supervisor.removeAllListeners()),
         ),
         ...[...this.transient].map((supervisor) => this.stopTransient(supervisor)),
+        this.spare.stop(),
         ...pending.map((creation) => creation.then(() => undefined).catch(() => undefined)),
         ...(preparation
           ? [preparation.then(() => undefined).catch(() => undefined)]

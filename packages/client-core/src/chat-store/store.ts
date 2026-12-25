@@ -130,6 +130,8 @@ class ChatStore {
    *  background generations (e.g. AI skill drafting) that run as a real
    *  runner turn but should never show up in the chat. */
   private hiddenTurns = new Set<string>();
+  /** Chats whose queue waits for the chat itself, not for a turn to end. */
+  private held: ReadonlyArray<string> = [];
 
   /** Wire the durable backend (called once at boot by ChatStoreBridge). */
   setPersistence(p: ChatPersistence): void {
@@ -266,6 +268,33 @@ class ChatStore {
     this.emit();
     return head ?? null;
   }
+
+  /** Put a turn that was taken but never sent back at the head of the queue. */
+  returnToQueue(workspaceId: string, turn: QueuedTurn): void {
+    const slot = this.ensure(workspaceId);
+    slot.queue = [turn, ...slot.queue];
+    this.emit();
+  }
+
+  /** Keep the queue from being sent until {@link resumeQueue}: the chat is not ready to take a turn. */
+  holdQueue(workspaceId: string): void {
+    if (this.isQueueHeld(workspaceId)) return;
+    this.held = [...this.held, workspaceId];
+    this.emit();
+  }
+
+  resumeQueue(workspaceId: string): void {
+    if (!this.isQueueHeld(workspaceId)) return;
+    this.held = this.held.filter((id) => id !== workspaceId);
+    this.emit();
+  }
+
+  isQueueHeld(workspaceId: string): boolean {
+    return this.held.includes(workspaceId);
+  }
+
+  /** Reference-stable until a chat is held or resumed (safe for useSyncExternalStore). */
+  heldQueues = (): ReadonlyArray<string> => this.held;
 
   dropFromQueue(workspaceId: string, id: string): void {
     const slot = this.slots.get(workspaceId);
@@ -414,6 +443,8 @@ class ChatStore {
     const epoch = slot.resetEpoch;
     const runner = await this.collectRunnerInitial(workspaceId);
     if (slot.resetEpoch !== epoch || !runner) return;
+    // A turn that began or ended during the read is newer than `liveTurnId`.
+    const turnMoved = slot.rt.activeTurnId !== previousTurnId;
 
     let changed = this.appendFreshTail(slot, runner.events);
     const previousTerminal = previousTurnId
@@ -430,7 +461,7 @@ class ChatStore {
 
     const liveTerminal = liveTurnId ? terminalEventForTurn(runner.events, liveTurnId) : null;
     const desiredTurnId = liveTerminal ? null : liveTurnId;
-    if (slot.rt.activeTurnId !== desiredTurnId) {
+    if (!turnMoved && slot.rt.activeTurnId !== desiredTurnId) {
       if (slot.rt.activeTurnId !== null) {
         changed = applyAction(slot.rt, { type: 'turn_reconciled_idle' }) || changed;
       }
@@ -615,6 +646,7 @@ class ChatStore {
   /** Drop one workspace's in-memory state. The runner owns the durable log;
    *  erasing it is the session-removal flow's job (`sessions.remove`). */
   drop(workspaceId: string): void {
+    this.resumeQueue(workspaceId);
     if (this.slots.delete(workspaceId)) {
       this.unreadDirty = true;
       this.emit();

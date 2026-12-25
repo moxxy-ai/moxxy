@@ -12,7 +12,7 @@ import { connectRemoteSession, platformSocket, type RunnerServer } from '@moxxy/
 import { definePlugin, defineProvider } from '@moxxy/sdk';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 import { activateProvider } from '../setup/activate-provider.js';
-import { openRunner } from './open-runner.js';
+import { checkAgents, openRunner } from './open-runner.js';
 
 let dir: string;
 let session: Session;
@@ -109,5 +109,29 @@ describe('openRunner', () => {
     await opening;
 
     expect([...(session.readyProviders ?? [])]).toEqual(['chosen', 'slow-agent']);
+  });
+});
+
+describe('checkAgents, for a session nobody can attach to', () => {
+  it('learns the other sign-ins and then the versions, without holding the caller', async () => {
+    const checked = checkAgents(session);
+    expect(session.getInfo().readyProviders).toEqual(['chosen']);
+
+    signIn();
+    await checked;
+
+    expect([...(session.readyProviders ?? [])]).toEqual(['chosen', 'slow-agent']);
+    await vi.waitFor(() => expect(order).toEqual(['sign-in', 'version']));
+  });
+
+  it('leaves a session alone that was closed meanwhile, as when the terminal switches to another one', async () => {
+    const checked = checkAgents(session);
+    await session.close('switch');
+
+    signIn();
+    await checked;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(order).toEqual(['sign-in']);
   });
 });

@@ -94,6 +94,7 @@ export { RequirementRegistry, type RequirementRegistryOptions } from './requirem
 export {
   SessionPersistence,
   defaultSessionsDir,
+  hasConversations,
   readIndex as readSessionIndex,
   readSessionMeta,
   restoreEvents as restoreSessionEvents,

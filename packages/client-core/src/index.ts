@@ -30,6 +30,7 @@ export * from './composerDraftStore.js';
 
 // Hooks.
 export * from './useChat.js';
+export * from './heldMessages.js';
 export * from './useConnection.js';
 export * from './useWorkflowApprovals.js';
 export * from './useQuestion.js';
