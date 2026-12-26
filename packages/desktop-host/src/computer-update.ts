@@ -81,8 +81,8 @@ const TREE_BYTES_LIMIT = 512_000_000;
 
 /** An update hashes the same few thousand files several times over, before and
  *  after each step. Every pass walks the whole tree and looks at every file,
- *  but reads only the ones that changed since they were last read: an
- *  antivirus may go through each of what used to be 56,000 reads. */
+ *  but reads only the ones that changed since they were last read, as an
+ *  antivirus may go through every read. */
 const digests = new FileDigests();
 
 /** Once an update is over, nothing asks about its files again. */

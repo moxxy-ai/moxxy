@@ -218,7 +218,7 @@ function toggleAutoApprove(deps: SlashDeps): void {
     .then((on) =>
       deps.setSystemNotice(
         on
-          ? '⚠ auto-approve ON — every tool call is allowed for the rest of this run'
+          ? '⚠ auto-approve ON — tool calls in this conversation run without asking until you turn it off'
           : 'auto-approve OFF — action approvals will resume',
       ),
     )

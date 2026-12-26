@@ -13,7 +13,7 @@ import type { InteractiveSessionProps } from './props.js';
 import { openTerminal, type TestTerminal } from './terminal.test-support.js';
 
 const SIGN = 'AUTO-APPROVE';
-const ON = 'auto-approve ON — every tool call is allowed for the rest of this run';
+const ON = 'auto-approve ON — tool calls in this conversation run without asking until you turn it off';
 const OFF = 'auto-approve OFF — action approvals will resume';
 const ASKS = 'Run this command?';
 const command = { callId: asToolCallId('call-1'), name: 'Bash', input: { command: 'pnpm build' } };

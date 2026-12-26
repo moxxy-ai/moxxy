@@ -121,7 +121,7 @@ describe('runSlash /goal', () => {
 });
 
 describe('runSlash /auto-approve', () => {
-  const ON = '⚠ auto-approve ON — every tool call is allowed for the rest of this run';
+  const ON = '⚠ auto-approve ON — tool calls in this conversation run without asking until you turn it off';
   const OFF = 'auto-approve OFF — action approvals will resume';
 
   async function noticesOf(command: string, toggleAutoApprove: () => Promise<boolean>) {

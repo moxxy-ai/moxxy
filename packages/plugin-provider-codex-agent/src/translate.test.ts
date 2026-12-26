@@ -67,6 +67,17 @@ describe("Codex's file changes", () => {
     });
   });
 
+  it('name the new place of a file that moves', () => {
+    const translator = new TurnTranslator('/repo');
+    const moved = change('/repo/a.ts', { type: 'update', move_path: '/repo/b.ts' }, '');
+    const [call] = translator.translate('item/completed', { item: completed('fc5', [moved, change('/repo/c.ts', { type: 'update', move_path: null }, '')]) });
+
+    expect(call).toMatchObject({
+      name: 'apply_patch',
+      input: { changes: [{ path: '/repo/a.ts', kind: 'update', move_path: '/repo/b.ts' }, { path: '/repo/c.ts', kind: 'update' }] },
+    });
+  });
+
   it('show a new file as all added, from the content Codex sends for it', () => {
     const translator = new TurnTranslator('/repo');
     const [, result] = translator.translate('item/completed', { item: completed('fc2', [change('/repo/notes.md', { type: 'add' }, '# Notes\nport 5433\n')]) });

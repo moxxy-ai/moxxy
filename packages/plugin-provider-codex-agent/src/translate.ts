@@ -217,7 +217,7 @@ export function toolCallOf(item: CodexItem): CodexToolCall | undefined {
     case 'commandExecution':
       return { name: 'Bash', input: { command: shownCommand(item.command), cwd: item.cwd } };
     case 'fileChange':
-      return { name: 'apply_patch', input: { changes: item.changes.map((change) => ({ path: change.path, kind: change.kind.type })) } };
+      return { name: 'apply_patch', input: { changes: item.changes.map(({ path, kind }) => ({ path, kind: kind.type, ...(kind.move_path ? { move_path: kind.move_path } : {}) })) } };
     case 'mcpToolCall':
       return item.server === MOXXY_MCP_SERVER ? undefined : { name: `mcp__${item.server}__${item.tool}`, input: item.arguments };
     case 'webSearch':
