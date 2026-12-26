@@ -36,7 +36,7 @@ session.channels.setActive('tui');
 | `InteractiveSession` | Top-level Ink component: boot steps + chat. |
 | `ChatView` | Streamed assistant + tool activity renderer. |
 | `PromptInput` | Multi-line input with command + slash-command autocomplete. |
-| `PermissionDialog` | "allow once / allow always / deny once / deny always" picker. |
+| `PermissionDialog` | Asks about one call: what it does, to which file or folder, and whether that lies outside the workspace. Allow once, allow for this run, or deny. |
 | `PermissionEditor` | Standalone Ink editor for `~/.moxxy/permissions.json` (`moxxy perms` mounts this). |
 | `Logo`, `LOGO_LINES`, `SLOGANS`, `pickSlogan` | Branding helpers. |
 
@@ -105,3 +105,22 @@ default behavior of joining all queued messages into one follow-up).
 `Ctrl+B` drops the first queued message without running it. `/queue`
 and `/clear-queue` slash commands still work for reviewing or
 emptying the whole backlog.
+
+## Auto-approve
+
+`/auto-approve` (or `/yolo`) switches whether the conversation's tool
+calls run without asking. It is the conversation's own switch, shared
+with the desktop, the bots and every other terminal on it, and it stays
+on until you turn it off, also when you open the conversation again. The
+input box shows what is in force, whoever switched it:
+
+```
+┌───────────────────────────────────────── AUTO-APPROVE ─┐
+│ ›                                                      │
+└────────────────────────────────────────────────────────┘
+```
+
+When the agent of an agent connection is set up never to ask, the sign is
+there from the start, and the first `/auto-approve` turns it off, so the
+agent asks. `deny` rules hold either way. A terminal attached to a runner
+too old to share the switch keeps a flag of its own.

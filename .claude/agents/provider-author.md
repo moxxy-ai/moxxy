@@ -27,6 +27,10 @@ import {
 
 These were duplicated across `plugin-provider-anthropic` and `-openai` until they were hoisted. Reuse them so a new provider stays consistent.
 
+## Load the vendor SDK on demand
+
+Every chat loads every provider plugin, and most chats use one of them. Import the vendor SDK's types at the top (`import type`) and the SDK itself with `await import(...)`: start it in the provider's constructor, which runs when a model is picked, and await it in `stream`. A message sent while it still loads must wait for it, and a failed load must end the turn with an `error` event and be tried again on the next message. `loadOnce` from `@moxxy/sdk` does the sharing and the retry; see `openAIConnection` in `plugin-provider-openai/src/provider.ts`.
+
 ## `stream` translation
 
 The yielded events are the SDK's `ProviderEvent` discriminated union:

@@ -146,6 +146,11 @@ chats and sessions, `config.yaml`, the vault, memory, skills, workflows.
 Plugins in `~/.moxxy/plugins` move to the versions the installer carries on
 its first launch, with no manual step:
 
+- The seed leaves out what only a developer's tools read: source maps,
+  TypeScript sources and the type declarations of third-party packages
+  (`trim-seed.mjs`). That is about 11,900 of 18,900 files, each of which would
+  be copied and checked on the person's machine. The declarations of
+  `@moxxy/*` stay for plugins written there.
 - `plugins-seed/seed-fingerprints.json` (written last by
   `bundle-plugins-seed.mjs`, checked by `verify:resources`) names the content
   of every package in the seed. A packaged or installed app is checked only
@@ -158,7 +163,9 @@ its first launch, with no manual step:
   version. Each one is copied beside the old copy and swapped in, with npm's
   `package.json` and `package-lock.json` entries moved to the seed's, so a
   later `npm install` keeps it. A package the seed adds (for example a new
-  dependency) is copied in.
+  dependency) is copied in. A newer version the person installed stays. Either
+  way `package.json` then names the version that is on disk; only a `file:` entry
+  or a wider range of a package that was left alone stays as the person wrote it.
 - The replaced copies, with `package.json` and `package-lock.json` as they
   were, are kept in `~/.moxxy/plugins-backup/<time>/`. Only the latest such
   backup is kept; each carries a `.moxxy-seed-backup` marker, and a folder

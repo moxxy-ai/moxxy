@@ -49,10 +49,11 @@ Pure folds over the event log:
 
 ### Skills
 
-- `discoverSkills(opts)` — walk project/user/plugin/builtin directories
+- `discoverSkills(opts)` — walk project/user/extra/plugin/builtin directories
+- `startSkillDiscovery(opts)` — begin reading them now and pass the plugins' directories later, with the same result
 - `SkillRouter` — match a prompt against loaded skills
 - `synthesizeSkill(session, intent, scope, opts)` — agent-driven skill creation
-- `buildSynthesizeSkillPlugin(session)` — registers `synthesize_skill` + `reload_skills` tools
+- `buildSynthesizeSkillPlugin(session, opts)` — registers `synthesize_skill`, `load_skill` and `reload_skills`; with `rescanBeforeTurns`, a skill saved while the chat is open counts from the next message
 
 ### Plugin host
 
