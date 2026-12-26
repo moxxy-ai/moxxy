@@ -80,6 +80,7 @@ import {
   handleSessionRecordExchange,
   handleSessionSetAutoApprove,
   handleSessionStopBackgroundWork,
+  handleSessionReadBackgroundOutput,
   handlePermissionAddAllow,
   handleCommandRun,
   type HandlerContext,
@@ -333,6 +334,7 @@ export class RunnerServer {
     peer.handle(RunnerMethod.SessionRecordExchange, (raw) => handleSessionRecordExchange(ctx, raw));
     peer.handle(RunnerMethod.SessionSetAutoApprove, (raw) => handleSessionSetAutoApprove(ctx, raw));
     peer.handle(RunnerMethod.SessionStopBackgroundWork, (raw) => handleSessionStopBackgroundWork(ctx, raw));
+    peer.handle(RunnerMethod.SessionReadBackgroundOutput, (raw) => handleSessionReadBackgroundOutput(ctx, raw));
     peer.handle(RunnerMethod.SetResolver, (raw) => this.handleSetResolver(client, raw));
     peer.handle(RunnerMethod.QuestionShareEnv, async (raw) => {
       const { questionId, value } = shareEnvParamsSchema.parse(raw);

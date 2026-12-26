@@ -373,6 +373,11 @@ export class SessionDriver {
     return this.session.stopBackgroundWork(workId);
   }
 
+  /** What a command the conversation's agent runs in the background has printed; `null` when the agent does not say. */
+  async readBackgroundOutput(workId: string): Promise<string | null> {
+    return this.session.readBackgroundOutput(workId);
+  }
+
   async setAutoApprove(on: boolean): Promise<void> {
     this.autoApprove = on;
     if (this.session.getInfo().autoApprove !== undefined) await this.session.setAutoApprove(on);

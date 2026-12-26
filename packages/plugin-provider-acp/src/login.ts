@@ -15,6 +15,7 @@ import {
   OPENCODE_PLUGINS_TIMEOUT,
   OPENCODE_PROVIDER_ID,
   OPENCODE_SERVICE_STATUS_ARGS,
+  OPENCODE_STANDALONE_ENDED,
   OPENCODE_STANDALONE_FLAG,
 } from './constants.js';
 import { opencodeHasSharedServer, opencodeTarget } from './executable.js';
@@ -225,11 +226,14 @@ async function runCommand(executable: string, args: readonly string[], options: 
   }
   const asked = await withoutStartingSharedServer(target, args);
   let result = await spawnCommand(target, asked, options);
+  // On a new computer the first private servers create OpenCode's database
+  // together and one of them can end at once; the next one finds it there.
+  if (failedWith(result, OPENCODE_STANDALONE_ENDED)) result = await spawnCommand(target, asked, options);
   // A busy computer: the plugins took longer than OpenCode allows. Ask on the
   // shared server (started without Moxxy's variables, it carries nothing of
   // Moxxy's after it quits). It goes on starting them after an answer times
   // out, so asking it again gets the answer once they are up.
-  for (let asks = 0; asks < SHARED_SERVER_ASKS && pluginsTimedOut(result); asks++) {
+  for (let asks = 0; asks < SHARED_SERVER_ASKS && failedWith(result, OPENCODE_PLUGINS_TIMEOUT); asks++) {
     result = await spawnCommand(target, args, options);
   }
   return result;
@@ -238,9 +242,8 @@ async function runCommand(executable: string, args: readonly string[], options: 
 /** How many times a command is asked of the shared server while its plugins are still starting: each ask waits up to their 5 seconds. */
 const SHARED_SERVER_ASKS = 3;
 
-/** OpenCode gives its plugins 5 seconds to start; a private server starts them anew each time, and the shared one for each folder it has not served. */
-function pluginsTimedOut(result: OpenCodeCommandResult): boolean {
-  return result.code !== 0 && `${result.stderr}${result.stdout}`.includes(OPENCODE_PLUGINS_TIMEOUT);
+function failedWith(result: OpenCodeCommandResult, reason: string): boolean {
+  return result.code !== 0 && `${result.stderr}${result.stdout}`.includes(reason);
 }
 
 /**

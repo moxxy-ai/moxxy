@@ -9,8 +9,8 @@ export const AGENT_BACKGROUND_WORK_SUBTYPE = 'background_work';
 export const AGENT_BACKGROUND_WORK_ENDED_SUBTYPE = 'background_work_ended';
 /** What a subagent said as it worked (`SUBAGENTS_PLUGIN_ID`). */
 export const SUBAGENT_MESSAGE_SUBTYPE = 'subagent_message';
-/** How much of a command's output a `background_work_ended` keeps: its end, which says how it went. */
-export const AGENT_WORK_OUTPUT_LIMIT = 4096;
+/** How much of a command's output is shown while it runs and kept when it ended: its end, which says how it goes. */
+export const AGENT_WORK_OUTPUT_LIMIT = 8192;
 
 /** A record of the agent's background work (its list, an end): read by the Agents pane, never drawn in the chat. */
 export function isAgentWorkEvent(event: MoxxyEvent): boolean {

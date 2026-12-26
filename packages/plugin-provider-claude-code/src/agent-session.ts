@@ -4,6 +4,7 @@ import type { AgentScheduledWakeup, AgentStepEvent, AgentStepHost, AgentStepRequ
 import {
   Inbox,
   agentModeFor,
+  commandOutput,
   earlierConversationNote,
   idleToolsHandler,
   moxxyToolsHandler,
@@ -430,6 +431,14 @@ export class ClaudeAgentSession implements LiveSession {
     if (task === undefined || !this.alive) return false;
     await this.query.stopTask(task);
     return true;
+  }
+
+  /** What a command Claude runs in the background has printed; `null` when Claude runs none such or refuses to say. */
+  async readOutput(workId: string): Promise<string | null> {
+    const task = this.background.taskOf(workId);
+    if (task === undefined || !this.alive) return null;
+    const printed = await this.query.getTaskOutput?.(task).catch(() => undefined);
+    return printed ? commandOutput(printed.output, printed.truncated) : null;
   }
 
   /** What Claude still does, or set itself to do, with no Moxxy turn running. */

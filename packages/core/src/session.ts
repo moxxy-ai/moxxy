@@ -811,6 +811,16 @@ export class Session implements ClientSession, SessionRuntime {
   }
 
   /**
+   * What a command the conversation's agent runs in the background
+   * (`AgentBackgroundWork.id`) has printed, its last lines. `null` when the
+   * agent runs no such command, or its connection does not say.
+   */
+  async readBackgroundOutput(workId: string): Promise<string | null> {
+    const provider = this.providers.getActiveName() ? this.providers.getActive() : undefined;
+    return (await provider?.readBackgroundOutput?.(String(this.id), workId)) ?? null;
+  }
+
+  /**
    * Wire-friendly snapshot of the registries for channels to render. Mirrors
    * what a `RemoteSession` fetches from the runner over RPC - keep the two in
    * sync.

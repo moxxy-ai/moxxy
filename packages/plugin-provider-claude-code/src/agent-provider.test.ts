@@ -831,6 +831,23 @@ describe("Claude's work in the background", () => {
     removeDirSync(dir);
   });
 
+  it('reads what a command prints while Claude runs it, and nothing for work Claude does not run', async () => {
+    const { claude, session } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+
+    claude.last.taskOutputs.set('t2', { output: '\u001b[2mcompiling\u001b[0m\n', truncated: false });
+    expect(await session.readBackgroundOutput('t2')).toBe('compiling\n');
+    claude.last.taskOutputs.set('t2', { output: 'piling\nready on http://localhost:5173\n', truncated: true });
+    expect(await session.readBackgroundOutput('t2')).toBe('ready on http://localhost:5173\n');
+    expect(await session.readBackgroundOutput('nothing-like-it')).toBeNull();
+
+    // Claude refuses, as it does for a task that ended a moment ago.
+    claude.last.taskOutputs.delete('t2');
+    expect(await session.readBackgroundOutput('t2')).toBeNull();
+  });
+
   it("shows a background helper's steps and words as they happen, not at Claude's next turn, and each once", async () => {
     const { claude, session } = connect(launchHelper);
     session.setPermissionResolver(allowAll);

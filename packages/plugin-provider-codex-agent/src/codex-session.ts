@@ -22,6 +22,7 @@ import {
   Inbox,
   JsonRpcError,
   JsonRpcLineClient,
+  OutputTail,
   agentModeFor,
   toolServerKey,
   mcpServerKey,
@@ -312,6 +313,8 @@ export class CodexAgentSession implements LiveSession {
   private readonly myTurns = new Set<string>();
   /** The Codex turn each command still running started in, by item id: what Stop ends. */
   private readonly commandTurns = new Map<string, string>();
+  /** The end of what each command still running has printed, by item id. */
+  private readonly outputs = new Map<string, OutputTail>();
   /** Subagents Codex started; they work in threads of their own and may outlive a turn. */
   private readonly subagents = new CodexSubagents();
   /** Calls Codex left running when its turn ended, by item id; their end is shown when it comes. */
@@ -531,6 +534,11 @@ export class CodexAgentSession implements LiveSession {
     this.stopping.add(workId);
     await this.client.request('turn/interrupt', { threadId: workId, turnId: turn }).catch(() => undefined);
     return true;
+  }
+
+  /** What a command Codex runs in the background has printed; `null` when Codex runs no such command. */
+  readOutput(workId: string): string | null {
+    return this.leftRunning.has(workId) ? (this.outputs.get(workId)?.text ?? '') : null;
   }
 
   /** What Codex still does with no Moxxy turn running. */
@@ -1035,8 +1043,20 @@ export class CodexAgentSession implements LiveSession {
     if (method !== 'item/started' && method !== 'item/completed') return;
     const note = params as { threadId?: unknown; turnId?: unknown; item?: { type?: unknown; id?: unknown } } | undefined;
     if (note?.threadId !== this.threadId || note.item?.type !== 'commandExecution' || typeof note.item.id !== 'string') return;
-    if (method === 'item/completed') this.commandTurns.delete(note.item.id);
-    else if (typeof note.turnId === 'string') this.commandTurns.set(note.item.id, note.turnId);
+    if (method === 'item/completed') {
+      this.commandTurns.delete(note.item.id);
+      this.outputs.delete(note.item.id);
+    } else if (typeof note.turnId === 'string') {
+      this.commandTurns.set(note.item.id, note.turnId);
+      this.outputs.set(note.item.id, new OutputTail());
+    }
+  }
+
+  /** What a command prints, kept for whoever opens it while it runs in the background. */
+  private noteOutput(params: unknown): void {
+    const note = params as { threadId?: unknown; itemId?: unknown; delta?: unknown } | undefined;
+    if (note?.threadId !== this.threadId || typeof note.itemId !== 'string' || typeof note.delta !== 'string') return;
+    this.outputs.get(note.itemId)?.add(note.delta);
   }
 
   private belongsHere(params: Record<string, unknown>): boolean {
@@ -1047,6 +1067,7 @@ export class CodexAgentSession implements LiveSession {
   private onNotification(method: string, params: unknown): void {
     if (method === 'mcpServer/startupStatus/updated') this.noteMcpStartup(params);
     this.noteCommand(method, params);
+    if (method === 'item/commandExecution/outputDelta') this.noteOutput(params);
     // In a turn the goal's state is read in order with everything else Codex sent.
     if (this.inTurn) {
       this.inbox.push({ kind: 'note', method, params });
@@ -1146,7 +1167,9 @@ export class CodexAgentSession implements LiveSession {
     if (!call) return undefined;
     this.leftRunning.delete(item.id);
     const stopped = this.stopping.delete(item.id);
-    const output = typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput : '';
+    const printed = new OutputTail();
+    if (typeof item.aggregatedOutput === 'string') printed.add(item.aggregatedOutput);
+    const output = printed.text;
     const status = stopped ? 'stopped' : commandEnd(item);
     this.report([{ type: 'background_work_ended', id: item.id, kind: 'command', label: workLabel(call), status, ...(output ? { output } : {}) }]);
     this.reportWork();

@@ -49,6 +49,7 @@ export * from './usePrefs.js';
 export * from './useSettings.js';
 export * from './useAgentClis.js';
 export * from './useAgentWork.js';
+export * from './useWorkOutput.js';
 export * from './agentConnection.js';
 export * from './useDesks.js';
 export * from './useSessions.js';

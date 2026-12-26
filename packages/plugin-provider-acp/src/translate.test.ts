@@ -294,23 +294,32 @@ describe("OpenCode 2's subagents", () => {
     ]);
   });
 
-  // OpenCode 2's `acp` reports neither what it does next nor its end, and cannot stop it: nothing would ever close it.
-  it('close a subagent OpenCode 2 started in the background, saying it works on there', () => {
+  const leftInBackground = (t: AcpTurnTranslator) =>
+    t.update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_1',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text: 'The subagent is working in the background (sessionID: ses_child). You will be notified automatically when it finishes.' } }],
+      rawOutput: { metadata: { sessionID: 'ses_child', status: 'running', truncated: false } },
+    });
+
+  it('leave a subagent working in the background open while OpenCode 2 tells of its end', () => {
+    const leftWorking = new Set<string>();
+    const t = new AcpTurnTranslator('moxxy_', '/repo', undefined, leftWorking, () => true);
+    launched(t);
+    expect([...leftWorking]).toEqual([]);
+
+    expect(leftInBackground(t)).toEqual([]);
+    expect([...leftWorking]).toEqual(['call_1']);
+  });
+
+  // `acp` alone reports neither what it does next nor its end: nothing would ever close it.
+  it('close a subagent working in the background when nothing tells of its end', () => {
     const leftWorking = new Set<string>();
     const t = new AcpTurnTranslator('moxxy_', '/repo', undefined, leftWorking);
     launched(t);
-    expect([...leftWorking]).toEqual([]);
-    const output = 'The subagent is working in the background (sessionID: ses_child). You will be notified automatically when it finishes.';
 
-    expect(
-      t.update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'call_1',
-        status: 'completed',
-        content: [{ type: 'content', content: { type: 'text', text: output } }],
-        rawOutput: { metadata: { sessionID: 'ses_child', status: 'running', truncated: false } },
-      }),
-    ).toEqual([{ type: 'subagent_completed', id: 'call_1', text: 'Started in the background. OpenCode 2 does not report what it does there or when it ends.' }]);
+    expect(leftInBackground(t)).toEqual([{ type: 'subagent_completed', id: 'call_1', text: 'Started in the background. It works on there.' }]);
     expect([...leftWorking]).toEqual(['call_1']);
   });
 });

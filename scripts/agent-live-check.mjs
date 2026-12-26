@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseAgentArgs, renderReport, summarize } from './agent-checks.mjs';
-import { findTarget, gitState, removeWorkDir, runCommand, runTarget } from './agent-cli-env.mjs';
+import { findTarget, gitState, removeWorkDir, runCommand, runTarget, until } from './agent-cli-env.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = (pkg, file = 'index.js') => pathToFileURL(path.join(repoRoot, 'packages', pkg, 'dist', file)).href;
@@ -42,7 +42,6 @@ const google = await import(dist('plugin-provider-antigravity', 'connection.js')
 
 const TURN_LIMIT_MS = 5 * 60_000;
 const STOP_LIMIT_MS = 30_000;
-const OPENCODE_2_BACKGROUND_UNSEEN = "OpenCode 2's acp neither reports its background subagents nor can stop them";
 
 const AGENTS = {
   claude: {
@@ -52,7 +51,9 @@ const AGENTS = {
     command: 'claude',
     model: process.env.MOXXY_LIVE_CLAUDE_MODEL?.trim() || 'claude-haiku-5-5',
     signIn: async () => claude.checkClaudeCliAuth(),
-    background: (command) => `Run this exact shell command with your shell tool's run_in_background option, so it keeps running, and do not wait for it: ${command}. Then reply with exactly BG STARTED.`,
+    background: () => ({
+      command: (command) => `Run this exact shell command with your shell tool's run_in_background option, so it keeps running, and do not wait for it: ${command}. Then reply with exactly BG STARTED.`,
+    }),
   },
   codex: {
     provider: codex.CODEX_AGENT_PROVIDER_ID,
@@ -61,7 +62,9 @@ const AGENTS = {
     model: process.env.MOXXY_LIVE_CODEX_MODEL?.trim() || 'gpt-6-luna',
     context: { reasoning: { effort: 'medium' }, fast: true },
     signIn: async () => codex.checkCodexAuth(),
-    background: (command) => `Run this exact shell command with your exec tool and leave its session running in the background (no nohup, no &; just do not wait for it to finish): ${command}. Then reply with exactly BG STARTED.`,
+    background: () => ({
+      command: (command) => `Run this exact shell command with your exec tool and leave its session running in the background (no nohup, no &; just do not wait for it to finish): ${command}. Then reply with exactly BG STARTED.`,
+    }),
   },
   agy: {
     provider: 'antigravity',
@@ -79,7 +82,7 @@ const AGENTS = {
         throw error;
       }
     },
-    backgroundUnseen: () => 'Antigravity ACP does not expose a background job list or individual stop.',
+    backgroundUnseen: 'Antigravity ACP does not expose a background job list or individual stop.',
   },
   opencode: {
     provider: opencode.OPENCODE_PROVIDER_ID,
@@ -87,12 +90,14 @@ const AGENTS = {
     command: 'opencode',
     model: process.env.MOXXY_LIVE_OPENCODE_MODEL?.trim() || opencode.OPENCODE_DEFAULT_MODEL,
     signIn: async () => opencode.checkOpenCode(),
-    // OpenCode runs no command in the background; its background work is a subagent (`task` in OpenCode 1, `subagent` in 2, with `background: true`).
-    backgroundKind: 'agent',
-    // OpenCode 1 serves the HTTP API that reports and stops them beside `acp`; OpenCode 2 does not.
-    backgroundUnseen: (version) => (version !== null && compareVersions(version, '2.0.0-0') >= 0 ? OPENCODE_2_BACKGROUND_UNSEEN : undefined),
-    background: (command) =>
-      `Use your subagent tool (named task or subagent) with background set to true to start one general subagent. Its task: run this exact shell command with bash and wait for it to finish: ${command}. Then reply with DONE. Do not wait for the subagent and do not check on it. Reply with exactly BG STARTED.`,
+    // A subagent (`task` in OpenCode 1, `subagent` in 2) or, in OpenCode 2, a command (`shell`), each with `background: true`.
+    background: (version) => ({
+      agent: (command) =>
+        `Use your subagent tool (named task or subagent) with background set to true to start one general subagent. Its task: run this exact shell command with your shell tool, in the foreground, and wait for it to finish: ${command}. Then reply with DONE. Do not wait for the subagent and do not check on it. Reply with exactly BG STARTED.`,
+      ...(version !== null && compareVersions(version, '2.0.0-0') >= 0
+        ? { command: (command) => `Run this exact shell command with your shell tool with background set to true, so it keeps running, and do not wait for it: ${command}. Then reply with exactly BG STARTED.` }
+        : {}),
+    }),
   },
 };
 
@@ -220,15 +225,6 @@ async function commandLines() {
   return listed.stdout;
 }
 
-async function until(check, limitMs, everyMs = 500) {
-  const deadline = Date.now() + limitMs;
-  for (;;) {
-    if (await check()) return true;
-    if (Date.now() > deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, everyMs));
-  }
-}
-
 /** A step that throws fails its check; the run goes on with the next one. */
 async function step(agent, check, run) {
   try {
@@ -244,6 +240,37 @@ async function step(agent, check, run) {
 function expectTurn({ text, errors }, pattern, what) {
   if (errors.length > 0) throw new Error(`the turn reported: ${short(errors.join('; '), 300)}`);
   if (!pattern.test(text)) throw new Error(`${what}; the reply was: "${short(text)}"`);
+}
+
+/** Work the agent leaves running: listed, a command read while it runs, and ended by Stop with its process. */
+async function checkBackgroundWork(runner, kind, ask) {
+  const { session } = runner;
+  const marker = `moxxy-live-bg-${process.pid}-${runner.agent}-${kind}`;
+  const command = `node -e "console.log('moxxy is listening');setTimeout(()=>{},300000)" ${marker}`;
+  const listed = () => session.getInfo().backgroundWork ?? [];
+  const before = new Set(listed().map((work) => work.id));
+  expectTurn(await runner.turn(ask(command)), /BG STARTED/i, 'no BG STARTED in the reply');
+
+  // The label is the agent's own: Codex shows the command, Claude its description of it, OpenCode its subagent's task.
+  let id;
+  const running = () => listed().find((work) => (id === undefined ? work.kind === kind && !before.has(work.id) : work.id === id));
+  if (!(await until(async () => running() !== undefined, 60_000))) throw new Error(`it is not in what runs in the background; listed: ${JSON.stringify(listed())}`);
+  id = running().id;
+  // A subagent starts the command a moment after it is listed.
+  if (!(await until(async () => (await commandLines()).includes(marker), kind === 'agent' ? 90_000 : 1_000))) {
+    throw new Error('the work is listed, but its command is not running on this machine');
+  }
+  if (kind === 'command') {
+    let output;
+    const read = async () => (output = await session.readBackgroundOutput(id))?.includes('moxxy is listening') === true;
+    if (!(await until(read, 10_000))) throw new Error(`what it printed cannot be read while it runs; Moxxy read ${JSON.stringify(output)}`);
+  }
+
+  const pressed = Date.now();
+  if (!(await session.stopBackgroundWork(id))) throw new Error('Stop said the agent runs no such work');
+  const gone = await until(async () => running() === undefined && !(await commandLines()).includes(marker), STOP_LIMIT_MS);
+  if (!gone) throw new Error(running() ? `the work is still listed ${STOP_LIMIT_MS / 1000}s after Stop` : 'the work left the list, but its command is still running');
+  return `listed${kind === 'command' ? ' and its output read' : ''} while it ran, stopped ${Math.round((Date.now() - pressed) / 1000)}s after Stop`;
 }
 
 async function checkAgent(agent) {
@@ -395,35 +422,9 @@ async function checkAgent(agent) {
       return `recalled ${word} after moxxy serve restarted`;
     });
 
-    const backgroundUnseen = spec.backgroundUnseen?.(version);
-    if (backgroundUnseen) {
-      record(agent, 'background work', 'na', backgroundUnseen);
-    } else if (spec.background) {
-      await step(agent, 'background work', async () => {
-        const marker = `moxxy-live-bg-${process.pid}-${agent}`;
-        const command = `node -e "setTimeout(()=>{},300000)" ${marker}`;
-        const listed = () => runner.session.getInfo().backgroundWork ?? [];
-        const before = new Set(listed().map((work) => work.id));
-        const turn = await runner.turn(spec.background(command));
-        expectTurn(turn, /BG STARTED/i, 'no BG STARTED in the reply');
-        // The label is the agent's own: Codex shows the command, Claude its description of it, OpenCode its subagent's task.
-        const kind = spec.backgroundKind ?? 'command';
-        let id;
-        const running = () => listed().find((work) => (id === undefined ? work.kind === kind && !before.has(work.id) : work.id === id));
-        if (!(await until(async () => running() !== undefined, 60_000))) {
-          throw new Error(`the ${kind === 'agent' ? 'subagent' : 'command'} is not in what runs in the background; listed: ${JSON.stringify(listed())}`);
-        }
-        id = running().id;
-        // A subagent starts the command a moment after it is listed.
-        if (!(await until(async () => (await commandLines()).includes(marker), kind === 'agent' ? 90_000 : 1_000))) {
-          throw new Error('the work is listed, but its command is not running on this machine');
-        }
-        const pressed = Date.now();
-        if (!(await runner.session.stopBackgroundWork(id))) throw new Error('Stop said the agent runs no such work');
-        const gone = await until(async () => running() === undefined && !(await commandLines()).includes(marker), STOP_LIMIT_MS);
-        if (!gone) throw new Error(running() ? `the work is still listed ${STOP_LIMIT_MS / 1000}s after Stop` : 'the work left the list, but its command is still running');
-        return `${kind === 'agent' ? 'subagent' : 'command'} listed while it ran, stopped ${Math.round((Date.now() - pressed) / 1000)}s after Stop`;
-      });
+    if (spec.backgroundUnseen) record(agent, 'background work', 'na', spec.backgroundUnseen);
+    for (const [kind, ask] of Object.entries(spec.background?.(version) ?? {})) {
+      await step(agent, kind === 'agent' ? 'background subagent' : 'background command', () => checkBackgroundWork(runner, kind, ask));
     }
   } catch (error) {
     record(agent, 'runner', 'fail', message(error));

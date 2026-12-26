@@ -30,7 +30,7 @@ import {
   type Skill,
 } from '@moxxy/sdk';
 import { collectTurn, type Session } from '@moxxy/core';
-import { FakeAgentProvider, createFakeSession } from '@moxxy/testing';
+import { FakeAgentProvider, FakeProvider, createFakeSession } from '@moxxy/testing';
 import { defaultModePlugin } from './index.js';
 
 function sessionWith(provider: FakeAgentProvider): Session {
@@ -953,6 +953,17 @@ describe("the agent's work in the background", () => {
     expect(await session.stopBackgroundWork('b1')).toBe(true);
     expect(await session.stopBackgroundWork('b1')).toBe(false);
     expect(provider.stopped).toEqual([{ sessionId: String(session.id), workId: 'b1' }, { sessionId: String(session.id), workId: 'b1' }]);
+  });
+
+  it('says what a command prints as the agent that runs it says, and nothing without such an agent', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'message', text: 'ok' };
+    });
+    provider.printed.set('b1', 'ready\n');
+
+    expect(await sessionWith(provider).readBackgroundOutput('b1')).toBe('ready\n');
+    expect(await sessionWith(provider).readBackgroundOutput('gone')).toBeNull();
+    expect(await createFakeSession({ provider: new FakeProvider({ script: [] }) }).readBackgroundOutput('b1')).toBeNull();
   });
 });
 

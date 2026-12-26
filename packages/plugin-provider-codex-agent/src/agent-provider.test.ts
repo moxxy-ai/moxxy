@@ -1534,6 +1534,25 @@ describe('work Codex leaves running when its turn ends', () => {
     expect(opened(session)[0]?.origin).toMatchObject({ workId: 'bg-1' });
   });
 
+  it('reads what a command prints while Codex runs it, in the turn that started it and after', async () => {
+    const command = { type: 'commandExecution', id: 'bg-1', command: "/bin/zsh -lc 'npm run dev'", cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
+    const { session, ids, later } = await leaveRunning((turn) => {
+      turn.started(command);
+      turn.server.notify('item/commandExecution/outputDelta', { threadId: turn.threadId, turnId: turn.id, itemId: 'bg-1', delta: 'compiling\n' });
+    });
+    expect(await session.readBackgroundOutput('bg-1')).toBe('compiling\n');
+
+    later('item/commandExecution/outputDelta', { ...ids, itemId: 'bg-1', delta: '\u001b[32mready\u001b[0m\n' });
+    later('item/commandExecution/outputDelta', { ...ids, threadId: 'thread-child', itemId: 'bg-1', delta: 'from a subagent' });
+    await vi.waitFor(async () => expect(await session.readBackgroundOutput('bg-1')).toBe('compiling\nready\n'));
+    expect(await session.readBackgroundOutput('bg-9')).toBeNull();
+
+    later('item/completed', { ...ids, item: { ...command, status: 'completed', aggregatedOutput: 'compiling\n\u001b[32mready\u001b[0m\n', exitCode: 0 } });
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
+    expect(workOf(session, 'background_work_ended')).toEqual([expect.objectContaining({ id: 'bg-1', output: 'compiling\nready\n' })]);
+    expect(await session.readBackgroundOutput('bg-1')).toBeNull();
+  });
+
   it("lists a subagent going on after the turn, with what it says as it works, until it ends", async () => {
     const activity = (kind: string) => ({ type: 'subAgentActivity', id: `act-${kind}`, kind, agentThreadId: 'thread-child', agentPath: '/root/check_later' });
     const child = { threadId: 'thread-child', turnId: 'turn-child' };

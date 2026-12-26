@@ -14,14 +14,22 @@ export interface HelperAsk {
   readonly over: AbortSignal;
 }
 
+/** Background work whose result OpenCode gave the conversation. */
+export interface FinishedWork {
+  readonly workId: string;
+  readonly label: string;
+  /** `goes on`: a result for now, of a subagent that waits for more. */
+  readonly how: 'finished' | 'failed' | 'was stopped' | 'goes on';
+}
+
 /** What one OpenCode event meant for the conversation. */
 export interface HelperNews {
   /** What subagents did: their tools, what they said, how they ended. */
   readonly steps: AgentStepEvent[];
   /** The background work list changed. */
   readonly workChanged: boolean;
-  /** OpenCode prompted the conversation's session itself with a background subagent's result: it starts a turn of its own. */
-  readonly finished?: { readonly workId: string; readonly label: string; readonly failed: boolean };
+  /** OpenCode prompted the conversation's session itself with the result of background work: it starts a turn of its own. */
+  readonly finished?: FinishedWork;
   /** The conversation's session started or stopped working. */
   readonly status?: 'busy' | 'idle';
   /** The model's service failed a request and OpenCode tries it again. */
@@ -30,6 +38,27 @@ export interface HelperNews {
   readonly limitReached?: true;
   /** A subagent asks permission. */
   readonly ask?: HelperAsk;
+}
+
+/** What an OpenCode runs in the background of one conversation, followed from its events. */
+export interface OpenCodeWork {
+  take(event: OpenCodeEvent): HelperNews;
+  /** What runs in the background now. */
+  running(): AgentBackgroundWork[];
+  /** Whether anything works beside the conversation's turns, listed or not. */
+  busy(): boolean;
+  /** Whether OpenCode's events named the subagent of the call `callId`, so its end is heard. */
+  knows(callId: string): boolean;
+  /** Whether the subagent of the call `callId` works in the background. */
+  inBackground(callId: string): boolean;
+  /** Whether `workId` is a command that runs in the background. */
+  runs(workId: string): boolean;
+  /** What OpenCode runs the work `workId` as, while it runs, marked as being stopped by the person. */
+  stop(workId: string): string | undefined;
+  /** Stopping it failed: its end is reported as it comes. */
+  unstop(workId: string): void;
+  /** The OpenCode running it is gone, and all of it too. */
+  clear(): void;
 }
 
 interface Helper {
@@ -64,7 +93,7 @@ const quiet: HelperNews = { steps: [], workChanged: false };
  * (OpenCode 1.19, `task` with `background: true`). Each subagent works in a
  * session of its own, named by the conversation's `task` tool part.
  */
-export class OpenCodeHelpers {
+export class OpenCodeHelpers implements OpenCodeWork {
   /** By the subagent's session id. */
   private readonly helpers = new Map<string, Helper>();
   private readonly early = new Map<string, OpenCodeEvent[]>();
@@ -111,23 +140,28 @@ export class OpenCodeHelpers {
     return { id: ask.id, callId: ask.callId ?? ask.id, call: shownCall(call?.tool ?? ask.permission, undefined, input), rawInput: ask.metadata, over: over.signal };
   }
 
-  /** What runs in the background now. */
   running(): AgentBackgroundWork[] {
     return [...this.helpers.values()].flatMap((helper) => (helper.background && !helper.done ? [{ id: helper.callId, kind: 'agent' as const, label: helper.label }] : []));
   }
 
-  /** Whether OpenCode's events named the subagent of the `task` call `callId`, so its end is heard. */
+  busy(): boolean {
+    return this.running().length > 0;
+  }
+
   knows(callId: string): boolean {
     return [...this.helpers.values()].some((helper) => helper.callId === callId);
   }
 
-  /** Whether the subagent of the `task` call `callId` works in the background. */
   inBackground(callId: string): boolean {
     for (const helper of this.helpers.values()) if (helper.callId === callId) return helper.background;
     return false;
   }
 
-  /** The session of the background subagent `workId` that still works, marked as being stopped by the person. */
+  /** OpenCode 1 leaves no command running. */
+  runs(): boolean {
+    return false;
+  }
+
   stop(workId: string): string | undefined {
     for (const [session, helper] of this.helpers) {
       if (helper.callId !== workId || !helper.background || helper.done) continue;
@@ -137,12 +171,10 @@ export class OpenCodeHelpers {
     return undefined;
   }
 
-  /** Stopping it failed: its end is reported as it comes. */
   unstop(workId: string): void {
     for (const helper of this.helpers.values()) if (helper.callId === workId) helper.stopping = false;
   }
 
-  /** The OpenCode running them is gone, and they with it. */
   clear(): void {
     this.helpers.clear();
     this.early.clear();
@@ -177,7 +209,7 @@ export class OpenCodeHelpers {
     if (part.type === 'text' && part.synthetic === true && typeof part.text === 'string') {
       const result = TASK_RESULT.exec(part.text);
       const helper = result?.[1] ? this.helpers.get(result[1]) : undefined;
-      if (helper?.background) return { ...quiet, finished: { workId: helper.callId, label: helper.label, failed: result?.[2] !== 'completed' } };
+      if (helper?.background) return { ...quiet, finished: { workId: helper.callId, label: helper.label, how: result?.[2] === 'completed' ? 'finished' : 'failed' } };
     }
     return quiet;
   }

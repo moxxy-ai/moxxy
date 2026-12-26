@@ -2170,6 +2170,16 @@ describe("the agent's background work (protocol v29)", () => {
     expect(provider.stopped.map((stop) => stop.workId)).toEqual(['b1', 'gone']);
     expect(provider.running.has('b1')).toBe(false);
   });
+
+  it('a client reads what a command the agent runs in the background prints', async () => {
+    const provider = agent();
+    provider.printed.set('b1', 'compiling\nready\n');
+    const { socketPath } = await serve(provider);
+    const desktop = await attach(socketPath, 'desktop');
+
+    expect(await desktop.readBackgroundOutput('b1')).toBe('compiling\nready\n');
+    expect(await desktop.readBackgroundOutput('gone')).toBeNull();
+  });
 });
 
 describe('a question in a turn the agent started by itself', () => {

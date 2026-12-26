@@ -790,6 +790,22 @@ describe('SessionDriver background work', () => {
     await expect(driver.stopBackgroundWork('b1')).resolves.toBe(false);
     driver.dispose();
   });
+
+  it("reads what a command of the conversation's agent prints, through the runner", async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'message', text: 'ok' };
+    });
+    provider.printed.set('b1', 'ready\n');
+    const socketPath = tmpSocket();
+    servers.push(await startRunnerServer(buildSession(provider), { socketPath }));
+    const remote = await connectRemoteSession({ socketPath, role: 'driver-test' });
+    remotes.push(remote);
+    const driver = new SessionDriver(remote, fakeWindow().win, 'ws-w');
+
+    await expect(driver.readBackgroundOutput('b1')).resolves.toBe('ready\n');
+    await expect(driver.readBackgroundOutput('b9')).resolves.toBeNull();
+    driver.dispose();
+  });
 });
 
 describe('SessionDriver questions', () => {

@@ -410,6 +410,12 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('session.stopBackgroundWork', { workId: 'x'.repeat(257) })).toThrow();
   });
 
+  it('takes the id of one background command to read', () => {
+    expect(() => validateIpcInput('session.readBackgroundOutput', { workspaceId: 'ws', workId: 'b1' })).not.toThrow();
+    expect(() => validateIpcInput('session.readBackgroundOutput', { workId: '' })).toThrow();
+    expect(() => validateIpcInput('session.readBackgroundOutput', { workId: 'x'.repeat(257) })).toThrow();
+  });
+
   it('bounds local focus-window movement and resize payloads', () => {
     expect(() => validateIpcInput('focus.toggle', undefined)).not.toThrow();
     expect(() => validateIpcInput('focus.toggle', { sneaky: true })).toThrow();

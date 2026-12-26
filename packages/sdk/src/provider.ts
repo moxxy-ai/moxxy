@@ -258,6 +258,14 @@ export interface LLMProvider {
    * agent has no such work running.
    */
   stopBackgroundWork?(sessionId: string, workId: string): Promise<boolean>;
+  /**
+   * On an agent connection: what a command the agent runs in the background in
+   * the conversation (`AgentBackgroundWork.id`) has printed, at most its last
+   * `AGENT_WORK_OUTPUT_LIMIT`. Read again while someone watches it, so it is
+   * cheap and writes nothing down. Resolves `null` when the agent runs no such
+   * command or does not say what it prints.
+   */
+  readBackgroundOutput?(sessionId: string, workId: string): Promise<string | null>;
   countTokens(req: Pick<ProviderRequest, 'model' | 'messages' | 'system' | 'tools'>): Promise<number>;
 }
 

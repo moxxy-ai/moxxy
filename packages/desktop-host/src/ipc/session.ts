@@ -211,6 +211,11 @@ export function registerSessionHandlers(
     if (!id) return false;
     return mustDriver(id).stopBackgroundWork(workId);
   });
+  handle('session.readBackgroundOutput', async ({ workspaceId, workId }) => {
+    const id = workspaceId ?? pool.activeWorkspaceId();
+    if (!id) return null;
+    return mustDriver(id).readBackgroundOutput(workId);
+  });
   handle('session.shareEnv', async ({ workspaceId, questionId, value }) => {
     await mustDriver(workspaceId).shareEnv(questionId, value);
   });

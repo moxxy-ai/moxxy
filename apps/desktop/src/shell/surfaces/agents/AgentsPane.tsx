@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { Icon } from '@moxxy/desktop-ui';
-import { showInChat, useAgentWork } from '@moxxy/client-core';
+import { showInChat, useAgentWork, useWorkOutput } from '@moxxy/client-core';
 import type { AgentWorkItem, AgentWorkStep } from '@moxxy/chat-model';
 import { STATUS_TEXT, toolLine, wakeupMeta, workMeta } from './agent-work-view';
 import { stepWords } from '../../../chat/step-words/step-words';
 import { ActivityRow } from '../../../chat/ActivityRow';
 import { MarkdownBody } from '../../../chat/MarkdownBody';
+import { useFollowEnd } from './useFollowEnd';
 import { useNow } from './useNow';
 import './agents.css';
 
@@ -26,6 +27,7 @@ export function AgentsPane({ workspaceId }: { readonly workspaceId: string | nul
   if (work.selected) {
     return (
       <WorkDetail
+        workspaceId={workspaceId}
         item={work.selected}
         now={now}
         stopping={work.stopping.has(work.selected.id)}
@@ -152,6 +154,7 @@ function WorkRow({ item, now, onPick }: {
 }
 
 function WorkDetail({
+  workspaceId,
   item,
   now,
   stopping,
@@ -159,6 +162,7 @@ function WorkDetail({
   onStop,
   onShowInChat,
 }: {
+  readonly workspaceId: string | null;
   readonly item: AgentWorkItem;
   readonly now: number;
   readonly stopping: boolean;
@@ -188,7 +192,7 @@ function WorkDetail({
         )}
       </header>
       <div className="agents-pane__body agent-chat">
-        {item.kind === 'agent' ? <HelperChat key={item.id} item={item} /> : <CommandOutput item={item} />}
+        {item.kind === 'agent' ? <HelperChat key={item.id} item={item} /> : <CommandOutput key={item.id} workspaceId={workspaceId} item={item} />}
         {item.continuedBy && onShowInChat && (
           <button type="button" className="agents-pane__link" onClick={() => onShowInChat(item.continuedBy ?? '')}>
             Show in chat
@@ -263,15 +267,25 @@ function HelperToolCalls({ calls, active }: { readonly calls: ReadonlyArray<Extr
   );
 }
 
-function CommandOutput({ item }: { readonly item: AgentWorkItem }): JSX.Element {
+function CommandOutput({ workspaceId, item }: { readonly workspaceId: string | null; readonly item: AgentWorkItem }): JSX.Element {
+  const running = item.status === 'running';
+  const live = useWorkOutput(workspaceId, item.id, running);
+  const output = item.output ?? live;
+  const end = useFollowEnd<HTMLPreElement>(output ?? '');
   return (
     <>
       {item.summary && item.summary !== item.label && <p className="agent-chat__said">{item.summary}</p>}
-      {item.output ? (
-        <pre className="agent-chat__output">{item.output}</pre>
+      {output ? (
+        <pre ref={end.ref} className="agent-chat__output" role="region" aria-label="Output" tabIndex={0} onScroll={end.onScroll}>
+          {output}
+        </pre>
       ) : (
-        <p className="agent-chat__working">{item.status === 'running' ? 'Running. Its output shows here once it ends.' : 'It printed nothing.'}</p>
+        <p className="agent-chat__working">{running ? waitingFor(live) : 'It printed nothing.'}</p>
       )}
     </>
   );
+}
+
+function waitingFor(live: string | null): string {
+  return live === null ? 'Running. Its output shows here once it ends.' : 'Running. It has printed nothing yet.';
 }

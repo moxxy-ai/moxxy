@@ -28,6 +28,8 @@ export const OPENCODE_SERVER_USERNAME_ENV = 'OPENCODE_SERVER_USERNAME';
 export const OPENCODE_SERVER_PASSWORD_ENV = 'OPENCODE_SERVER_PASSWORD';
 /** OpenCode 1.19's switch for subagents that work on after its turn (`task` with `background: true`). */
 export const OPENCODE_BACKGROUND_SUBAGENTS_ENV = 'OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS';
+/** Settings for this start only, over the person's own, nothing written to them. */
+export const OPENCODE_CONFIG_CONTENT_ENV = 'OPENCODE_CONFIG_CONTENT';
 export const OPENCODE_MODELS_ARGS = ['models'] as const;
 /** One agent's settings, its rules among them, by its name (OpenCode 1). */
 export const OPENCODE_DEBUG_AGENT_ARGS = ['debug', 'agent'] as const;
@@ -37,9 +39,11 @@ export const OPENCODE_DEBUG_CONFIG_ARGS = ['debug', 'config'] as const;
 export const OPENCODE_AUTH_LIST_ARGS = ['auth', 'list'] as const;
 export const OPENCODE_AUTH_LOGIN_ARGS = ['auth', 'login'] as const;
 export const OPENCODE_AUTH_LOGOUT_ARGS = ['auth', 'logout'] as const;
-/** Prints the URL of OpenCode 2's shared background server when it runs, `stopped` when not; it starts nothing. */
-/** What OpenCode 2 prints when its plugins did not start within the 5 seconds it gives them. */
+/** What OpenCode 2 prints when its plugins did not start within the 5 seconds it gives them: a private server starts them anew each time, the shared one for each folder it has not served. */
 export const OPENCODE_PLUGINS_TIMEOUT = 'did not finish activating';
+/** Prints the URL of OpenCode 2's shared background server when it runs, `stopped` when not; it starts nothing. */
 export const OPENCODE_SERVICE_STATUS_ARGS = ['service', 'status'] as const;
 /** Makes an OpenCode 2 command run on a private server that ends with it, not on the shared one. */
 export const OPENCODE_STANDALONE_FLAG = '--standalone';
+/** What OpenCode 2 prints when that private server ended before it was ready. */
+export const OPENCODE_STANDALONE_ENDED = 'Standalone server exited before reporting readiness';

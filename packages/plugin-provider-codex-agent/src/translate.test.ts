@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TurnTranslator } from './translate.js';
+import { shownCommand, TurnTranslator } from './translate.js';
 
 it('labels only deltas of the Codex item announced as commentary', () => {
   const translator = new TurnTranslator();
@@ -191,5 +191,32 @@ describe("Codex's checklist", () => {
       },
     ]);
     expect(translator.translate('turn/plan/updated', { threadId: 't1', turnId: 'turn-1', explanation: null, plan })[0]).toMatchObject({ callId: 'plan-turn-1-2' });
+  });
+});
+
+describe("Codex's commands", () => {
+  // Codex sends the shell, its flag and the command as one line, every part quoted for a POSIX shell, also on Windows.
+  it.each([
+    ['zsh', `/bin/zsh -lc 'npm run dev'`, 'npm run dev'],
+    ['one word', '/bin/bash -lc ls', 'ls'],
+    ['an apostrophe', `/bin/zsh -lc "echo 'it works'"`, `echo 'it works'`],
+    ['an escaped apostrophe', String.raw`/bin/zsh -lc 'echo '\''hi'\'''`, `echo 'hi'`],
+    ['parts quoted in turn', `/bin/bash -lc "echo 'home is' "'$HOME'`, `echo 'home is' $HOME`],
+    ['several lines', `/bin/zsh -lc 'cd app\nnpm test'`, 'cd app\nnpm test'],
+    ['PowerShell', String.raw`"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "node -e \"console.log('hi')\""`, `node -e "console.log('hi')"`],
+    ['PowerShell without a profile', String.raw`"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command "Get-Content src\\app.ts"`, String.raw`Get-Content src\app.ts`],
+    ['cmd', String.raw`"C:\\Windows\\System32\\cmd.exe" /c 'dir /b'`, 'dir /b'],
+  ])('show without the shell that runs them: %s', (_, sent, shown) => {
+    expect(shownCommand(sent)).toBe(shown);
+  });
+
+  it.each([
+    ['no shell around it', 'npm test -- --run'],
+    ['a script given to a shell', 'bash deploy.sh -c production'],
+    ['words after the command', `/bin/zsh -lc 'echo "$1"' zsh hello`],
+    ['a quote left open', `/bin/zsh -lc 'echo hi`],
+    ['another program with -c', `python3 -c 'print(1)'`],
+  ])('stay as sent: %s', (_, sent) => {
+    expect(shownCommand(sent)).toBe(sent);
   });
 });

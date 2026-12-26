@@ -106,6 +106,9 @@ export interface ClientSession extends SessionLike {
   /** Stop one work the agent runs in the background (`AgentBackgroundWork.id`); `false` when it runs none such.
    *  Optional: a client of a runner that cannot pass it on has none. */
   stopBackgroundWork?(workId: string): Promise<boolean>;
+  /** What a command the agent runs in the background (`AgentBackgroundWork.id`) has printed, its last lines;
+   *  `null` when the agent runs none such or does not say. Optional, like `stopBackgroundWork`. */
+  readBackgroundOutput?(workId: string): Promise<string | null>;
   /** Called with the new info when it changes outside a turn (e.g. an agent CLI
    *  was found outdated); returns the unsubscribe. */
   onInfoChanged?(listener: (info: SessionInfo) => void): () => void;

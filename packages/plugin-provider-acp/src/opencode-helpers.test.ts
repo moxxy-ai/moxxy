@@ -101,12 +101,12 @@ describe("OpenCode's subagents, read from its events", () => {
     expect(helpers.take(childIdle).steps).toEqual([]);
   });
 
-  it('names the background work OpenCode prompted the conversation about, and whether it failed', () => {
+  it('names the background work OpenCode prompted the conversation about, and how it ended', () => {
     const helpers = new OpenCodeHelpers(() => PARENT);
     helpers.take(taskPart(true));
     const result = event('message.part.updated', { sessionID: PARENT, part: { type: 'text', synthetic: true, text: `<task id="${CHILD}" state="error">\n<summary>Background task failed: inspect</summary></task>` } });
 
-    expect(helpers.take(result).finished).toEqual({ workId: 'call_1', label: 'inspect', failed: true });
+    expect(helpers.take(result).finished).toEqual({ workId: 'call_1', label: 'inspect', how: 'failed' });
   });
 
   it('stops only background work that still runs', () => {

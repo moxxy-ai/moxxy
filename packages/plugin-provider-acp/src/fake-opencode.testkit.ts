@@ -9,13 +9,18 @@
  * What OpenCode does in a turn is a scene the test writes.
  */
 import { randomBytes } from 'node:crypto';
+import { EventEmitter, on } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { readLines } from '@moxxy/agent-connection-kit';
 import type { AcpConnection } from './acp-session.js';
+import { openCodeFeed } from './opencode-feed.js';
+import type { OpenCodePlugin } from './opencode-plugin.js';
 import type { AcpContentBlock, AcpPermissionOutcome, AcpToolKind, AcpUsage } from './protocol.js';
 import type { AgentRules, OpenCodeRule } from './rules.js';
 
@@ -47,6 +52,11 @@ export interface FakeOpenCodeDefaults {
    * abort, its agents' rules, and what its subagents ask.
    */
   readonly api?: boolean;
+  /**
+   * Run Moxxy's plugin, as an OpenCode 2 Moxxy starts does: the folder the
+   * plugin is put in. The server's `plugins` gives it what happens there.
+   */
+  readonly pluginHome?: string;
 }
 
 /** OpenCode 1.18's answer to `session/load` that fails, whether or not the session exists. */
@@ -208,6 +218,7 @@ export class FakeOpenCode {
   readonly start = async (opts: { readonly cwd: string; readonly env?: Readonly<Record<string, string>> }): Promise<AcpConnection> => {
     const server = new FakeOpenCodeServer(this, opts.cwd, opts.env ?? {});
     this.servers.push(server);
+    if (this.defaults.pluginHome) return server.withPlugin(this.defaults.pluginHome);
     return this.defaults.api ? server.serve() : server.connection;
   };
 
@@ -240,6 +251,8 @@ export class FakeOpenCodeServer {
   /** How Moxxy answered each permission ask, in order. */
   readonly permissionAnswers: AcpPermissionOutcome[] = [];
   closed = false;
+  /** What runs its plugins, given one with `pluginHome`. */
+  readonly plugins = new FakePluginHost();
   private readonly toMoxxy = new PassThrough();
   private readonly fromMoxxy = new PassThrough();
   private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
@@ -298,6 +311,22 @@ export class FakeOpenCodeServer {
     const port = typeof address === 'object' && address ? address.port : 0;
     const authorization = `Basic ${Buffer.from(`opencode:${this.password}`).toString('base64')}`;
     return { ...this.connection, api: { url: `http://127.0.0.1:${port}`, authorization } };
+  }
+
+  /** Run Moxxy's plugin, which reports to the feed the connection carries. */
+  async withPlugin(home: string): Promise<AcpConnection> {
+    const { feed, plugin, close } = await openCodeFeed({ pluginHome: home });
+    await this.plugins.load(plugin);
+    const { connection } = this;
+    return {
+      ...connection,
+      feed,
+      close: () => {
+        connection.close();
+        this.plugins.unload();
+        close();
+      },
+    };
   }
 
   /** How many event streams are open now. */
@@ -863,4 +892,54 @@ function mcpOf(servers: unknown): FakeSession['mcp'] {
   );
   if (!moxxy || moxxy.type !== 'http' || typeof moxxy.url !== 'string') return undefined;
   return { url: moxxy.url, headers: Object.fromEntries((moxxy.headers ?? []).map((h) => [h.name, h.value])) };
+}
+
+/**
+ * OpenCode 2's plugin API (opencode.ai/docs/build/plugins) as far as Moxxy's
+ * plugin uses it: it loads the plugin from its folder and gives it the events
+ * of its server, shaped as OpenCode 2.6.7 sends them.
+ */
+export class FakePluginHost {
+  private readonly events = new EventEmitter();
+  private cleanup: (() => void) | undefined;
+  /** How many times a plugin listened to the events. */
+  subscriptions = 0;
+  /** Sessions at work, which an interrupt stops. */
+  readonly working = new Set<string>();
+  readonly interrupted: string[] = [];
+
+  /** `app`: what runs the plugin (`acp`, `cli`). */
+  constructor(private readonly app: string = 'acp') {}
+
+  async load(plugin: OpenCodePlugin): Promise<void> {
+    const loaded = (await import(/* @vite-ignore */ pathToFileURL(join(plugin.package, 'index.js')).href)) as {
+      readonly default: { setup(ctx: Record<string, unknown>): (() => void) | undefined };
+    };
+    this.cleanup = loaded.default.setup({
+      app: { name: this.app, version: '2.6.7' },
+      options: plugin.options,
+      event: { subscribe: ({ signal }: { readonly signal: AbortSignal }) => this.subscribe(signal) },
+      session: {
+        interrupt: async ({ sessionID }: { readonly sessionID: string }) => {
+          this.interrupted.push(sessionID);
+          return { interrupted: this.working.delete(sessionID) };
+        },
+      },
+    });
+  }
+
+  emit(type: string, data: Record<string, unknown>): void {
+    this.events.emit('event', { id: `evt_${randomBytes(4).toString('hex')}`, created: Date.now(), type, data });
+  }
+
+  /** OpenCode closes, or loads its plugins again. */
+  unload(): void {
+    this.cleanup?.();
+    this.cleanup = undefined;
+  }
+
+  private async *subscribe(signal: AbortSignal): AsyncGenerator<unknown> {
+    this.subscriptions += 1;
+    for await (const [event] of on(this.events, 'event', { signal })) yield event;
+  }
 }

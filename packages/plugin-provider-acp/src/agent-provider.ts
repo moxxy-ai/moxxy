@@ -143,15 +143,20 @@ export class AcpAgentProvider implements LLMProvider {
     return this.sessions().onAgentTurn(listener);
   }
 
-  /** What OpenCode's background subagents do, recorded at once. */
+  /** What OpenCode's background work does, recorded at once. */
   onAgentActivity(listener: (activity: AgentActivity) => void): () => void {
     return this.sessions().onActivity(listener);
   }
 
-  /** Stop one subagent OpenCode runs in the background in the conversation. */
+  /** Stop one subagent or command OpenCode runs in the background in the conversation. */
   async stopBackgroundWork(sessionId: string, workId: string): Promise<boolean> {
     const live = this.sessions().running(sessionId);
     return live ? live.stopWork(workId) : false;
+  }
+
+  /** What a command OpenCode runs in the background in the conversation printed last. */
+  async readBackgroundOutput(sessionId: string, workId: string): Promise<string | null> {
+    return (await this.sessions().running(sessionId)?.readOutput(workId)) ?? null;
   }
 
   private sessions(): AgentSessionPool<AcpAgentSession> {

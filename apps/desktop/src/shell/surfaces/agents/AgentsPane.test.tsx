@@ -3,7 +3,7 @@
  * list, the mini chat of the one picked, and Stop.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { __setApiOverride, chatStore, onShowInChat } from '@moxxy/client-core';
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
@@ -203,6 +203,68 @@ describe('AgentsPane', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Earlier' })).getByRole('button', { name: '1 command' }));
     fireEvent.click(screen.getByRole('button', { name: /npm test/ }));
     expect(screen.getByText('1 failed')).toBeTruthy();
+  });
+
+  /** Opens the output of the one running command of a chat whose host answers `printed.current`. */
+  async function openRunning(printed: { current: string | null }) {
+    const id = ws();
+    __setApiOverride({
+      invoke: async (cmd: string) => {
+        if (cmd === 'session.info') return { backgroundWork: [server] };
+        if (cmd === 'session.readBackgroundOutput') return printed.current;
+        return undefined;
+      },
+      subscribe: () => () => undefined,
+    } as unknown as MoxxyApi);
+    seed(id, [work('background_work', { work: [server] })]);
+    render(<AgentsPane workspaceId={id} />);
+    fireEvent.click(await screen.findByRole('button', { name: '1 command' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /npm run dev/ }));
+    });
+    return id;
+  }
+
+  it('shows what a running command prints while it runs, then how it ended', async () => {
+    const printed = { current: 'compiling\n' as string | null };
+    const id = await openRunning(printed);
+    const output = await screen.findByLabelText('Output');
+    expect(output).toHaveTextContent('compiling');
+
+    printed.current = 'compiling\nready on http://localhost:5173\n';
+    await waitFor(() => expect(output).toHaveTextContent('ready on http://localhost:5173'), { timeout: 3000 });
+
+    act(() => seed(id, [work('background_work_ended', { id: 'b1', kind: 'command', label: 'npm run dev', status: 'failed', output: 'port 5173 is taken' })]));
+    expect(screen.getByLabelText('Output')).toHaveTextContent('port 5173 is taken');
+  });
+
+  it('says when a running command has printed nothing yet, and when its agent does not show it as it runs', async () => {
+    const printed = { current: '' as string | null };
+    await openRunning(printed);
+    expect(await screen.findByText('Running. It has printed nothing yet.')).toBeVisible();
+
+    printed.current = null;
+    cleanup();
+    await openRunning(printed);
+    expect(await screen.findByText('Running. Its output shows here once it ends.')).toBeVisible();
+  });
+
+  it('keeps the newest output in view until the person scrolls up', async () => {
+    const printed = { current: 'one\n' as string | null };
+    await openRunning(printed);
+    const output = await screen.findByLabelText('Output');
+    const size = { scrollHeight: 400, clientHeight: 100 };
+    for (const key of ['scrollHeight', 'clientHeight'] as const) Object.defineProperty(output, key, { configurable: true, get: () => size[key] });
+
+    printed.current = 'one\ntwo\n';
+    await waitFor(() => expect(output).toHaveTextContent('two'), { timeout: 3000 });
+    expect(output.scrollTop).toBe(400);
+
+    output.scrollTop = 50;
+    fireEvent.scroll(output);
+    printed.current = 'one\ntwo\nthree\n';
+    await waitFor(() => expect(output).toHaveTextContent('three'), { timeout: 3000 });
+    expect(output.scrollTop).toBe(50);
   });
 
   it("names a command once, when the agent's summary of it only repeats the command", async () => {

@@ -73,6 +73,7 @@ import {
   type SessionLoadHistoryParams,
   type SessionLoadHistoryResult,
   type SessionReadAttachmentParams,
+  type SessionReadBackgroundOutputResult,
   type SessionRecordExchangeParams,
   type SessionRecordExchangeResult,
   type SessionStopBackgroundWorkResult,
@@ -576,6 +577,13 @@ export class RemoteSession implements ClientSession {
     this.requireServerProtocol(29, 'Stopping background work');
     const result = await this.peer.request<SessionStopBackgroundWorkResult>(RunnerMethod.SessionStopBackgroundWork, { workId });
     return result.stopped;
+  }
+
+  /** What a command the agent runs in the background has printed (v40); `null` when it runs none such or does not say. */
+  async readBackgroundOutput(workId: string): Promise<string | null> {
+    this.requireServerProtocol(40, 'Live command output');
+    const result = await this.peer.request<SessionReadBackgroundOutputResult>(RunnerMethod.SessionReadBackgroundOutput, { workId });
+    return result.output;
   }
 
   getInfo(): SessionInfo {

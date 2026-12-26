@@ -42,12 +42,14 @@ export class AcpTurnTranslator {
    * `cwd`: the project folder, which the paths of file diffs are shown relative to.
    * `lent`: the working screenshots Moxxy's tools lent the agent, so a copy its own tool reports is working too.
    * `leftWorking`: gets the call of each subagent the agent started in the background.
+   * `hearsBackground`: whether OpenCode 2 tells what works there, so the subagent's end comes later.
    */
   constructor(
     private readonly moxxyToolPrefix: string,
     private readonly cwd = '',
     private readonly lent?: LentWorkingPictures,
     private readonly leftWorking?: Set<string>,
+    private readonly hearsBackground: () => boolean = () => false,
   ) {}
 
   /** An enclosing execute may echo pixels after recall already recorded their reference. */
@@ -172,10 +174,10 @@ export class AcpTurnTranslator {
           this.leftWorking?.add(update.toolCallId);
           return events;
         }
-        // OpenCode 2's `acp` serves no such API: nothing else would ever close it.
         if (update.status === 'completed' && BACKGROUND_TASK_V2.test(output)) {
           this.leftWorking?.add(update.toolCallId);
-          events.push({ type: 'subagent_completed', id: update.toolCallId, text: BACKGROUND_UNSEEN });
+          // With Moxxy's plugin in OpenCode 2 its end comes later too; without it nothing else would ever close it.
+          if (!this.hearsBackground()) events.push({ type: 'subagent_completed', id: update.toolCallId, text: BACKGROUND_UNSEEN });
           return events;
         }
         events.push(
@@ -265,9 +267,9 @@ export class AcpTurnTranslator {
 const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['task', 'subagent']);
 /** OpenCode 1.19's answer to a `task` call with `background: true`: the subagent's session, still running. */
 const BACKGROUND_TASK = /^<task id="[^"]+" state="running">/;
-/** OpenCode 2's answer to a `subagent` call with `background: true` (2.1.4). */
+/** OpenCode 2's answer to a `subagent` call whose subagent works on in the background (2.1.4–2.6.7). */
 const BACKGROUND_TASK_V2 = /^The subagent is working in the background \(sessionID: /;
-const BACKGROUND_UNSEEN = 'Started in the background. OpenCode 2 does not report what it does there or when it ends.';
+const BACKGROUND_UNSEEN = 'Started in the background. It works on there.';
 /** What a call shows that the agent only asked about, once its turn is over. */
 const ALLOWED_UNSEEN = 'Allowed. It goes on in the background.';
 const DECLINED_UNSEEN = 'Not allowed, so it did not run.';
@@ -304,7 +306,7 @@ export function shownCall(tool: string, kind: AcpToolKind | undefined, input: Re
     // OpenCode 2 calls its shell tool `shell`.
     case 'bash':
     case 'shell':
-      return { name: 'Bash', input: pick([['command', 'command'], ['description', 'description'], ['timeout', 'timeout']]) };
+      return { name: 'Bash', input: pick([['command', 'command'], ['description', 'description'], ['timeout', 'timeout'], ['background', 'background']]) };
     case 'read':
       return { name: 'Read', input: pick([['path', 'file_path'], ['filePath', 'file_path'], ['offset', 'offset'], ['limit', 'limit']]) };
     // OpenCode 2 names the file `path`; an ask about a change names it `filepath` and carries its diff.

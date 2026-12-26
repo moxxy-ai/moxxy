@@ -31,6 +31,7 @@ import {
 } from '@moxxy/agent-connection-kit';
 import { withHiddenMcpServers } from './opencode-mcp-sources.js';
 import type { AcpAgentSpec } from './agents.js';
+import { OPENCODE_CONFIG_CONTENT_ENV } from './constants.js';
 import {
   ACP_PROTOCOL_VERSION,
   type AcpConfigOption,
@@ -55,7 +56,9 @@ import {
   type OpenCodeEvent,
   type OpenCodeEventWatch,
 } from './opencode-api.js';
-import { OpenCodeHelpers, type HelperAsk } from './opencode-helpers.js';
+import type { OpenCodeFeed } from './opencode-feed.js';
+import { OpenCodeHelpers, type FinishedWork, type HelperAsk, type HelperNews, type OpenCodeWork } from './opencode-helpers.js';
+import { OpenCode2Work } from './opencode2-work.js';
 import { askingConfig, asksOutsideProject, runsWithoutAsking, type AgentRules, type ReadAgentMcpServers, type ReadAgentRules } from './rules.js';
 
 /** A running ACP agent (`opencode acp`): its stdout, stdin and stderr. */
@@ -63,8 +66,10 @@ export interface AcpConnection {
   readonly readable: Readable;
   readonly writable: Writable;
   readonly stderr?: Readable;
-  /** OpenCode's HTTP API, where it reports its subagents and what they ask; without it Moxxy sees no background work. */
+  /** OpenCode 1's HTTP API, where it reports its subagents and what they ask. */
   readonly api?: OpenCodeApi;
+  /** What OpenCode 2 runs in the background, told by Moxxy's plugin in it. Without this or `api` Moxxy sees no background work. */
+  readonly feed?: OpenCodeFeed;
   close(): void;
 }
 
@@ -117,7 +122,7 @@ type Item =
   | { readonly kind: 'done'; readonly result: AcpPromptResponse }
   | { readonly kind: 'failed'; readonly error: unknown }
   | { readonly kind: 'stop' }
-  /** What OpenCode's HTTP API says for the turn: steps of a subagent it waits for, a reached account limit. */
+  /** What OpenCode says beside ACP for the turn: steps of a subagent it waits for, a reached account limit. */
   | { readonly kind: 'api'; readonly events: ReadonlyArray<AgentStepEvent> }
   /** The conversation's session went idle and the agent has been quiet since: a turn it started by itself is over. */
   | { readonly kind: 'idle' }
@@ -132,7 +137,6 @@ const BUILD_MODE = 'build';
 /** The subagents every OpenCode brings; asking before everything covers them too. */
 const OWN_HELPERS = ['general', 'explore'] as const;
 const SIGN_IN_EXPIRED = /token refresh failed|\b401\b|unauthori[sz]ed/i;
-const CONFIG_CONTENT_ENV = 'OPENCODE_CONFIG_CONTENT';
 const PERMISSION_ASK = 'session/request_permission';
 /** What opens the turn that answers a subagent which asked after the agent's turn: the person's answer, or Moxxy's for them. */
 const ASKED_AFTER_TURN = { person: 'A background task needs your permission', moxxy: 'A background task goes on' } as const;
@@ -210,11 +214,13 @@ export class AcpAgentSession implements LiveSession {
   private canList = false;
   /** A replacement agent could not load the session: the next turn starts the agent again. */
   private broken = false;
-  /** OpenCode's events, read while its HTTP API is up. */
+  /** OpenCode's events, read while its HTTP API is up or its plugin tells them. */
   private watch: OpenCodeEventWatch | undefined;
-  /** The subagents OpenCode runs, read from its events. */
+  /** The subagents OpenCode 1 runs, read from its events. */
   private readonly helpers = new OpenCodeHelpers(() => this.sessionId);
-  /** The calls that started a subagent in the background; `helpers` follows each its events name. */
+  /** What OpenCode runs in the background: `helpers`, or what the plugin in OpenCode 2 tells of. */
+  private work: OpenCodeWork = this.helpers;
+  /** The calls that started a subagent in the background; `work` follows each its events name. */
   private readonly startedInBackground = new Set<string>();
   /** Subagents whose start the conversation has seen; the steps of others wait for it. */
   private readonly shownHelpers = new Set<string>();
@@ -223,6 +229,8 @@ export class AcpAgentSession implements LiveSession {
   private shownWork: ReadonlyArray<AgentBackgroundWork> = [];
   /** OpenCode started a turn by itself and the conversation was asked for one to show it. */
   private agentTurnPending = false;
+  /** Work whose result OpenCode gave the conversation while a turn ran; it may go on with it only after that turn. */
+  private handedInTurn: FinishedWork | undefined;
   /** A turn reads the one OpenCode started by itself. */
   private readingOwnTurn = false;
   /** OpenCode's session works now, as its events last said. */
@@ -239,8 +247,8 @@ export class AcpAgentSession implements LiveSession {
     // The agent's own servers and the person's picks are read before it starts: a server moved to Moxxy's copy is off from its start.
     const [own, ownSkills] = await Promise.all([ownMcpServersOf(settings), settings.readSkillNames?.({ cwd: settings.cwd })]);
     const hidden = routeMcpServers(own, toolsLentTo(settings.agent, settings.tools ?? []), await loadMcpSourceChoices()).hidden;
-    const inline = withHiddenMcpServers(process.env[CONFIG_CONTENT_ENV], hidden);
-    const env = hidden.length > 0 && inline ? { [CONFIG_CONTENT_ENV]: inline } : undefined;
+    const inline = withHiddenMcpServers(process.env[OPENCODE_CONFIG_CONTENT_ENV], hidden);
+    const env = hidden.length > 0 && inline ? { [OPENCODE_CONFIG_CONTENT_ENV]: inline } : undefined;
     const mcp = await startMoxxyMcpServer({ name: settings.agent.mcpServerName });
     let session: AcpAgentSession | undefined;
     try {
@@ -299,7 +307,7 @@ export class AcpAgentSession implements LiveSession {
         return;
       }
       if (this.loading) return;
-      if (!this.inTurn && !this.agentTurnPending && this.startsOwnTurn(params)) this.askForTurn('A background task finished');
+      if (!this.inTurn && !this.agentTurnPending && this.startsOwnTurn(params)) this.askForResultTurn(this.handedInTurn);
       if (!this.inTurn && !this.agentTurnPending) return;
       this.inbox.push({ kind: 'note', params });
       if (this.settleTimer) this.settleSoon();
@@ -377,6 +385,7 @@ export class AcpAgentSession implements LiveSession {
     this.inTurn = true;
     // A turn OpenCode started by itself and not shown yet is read by this one: OpenCode answers this prompt after it.
     this.agentTurnPending = false;
+    this.handedInTurn = undefined;
     this.clearSettle();
     this.limitShown = false;
     const unlisten = this.onStop(req.signal);
@@ -473,22 +482,28 @@ export class AcpAgentSession implements LiveSession {
     else if (!req.autoApprove) this.adopted = false;
   }
 
-  /** Stop one subagent OpenCode runs in the background (`AgentBackgroundWork.id`); `false` when it runs no such work. */
+  /** Stop one piece of the background work (`AgentBackgroundWork.id`); `false` when OpenCode runs no such work. */
   async stopWork(workId: string): Promise<boolean> {
-    const api = this.connection.api;
-    const session = api ? this.helpers.stop(workId) : undefined;
-    if (!api || !session) return false;
-    const stopped = await abortOpenCodeSession(api, this.settings.cwd, session);
-    if (!stopped) this.helpers.unstop(workId);
+    const { api, feed } = this.connection;
+    const target = this.work.stop(workId);
+    if (target === undefined) return false;
+    const stopped = feed ? await feed.stop(target) : api !== undefined && (await abortOpenCodeSession(api, this.settings.cwd, target));
+    if (!stopped) this.work.unstop(workId);
     return stopped;
+  }
+
+  /** What a running background command printed last; `null` when OpenCode runs no such command. */
+  async readOutput(workId: string): Promise<string | null> {
+    const { feed } = this.connection;
+    return feed && this.work.runs(workId) ? feed.output(workId) : null;
   }
 
   /** What the agent still does with no Moxxy turn running, as far as it says. */
   inUse(): string | undefined {
     if (!this.alive) return undefined;
     if (this.agentTurnPending || this.agentBusy) return 'its agent is in a turn';
-    if (this.helpers.running().length > 0) return 'its agent works in the background';
-    const unseen = [...this.startedInBackground].some((callId) => !this.helpers.knows(callId));
+    if (this.work.busy()) return 'its agent works in the background';
+    const unseen = [...this.startedInBackground].some((callId) => !this.work.knows(callId));
     return unseen || this.settings.agent.hidesBackgroundWork ? 'its agent may still work in the background' : undefined;
   }
 
@@ -559,13 +574,13 @@ export class AcpAgentSession implements LiveSession {
 
   /** The inline config this agent runs with when Moxxy changes none of its rules. */
   private inlineConfig(): string | undefined {
-    return withHiddenMcpServers(process.env[CONFIG_CONTENT_ENV], this.hiddenMcpServers);
+    return withHiddenMcpServers(process.env[OPENCODE_CONFIG_CONTENT_ENV], this.hiddenMcpServers);
   }
 
   /** Start the agent again with another inline config, for this process only, nothing written to its own, and load the same session. */
   private async startAgain(asking: typeof this.asking, inline: string | undefined): Promise<void> {
     const replaced = { connection: this.connection, client: this.client };
-    const next = await this.settings.start({ cwd: this.settings.cwd, ...(inline ? { env: { [CONFIG_CONTENT_ENV]: inline } } : {}) });
+    const next = await this.settings.start({ cwd: this.settings.cwd, ...(inline ? { env: { [OPENCODE_CONFIG_CONTENT_ENV]: inline } } : {}) });
     // The subagents of the OpenCode replaced end with it.
     this.unwatch();
     this.connection = next;
@@ -692,9 +707,14 @@ export class AcpAgentSession implements LiveSession {
     this.options = response.configOptions ?? this.options.map((option) => (option.id === configId ? { ...option, currentValue: value } : option));
   }
 
+  private translator(): AcpTurnTranslator {
+    const { moxxyToolPrefix } = this.settings.agent;
+    return new AcpTurnTranslator(moxxyToolPrefix, this.settings.cwd, this.lentPictures, this.startedInBackground, () => this.connection.feed?.connected === true);
+  }
+
   /** One prompt, read until the agent answers it. False when the turn is over without it (stopped, failed). */
   private async *prompt(input: ReadonlyArray<AcpContentBlock>, req: AgentStepRequest, declines: string[]): AsyncGenerator<AgentStepEvent, boolean> {
-    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures, this.startedInBackground);
+    const translator = this.translator();
     this.client.request<AcpPromptResponse>('session/prompt', { sessionId: this.sessionId, prompt: input }).then(
       (result) => this.inbox.push({ kind: 'done', result }),
       (error: unknown) => this.inbox.push({ kind: 'failed', error }),
@@ -833,7 +853,7 @@ export class AcpAgentSession implements LiveSession {
         { ...this.lentAs, lentPictures: this.lentPictures, leftToAgent: this.leftToAgent },
       ),
     );
-    const translator = new AcpTurnTranslator(this.settings.agent.moxxyToolPrefix, this.settings.cwd, this.lentPictures, this.startedInBackground);
+    const translator = this.translator();
     // Already over (OpenCode's ACP lags its events), it is read to the end of what came.
     if (!this.agentBusy) this.settleSoon();
     try {
@@ -899,16 +919,18 @@ export class AcpAgentSession implements LiveSession {
       this.shownHelpers.add(event.id);
       const held = this.heldSteps.get(event.id) ?? [];
       this.heldSteps.delete(event.id);
-      if (this.helpers.inBackground(event.id)) this.report(held);
+      if (this.work.inBackground(event.id)) this.report(held);
       else yield* held;
     }
   }
 
-  /** Start reading the events of the OpenCode in use, when it serves its HTTP API. */
+  /** Start reading the events of the OpenCode in use: from its plugin (OpenCode 2), or from its HTTP API when it serves one. */
   private watchEvents(): void {
     this.watch?.close();
-    const api: OpenCodeApi | undefined = this.connection.api;
-    if (!api) return;
+    const { api, feed } = this.connection;
+    this.work = feed ? new OpenCode2Work(() => this.sessionId) : this.helpers;
+    if (feed) this.watch = feed.watch((event) => this.onNews(this.work.take(event)), { onDisconnected: () => this.wentSilent() });
+    if (feed || !api) return;
     this.watch = watchOpenCodeEvents(api, this.settings.cwd, (event) => this.onEvent(api, event), {
       // What was asked while nobody listened waits for its answer.
       onConnected: () => void this.takePendingAsks(api),
@@ -924,12 +946,22 @@ export class AcpAgentSession implements LiveSession {
     this.watch?.close();
     this.watch = undefined;
     this.clearSettle();
-    this.helpers.clear();
+    this.work.clear();
     this.startedInBackground.clear();
     this.shownHelpers.clear();
     this.heldSteps.clear();
     this.agentBusy = false;
     this.reportWork([]);
+  }
+
+  /** The plugin is gone while OpenCode runs on: the end of what still works there would never be heard. */
+  private wentSilent(): void {
+    if (this.closed) return;
+    for (const { id } of this.work.running()) this.startedInBackground.add(id);
+    this.work.clear();
+    this.agentBusy = false;
+    this.reportWork();
+    if (this.agentTurnPending || this.readingOwnTurn) this.settleSoon();
   }
 
   private async takePendingAsks(api: OpenCodeApi): Promise<void> {
@@ -945,6 +977,10 @@ export class AcpAgentSession implements LiveSession {
     if (this.closed) return;
     const news = this.helpers.take(event);
     if (news.ask) this.helperAsks(api, news.ask);
+    this.onNews(news);
+  }
+
+  private onNews(news: HelperNews): void {
     for (const step of news.steps) this.deliver(step);
     if (news.workChanged) this.reportWork();
     if (news.status) {
@@ -960,18 +996,19 @@ export class AcpAgentSession implements LiveSession {
       this.inbox.push({ kind: 'api', events: [{ type: 'account_limit', limit: { state: 'reached' } }] });
       this.client.notify('session/cancel', { sessionId: this.sessionId });
     }
-    if (news.finished && !this.inTurn) {
-      const { label, failed, workId } = news.finished;
-      this.askForTurn(`${label} ${failed ? 'failed' : 'finished'} in the background`, workId);
+    if (news.finished) {
+      if (this.inTurn) this.handedInTurn = news.finished;
+      else this.askForResultTurn(news.finished);
     }
   }
 
   /**
    * A subagent's step: in the turn that waits for it, or recorded at once for
    * one working in the background. A step of a subagent whose start the
-   * conversation has not seen waits for it.
+   * conversation has not seen waits for it. A command's end is recorded at once.
    */
   private deliver(step: AgentStepEvent): void {
+    if (step.type === 'background_work_ended') return this.report([step]);
     const id = 'id' in step && typeof step.id === 'string' ? step.id : undefined;
     if (id === undefined) return;
     if (!this.shownHelpers.has(id)) {
@@ -980,19 +1017,26 @@ export class AcpAgentSession implements LiveSession {
       this.heldSteps.set(id, held);
       return;
     }
-    if (this.inTurn && !this.helpers.inBackground(id)) this.inbox.push({ kind: 'api', events: [step] });
+    if (this.inTurn && !this.work.inBackground(id)) this.inbox.push({ kind: 'api', events: [step] });
     else this.report([step]);
   }
 
-  /** Whether an ACP update outside any turn shows the agent at work in the conversation's session. */
+  /** Whether an ACP update outside any turn shows the agent at work in the conversation's session, whose end will be heard. */
   private startsOwnTurn(params: unknown): boolean {
     const { sessionId, update } = (params ?? {}) as { sessionId?: unknown; update?: { sessionUpdate?: unknown } };
-    return this.watch !== undefined && sessionId === this.sessionId && typeof update?.sessionUpdate === 'string' && WORK_UPDATES.has(update.sessionUpdate);
+    const heard = this.connection.feed?.connected ?? this.watch !== undefined;
+    return heard && sessionId === this.sessionId && typeof update?.sessionUpdate === 'string' && WORK_UPDATES.has(update.sessionUpdate);
+  }
+
+  /** OpenCode goes on by itself with the result of background work, as far as it said which. */
+  private askForResultTurn(work: FinishedWork | undefined): void {
+    this.askForTurn(work ? `${work.label} ${work.how} in the background` : 'A background task finished', work?.workId);
   }
 
   private askForTurn(name: string, workId?: string): void {
     if (this.closed || this.agentTurnPending) return;
     this.agentTurnPending = true;
+    this.handedInTurn = undefined;
     // Already idle by the time ACP shows its work, the turn is over once the agent is quiet.
     if (!this.agentBusy) this.settleSoon();
     this.settings.onAgentTurn?.(name, workId);
@@ -1013,7 +1057,7 @@ export class AcpAgentSession implements LiveSession {
   }
 
   /** What OpenCode runs in the background now; reported when it changes. */
-  private reportWork(work: ReadonlyArray<AgentBackgroundWork> = this.helpers.running()): void {
+  private reportWork(work: ReadonlyArray<AgentBackgroundWork> = this.work.running()): void {
     if (sameWork(work, this.shownWork)) return;
     this.shownWork = work;
     this.report([{ type: 'background_work', work }]);

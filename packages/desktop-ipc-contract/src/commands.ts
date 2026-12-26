@@ -335,6 +335,9 @@ export interface IpcCommands {
    *  background (`SessionInfo.backgroundWork`); `false` when it runs no such
    *  work. Every client sees the list without it through `session.info.changed`. */
   'session.stopBackgroundWork': (args: { workspaceId?: string; workId: string }) => Promise<boolean>;
+  /** What a command that agent runs in the background has printed, its last
+   *  lines; `null` when it runs no such command or does not say. */
+  'session.readBackgroundOutput': (args: { workspaceId?: string; workId: string }) => Promise<string | null>;
   /** Answer an open Question of the workspace's conversation. Questions are
    *  read from the conversation log, so every client of it shows the same one
    *  and the first answer closes it everywhere; a later answer rejects. */

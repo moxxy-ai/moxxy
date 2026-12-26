@@ -110,6 +110,20 @@ fs.writeFileSync(path.join(pkg, 'sdk.mjs'), 'export function query() { return "i
     expect(calls(root)).toHaveLength(1);
   });
 
+  it('serves two chats that install it at the same time', async () => {
+    const root = tempRoot();
+    const pathEnv = fakeNpm(root, 'install');
+    const home = path.join(root, 'agents', 'claude-agent-sdk');
+    const install = () => installClaudeAgentSdk({ home, version: '0.3.296', pathEnv });
+
+    const first = install();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await Promise.all([first, install()]);
+
+    expect(calls(root)).toHaveLength(2);
+    expect(readdirSync(home)).toEqual(['0.3.296']);
+  });
+
   it('leaves no half-installed folder behind when npm fails, and says why', async () => {
     const root = tempRoot();
     const pathEnv = fakeNpm(root, 'fail');

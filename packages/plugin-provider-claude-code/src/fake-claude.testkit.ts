@@ -124,6 +124,8 @@ export class FakeQuery implements ClaudeQuery {
   closed = false;
   /** The tasks `stopTask` was asked to stop, in order. */
   readonly stoppedTasks: string[] = [];
+  /** What each task has printed, as `getTaskOutput` answers it: the last 8 KB, colour codes included. */
+  readonly taskOutputs = new Map<string, { readonly output: string; readonly truncated: boolean }>();
   permissionMode: ClaudePermissionMode;
   /** Moxxy's tools as Claude read them: once as it starts, and again on a list-changed notice. */
   moxxyTools: ReadonlyArray<string> = [];
@@ -257,6 +259,12 @@ export class FakeQuery implements ClaudeQuery {
 
   async stopTask(taskId: string): Promise<void> {
     this.stoppedTasks.push(taskId);
+  }
+
+  async getTaskOutput(taskId: string): Promise<{ output: string; truncated: boolean }> {
+    const printed = this.taskOutputs.get(taskId);
+    if (!printed) throw new Error(`No task found with ID: ${taskId}`);
+    return printed;
   }
 
   async setPermissionMode(mode: ClaudePermissionMode): Promise<void> {

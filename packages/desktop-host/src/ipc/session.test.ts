@@ -245,6 +245,27 @@ describe('session.stopBackgroundWork handler', () => {
   });
 });
 
+describe('session.readBackgroundOutput handler', () => {
+  it('reads the output through the driver of the named workspace', async () => {
+    const readBackgroundOutput = vi.fn(async () => 'ready\n');
+    drivers.set('ws-w', { readBackgroundOutput } as unknown as SessionDriver);
+    const pool = { activeWorkspaceId: () => 'ws-other', get: () => null } as unknown as RunnerPool;
+    const { bus, handlers } = fakeBus();
+    setActiveBus(bus);
+    registerSessionHandlers(pool);
+
+    try {
+      const handler = handlers.get('session.readBackgroundOutput');
+      assertDefined(handler, 'session.readBackgroundOutput handler');
+      await expect(handler({ workspaceId: 'ws-w', workId: 'b1' })).resolves.toBe('ready\n');
+
+      expect(readBackgroundOutput).toHaveBeenCalledWith('b1');
+    } finally {
+      drivers.delete('ws-w');
+    }
+  });
+});
+
 describe('session.setAutoApprove handler', () => {
   it('updates the driver and broadcasts the shared auto-approve state to every surface', async () => {
     const events: Array<{ channel: keyof IpcEvents; payload: unknown }> = [];

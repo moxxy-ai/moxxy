@@ -16,12 +16,15 @@ import {
   OPENCODE_API_HOST,
   OPENCODE_API_USERNAME,
   OPENCODE_BACKGROUND_SUBAGENTS_ENV,
+  OPENCODE_CONFIG_CONTENT_ENV,
   OPENCODE_EXECUTABLE_ENV,
   OPENCODE_SERVER_PASSWORD_ENV,
   OPENCODE_SERVER_USERNAME_ENV,
 } from './constants.js';
 import type { AcpConnection, StartAcpAgent } from './acp-session.js';
 import type { OpenCodeApi } from './opencode-api.js';
+import { openCodeFeed } from './opencode-feed.js';
+import { withOpenCodePlugin, type OpenCodePlugin } from './opencode-plugin.js';
 
 export interface OpenCodeTargetOptions extends AgentCliTargetOptions {
   readonly find?: (command: string) => string | null;
@@ -66,11 +69,13 @@ export function opencodeHasSharedServer(version: string | null): boolean {
  * How `opencode acp` is started. Given a `server`, OpenCode serves its HTTP
  * API on that port behind that password, so Moxxy can read the subagents
  * OpenCode runs in the background, which ACP does not report, and nothing
- * else on the computer can use the API. Background subagents are switched on
- * unless the person switched them off.
+ * else on the computer can use the API. Given a `plugin`, OpenCode 2 runs it
+ * beside the person's own for this start and tells Moxxy the same. Background
+ * subagents are switched on unless the person switched them off.
  */
 export function opencodeAcpLaunch(opts: {
   readonly server?: { readonly port: number; readonly password: string };
+  readonly plugin?: OpenCodePlugin;
   /** The environment OpenCode inherits (`process.env`). */
   readonly inherited: Readonly<Record<string, string | undefined>>;
   /** Settings of this start (the restart that asks before changes). */
@@ -80,6 +85,9 @@ export function opencodeAcpLaunch(opts: {
     ...moxxyOwnVariables(opts.inherited),
     ...opts.env,
     [OPENCODE_BACKGROUND_SUBAGENTS_ENV]: opts.inherited[OPENCODE_BACKGROUND_SUBAGENTS_ENV] ?? 'true',
+    ...(opts.plugin
+      ? { [OPENCODE_CONFIG_CONTENT_ENV]: withOpenCodePlugin(opts.env?.[OPENCODE_CONFIG_CONTENT_ENV] ?? opts.inherited[OPENCODE_CONFIG_CONTENT_ENV], opts.plugin) }
+      : {}),
   };
   const { server } = opts;
   if (!server) return { args: [...OPENCODE_ACP_ARGS], env };
@@ -113,11 +121,17 @@ function freePort(): Promise<number> {
 export function spawnOpenCodeAcp(command: string): StartAcpAgent {
   return async ({ cwd, env }) => {
     const target = opencodeTarget(command);
-    const server = opencodeServesApiBesideAcp(await readCliVersion(target))
-      ? { port: await freePort(), password: randomBytes(24).toString('base64url') }
-      : undefined;
-    const launch = opencodeAcpLaunch({ inherited: process.env, ...(server ? { server } : {}), ...(env ? { env } : {}) });
-    return new Promise<AcpConnection>((resolve, reject) => {
+    const version = await readCliVersion(target);
+    const server = opencodeServesApiBesideAcp(version) ? { port: await freePort(), password: randomBytes(24).toString('base64url') } : undefined;
+    // OpenCode 2 works without it as well; only its background work then stays unheard.
+    const opened = opencodeHasSharedServer(version) ? await openCodeFeed().catch(() => undefined) : undefined;
+    const launch = opencodeAcpLaunch({
+      inherited: process.env,
+      ...(server ? { server } : {}),
+      ...(opened ? { plugin: opened.plugin } : {}),
+      ...(env ? { env } : {}),
+    });
+    const started = new Promise<AcpConnection>((resolve, reject) => {
       const child = spawnExecutableTarget(target, launch.args, {
         cwd,
         env: launch.env,
@@ -140,12 +154,18 @@ export function spawnOpenCodeAcp(command: string): StartAcpAgent {
           writable: stdin,
           stderr,
           ...(launch.api ? { api: launch.api } : {}),
+          ...(opened ? { feed: opened.feed } : {}),
           close: () => {
             stdin.end();
             stopAgentProcess(child);
+            opened?.close();
           },
         });
       });
+    });
+    return started.catch((err: unknown) => {
+      opened?.close();
+      throw err;
     });
   };
 }

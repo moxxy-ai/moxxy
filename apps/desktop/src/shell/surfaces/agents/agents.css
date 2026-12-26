@@ -196,9 +196,12 @@ button.agent-work:active { transform: scale(0.97); filter: none; }
   border-radius: var(--radius-card);
 }
 .agent-chat__error { color: var(--color-red-text); }
+/* Scrolls by itself, so new lines never move what is around it. */
 .agent-chat__output {
   margin: 0;
+  min-height: 96px;
   max-height: none;
+  overflow: auto;
   padding: 8px 10px;
   border: 1px solid var(--color-card-border);
   border-radius: var(--radius-card);
