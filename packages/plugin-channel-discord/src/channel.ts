@@ -709,7 +709,7 @@ export class DiscordChannel implements Channel<DiscordStartOpts> {
       channel: this.currentChannel,
       session: this.session,
       resolver: this.permissionResolver,
-      yolo: this.autoApprove.enabled,
+      autoApprove: this.autoApprove,
       ...(this.opts.logger ? { logger: this.opts.logger } : {}),
     });
   }

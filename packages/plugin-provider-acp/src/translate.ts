@@ -17,6 +17,9 @@ interface CallState {
   input: Record<string, unknown>;
   shown: AcpShownCall | undefined;
   ended: boolean;
+  /** The agent reported the call itself; one it only asked about is a subagent's own. */
+  reported: boolean;
+  decided?: 'allowed' | 'declined';
   recalled?: Set<string>;
 }
 
@@ -95,15 +98,31 @@ export class AcpTurnTranslator {
 
   /** The prompt ended: what the agent said last is its final message. */
   finish(): AgentStepEvent[] {
-    return [...this.flushThought(), ...this.flushText('end_turn')];
+    return [...this.flushThought(), ...this.flushText('end_turn'), ...this.closeUnreported()];
+  }
+
+  /** What the person decided about a call. One the agent has not reported by the end of the prompt is closed with it. */
+  decided(callId: string, allowed: boolean): void {
+    const state = this.calls.get(callId);
+    if (state) state.decided = allowed ? 'allowed' : 'declined';
+  }
+
+  private closeUnreported(): AgentStepEvent[] {
+    return [...this.calls].flatMap(([callId, state]): AgentStepEvent[] => {
+      if (state.reported || !state.shown || !state.decided) return [];
+      state.reported = true;
+      return state.decided === 'allowed'
+        ? [{ type: 'tool_result', callId, ok: true, output: ALLOWED_UNSEEN }]
+        : [{ type: 'tool_result', callId, ok: false, error: DECLINED_UNSEEN }];
+    });
   }
 
   /** The call a permission ask is about, shown first if it is not yet. */
   callFor(toolCall: AcpToolCall): { readonly call: AcpShownCall; readonly events: AgentStepEvent[] } {
     const state = this.calls.get(toolCall.toolCallId);
     if (state?.shown) return { call: state.shown, events: [] };
-    const tool = state?.tool ?? toolCall.title ?? 'tool';
-    const fresh: CallState = state ?? { tool, kind: toolCall.kind, input: {}, shown: undefined, ended: false };
+    const tool = state?.tool ?? toolCall.name ?? toolCall.title ?? 'tool';
+    const fresh: CallState = state ?? { tool, kind: toolCall.kind, input: {}, shown: undefined, ended: false, reported: false };
     fresh.input = { ...fresh.input, ...asRecord(toolCall.rawInput) };
     this.calls.set(toolCall.toolCallId, fresh);
     const events = [...this.flushThought(), ...this.flushText('tool_use'), ...this.show(toolCall.toolCallId, fresh)];
@@ -119,9 +138,10 @@ export class AcpTurnTranslator {
     let state = this.calls.get(update.toolCallId);
     if (!state) {
       if (!first && update.title === undefined) return [];
-      state = { tool: update.title ?? 'tool', kind: update.kind, input: {}, shown: undefined, ended: false };
+      state = { tool: update.title ?? 'tool', kind: update.kind, input: {}, shown: undefined, ended: false, reported: true };
       this.calls.set(update.toolCallId, state);
     }
+    state.reported = true;
     if (update.kind) state.kind = update.kind;
     const raw = asRecord(update.rawInput);
     if (Object.keys(raw).length > 0) state.input = { ...state.input, ...raw };
@@ -248,6 +268,9 @@ const BACKGROUND_TASK = /^<task id="[^"]+" state="running">/;
 /** OpenCode 2's answer to a `subagent` call with `background: true` (2.1.4). */
 const BACKGROUND_TASK_V2 = /^The subagent is working in the background \(sessionID: /;
 const BACKGROUND_UNSEEN = 'Started in the background. OpenCode 2 does not report what it does there or when it ends.';
+/** What a call shows that the agent only asked about, once its turn is over. */
+const ALLOWED_UNSEEN = 'Allowed. It goes on in the background.';
+const DECLINED_UNSEEN = 'Not allowed, so it did not run.';
 
 function subagentStarted(callId: string, input: Record<string, unknown>): AgentStepEvent {
   const text = (key: string): string | undefined => (typeof input[key] === 'string' && input[key] ? (input[key] as string) : undefined);

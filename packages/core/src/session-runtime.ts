@@ -82,7 +82,8 @@ export interface SessionRuntime {
   readonly dispatcher: HookDispatcher;
   readonly pluginHost: PluginHostHandle;
   /**
-   * Model id resolved by the most recent `runTurn()` on this session.
+   * Model id resolved by the most recent `runTurn()` on this session, except
+   * for a trigger that named a model of its own.
    * Out-of-band spawns (workflow triggers, schedulers) read this so their
    * children inherit whatever the user is currently talking to instead of a
    * stale hardcoded default. Last-writer-wins under concurrent turns — it is

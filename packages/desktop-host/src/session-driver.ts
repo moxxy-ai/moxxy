@@ -44,8 +44,9 @@ interface ActiveTurn {
 export class SessionDriver {
   private readonly turns = new Map<string, ActiveTurn>();
   /** Turns another client of the conversation runs (a channel bot, the TUI),
-   *  as the runner reports them in `SessionInfo.runningTurns`. */
-  private readonly otherTurns = new Set<string>();
+   *  as the runner reports them in `SessionInfo.runningTurns`, each with what
+   *  withdraws its questions once it ended. */
+  private readonly otherTurns = new Map<string, AbortController>();
   private readonly disposes: Array<() => void> = [];
   /** Auto-approve ("yolo"): when true, tool calls run without opening the
    *  renderer's approval sheet. Toggled via the `session.setAutoApprove` IPC
@@ -148,10 +149,11 @@ export class SessionDriver {
     this.session.setPermissionResolver({
       name: 'desktop-ask',
       check: async (call, ctx) => {
-        // Auto-approve ("yolo") short-circuit: allow without prompting so
-        // goal mode (and any opted-in run) works hands-off. Mirrors the TUI's
-        // yolo flag, which the permission queue checks before showing a prompt.
-        if (this.autoApprove) return { mode: 'allow', decidedNow: true };
+        // Only a runner without the shared switch leaves auto-approve to this
+        // client. With one the session allows before it asks, and a call that
+        // still comes here is for the person to answer.
+        const shared = this.session.getInfo().autoApprove !== undefined;
+        if (this.autoApprove && !shared) return { mode: 'allow', decidedNow: true };
         return this.asker.check(call, ctx);
       },
     });
@@ -162,7 +164,7 @@ export class SessionDriver {
     this.session.setApprovalResolver({
       name: 'desktop-ask',
       confirm: async (request, context) => {
-        const signal = context ? this.turns.get(context.turnId)?.controller.signal : undefined;
+        const signal = context ? this.turnSignal(context.turnId) : undefined;
         const res = await openAsk(
           { workspaceId, kind: 'approval', approval: request },
           (channel, payload) => this.send(channel, payload),
@@ -205,7 +207,7 @@ export class SessionDriver {
   }
 
   private async askPerson(call: PendingToolCall, ctx: PermissionContext): Promise<PermissionDecision> {
-    const signal = ctx.turnId ? this.turns.get(ctx.turnId)?.controller.signal : undefined;
+    const signal = ctx.turnId ? this.turnSignal(ctx.turnId) : undefined;
     const res = await withComputerApprovalFocus(this.session.computerControl,
       String(this.session.id), call, ctx, signal, () => openAsk(
       {
@@ -228,6 +230,11 @@ export class SessionDriver {
     }
     // A sheet that vanished without an answer decided nothing: deny.
     return { mode: res.mode ?? 'deny' };
+  }
+
+  /** Aborts once the turn is stopped or, for one another client or the agent started, over. */
+  private turnSignal(turnId: string): AbortSignal | undefined {
+    return (this.turns.get(turnId)?.controller ?? this.otherTurns.get(turnId))?.signal;
   }
 
   /** True when this driver is bridging `session` — used by the IPC
@@ -336,7 +343,7 @@ export class SessionDriver {
    * interrupted pre-restart turn cannot be mistaken for running work. */
   activeForegroundTurnId(): string | null {
     let active: string | null = null;
-    for (const turnId of this.otherTurns) active = turnId;
+    for (const turnId of this.otherTurns.keys()) active = turnId;
     for (const [turnId, turn] of this.turns) {
       if (turn.visibility === 'foreground') active = turnId;
     }
@@ -379,7 +386,7 @@ export class SessionDriver {
     const others = new Set(running.filter((turnId) => !this.turns.has(turnId)));
     for (const turnId of others) {
       if (this.otherTurns.has(turnId)) continue;
-      this.otherTurns.add(turnId);
+      this.otherTurns.set(turnId, new AbortController());
       this.send('runner.turn.started', { workspaceId: this.workspaceId, turnId, visibility: 'foreground' });
     }
     this.endOtherTurns(others);
@@ -387,9 +394,10 @@ export class SessionDriver {
 
   /** Say that the shown turns of other clients ended, except those that still run. */
   private endOtherTurns(running: ReadonlySet<string>): void {
-    for (const turnId of [...this.otherTurns]) {
+    for (const [turnId, over] of [...this.otherTurns]) {
       if (running.has(turnId)) continue;
       this.otherTurns.delete(turnId);
+      over.abort();
       this.send('runner.turn.complete', { workspaceId: this.workspaceId, turnId, error: null });
     }
   }

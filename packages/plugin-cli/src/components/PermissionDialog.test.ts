@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { asToolCallId } from '@moxxy/sdk';
+import { asToolCallId, createSessionGrants } from '@moxxy/sdk';
 import { describePermissionRequest, previewToolInput } from './PermissionDialog.js';
 
 describe('previewToolInput — redacts secret-named fields before display', () => {
@@ -88,6 +88,53 @@ describe('describePermissionRequest — consequence-first copy', () => {
     expect(result.target).toBe('/tmp/private.txt');
   });
 
+  it.each([
+    ['an agent', 'path'],
+    ['Moxxy', 'cwd'],
+  ])('names the folder %s wants to search, and an answer for this run covers that folder only', (_who, key) => {
+    const search = (folder: string) => ({ callId: asToolCallId(folder), name: 'Grep', input: { pattern: 'key', [key]: folder } });
+
+    const result = describePermissionRequest(search('/etc'), ctx, '/repo');
+    expect(result.title).toBe('Access outside this workspace?');
+    expect(result.target).toBe('/etc');
+
+    const grants = createSessionGrants();
+    grants.remember(search('/etc'), { mode: 'allow_session', sessionScope: result.sessionScope }, ctx);
+    expect(grants.covers(search('/etc'))).toBe(true);
+    expect(grants.covers(search('/home'))).toBe(false);
+  });
+
+  it.each([
+    ['Read', { file_path: '/repo/src/app.ts' }, 'Read this file?', path.join('src', 'app.ts')],
+    ['Grep', { pattern: 'key', path: '/repo/src' }, 'Search files here?', 'src'],
+    ['Glob', { pattern: '*.ts' }, 'List files here?', '.'],
+  ])('does not say that an agent\'s %s inside the workspace leaves it', (name, input, title, target) => {
+    const agents = { ...ctx, toolPermission: { action: 'prompt' as const } };
+    const result = describePermissionRequest({ callId: asToolCallId('c5'), name, input }, agents, '/repo');
+    expect(result.title).toBe(title);
+    expect(result.target).toBe(target);
+    expect(result.impact).toBe('This only reads. Nothing on disk changes.');
+  });
+
+  it("says so of Moxxy's own Read, which asks only outside, also where a link in the workspace leads", () => {
+    const own = { ...ctx, toolPermission: { action: 'allow' as const, workspace: { pathInputs: [{ key: 'file_path' }] } } };
+    const result = describePermissionRequest(
+      { callId: asToolCallId('c7'), name: 'Read', input: { file_path: '/repo/link/passwd' } },
+      own,
+      '/repo',
+    );
+    expect(result.title).toBe('Access outside this workspace?');
+  });
+
+  it('sees through a relative path that leaves the workspace', () => {
+    const result = describePermissionRequest(
+      { callId: asToolCallId('c6'), name: 'Read', input: { file_path: '../other/notes.txt' } },
+      ctx,
+      '/repo',
+    );
+    expect(result.title).toBe('Access outside this workspace?');
+  });
+
   it('scopes edit approval to the selected file', () => {
     const result = describePermissionRequest(
       {
@@ -101,5 +148,18 @@ describe('describePermissionRequest — consequence-first copy', () => {
     expect(result.title).toBe('Change this file?');
     expect(result.target).toBe(path.join('src', 'app.ts'));
     expect(result.sessionScope.inputKeys).toEqual(['file_path']);
+  });
+
+  it.each([
+    ['its own description', 'Apply the patch', 'Apply the patch'],
+    ['what wants to happen when it has none', undefined, 'Moxxy wants to use apply_patch.'],
+    ['the same instead of an empty line when its description says nothing', ' \n', 'Moxxy wants to use apply_patch.'],
+  ])('says of any other tool %s', (_what, toolDescription, action) => {
+    const result = describePermissionRequest(
+      { callId: asToolCallId('c4'), name: 'apply_patch', input: {} },
+      { sessionId: 's', ...(toolDescription !== undefined ? { toolDescription } : {}) },
+      '/repo',
+    );
+    expect(result.action).toBe(action);
   });
 });

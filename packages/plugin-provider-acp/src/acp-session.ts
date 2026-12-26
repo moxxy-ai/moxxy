@@ -45,16 +45,25 @@ import {
 } from './protocol.js';
 import { AcpTurnTranslator, toAcpPrompt, toTokenUsage, type AcpShownCall } from './translate.js';
 import type { ReadAgentSkillNames } from './opencode-skills.js';
-import { abortOpenCodeSession, watchOpenCodeEvents, type OpenCodeApi, type OpenCodeEvent, type OpenCodeEventWatch } from './opencode-api.js';
-import { OpenCodeHelpers } from './opencode-helpers.js';
-import { askingConfig, asksOutsideProject, runsWithoutAsking, type OpenCodeRule, type ReadAgentMcpServers, type ReadAgentRules } from './rules.js';
+import {
+  abortOpenCodeSession,
+  answerOpenCodeAsk,
+  pendingOpenCodeAsks,
+  readOpenCodeAgentRules,
+  watchOpenCodeEvents,
+  type OpenCodeApi,
+  type OpenCodeEvent,
+  type OpenCodeEventWatch,
+} from './opencode-api.js';
+import { OpenCodeHelpers, type HelperAsk } from './opencode-helpers.js';
+import { askingConfig, asksOutsideProject, runsWithoutAsking, type AgentRules, type ReadAgentMcpServers, type ReadAgentRules } from './rules.js';
 
 /** A running ACP agent (`opencode acp`): its stdout, stdin and stderr. */
 export interface AcpConnection {
   readonly readable: Readable;
   readonly writable: Writable;
   readonly stderr?: Readable;
-  /** OpenCode's HTTP API, where it reports its subagents; without it Moxxy sees no background work. */
+  /** OpenCode's HTTP API, where it reports its subagents and what they ask; without it Moxxy sees no background work. */
   readonly api?: OpenCodeApi;
   close(): void;
 }
@@ -91,9 +100,19 @@ type RequestItem = {
   readonly reject: (error: Error) => void;
 };
 
+/** What a subagent of OpenCode 1 asks, which only its HTTP API says and takes the answer to. */
+type HelperAskItem = {
+  readonly kind: 'helper-ask';
+  readonly ask: HelperAsk;
+  /** Whether OpenCode still waits: one refusal ends everything else that subagent asked. */
+  readonly waits: () => Promise<boolean>;
+  readonly answer: (decision: { readonly allow: boolean; readonly reason?: string }) => Promise<void>;
+};
+
 type Item =
   | { readonly kind: 'note'; readonly params: unknown }
   | RequestItem
+  | HelperAskItem
   | { readonly kind: 'moxxy-tool'; readonly call: AgentToolCall; readonly resolve: (outcome: AgentToolOutcome) => void }
   | { readonly kind: 'done'; readonly result: AcpPromptResponse }
   | { readonly kind: 'failed'; readonly error: unknown }
@@ -110,8 +129,13 @@ const STOPPED: AgentApprovalDecision = { allow: false, reason: 'The person stopp
 const CANCELLED: AcpPermissionOutcome = { outcome: { outcome: 'cancelled' } };
 const PLAN_MODE = 'plan';
 const BUILD_MODE = 'build';
+/** The subagents every OpenCode brings; asking before everything covers them too. */
+const OWN_HELPERS = ['general', 'explore'] as const;
 const SIGN_IN_EXPIRED = /token refresh failed|\b401\b|unauthori[sz]ed/i;
 const CONFIG_CONTENT_ENV = 'OPENCODE_CONFIG_CONTENT';
+const PERMISSION_ASK = 'session/request_permission';
+/** What opens the turn that answers a subagent which asked after the agent's turn: the person's answer, or Moxxy's for them. */
+const ASKED_AFTER_TURN = { person: 'A background task needs your permission', moxxy: 'A background task goes on' } as const;
 /** ACP's error for a resource, here a session, that does not exist. */
 const RESOURCE_NOT_FOUND = -32002;
 /** How many pages of the agent's sessions Moxxy reads before it stops looking. */
@@ -173,10 +197,11 @@ export class AcpAgentSession implements LiveSession {
   private stderr = '';
   /** No turn has shown the conversation yet how the agent runs. */
   private fresh = true;
-  /** The agent's own rules, once read; `null` when it cannot say. */
-  private ownRules: ReadonlyArray<OpenCodeRule> | null | undefined;
-  /** This agent was started to ask before what its own rules allow. */
-  private asking = false;
+  /**
+   * This agent was started to ask before what its own rules allow: by those
+   * rules turned into asks, or before everything when it could not say them.
+   */
+  private asking: 'by its rules' | 'before everything' | undefined;
   /** Whether Moxxy answers the agent's asks for the person in this turn. */
   private autoApprove = false;
   /** Auto-approve is on because Moxxy turned it on, not because the person chose it. */
@@ -205,8 +230,12 @@ export class AcpAgentSession implements LiveSession {
   private settleTimer: ReturnType<typeof setTimeout> | undefined;
   /** This turn showed the account limit reached. */
   private limitShown = false;
+  /** The person stopped the last turn: what its subagents still ask is refused. */
+  private stopped = false;
 
   static async start(settings: AcpSessionSettings): Promise<AcpAgentSession> {
+    // How the agent runs is read while it starts: its first turn needs it.
+    const ownRules = rulesOf(settings, [BUILD_MODE]);
     // The agent's own servers and the person's picks are read before it starts: a server moved to Moxxy's copy is off from its start.
     const [own, ownSkills] = await Promise.all([ownMcpServersOf(settings), settings.readSkillNames?.({ cwd: settings.cwd })]);
     const hidden = routeMcpServers(own, toolsLentTo(settings.agent, settings.tools ?? []), await loadMcpSourceChoices()).hidden;
@@ -215,7 +244,7 @@ export class AcpAgentSession implements LiveSession {
     const mcp = await startMoxxyMcpServer({ name: settings.agent.mcpServerName });
     let session: AcpAgentSession | undefined;
     try {
-      session = new AcpAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd, ...(env ? { env } : {}) }), own, hidden, ownSkills);
+      session = new AcpAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd, ...(env ? { env } : {}) }), ownRules, own, hidden, ownSkills);
       await session.open();
       return session;
     } catch (err) {
@@ -229,6 +258,8 @@ export class AcpAgentSession implements LiveSession {
     readonly settings: AcpSessionSettings,
     private readonly mcp: MoxxyMcpServer,
     connection: AcpConnection,
+    /** The rules of the agent's own agents, as far as they were read. */
+    private ownRules: Promise<AgentRules>,
     /** The agent's own MCP servers that are on, as read before it started. */
     private readonly ownMcpServers: ReadonlyArray<AgentMcpServer> = [],
     /** Those of them that are off in this agent, as the person moved them to Moxxy's copy. */
@@ -273,10 +304,27 @@ export class AcpAgentSession implements LiveSession {
       this.inbox.push({ kind: 'note', params });
       if (this.settleTimer) this.settleSoon();
     });
-    client.onRequest((method, params) =>
-      this.inTurn || this.agentTurnPending ? new Promise((resolve, reject) => this.inbox.push({ kind: 'request', method, params, resolve, reject })) : refusal(method),
-    );
+    client.onRequest((method, params) => {
+      if (!this.inTurn && !this.agentTurnPending) {
+        if (method !== PERMISSION_ASK || !this.asksAfterTurn()) return refusal(method);
+        this.askForAnswerTurn();
+      }
+      return new Promise((resolve, reject) => this.inbox.push({ kind: 'request', method, params, resolve, reject }));
+    });
     return client;
+  }
+
+  /**
+   * Whether an ask that comes with no turn running waits for one: a subagent
+   * works on after the turn (every one of OpenCode 2 does), and what it may do
+   * is the person's to decide then too. After Stop it is refused.
+   */
+  private asksAfterTurn(): boolean {
+    return this.alive && !this.stopped && this.settings.onAgentTurn !== undefined;
+  }
+
+  private askForAnswerTurn(): void {
+    this.askForTurn(ASKED_AFTER_TURN[this.autoApprove && !this.adopted ? 'moxxy' : 'person']);
   }
 
   get isAlive(): boolean {
@@ -331,28 +379,19 @@ export class AcpAgentSession implements LiveSession {
     this.agentTurnPending = false;
     this.clearSettle();
     this.limitShown = false;
-    const onAbort = () => {
-      this.inbox.push({ kind: 'stop' });
-      this.client.notify('session/cancel', { sessionId: this.sessionId });
-    };
-    req.signal.addEventListener('abort', onAbort, { once: true });
+    const unlisten = this.onStop(req.signal);
     const all = this.lent(toolsLentTo(this.settings.agent, req.allTools ?? req.tools));
     if (!sameToolNames(all, this.listed)) this.listed = all;
     try {
       yield { type: 'session', sessionId: this.sessionId };
-      this.autoApprove = req.autoApprove;
-      // Auto-approve OpenCode's own rules turned on, not the person: the
-      // person still answers what those rules ask (work outside the project).
-      // Once the person turned it off, auto-approve on again is their choice.
-      if (req.autoApproveFromAgent !== undefined) this.adopted = req.autoApprove && req.autoApproveFromAgent;
-      else if (!req.autoApprove) this.adopted = false;
+      this.takeAutoApprove(req);
       // A new conversation shows how the person's agent really runs (one
       // state); a conversation going on, or one that recorded a switch, keeps
       // the auto-approve the person chose. In goal mode Moxxy answers for the person because of the goal,
       // not because they chose auto-approve, so that waits.
       if (this.fresh && mode !== 'goal') {
         this.fresh = false;
-        const rules = await this.rules();
+        const rules = (await this.rules(this.ownMode)).get(this.ownMode);
         const ownAuto = rules !== undefined && runsWithoutAsking(rules);
         if (this.settings.resume) {
           // Told nothing of who turned it on, while the agent's own rules would have, it asks as if the person did not.
@@ -363,7 +402,7 @@ export class AcpAgentSession implements LiveSession {
           yield { type: 'auto_approve', enabled: true };
         }
       }
-      if (!this.autoApprove && mode !== 'goal') await this.askFromNowOn();
+      await (this.autoApprove || mode === 'goal' ? this.runAsSetUp() : this.askFromNowOn());
       // OpenCode reads the Moxxy tools when the session opens and keeps that
       // list: when the conversation gained or lost a tool or a skill, it reads them again first.
       await this.hearCommands(req.signal);
@@ -404,11 +443,34 @@ export class AcpAgentSession implements LiveSession {
     } catch (err) {
       if (!req.signal.aborted) yield { type: 'error', message: this.alive ? this.failureMessage(err) : this.endedMessage(), retryable: false };
     } finally {
-      req.signal.removeEventListener('abort', onAbort);
+      unlisten();
       this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, this.lentAs));
       this.inTurn = false;
       this.dismissQueued();
     }
+  }
+
+  /** Stop of a turn, passed on to the agent. Returns the unsubscribe. */
+  private onStop(signal: AbortSignal): () => void {
+    this.stopped = false;
+    const stop = () => {
+      this.stopped = true;
+      this.inbox.push({ kind: 'stop' });
+      this.client.notify('session/cancel', { sessionId: this.sessionId });
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    return () => signal.removeEventListener('abort', stop);
+  }
+
+  /**
+   * The conversation's auto-approve, for this turn. Turned on by OpenCode's own
+   * rules, not the person, it leaves the person what those rules ask about.
+   * Once the person turned it off, auto-approve on again is their choice.
+   */
+  private takeAutoApprove(req: AgentStepRequest): void {
+    this.autoApprove = req.autoApprove;
+    if (req.autoApproveFromAgent !== undefined) this.adopted = req.autoApprove && req.autoApproveFromAgent;
+    else if (!req.autoApprove) this.adopted = false;
   }
 
   /** Stop one subagent OpenCode runs in the background (`AgentBackgroundWork.id`); `false` when it runs no such work. */
@@ -459,34 +521,58 @@ export class AcpAgentSession implements LiveSession {
     return undefined;
   }
 
-  /** The rules of the agent the person runs, read once. */
-  private async rules(): Promise<ReadonlyArray<OpenCodeRule> | undefined> {
-    const { readRules, cwd } = this.settings;
-    if (this.ownRules === undefined) this.ownRules = readRules ? ((await readRules({ cwd, agent: this.ownMode })) ?? null) : null;
-    return this.ownRules ?? undefined;
+  /** The rules of the agent's own agents; those of the `agents` named are read now when they are not known yet. */
+  private async rules(...agents: ReadonlyArray<string>): Promise<AgentRules> {
+    const known = await this.ownRules;
+    const missing = agents.filter((agent) => !known.has(agent));
+    if (missing.length === 0) return known;
+    this.ownRules = rulesOf(this.settings, missing).then((read) => new Map([...known, ...read]));
+    return this.ownRules;
   }
 
   /**
-   * With auto-approve off the agent asks before what its own rules allow:
-   * it is started again with those rules turned into asks (for this process
-   * only, nothing written to its config) and loads the same session. Once
-   * started so it stays, and Moxxy answers its asks while auto-approve is on.
+   * With auto-approve off the agent asks before what its own rules allow, in
+   * plan mode too, and so does each of its subagents. When it cannot say its
+   * rules it asks before everything: auto-approve off never means that it runs
+   * unasked. Once started so it stays, and Moxxy answers its asks while
+   * auto-approve is on.
    */
   private async askFromNowOn(): Promise<void> {
-    if (this.asking) return;
-    const rules = await this.rules();
-    if (!rules || !runsWithoutAsking(rules)) return;
-    const inline = withHiddenMcpServers(process.env[CONFIG_CONTENT_ENV], this.hiddenMcpServers);
-    const env = { [CONFIG_CONTENT_ENV]: askingConfig(this.ownMode, rules, inline) };
+    if (this.asking || !this.settings.readRules) return;
+    const own = (await this.rules(this.ownMode)).get(this.ownMode);
+    if (own && !runsWithoutAsking(own)) return;
+    const { api } = this.connection;
+    // OpenCode 2 already listed every agent; OpenCode 1 does on its HTTP API.
+    const [read, listed] = await Promise.all([this.rules(this.ownMode, PLAN_MODE), api ? readOpenCodeAgentRules(api, this.settings.cwd) : []]);
+    const everything = [this.ownMode, PLAN_MODE, ...OWN_HELPERS].map((agent) => [agent, []] as const);
+    await this.startAgain(own ? 'by its rules' : 'before everything', askingConfig(new Map([...everything, ...listed, ...read]), this.inlineConfig()));
+  }
+
+  /**
+   * An agent that asks before everything also asks about what its unknown rules
+   * deny. Moxxy would allow that where it answers for the person, so there the
+   * agent runs on its own rules again.
+   */
+  private async runAsSetUp(): Promise<void> {
+    if (this.asking === 'before everything') await this.startAgain(undefined, this.inlineConfig());
+  }
+
+  /** The inline config this agent runs with when Moxxy changes none of its rules. */
+  private inlineConfig(): string | undefined {
+    return withHiddenMcpServers(process.env[CONFIG_CONTENT_ENV], this.hiddenMcpServers);
+  }
+
+  /** Start the agent again with another inline config, for this process only, nothing written to its own, and load the same session. */
+  private async startAgain(asking: typeof this.asking, inline: string | undefined): Promise<void> {
     const replaced = { connection: this.connection, client: this.client };
-    const next = await this.settings.start({ cwd: this.settings.cwd, env });
+    const next = await this.settings.start({ cwd: this.settings.cwd, ...(inline ? { env: { [CONFIG_CONTENT_ENV]: inline } } : {}) });
     // The subagents of the OpenCode replaced end with it.
     this.unwatch();
     this.connection = next;
     this.client = this.listen(next);
     replaced.client.close();
     replaced.connection.close();
-    this.asking = true;
+    this.asking = asking;
     this.loading = true;
     try {
       await this.open(this.sessionId);
@@ -631,6 +717,9 @@ export class AcpAgentSession implements LiveSession {
         case 'request':
           yield* this.answer(item, req, translator, declines);
           continue;
+        case 'helper-ask':
+          await this.answerHelper(item, req);
+          continue;
         case 'api':
           yield* translator.heard(item.events);
           continue;
@@ -640,7 +729,8 @@ export class AcpAgentSession implements LiveSession {
         case 'done':
           yield* translator.finish();
           if (item.result.usage) yield { type: 'usage', usage: toTokenUsage(item.result.usage) };
-          return item.result.stopReason !== 'cancelled' && !req.signal.aborted;
+          // OpenCode 2 ends a turn whose ask was refused as cancelled too; only Stop is the person's end of it.
+          return !req.signal.aborted && (item.result.stopReason !== 'cancelled' || declines.length > 0);
         case 'failed':
           yield* translator.finish();
           if (!this.alive) {
@@ -660,7 +750,7 @@ export class AcpAgentSession implements LiveSession {
 
   /** What the agent asked of Moxxy, answered with the turn's host. */
   private async *answer(item: RequestItem, req: AgentStepRequest, translator: AcpTurnTranslator, declines: string[]): AsyncGenerator<AgentStepEvent> {
-    if (item.method !== 'session/request_permission') {
+    if (item.method !== PERMISSION_ASK) {
       item.reject(new JsonRpcError(-32601, `Moxxy does not handle ${item.method}.`));
       return;
     }
@@ -669,21 +759,13 @@ export class AcpAgentSession implements LiveSession {
       const callId = ask.toolCall.toolCallId;
       const { call, events } = translator.callFor(ask.toolCall);
       yield* this.withHeldSteps(events);
-      // With auto-approve on Moxxy answers for the person, as OpenCode's own auto mode does; standing rules still apply.
-      // Work outside the project OpenCode asks about even on its defaults: while
-      // Moxxy turned auto-approve on, not the person, the person still answers.
-      const askPerson = this.adopted && asksOutsideProject(ask.toolCall.rawInput);
-      const answering = askPerson ? { askPerson: true } : this.autoApprove ? { policyOnly: true } : {};
-      const decision = await untilStopped(
-        req.host.approve({ callId, name: call.name, input: call.input, ...answering }),
-        req.signal,
-        STOPPED,
-      );
+      const decision = await this.decide(req, callId, call, ask.toolCall.rawInput, req.signal);
       if (req.signal.aborted) {
         item.resolve(CANCELLED);
         return;
       }
       item.resolve(permissionOutcome(decision, ask.options));
+      translator.decided(callId, decision.allow);
       if (!decision.allow) declines.push(declineNote(call, decision.reason));
     } catch (err) {
       item.reject(err instanceof Error ? err : new Error(String(err)));
@@ -691,19 +773,58 @@ export class AcpAgentSession implements LiveSession {
   }
 
   /**
+   * The decision about one ask, `STOPPED` once `signal` aborts. With
+   * auto-approve on Moxxy answers for the person, as OpenCode's own auto mode
+   * does; standing rules still apply. While Moxxy turned it on, not the person,
+   * the person still answers what OpenCode's own rules ask: everything it asks
+   * about, or, once Moxxy turned those rules into asks, what is surely theirs
+   * (work outside the project).
+   */
+  private decide(req: AgentStepRequest, callId: string, call: AcpShownCall, rawInput: unknown, signal: AbortSignal): Promise<AgentApprovalDecision> {
+    if (signal.aborted) return Promise.resolve(STOPPED);
+    const askPerson = this.adopted && (!this.asking || asksOutsideProject(rawInput));
+    const answering = askPerson ? { askPerson: true } : this.autoApprove ? { policyOnly: true } : {};
+    return untilStopped(req.host.approve({ callId, name: call.name, input: call.input, ...answering }), signal, STOPPED);
+  }
+
+  /** What a subagent of OpenCode 1 asks. Its steps show the call, and the reason of a refusal goes to it, not to the conversation's agent. */
+  private async answerHelper({ ask, waits, answer }: HelperAskItem, req: AgentStepRequest): Promise<void> {
+    if (ask.over.aborted || !(await waits())) return;
+    const decision = await this.decide(req, ask.callId, ask.call, ask.rawInput, AbortSignal.any([req.signal, ask.over])).catch(
+      (err: unknown): AgentApprovalDecision => ({ allow: false, reason: messageOf(err) }),
+    );
+    if (ask.over.aborted) return;
+    await answer(req.signal.aborted ? { allow: false } : decision);
+  }
+
+  /** A subagent asks: in the turn that runs, or in one opened for the answer. */
+  private helperAsks(api: OpenCodeApi, ask: HelperAsk): void {
+    const { cwd } = this.settings;
+    const item: HelperAskItem = {
+      kind: 'helper-ask',
+      ask,
+      waits: async () => (await pendingOpenCodeAsks(api, cwd))?.some(({ id }) => id === ask.id) ?? true,
+      answer: (decision) => answerOpenCodeAsk(api, cwd, ask.id, decision),
+    };
+    if (!this.inTurn && !this.agentTurnPending) {
+      if (!this.asksAfterTurn()) return void item.answer({ allow: false });
+      this.askForAnswerTurn();
+    }
+    this.inbox.push(item);
+  }
+
+  /**
    * A turn OpenCode started by itself: a background subagent finished and
-   * OpenCode prompted its session with the result. It is read until OpenCode's
-   * session is idle again; its asks and Moxxy tool calls are answered as in any turn.
+   * OpenCode prompted its session with the result, or one asks for permission.
+   * It is read until OpenCode's session is idle again; its asks and Moxxy tool
+   * calls are answered as in any turn.
    */
   private async *ownTurn(req: AgentStepRequest): AsyncGenerator<AgentStepEvent> {
     this.inTurn = true;
     this.readingOwnTurn = true;
     this.limitShown = false;
-    const onAbort = () => {
-      this.inbox.push({ kind: 'stop' });
-      this.client.notify('session/cancel', { sessionId: this.sessionId });
-    };
-    req.signal.addEventListener('abort', onAbort, { once: true });
+    const unlisten = this.onStop(req.signal);
+    this.takeAutoApprove(req);
     this.mcp.setHandler(
       moxxyToolsHandler(
         this.listed,
@@ -736,6 +857,9 @@ export class AcpAgentSession implements LiveSession {
             this.pendingNotes.push(...declines);
             continue;
           }
+          case 'helper-ask':
+            await this.answerHelper(item, req);
+            continue;
           case 'api':
             yield* translator.heard(item.events);
             continue;
@@ -747,7 +871,7 @@ export class AcpAgentSession implements LiveSession {
         }
       }
     } finally {
-      req.signal.removeEventListener('abort', onAbort);
+      unlisten();
       this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, this.lentAs));
       this.agentTurnPending = false;
       this.readingOwnTurn = false;
@@ -785,7 +909,9 @@ export class AcpAgentSession implements LiveSession {
     this.watch?.close();
     const api: OpenCodeApi | undefined = this.connection.api;
     if (!api) return;
-    this.watch = watchOpenCodeEvents(api, this.settings.cwd, (event) => this.onEvent(event), {
+    this.watch = watchOpenCodeEvents(api, this.settings.cwd, (event) => this.onEvent(api, event), {
+      // What was asked while nobody listened waits for its answer.
+      onConnected: () => void this.takePendingAsks(api),
       // Without events the end of a turn OpenCode started by itself would never come.
       onDisconnected: () => {
         if (this.agentTurnPending || this.readingOwnTurn) this.settleSoon();
@@ -806,9 +932,19 @@ export class AcpAgentSession implements LiveSession {
     this.reportWork([]);
   }
 
-  private onEvent(event: OpenCodeEvent): void {
+  private async takePendingAsks(api: OpenCodeApi): Promise<void> {
+    const asks = (await pendingOpenCodeAsks(api, this.settings.cwd)) ?? [];
+    if (this.closed || api !== this.connection.api) return;
+    for (const pending of asks) {
+      const ask = this.helpers.asked(pending);
+      if (ask) this.helperAsks(api, ask);
+    }
+  }
+
+  private onEvent(api: OpenCodeApi, event: OpenCodeEvent): void {
     if (this.closed) return;
     const news = this.helpers.take(event);
+    if (news.ask) this.helperAsks(api, news.ask);
     for (const step of news.steps) this.deliver(step);
     if (news.workChanged) this.reportWork();
     if (news.status) {
@@ -908,10 +1044,18 @@ export class AcpAgentSession implements LiveSession {
     return stderr ? `${stopped}\n${stderr}` : stopped;
   }
 
-  /** Answer whatever is still queued once no turn can: the agent must never wait on Moxxy forever. */
+  /**
+   * Answer whatever is still queued once no turn can: the agent must never wait
+   * on Moxxy forever. A subagent's ask that came as the turn ended waits for the next.
+   */
   private dismissQueued(): void {
     for (const item of this.inbox.drain()) {
       if (item.kind === 'ended') this.inbox.push(item);
+      else if ((item.kind === 'helper-ask' || (item.kind === 'request' && item.method === PERMISSION_ASK)) && this.asksAfterTurn()) {
+        this.inbox.push(item);
+        this.askForAnswerTurn();
+      }
+      else if (item.kind === 'helper-ask') void item.answer({ allow: false });
       else if (item.kind === 'api') this.report(item.events.filter((event) => event.type !== 'account_limit' && event.type !== 'activity'));
       else if (item.kind === 'moxxy-tool') item.resolve({ ok: false, message: 'No Moxxy turn is running, so the tool cannot run now.' });
       else if (item.kind === 'request') {
@@ -925,9 +1069,18 @@ export class AcpAgentSession implements LiveSession {
   }
 }
 
+/** The rules of the agent's own `agents`; none when it cannot say or Moxxy does not read them. */
+async function rulesOf({ readRules, cwd }: AcpSessionSettings, agents: ReadonlyArray<string>): Promise<AgentRules> {
+  try {
+    return (await readRules?.({ cwd, agents })) ?? new Map();
+  } catch {
+    return new Map();
+  }
+}
+
 /** What Moxxy tells the agent when nobody is in the conversation to decide. */
 function refusal(method: string): unknown {
-  if (method === 'session/request_permission') return CANCELLED;
+  if (method === PERMISSION_ASK) return CANCELLED;
   throw new JsonRpcError(-32601, `Moxxy does not handle ${method}.`);
 }
 
@@ -935,9 +1088,14 @@ function sameWork(a: ReadonlyArray<AgentBackgroundWork>, b: ReadonlyArray<AgentB
   return a.length === b.length && a.every((work, i) => work.id === b[i]?.id && work.label === b[i]?.label);
 }
 
+/**
+ * The person's answer in the agent's words, for this one ask: what they allowed
+ * for longer Moxxy remembers and answers itself. OpenCode 2 would save an
+ * "always" for the project, for every later chat, also outside Moxxy.
+ */
 function permissionOutcome(decision: AgentApprovalDecision, options: AcpPermissionRequest['options']): AcpPermissionOutcome {
   const find = (...kinds: ReadonlyArray<string>) => kinds.flatMap((kind) => options.filter((option) => option.kind === kind))[0];
-  const chosen = !decision.allow ? find('reject_once', 'reject_always') : decision.always ? find('allow_always', 'allow_once') : find('allow_once', 'allow_always');
+  const chosen = decision.allow ? find('allow_once', 'allow_always') : find('reject_once', 'reject_always');
   return chosen ? { outcome: { outcome: 'selected', optionId: chosen.optionId } } : CANCELLED;
 }
 

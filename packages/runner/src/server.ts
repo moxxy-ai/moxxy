@@ -127,6 +127,8 @@ interface TurnScope {
 interface TurnEntry {
   readonly controller: AbortController;
   readonly owner: ConnectedClient | null;
+  /** The vendor's agent started this turn by itself. */
+  readonly byAgent: boolean;
 }
 
 /**
@@ -143,6 +145,8 @@ interface TurnEntry {
  */
 export class RunnerServer {
   private readonly clients = new Set<ConnectedClient>();
+  /** The client whose turn ran last, or null once the runner ran one itself. Turns the agent starts do not count. */
+  private lastTurnOwner: ConnectedClient | null = null;
   private readonly turnControllers = new Map<TurnId, TurnEntry>();
   private readonly scope = new AsyncLocalStorage<TurnScope>();
   private readonly logUnsub: () => void;
@@ -447,7 +451,8 @@ export class RunnerServer {
       );
     }
     const controller = new AbortController();
-    this.turnControllers.set(turnId, { controller, owner: client });
+    this.turnControllers.set(turnId, { controller, owner: client, byAgent: false });
+    this.lastTurnOwner = client;
     client.turns.add(turnId);
     this.broadcastInfo();
 
@@ -671,7 +676,9 @@ export class RunnerServer {
     const turnId = opts.turnId ?? newTurnId();
     const controller = new AbortController();
     const signal = opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal;
-    this.turnControllers.set(turnId, { controller, owner: null });
+    const byAgent = opts.origin?.kind === 'agent';
+    this.turnControllers.set(turnId, { controller, owner: null, byAgent });
+    if (!byAgent) this.lastTurnOwner = null;
     this.broadcastInfo();
     try {
       yield* runTurn(prompt, { ...opts, turnId, signal });
@@ -728,6 +735,20 @@ export class RunnerServer {
   }
 
   /**
+   * Where the questions of a turn the agent started by itself go: to the client that gave the agent its
+   * work, the one whose turn ran last, or to another that answers them once that one is gone. Undefined
+   * for any other turn, and when the work came from the host.
+   */
+  private agentTurnScope(turnId: string | undefined): TurnScope | undefined {
+    const id = turnId === undefined ? undefined : asTurnId(turnId);
+    if (!id || !this.lastTurnOwner || !this.turnControllers.get(id)?.byAgent) return undefined;
+    const client = this.lastTurnOwner.peer.isClosed
+      ? [...this.clients].find((other) => other.handlesPermission && !other.peer.isClosed)
+      : this.lastTurnOwner;
+    return client && { client, turnId: id };
+  }
+
+  /**
    * Tell every client the turn waits for the person, once it does: a client answers a call its session
    * grant covers at once, and that is no wait. Call the returned function when the answer is in.
    */
@@ -748,7 +769,7 @@ export class RunnerServer {
     call: PendingToolCall,
     ctx: PermissionContext,
   ): Promise<PermissionDecision> {
-    const scope = this.liveScope();
+    const scope = this.liveScope() ?? this.agentTurnScope(ctx.turnId);
     if (scope && scope.client.handlesPermission && !scope.client.peer.isClosed) {
       const answered = this.noteWaitForPerson(scope.turnId, call.name);
       try {

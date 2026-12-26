@@ -42,7 +42,6 @@ const google = await import(dist('plugin-provider-antigravity', 'connection.js')
 
 const TURN_LIMIT_MS = 5 * 60_000;
 const STOP_LIMIT_MS = 30_000;
-const OWN_RULES_ALLOW_CHANGES = "OpenCode's own rules let it change files in the project without asking";
 const OPENCODE_2_BACKGROUND_UNSEEN = "OpenCode 2's acp neither reports its background subagents nor can stop them";
 
 const AGENTS = {
@@ -53,7 +52,6 @@ const AGENTS = {
     command: 'claude',
     model: process.env.MOXXY_LIVE_CLAUDE_MODEL?.trim() || 'claude-haiku-5-5',
     signIn: async () => claude.checkClaudeCliAuth(),
-    asksBeforeChange: true,
     background: (command) => `Run this exact shell command with your shell tool's run_in_background option, so it keeps running, and do not wait for it: ${command}. Then reply with exactly BG STARTED.`,
   },
   codex: {
@@ -63,7 +61,6 @@ const AGENTS = {
     model: process.env.MOXXY_LIVE_CODEX_MODEL?.trim() || 'gpt-6-luna',
     context: { reasoning: { effort: 'medium' }, fast: true },
     signIn: async () => codex.checkCodexAuth(),
-    asksBeforeChange: true,
     background: (command) => `Run this exact shell command with your exec tool and leave its session running in the background (no nohup, no &; just do not wait for it to finish): ${command}. Then reply with exactly BG STARTED.`,
   },
   agy: {
@@ -82,7 +79,6 @@ const AGENTS = {
         throw error;
       }
     },
-    asksBeforeChange: true,
     backgroundUnseen: () => 'Antigravity ACP does not expose a background job list or individual stop.',
   },
   opencode: {
@@ -91,7 +87,6 @@ const AGENTS = {
     command: 'opencode',
     model: process.env.MOXXY_LIVE_OPENCODE_MODEL?.trim() || opencode.OPENCODE_DEFAULT_MODEL,
     signIn: async () => opencode.checkOpenCode(),
-    asksBeforeChange: false,
     // OpenCode runs no command in the background; its background work is a subagent (`task` in OpenCode 1, `subagent` in 2, with `background: true`).
     backgroundKind: 'agent',
     // OpenCode 1 serves the HTTP API that reports and stops them beside `acp`; OpenCode 2 does not.
@@ -321,25 +316,21 @@ async function checkAgent(agent) {
       return 'live-result.txt written in the workspace';
     });
 
-    if (spec.asksBeforeChange) {
-      await step(agent, 'asks before a change', async () => {
-        const asked = [];
-        runner.allow(asked);
-        await runner.session.setAutoApprove(false);
-        try {
-          const turn = await runner.turn('Create the file asked.txt in the current directory containing exactly ASKED. Then reply with exactly ASK DONE.');
-          const file = path.join(workspace, 'asked.txt');
-          if (asked.length === 0) throw new Error(`with auto-approve off the agent asked nothing; it said: "${short(turn.text)}"`);
-          if (!existsSync(file)) throw new Error(`the person allowed ${asked.join(', ')}, but asked.txt was not created; the agent said: "${short(turn.text)}"`);
-          return `asked about ${asked.join(', ')}, then wrote asked.txt`;
-        } finally {
-          runner.allow();
-          await runner.session.setAutoApprove(true);
-        }
-      });
-    } else {
-      record(agent, 'asks before a change', 'na', OWN_RULES_ALLOW_CHANGES);
-    }
+    await step(agent, 'asks before a change', async () => {
+      const asked = [];
+      runner.allow(asked);
+      await runner.session.setAutoApprove(false);
+      try {
+        const turn = await runner.turn('Create the file asked.txt in the current directory containing exactly ASKED. Then reply with exactly ASK DONE.');
+        const file = path.join(workspace, 'asked.txt');
+        if (asked.length === 0) throw new Error(`with auto-approve off the agent asked nothing; it said: "${short(turn.text)}"`);
+        if (!existsSync(file)) throw new Error(`the person allowed ${asked.join(', ')}, but asked.txt was not created; the agent said: "${short(turn.text)}"`);
+        return `asked about ${asked.join(', ')}, then wrote asked.txt`;
+      } finally {
+        runner.allow();
+        await runner.session.setAutoApprove(true);
+      }
+    });
 
     if (agent === 'agy') {
       await step(agent, 'rejects a file change', async () => {

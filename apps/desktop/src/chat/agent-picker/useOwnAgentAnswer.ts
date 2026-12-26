@@ -11,7 +11,7 @@ const waitingSince = new Map<string, number>();
 /**
  * Whether the chat still waits for the agent it runs on, or null. The chat
  * works meanwhile: a message waits for the agent, and another model can be picked.
- * `info` is null while the chat is being read, which says nothing about the agent.
+ * `info` is null until the chat is read, which says nothing about the agent.
  */
 export function useOwnAgentAnswer(workspaceId: string, info: SessionInfo | null): AwaitedAnswer | null {
   const [overdue, setOverdue] = useState(false);

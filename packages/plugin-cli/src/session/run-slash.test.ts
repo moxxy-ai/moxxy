@@ -57,7 +57,7 @@ describe('runSlash /goal', () => {
   function goalDeps() {
     const calls = {
       setActive: [] as string[],
-      yolo: [] as boolean[],
+      autoApprove: 0,
       submitted: [] as string[],
       notices: [] as Array<string | null>,
     };
@@ -71,21 +71,23 @@ describe('runSlash /goal', () => {
           setActive: (n: string) => calls.setActive.push(n),
         },
       },
-      setYolo: (u: boolean | ((p: boolean) => boolean)) =>
-        calls.yolo.push(typeof u === 'function' ? u(false) : u),
+      toggleAutoApprove: async () => {
+        calls.autoApprove += 1;
+        return true;
+      },
       submitPrompt: (t: string) => calls.submitted.push(t),
       setSystemNotice: (n: string | null) => calls.notices.push(n),
     } as unknown as SlashDeps;
     return { deps, calls };
   }
 
-  it('switches to goal mode and starts work with the objective — no yolo flip', () => {
+  it('switches to goal mode and starts work with the objective — no auto-approve switch', () => {
     const { deps, calls } = goalDeps();
     runSlash('/goal build the widget and make the tests pass', deps);
     expect(calls.setActive).toEqual(['goal']);
-    // Goal mode auto-approves its own tool calls via a run-scoped resolver; a
-    // session-wide yolo flip would outlive the run (permission leak).
-    expect(calls.yolo).toEqual([]);
+    // Goal mode auto-approves its own tool calls via a run-scoped resolver; the
+    // conversation's switch would outlive the run (permission leak).
+    expect(calls.autoApprove).toBe(0);
     expect(calls.submitted).toEqual(['build the widget and make the tests pass']);
   });
 
@@ -93,7 +95,7 @@ describe('runSlash /goal', () => {
     const { deps, calls } = goalDeps();
     runSlash('/goal', deps);
     expect(calls.setActive).toEqual(['goal']);
-    expect(calls.yolo).toEqual([]);
+    expect(calls.autoApprove).toBe(0);
     expect(calls.submitted).toEqual([]);
   });
 
@@ -115,6 +117,43 @@ describe('runSlash /goal', () => {
     expect(calls.setActive).toEqual([]);
     expect(calls.submitted).toEqual([]);
     expect(calls.notices.some((n) => typeof n === 'string' && /not available/.test(n))).toBe(true);
+  });
+});
+
+describe('runSlash /auto-approve', () => {
+  const ON = '⚠ auto-approve ON — every tool call is allowed for the rest of this run';
+  const OFF = 'auto-approve OFF — action approvals will resume';
+
+  async function noticesOf(command: string, toggleAutoApprove: () => Promise<boolean>) {
+    const notices: Array<string | null> = [];
+    runSlash(command, { ...baseDeps(), toggleAutoApprove, setSystemNotice: (notice) => notices.push(notice) });
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+    return notices;
+  }
+
+  it.each(['/auto-approve', '/yolo'])('%s says what is in force once it is switched', async (command) => {
+    expect(await noticesOf(command, async () => true)).toEqual([ON]);
+    expect(await noticesOf(command, async () => false)).toEqual([OFF]);
+  });
+
+  it('claims nothing before the switch went through', async () => {
+    const switched = Promise.withResolvers<boolean>();
+    const notices: Array<string | null> = [];
+    runSlash('/auto-approve', {
+      ...baseDeps(),
+      toggleAutoApprove: () => switched.promise,
+      setSystemNotice: (notice) => notices.push(notice),
+    });
+    expect(notices).toEqual([]);
+
+    switched.resolve(true);
+    await vi.waitFor(() => expect(notices).toEqual([ON]));
+  });
+
+  it('says why when it could not be switched', async () => {
+    expect(await noticesOf('/auto-approve', () => Promise.reject(new Error('connection closed')))).toEqual([
+      'failed to switch auto-approve: connection closed',
+    ]);
   });
 });
 
@@ -376,7 +415,7 @@ function baseDeps(): SlashDeps {
     modeName: 'default',
     setSystemNotice: () => undefined,
     setOverlay: () => undefined,
-    setYolo: () => undefined,
+    toggleAutoApprove: async () => false,
     setPicker: () => undefined,
     queueRef: { current: [] },
     setQueueCount: () => undefined,

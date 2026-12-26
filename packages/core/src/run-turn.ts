@@ -103,9 +103,13 @@ export async function* runTurn(
     }
     // Record the resolution so out-of-band spawns (workflow triggers) can
     // inherit the conversation's current model. Last-writer-wins when turns
-    // run concurrently — see the field's doc in SessionRuntime.
-    session.lastResolvedModel = model;
-    session.lastResolvedProvider = provider.name;
+    // run concurrently — see the field's doc in SessionRuntime. A model named
+    // for a trigger (a schedule, a webhook) is for its own turn: what the person
+    // writes next must not end up on it.
+    if (!(opts.origin && opts.model)) {
+      session.lastResolvedModel = model;
+      session.lastResolvedProvider = provider.name;
+    }
 
     // Combine the session's signal, the per-turn one (if provided), and the
     // generator-scoped abandonment signal so any of them firing cancels the turn.

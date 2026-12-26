@@ -29,6 +29,7 @@ import { useAgentCliNotice } from './use-agent-cli-notice.js';
 import { useEventStream } from './use-event-stream.js';
 import { useImageAttachments } from './use-image-attachments.js';
 import { useTurnRunner } from './use-turn-runner.js';
+import { useAutoApprove } from './use-auto-approve.js';
 import { usePermissionQueue } from './use-permission-queue.js';
 import { useQuestion } from './use-question.js';
 import { useGlobalHotkeys } from './use-global-hotkeys.js';
@@ -98,24 +99,18 @@ export const SessionView: React.FC<SessionViewProps> = ({
   // expanded (every constituent call visible). Default false: each
   // block shows its verb-summary line + the latest call preview.
   const [expandToolOutputs, setExpandToolOutputs] = useState(false);
-  const [yolo, setYolo] = useState(false);
   const { refreshMcpStatus } = useMcpStatus(session);
   // Mid-session model override. When the user picks a model via /model,
   // this takes precedence over the prop passed in at mount time.
   const [activeModelOverride, setActiveModelOverride] = useState<string | null>(null);
   const [picker, setPicker] = useState<Picker>(null);
-  const permissions = usePermissionQueue(session, registerInteractiveResolver);
+  const [autoApproveOn, autoApprove] = useAutoApprove(session);
+  const permissions = usePermissionQueue(session, registerInteractiveResolver, autoApprove);
   const images = useImageAttachments((msg) => setSystemNotice(msg));
   const voice = useVoiceInput({ session, setSystemNotice });
   // Read-aloud (`/speak`): synthesize + play assistant replies through the
   // session's active Synthesizer. `onTurnComplete` (below) drives auto-speak.
   const readAloud = useReadAloud({ session, setSystemNotice });
-
-  // Keep the yolo flag in a ref so the permission handler closure
-  // reads the latest value without re-registering.
-  useEffect(() => {
-    permissions.yoloRef.current = yolo;
-  }, [yolo, permissions.yoloRef]);
 
   const turn = useTurnRunner({
     session,
@@ -321,7 +316,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
     permissions.setPendingPermissions([]);
     permissions.setPendingApproval(null);
     turn.setBusy(false);
-    setYolo(false);
+    autoApprove.forgetLocal();
     turn.queueRef.current = [];
     turn.setQueueCount(0);
     // Drop any force-sent priority message too. Aborting the turn above runs
@@ -370,7 +365,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
         modeName,
         setSystemNotice,
         setOverlay,
-        setYolo,
+        toggleAutoApprove: () => autoApprove.toggle(),
         setPicker,
         queueRef: turn.queueRef,
         setQueueCount: turn.setQueueCount,
@@ -534,7 +529,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
         busy={turn.busy}
         voiceReady={voice.ready}
         voicePhase={voice.phase}
-        yolo={yolo}
+        yolo={autoApproveOn}
         slashCommands={slashSuggestions}
         queueMessages={turn.queueRef.current}
         priorityMessage={turn.priorityMessage}

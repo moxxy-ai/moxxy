@@ -283,6 +283,72 @@ describe('an agent connection turn', () => {
     );
   });
 
+  it("asks about the agent's own tool in the agent's words, never in those of a Moxxy tool with the same name", async () => {
+    const run = { name: 'Bash', input: { command: 'pnpm test' } };
+    const provider = new FakeAgentProvider(async function* (req) {
+      await req.host.approve({ callId: 'own_1', ...run });
+      await req.host.approve({ callId: 'own_2', ...run, description: 'Run the tests' });
+      await req.host.runTool({ callId: 'mcp_1', ...run });
+      yield { type: 'message', text: 'ok' };
+    });
+    const session = sessionWith(provider);
+    session.tools.register(
+      defineTool({
+        name: 'Bash',
+        description: 'Moxxy runs a command',
+        inputSchema: z.object({ command: z.string() }),
+        handler: async () => 'ran',
+      }),
+    );
+    const described: Array<string | undefined> = [];
+    session.setPermissionResolver({
+      name: 'remember-descriptions',
+      check: async (_call, ctx) => {
+        described.push(ctx.toolDescription);
+        return { mode: 'allow' };
+      },
+    });
+
+    await collectTurn(session, 'run the tests');
+
+    expect(described).toEqual([undefined, 'Run the tests', 'Moxxy runs a command']);
+    await session.close();
+  });
+
+  it("asks about the agent's own tool also where a Moxxy tool of that name may run without asking", async () => {
+    const provider = new FakeAgentProvider(async function* (req) {
+      await req.host.approve({ callId: 'own_1', name: 'Grep', input: { pattern: 'root', path: '/etc' } });
+      await req.host.approve({ callId: 'own_2', name: 'Read', input: { file_path: '.' } });
+      await req.host.runTool({ callId: 'mcp_1', name: 'Grep', input: { pattern: 'root' } });
+      yield { type: 'message', text: 'ok' };
+    });
+    const session = sessionWith(provider);
+    for (const [name, key] of [['Grep', 'cwd'], ['Read', 'file_path']] as const) {
+      session.tools.register(
+        defineTool({
+          name,
+          description: 'Moxxy reads inside the workspace',
+          inputSchema: z.object({}).passthrough(),
+          permission: { action: 'allow', workspace: { pathInputs: [{ key, defaultToWorkspace: true }] } },
+          handler: async () => 'read',
+        }),
+      );
+    }
+    const asked: string[] = [];
+    session.setPermissionResolver({
+      name: 'remember-calls',
+      check: async (call) => {
+        asked.push(String(call.callId));
+        return { mode: 'allow' };
+      },
+    });
+
+    await collectTurn(session, 'look around');
+
+    expect(asked).toEqual(['own_1', 'own_2']);
+    await session.close();
+  });
+
   it('only consults hooks and standing rules when the agent asks for a policy check', async () => {
     let decision: unknown;
     const provider = new FakeAgentProvider(async function* (req) {

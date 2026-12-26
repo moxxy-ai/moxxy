@@ -3,7 +3,6 @@ import {
   InteractiveSession,
   type InteractiveBootStep,
 } from '@moxxy/plugin-cli';
-import { loadActiveModel } from '@moxxy/config';
 import { render } from 'ink';
 import React from 'react';
 import type {
@@ -259,7 +258,7 @@ async function runAttachedTui(argv: ParsedArgv, tuiOpts: RunTuiOpts): Promise<nu
   // Register as the resolver for the turns this client starts.
   remote.setPermissionResolver(resolver);
 
-  const effectiveModel = stringFlag(argv, 'model') ?? (await loadActiveModel());
+  const model = stringFlag(argv, 'model');
   const version = cliVersion();
   const updateNotice = resolveUpdateNotice(version);
 
@@ -278,7 +277,7 @@ async function runAttachedTui(argv: ParsedArgv, tuiOpts: RunTuiOpts): Promise<nu
       registerInteractiveResolver: (handler) => {
         promptHandler = handler;
       },
-      ...(effectiveModel ? { model: effectiveModel } : {}),
+      ...(model ? { model } : {}),
       ...(version ? { version } : {}),
       ...(updateNotice ? { updateAvailable: updateNotice } : {}),
       // Land directly in the (replayed) conversation rather than the splash.
@@ -363,7 +362,7 @@ async function runSelfHostedTui(
     },
   });
 
-  const effectiveModel = stringFlag(argv, 'model') ?? (await loadActiveModel());
+  const model = stringFlag(argv, 'model');
   const version = cliVersion();
   const updateNotice = resolveUpdateNotice(version);
 
@@ -509,7 +508,7 @@ async function runSelfHostedTui(
       getVault: () => bootedVault,
       getChannels: () => bootedChannels,
       switchSession,
-      ...(effectiveModel ? { model: effectiveModel } : {}),
+      ...(model ? { model } : {}),
       ...(version ? { version } : {}),
       ...(updateNotice ? { updateAvailable: updateNotice } : {}),
       firstRun,

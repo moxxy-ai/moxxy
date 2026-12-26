@@ -61,7 +61,7 @@ function fakeOpenCode(version: string, service: string | null, standaloneTimesOu
     else if (said === 'service status') { const out = ${JSON.stringify(service)}; if (out === null) process.exit(1); console.log(out); }
     else if (said === 'models') console.log('opencode/big-pickle');
     else if (said === 'debug config') console.log('{"mcp":{}}');
-    else if (said.startsWith('debug agent')) console.log('{"permission":[]}');
+    else if (said.startsWith('debug agents')) console.log('[]');
     else console.log('0 credentials');
   `;
   writeFileSync(file, `#!${process.execPath}\n${script}`);
@@ -98,14 +98,19 @@ describe.skipIf(process.platform === 'win32')('the OpenCode commands Moxxy runs 
     await checkOpenCode(fake.file);
     await listOpenCodeModels(fake.file);
     await readOpenCodeMcpServers(fake.file)({ cwd: tmpdir() });
-    await readOpenCodeRules(fake.file)({ cwd: tmpdir(), agent: 'build' });
+    await readOpenCodeRules(fake.file)({ cwd: tmpdir(), agents: ['build'] });
 
-    expect(work(fake)).toEqual([
+    expect(work(fake).slice(0, 3)).toEqual([
       ['auth', 'list', '--standalone'],
       ['models', '--standalone'],
       ['debug', 'config', '--standalone'],
-      ['debug', 'agent', 'build', '--standalone'],
     ]);
+    expect(work(fake).slice(3)).toEqual(
+      expect.arrayContaining([
+        ['debug', 'agents', '--standalone'],
+        ['debug', 'agent', 'build', '--standalone'],
+      ]),
+    );
   });
 
   it('use the shared server when it already runs, since it answers at once and was not started by Moxxy', async () => {

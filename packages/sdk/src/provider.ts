@@ -657,6 +657,7 @@ export type AgentToolOutcome =
     };
 
 export interface AgentApprovalRequest extends AgentToolCall {
+  /** What the agent says of this call. Left out, the person sees the tool's name and its input alone. */
   readonly description?: string;
   readonly policyOnly?: boolean;
   /** The agent's own setting would have asked the person about this call, and auto-approve was not their choice. */

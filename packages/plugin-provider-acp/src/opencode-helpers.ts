@@ -1,6 +1,18 @@
 import type { AgentBackgroundWork, AgentStepEvent } from '@moxxy/sdk';
-import type { OpenCodeEvent } from './opencode-api.js';
-import { shownCall } from './translate.js';
+import { openCodeAskOf, type OpenCodeAsk, type OpenCodeEvent } from './opencode-api.js';
+import { shownCall, type AcpShownCall } from './translate.js';
+
+/** What a subagent asks permission for, and waits. */
+export interface HelperAsk {
+  readonly id: string;
+  /** The subagent's call it is about. */
+  readonly callId: string;
+  readonly call: AcpShownCall;
+  /** What OpenCode says it is about, as it does over ACP. */
+  readonly rawInput: Record<string, unknown>;
+  /** Aborted once the subagent works no more: nobody waits for the answer. */
+  readonly over: AbortSignal;
+}
 
 /** What one OpenCode event meant for the conversation. */
 export interface HelperNews {
@@ -16,6 +28,8 @@ export interface HelperNews {
   readonly retrying?: true;
   /** OpenCode waits for the person's account limit (its free tier, its Go plan) to reset before it tries again. */
   readonly limitReached?: true;
+  /** A subagent asks permission. */
+  readonly ask?: HelperAsk;
 }
 
 interface Helper {
@@ -46,14 +60,18 @@ const quiet: HelperNews = { steps: [], workChanged: false };
 /**
  * The subagents OpenCode runs in one conversation's session, read from its
  * HTTP API's events: ACP reports a `task` call and its answer, not what the
- * subagent does, nor the end of one working in the background (OpenCode 1.19,
- * `task` with `background: true`). Each subagent works in a session of its
- * own, named by the conversation's `task` tool part.
+ * subagent does or asks, nor the end of one working in the background
+ * (OpenCode 1.19, `task` with `background: true`). Each subagent works in a
+ * session of its own, named by the conversation's `task` tool part.
  */
 export class OpenCodeHelpers {
   /** By the subagent's session id. */
   private readonly helpers = new Map<string, Helper>();
   private readonly early = new Map<string, OpenCodeEvent[]>();
+  /** The tool calls that run in any subagent, a subagent's own subagent too, by call id: an ask names only its call. */
+  private readonly calls = new Map<string, { readonly tool: string; readonly input: Record<string, unknown> }>();
+  /** What subagents asked, by the ask's id, answered or not. */
+  private readonly asks = new Map<string, { readonly session: string; readonly over: AbortController }>();
 
   constructor(private readonly parent: () => string) {}
 
@@ -61,6 +79,13 @@ export class OpenCodeHelpers {
     const session = sessionOf(event);
     if (!session) return quiet;
     if (session === this.parent()) return this.fromParent(event);
+    this.noteCall(event);
+    if (event.type === 'permission.asked') {
+      const asked = openCodeAskOf(event.properties);
+      const ask = asked && this.asked(asked);
+      return ask ? { ...quiet, ask } : quiet;
+    }
+    if (event.type === 'session.status' && record(event.properties.status).type === 'idle') this.endAsks(session);
     if (event.type === 'session.created') {
       const info = record(event.properties.info);
       if (info.parentID === this.parent() && !this.helpers.has(session)) this.early.set(session, []);
@@ -73,6 +98,17 @@ export class OpenCodeHelpers {
       return quiet;
     }
     return this.fromHelper(helper, event);
+  }
+
+  /** What a subagent asks; `undefined` for the conversation's own asks, which come over ACP, and for one heard before. */
+  asked(ask: OpenCodeAsk): HelperAsk | undefined {
+    if (ask.sessionId === this.parent() || this.asks.has(ask.id)) return undefined;
+    const over = new AbortController();
+    this.asks.set(ask.id, { session: ask.sessionId, over });
+    const call = ask.callId === undefined ? undefined : this.calls.get(ask.callId);
+    // About a change OpenCode gives the file and its diff, which say it all.
+    const input = typeof ask.metadata.diff === 'string' ? ask.metadata : { ...call?.input, ...ask.metadata };
+    return { id: ask.id, callId: ask.callId ?? ask.id, call: shownCall(call?.tool ?? ask.permission, undefined, input), rawInput: ask.metadata, over: over.signal };
   }
 
   /** What runs in the background now. */
@@ -110,6 +146,23 @@ export class OpenCodeHelpers {
   clear(): void {
     this.helpers.clear();
     this.early.clear();
+    this.calls.clear();
+    this.endAsks();
+    this.asks.clear();
+  }
+
+  /** Nobody waits for the answers to what a subagent asked any more; without a `session`, to what all of them asked. */
+  private endAsks(session?: string): void {
+    for (const ask of this.asks.values()) if (session === undefined || ask.session === session) ask.over.abort();
+  }
+
+  private noteCall(event: OpenCodeEvent): void {
+    if (event.type !== 'message.part.updated') return;
+    const { type, tool, callID, state } = record(event.properties.part);
+    if (type !== 'tool' || typeof tool !== 'string' || typeof callID !== 'string') return;
+    const { status, input } = record(state);
+    if (status === 'completed' || status === 'error') this.calls.delete(callID);
+    else this.calls.set(callID, { tool, input: record(input) });
   }
 
   private fromParent(event: OpenCodeEvent): HelperNews {

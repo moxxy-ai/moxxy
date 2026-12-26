@@ -276,6 +276,16 @@ describe('runTurn turnId filtering', () => {
       expect(await ranOn(session, 'noop-first')).toMatchObject({ text: 'noop-first' });
     });
 
+    it('is not the model a schedule or a webhook named for its own turn', async () => {
+      const session = modelEcho();
+      session.defaultModels = { noop: 'noop-chosen' };
+      const fired = await collectTurn(session, 'go', { model: 'noop-first', origin: { kind: 'schedule', name: 'nightly' } });
+      expect(fired.find((e) => e.type === 'assistant_message')).toMatchObject({ text: 'noop-first' });
+
+      expect(session.getInfo().defaultModel).toBe('noop-chosen');
+      expect(await ranOn(session)).toMatchObject({ text: 'noop-chosen' });
+    });
+
     it("is the provider's first model when no default is set, and a default for another provider is not used", async () => {
       const session = modelEcho();
       session.defaultModels = { other: 'elsewhere' };

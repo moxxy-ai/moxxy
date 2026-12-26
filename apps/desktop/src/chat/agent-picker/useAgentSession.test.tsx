@@ -1,7 +1,8 @@
+import { useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { __setApiOverride, chatStore, connectionStore } from '@moxxy/client-core';
-import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
+import type { ConnectionPhase, MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { useAgentSession, type ModelOwner } from './useAgentSession';
 import { setModelPreference } from './modelPreferences';
 import { __resetToastsForTests, getToasts } from '../../notices/toast-store';
@@ -401,6 +402,221 @@ describe('useAgentSession', () => {
       workspaceId,
       model: 'vendor/model-v2',
       contextWindow: 200_000,
+    });
+  });
+});
+
+describe('what is known of the chat while it is read again', () => {
+  const planning: SessionInfo = { ...info, activeMode: 'plan' };
+  const onOpenAi: SessionInfo = { ...info, activeProvider: 'openai' };
+
+  interface Read {
+    readonly answer: (value: SessionInfo | null) => Promise<void>;
+    readonly fail: () => Promise<void>;
+  }
+
+  /** Every read of the session waits until the test answers it. */
+  function holdReads() {
+    const reads: Read[] = [];
+    const invoke = vi.fn((cmd: string, _args?: unknown): Promise<unknown> => {
+      if (cmd !== 'session.info') return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        reads.push({
+          answer: (value) => act(async () => resolve(value)),
+          fail: () => act(async () => reject(new Error('not connected'))),
+        });
+      });
+    });
+    __setApiOverride({ invoke, subscribe: () => () => {} } as unknown as MoxxyApi);
+    const read = (index: number): Read => {
+      const asked = reads[index];
+      if (!asked) throw new Error(`the session was read ${reads.length} times`);
+      return asked;
+    };
+    return { invoke, reads, read };
+  }
+
+  function setPhase(workspaceId: string, phase: ConnectionPhase): void {
+    act(() => connectionStore.setSnapshot(workspaceId, { phase, cliPath: null, attempts: 0, log: [] }));
+  }
+
+  function connect(
+    workspaceId: string,
+    over: { readonly sessionId?: string; readonly activeProvider?: string; readonly activeMode?: string } = {},
+  ): void {
+    setPhase(workspaceId, {
+      phase: 'connected',
+      socket: `/tmp/${workspaceId}.sock`,
+      sessionId: 'first-session',
+      activeProvider: 'codex-agent',
+      activeMode: 'default',
+      ...over,
+    });
+  }
+
+  it('stays on screen when a turn starts and when it ends, and is read again at both', async () => {
+    const { reads, read } = holdReads();
+    connect('kept');
+    const { rerender } = render(<Probe workspaceId="kept" disabled={false} />);
+    await read(0).answer(info);
+
+    rerender(<Probe workspaceId="kept" disabled />);
+    expect(reads).toHaveLength(2);
+    expect(screen.getByText('codex-agent')).toBeInTheDocument();
+    await read(1).answer(planning);
+    expect(screen.getByTestId('mode')).toHaveTextContent('plan');
+
+    rerender(<Probe workspaceId="kept" disabled={false} />);
+    expect(reads).toHaveLength(3);
+    expect(screen.getByTestId('mode')).toHaveTextContent('plan');
+  });
+
+  it.each([
+    ['mode', { activeMode: 'plan' }],
+    ['provider', { activeProvider: 'openai' }],
+  ])('stays on screen after a new %s, and is read again', async (what, change) => {
+    const { reads, read } = holdReads();
+    connect(`new-${what}`);
+    render(<Probe workspaceId={`new-${what}`} disabled={false} />);
+    await read(0).answer(info);
+
+    connect(`new-${what}`, change);
+
+    expect(reads).toHaveLength(2);
+    expect(screen.getByText('codex-agent')).toBeInTheDocument();
+  });
+
+  it('stays on screen when a read fails or finds the runner not ready, and is read again until it is', async () => {
+    vi.useFakeTimers();
+    const { reads, read } = holdReads();
+    const { rerender } = render(<Probe workspaceId="not-ready" disabled={false} />);
+    await read(0).answer(info);
+    rerender(<Probe workspaceId="not-ready" disabled />);
+
+    await read(1).answer(null);
+    expect(screen.getByText('codex-agent')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    await read(2).fail();
+    expect(screen.getByText('codex-agent')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    await read(3).answer(onOpenAi);
+    expect(screen.getByText('openai')).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(reads).toHaveLength(4);
+  });
+
+  it('never shows the model of another chat, not for one frame', async () => {
+    const { read } = holdReads();
+    const shown: string[] = [];
+    const { rerender } = renderHook(
+      ({ chat }) => {
+        const agent = useAgentSession(chat, false);
+        useLayoutEffect(() => {
+          shown.push(`${chat}: ${agent.info?.activeProvider ?? 'nothing'}`);
+        });
+      },
+      { initialProps: { chat: 'left' } },
+    );
+    await read(0).answer(info);
+
+    rerender({ chat: 'opened' });
+    await read(1).answer(onOpenAi);
+
+    expect([...new Set(shown)]).toEqual(['left: nothing', 'left: codex-agent', 'opened: nothing', 'opened: openai']);
+  });
+
+  it('does not put a chat on the model picked in it for the provider of the chat that was open before', async () => {
+    const { invoke, read } = holdReads();
+    setModelPreference('opened-next', 'codex-agent', 'gpt-5', null);
+    const { rerender } = render(<Probe workspaceId="open-first" disabled={false} />);
+    await read(0).answer(info);
+
+    rerender(<Probe workspaceId="opened-next" disabled={false} />);
+    await read(1).answer(onOpenAi);
+
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain('session.setModel');
+    expect(chatStore.getModel('opened-next')).toBeNull();
+  });
+
+  it('is not replaced by the info of a chat that was left while a model picked there was being saved', async () => {
+    let saved = (): void => {};
+    const invoke = vi.fn(async (cmd: string, args?: unknown) => {
+      if (cmd === 'session.info') return (args as { workspaceId: string }).workspaceId === 'open-now' ? onOpenAi : info;
+      return new Promise<void>((resolve) => {
+        saved = resolve;
+      });
+    });
+    __setApiOverride({ invoke, subscribe: () => () => {} } as unknown as MoxxyApi);
+    const { rerender } = render(<Probe workspaceId="picked-in" disabled={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pick' }));
+
+    rerender(<Probe workspaceId="open-now" disabled={false} />);
+    expect(await screen.findByText('openai')).toBeInTheDocument();
+    await act(async () => saved());
+
+    expect(chatStore.getModel('picked-in')).toBe('gpt-5');
+    expect(screen.getByText('openai')).toBeInTheDocument();
+  });
+
+  it('is forgotten with the connection, also when the chat comes back as the same session', async () => {
+    const { read } = holdReads();
+    connect('lost');
+    render(<Probe workspaceId="lost" disabled={false} />);
+    await read(0).answer(info);
+
+    setPhase('lost', { phase: 'reconnecting', reason: 'runner disconnected', attempt: 1 });
+    expect(screen.getByText('no-info')).toBeInTheDocument();
+    connect('lost');
+    expect(screen.getByText('no-info')).toBeInTheDocument();
+    await read(2).answer(onOpenAi);
+
+    expect(screen.getByText('openai')).toBeInTheDocument();
+  });
+
+  it('is forgotten when the chat starts a new session', async () => {
+    const { read } = holdReads();
+    connect('started-over');
+    render(<Probe workspaceId="started-over" disabled={false} />);
+    await read(0).answer(info);
+
+    connect('started-over', { sessionId: 'second-session' });
+
+    expect(screen.getByText('no-info')).toBeInTheDocument();
+  });
+
+  it('takes an answer that comes before a newer one, and never one that comes after it', async () => {
+    const { read } = holdReads();
+    render(<Probe workspaceId="overlapping" disabled={false} />);
+    const changed = (): void => act(() => void window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT)));
+    changed();
+    changed();
+
+    await read(0).answer(info);
+    expect(screen.getByTestId('mode')).toHaveTextContent('default');
+    await read(2).answer(planning);
+    await read(1).answer(info);
+
+    expect(screen.getByTestId('mode')).toHaveTextContent('plan');
+  });
+
+  /** A local server's model is looked up by the host for each turn sent without a picked one. */
+  it('puts the chat back on its own pick once a turn ran on a model the host found for it', async () => {
+    const onLocal: SessionInfo = { ...info, providers: [{ name: 'local', models: [{ id: 'llama3.3' }] }], activeProvider: 'local' };
+    const invoke = vi.fn(async (cmd: string) => (cmd === 'session.info' ? onLocal : undefined));
+    __setApiOverride({ invoke, subscribe: () => () => {} } as unknown as MoxxyApi);
+    const { rerender } = render(<Probe workspaceId="found-for-a-turn" disabled={false} />);
+    await screen.findByText('local');
+
+    rerender(<Probe workspaceId="found-for-a-turn" disabled />);
+    act(() => chatStore.setModel('found-for-a-turn', 'llama3.3'));
+    rerender(<Probe workspaceId="found-for-a-turn" disabled={false} />);
+
+    await waitFor(() => expect(chatStore.getModel('found-for-a-turn')).toBeNull());
+    expect(invoke).toHaveBeenCalledWith('session.setModel', {
+      workspaceId: 'found-for-a-turn',
+      model: null,
+      contextWindow: null,
     });
   });
 });

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v3';
-import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, autoApproveFromEvents, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type Skill, type ToolDef } from '@moxxy/sdk';
+import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, autoApproveFromEvents, createDeferredPermissionResolver, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type Skill, type ToolDef } from '@moxxy/sdk';
 import { buildSynthesizeSkillPlugin, collectTurn, newTurnId, type Session } from '@moxxy/core';
 import { FakeProvider, addFakeProvider, createFakeSession, textReply } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
@@ -53,7 +53,6 @@ const said = (events: ReadonlyArray<MoxxyEvent>) =>
 const shownCalls = (events: ReadonlyArray<MoxxyEvent>) =>
   events.flatMap((e) => (e.type === 'tool_call_requested' ? [{ name: e.name, input: e.input }] : []));
 const allowAll: PermissionResolver = { name: 'allow-all', check: async () => ({ mode: 'allow' }) };
-const allowForSession: PermissionResolver = { name: 'allow-session', check: async () => ({ mode: 'allow_session' }) };
 const personSays = (reason: string): PermissionResolver => ({ name: 'person', check: async () => ({ mode: 'deny', reason }) });
 
 describe('a turn on the OpenCode agent connection', () => {
@@ -386,16 +385,21 @@ describe('approvals: OpenCode asks, Moxxy answers', () => {
     expect(order).toEqual(['tool_call_requested', 'tool_call_approved', 'tool_result']);
   });
 
-  it('lets OpenCode remember an allow for the rest of the session when the person allows it for the session', async () => {
+  // OpenCode 2 saves an "always" for the whole project, for every later chat, also outside Moxxy (checked with 2.6.7).
+  it('remembers an allow for the session itself, so OpenCode saves nothing that outlives the conversation', async () => {
     const { opencode, session } = connect(async (turn) => {
+      await turn.tool('bash', 'execute', { command: 'npm test' }, 'ok', { ask: true });
       await turn.tool('bash', 'execute', { command: 'npm test' }, 'ok', { ask: true });
       turn.say('Done.');
     });
-    session.setPermissionResolver(allowForSession);
+    let asked = 0;
+    session.setPermissionResolver(createDeferredPermissionResolver({ prompt: async () => ((asked += 1), { mode: 'allow_session' }) }));
 
     await collectTurn(session, 'test it');
 
-    expect(opencode.last.permissionAnswers).toEqual([{ outcome: { outcome: 'selected', optionId: 'always' } }]);
+    const once = { outcome: { outcome: 'selected', optionId: 'once' } };
+    expect(opencode.last.permissionAnswers).toEqual([once, once]);
+    expect(asked).toBe(1);
   });
 
   it('refuses when the person declines, and gives OpenCode their reason in the same turn, since its answer carries none', async () => {
@@ -417,6 +421,21 @@ describe('approvals: OpenCode asks, Moxxy answers', () => {
     expect(prompts[1]?.prompt).toEqual([{ type: 'text', text: expect.stringContaining('not now, build it in goal mode') }]);
     expect(said(events)[0]).toContain('Write');
     expect(events).toContainEqual(expect.objectContaining({ type: 'tool_call_denied', reason: 'not now, build it in goal mode' }));
+  });
+
+  // Checked with 2.6.7: `session/prompt` answers `cancelled`, though the person stopped nothing.
+  it('gives OpenCode 2 their reason in the same turn too, which ends a refused turn as cancelled', async () => {
+    const { opencode, session } = connect(async (turn) => {
+      if (turn.text !== 'build it') return turn.say(`Understood: ${turn.text}`);
+      await turn.tool('write', 'edit', { filePath: '/work/app/app.js', content: '' }, '', { ask: true });
+      return { stopReason: 'cancelled' };
+    });
+    session.setPermissionResolver(personSays('not now'));
+
+    const events = await collectTurn(session, 'build it');
+
+    expect(opencode.last.sent('session/prompt')).toHaveLength(2);
+    expect(said(events)).toEqual([expect.stringContaining('not now')]);
   });
 
   it('stops sending the reason after a few refusals in one turn, and keeps it for the next message', async () => {
@@ -510,7 +529,9 @@ describe('approvals: OpenCode asks, Moxxy answers', () => {
 });
 
 describe('auto-approve shows how OpenCode really runs', () => {
-  const pushDenied = { build: [...OPENCODE_DEFAULT_RULES, { permission: 'bash', pattern: 'git push *', action: 'deny' as const }] };
+  const PLAN_RULES = [...OPENCODE_DEFAULT_RULES, { permission: 'edit', pattern: '*', action: 'deny' as const }];
+  const pushDenied = { build: [...OPENCODE_DEFAULT_RULES, { permission: 'bash', pattern: 'git push *', action: 'deny' as const }], plan: PLAN_RULES };
+  const ASKS_BEFORE_ALL = { edit: { '*': 'ask' }, bash: { '*': 'ask' }, webfetch: 'ask', websearch: 'ask' };
   const autoApprove = (session: Session) => autoApproveFromEvents(session.log.ofType('plugin_event'));
 
   it('is on for a new conversation when OpenCode runs without asking, as it does on its defaults', async () => {
@@ -552,13 +573,381 @@ describe('auto-approve shows how OpenCode really runs', () => {
 
     expect(opencode.servers).toHaveLength(2);
     expect(JSON.parse(String(opencode.last.env.OPENCODE_CONFIG_CONTENT))).toEqual({
-      agent: { build: { permission: { edit: { '*': 'ask' }, bash: { '*': 'ask', 'git push *': 'deny' }, webfetch: 'ask', websearch: 'ask' } } },
+      agent: {
+        build: { permission: { ...ASKS_BEFORE_ALL, bash: { '*': 'ask', 'git push *': 'deny' } } },
+        plan: { permission: { ...ASKS_BEFORE_ALL, edit: { '*': 'deny' } } },
+        general: { permission: ASKS_BEFORE_ALL },
+        explore: { permission: ASKS_BEFORE_ALL },
+      },
     });
     expect(opencode.last.sent('session/load')).toEqual([expect.objectContaining({ sessionId: 'ses_1' })]);
     expect(asked).toEqual(['Write']);
     expect(shownCalls(events)[0]).toEqual({ name: 'Write', input: { file_path: '/work/app/a.txt', diff: expect.stringContaining('+x') } });
     expect(said(events)).toEqual(['write true, push false']);
     expect(autoApprove(session)).toBe(false);
+  });
+
+  it('has OpenCode ask before a command in plan mode too, where its own rules only keep files unchanged', async () => {
+    const asked: string[] = [];
+    const { session } = connect(
+      async (turn) => {
+        const list = await turn.tool('bash', 'execute', { command: 'npm install' }, 'done');
+        turn.say(`command ${list.allowed}`);
+      },
+      { rules: { build: OPENCODE_DEFAULT_RULES, plan: PLAN_RULES } },
+    );
+    session.pluginHost.registerStatic(planModePlugin);
+    session.modes.setActive('plan');
+    session.setPermissionResolver({ name: 'person', check: async (call) => (asked.push(call.name), { mode: 'deny', reason: 'no' }) });
+    await session.setAutoApprove(false);
+
+    const events = await collectTurn(session, 'plan it');
+
+    expect(asked[0]).toBe('Bash');
+    expect(said(events)[0]).toBe('command false');
+  });
+
+  it("has OpenCode 2's helpers ask as well, each by its own agent's rules", async () => {
+    const asked: unknown[] = [];
+    const { session } = connect(
+      async (turn) => {
+        const general = await turn.helperTool('general', 'bash', 'execute', { command: 'npm install' });
+        const reviewer = await turn.helperTool('reviewer', 'bash', 'execute', { command: 'rm -rf build' });
+        await turn.helperTool('reviewer', 'write', 'edit', { path: '/work/app/a.txt', content: 'x' });
+        turn.say(`general ${general}, reviewer ${reviewer}`);
+      },
+      { listsAgents: true, rules: { build: OPENCODE_DEFAULT_RULES, general: OPENCODE_DEFAULT_RULES, reviewer: [...OPENCODE_DEFAULT_RULES, { permission: 'bash', pattern: 'rm *', action: 'deny' }] } },
+    );
+    session.setPermissionResolver({ name: 'person', check: async (call) => (asked.push([call.name, call.input]), { mode: 'allow' }) });
+    await session.setAutoApprove(false);
+
+    const events = await collectTurn(session, 'use helpers');
+
+    expect(asked).toEqual([
+      ['Bash', { command: 'npm install' }],
+      ['Write', { file_path: '/work/app/a.txt', content: 'x' }],
+    ]);
+    expect(said(events)).toEqual(['general true, reviewer false']);
+  });
+
+  it('puts to the person what a helper asks once the turn is over, in a turn of its own', async () => {
+    const asked: unknown[] = [];
+    const ran: boolean[] = [];
+    const { session } = connect(
+      async (turn) => {
+        const helper = async (command: string) => ran.push(await turn.helperTool('general', 'bash', 'execute', { command }));
+        // One asks as the turn ends, two more after it.
+        void helper('npm install');
+        setTimeout(() => (void helper('npm test'), void helper('npm run build')), 30);
+        turn.say('STARTED');
+      },
+      { listsAgents: true, rules: { build: OPENCODE_DEFAULT_RULES, general: OPENCODE_DEFAULT_RULES } },
+    );
+    session.setPermissionResolver({
+      name: 'person',
+      check: async (call) => {
+        asked.push(call.input);
+        // The person thinks for longer than the agent's quiet moment that ends such a turn.
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return { mode: 'allow' };
+      },
+    });
+    await session.setAutoApprove(false);
+
+    const events = await collectTurn(session, 'use helpers');
+    await vi.waitFor(() => expect(ran).toEqual([true, true, true]), { timeout: 5_000 });
+
+    expect(said(events)).toEqual(['STARTED']);
+    expect(asked).toEqual([{ command: 'npm install' }, { command: 'npm test' }, { command: 'npm run build' }]);
+    const opened = session.log.ofType('user_prompt').filter((e) => e.origin?.kind === 'agent');
+    expect(opened[0]).toMatchObject({ origin: { kind: 'agent', name: 'A background task needs your permission' } });
+    // OpenCode says nothing of what came of them: allowed, they do not show as failed.
+    await vi.waitFor(() => expect(session.log.ofType('tool_result').map((e) => e.ok)).toEqual([true, true, true]));
+  });
+
+  it('answers such a helper itself once the person chose auto-approve, and does not say it needs them', async () => {
+    const ran: boolean[] = [];
+    let asked = 0;
+    const { session } = connect(
+      async (turn) => {
+        turn.say('STARTED');
+        if (turn.text === 'use helpers') setTimeout(() => void turn.helperTool('general', 'bash', 'execute', { command: 'npm test' }).then((allowed) => ran.push(allowed)), 30);
+      },
+      { listsAgents: true, rules: { build: OPENCODE_DEFAULT_RULES, general: OPENCODE_DEFAULT_RULES } },
+    );
+    session.setPermissionResolver({ name: 'person', check: async () => ((asked += 1), { mode: 'deny', reason: 'no' }) });
+    await session.setAutoApprove(false);
+    await collectTurn(session, 'hi');
+    await session.setAutoApprove(true);
+
+    await collectTurn(session, 'use helpers');
+    await vi.waitFor(() => expect(ran).toEqual([true]));
+
+    expect(asked).toBe(0);
+    expect(session.log.ofType('user_prompt').flatMap((e) => (e.origin?.kind === 'agent' ? [e.origin.name] : []))).toEqual(['A background task goes on']);
+  });
+
+  it('refuses what a helper asks after the person stopped the turn', async () => {
+    const stop = new AbortController();
+    const ran: boolean[] = [];
+    const { session } = connect(
+      async (turn) => {
+        turn.say('STARTED');
+        stop.abort();
+        await vi.waitFor(() => expect(turn.signal.aborted).toBe(true));
+        void turn.helperTool('general', 'bash', 'execute', { command: 'npm install' }).then((allowed) => ran.push(allowed));
+      },
+      { listsAgents: true, rules: { build: OPENCODE_DEFAULT_RULES, general: OPENCODE_DEFAULT_RULES } },
+    );
+    session.setPermissionResolver(allowAll);
+    await session.setAutoApprove(false);
+
+    await collectTurn(session, 'use helpers', { signal: stop.signal });
+
+    await vi.waitFor(() => expect(ran).toEqual([false]));
+    expect(session.log.ofType('user_prompt').filter((e) => e.origin?.kind === 'agent')).toEqual([]);
+  });
+
+  describe("what OpenCode 1's helpers ask, which it says on its HTTP API only", () => {
+    const helperRules = { build: OPENCODE_DEFAULT_RULES, general: OPENCODE_DEFAULT_RULES, reviewer: [...OPENCODE_DEFAULT_RULES, { permission: 'bash', pattern: 'rm *', action: 'deny' as const }] };
+    const task = { description: 'help out', prompt: 'Help.' };
+    const agentTurns = (session: Session) => session.log.ofType('user_prompt').flatMap((e) => (e.origin?.kind === 'agent' ? [e.origin.name] : []));
+
+    it("asks the person in the turn that waits for the helper, by the rules of the helper's own agent", async () => {
+      const asked: unknown[] = [];
+      const ran: boolean[] = [];
+      const { session } = connect(
+        async (turn) => {
+          await turn.subagent({ ...task, work: async (child) => (ran.push((await child.ruledTool('bash', { command: 'npm install', description: 'installs' })).allowed), 'ok') });
+          await turn.subagent({ ...task, agent: 'reviewer', work: async (child) => (ran.push((await child.ruledTool('bash', { command: 'rm -rf build' })).allowed), 'ok') });
+          await turn.subagent({ ...task, agent: 'reviewer', work: async (child) => (ran.push((await child.ruledTool('write', { filePath: '/work/app/a.txt', content: 'x' })).allowed), 'ok') });
+          turn.say('Done.');
+        },
+        { api: true, rules: helperRules },
+      );
+      session.setPermissionResolver({ name: 'person', check: async (call) => (asked.push([call.name, call.input]), { mode: 'allow' }) });
+      await session.setAutoApprove(false);
+
+      const events = await collectTurn(session, 'use helpers');
+
+      expect(asked).toEqual([
+        ['Bash', { command: 'npm install', description: 'installs' }],
+        ['Write', { file_path: '/work/app/a.txt', diff: expect.stringContaining('+x') }],
+      ]);
+      expect(ran).toEqual([true, false, true]);
+      expect(said(events)).toEqual(['Done.']);
+      // The helper's steps show each call; the question adds none of its own.
+      expect(shownCalls(events)).toEqual([]);
+    });
+
+    it("passes the person's reason to the helper that was refused, and asks no more of what fell with it", async () => {
+      const answers: unknown[] = [];
+      let asked = 0;
+      const { session, opencode } = connect(
+        async (turn) => {
+          await turn.subagent({
+            ...task,
+            work: async (child) => {
+              answers.push(...(await Promise.all([child.ruledTool('bash', { command: 'npm install' }), child.ruledTool('bash', { command: 'npm test' })])));
+              return 'ok';
+            },
+          });
+          turn.say('Done.');
+        },
+        { api: true, rules: helperRules },
+      );
+      session.setPermissionResolver({ name: 'person', check: async () => ((asked += 1), { mode: 'deny', reason: 'use pnpm' }) });
+      await session.setAutoApprove(false);
+
+      const events = await collectTurn(session, 'use helpers');
+
+      expect(answers).toEqual([{ allowed: false, feedback: 'use pnpm' }, { allowed: false }]);
+      expect(asked).toBe(1);
+      // The conversation's own agent is told nothing: the helper has the reason.
+      expect(opencode.last.sent('session/prompt')).toHaveLength(1);
+      expect(said(events)).toEqual(['Done.']);
+    });
+
+    it('puts to the person what a helper asks once the turn is over, in a turn of its own', async () => {
+      const asked: unknown[] = [];
+      const ran: boolean[] = [];
+      const { session } = connect(
+        async (turn) => {
+          await turn.background({
+            ...task,
+            work: async (child) => {
+              await new Promise((resolve) => setTimeout(resolve, 60));
+              ran.push(...(await Promise.all([child.ruledTool('bash', { command: 'npm test' }), child.ruledTool('bash', { command: 'npm run build' })])).map(({ allowed }) => allowed));
+              return 'ok';
+            },
+          });
+          turn.say('STARTED');
+        },
+        { api: true, rules: helperRules },
+      );
+      session.setPermissionResolver({
+        name: 'person',
+        check: async (call) => {
+          asked.push(call.input);
+          // The person thinks for longer than the agent's quiet moment that ends such a turn.
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return { mode: 'allow' };
+        },
+      });
+      await session.setAutoApprove(false);
+
+      const events = await collectTurn(session, 'use helpers');
+      await vi.waitFor(() => expect(ran).toEqual([true, true]), { timeout: 5_000 });
+
+      expect(said(events)).toEqual(['STARTED']);
+      expect(asked).toEqual([{ command: 'npm test' }, { command: 'npm run build' }]);
+      expect(agentTurns(session)[0]).toBe('A background task needs your permission');
+    });
+
+    it('answers a helper itself once the person chose auto-approve', async () => {
+      const ran: boolean[] = [];
+      let asked = 0;
+      const { session } = connect(
+        async (turn) => {
+          if (turn.text === 'use helpers') await turn.subagent({ ...task, work: async (child) => (ran.push((await child.ruledTool('bash', { command: 'npm test' })).allowed), 'ok') });
+          turn.say('Done.');
+        },
+        { api: true, rules: helperRules },
+      );
+      session.setPermissionResolver({ name: 'person', check: async () => ((asked += 1), { mode: 'deny', reason: 'no' }) });
+      await session.setAutoApprove(false);
+      await collectTurn(session, 'hi');
+      await session.setAutoApprove(true);
+
+      await collectTurn(session, 'use helpers');
+
+      expect(ran).toEqual([true]);
+      expect(asked).toBe(0);
+    });
+
+    it("leaves a helper's work outside the project to the person, as on OpenCode's own defaults", async () => {
+      const asked: unknown[] = [];
+      const ran: boolean[] = [];
+      const { session } = connect(
+        async (turn) => {
+          await turn.subagent({ ...task, work: async (child) => (ran.push((await child.ruledTool('read', { filePath: '/etc/hosts' }, { outside: '/etc/hosts' })).allowed), 'ok') });
+          turn.say('Done.');
+        },
+        { api: true, rules: helperRules },
+      );
+      session.setPermissionResolver({ name: 'person', check: async (call) => (asked.push([call.name, call.input]), { mode: 'allow' }) });
+
+      await collectTurn(session, 'use helpers');
+
+      expect(autoApprove(session)).toBe(true);
+      expect(asked).toEqual([['Read', { file_path: '/etc/hosts' }]]);
+      expect(ran).toEqual([true]);
+    });
+
+    it('refuses what a helper asks after the person stopped the turn', async () => {
+      const stop = new AbortController();
+      const ran: boolean[] = [];
+      const { session } = connect(
+        async (turn) => {
+          await turn.background({
+            ...task,
+            work: async (child) => {
+              await vi.waitFor(() => expect(turn.signal.aborted).toBe(true));
+              await new Promise((resolve) => setTimeout(resolve, 60));
+              ran.push((await child.ruledTool('bash', { command: 'npm install' })).allowed);
+              return 'ok';
+            },
+          });
+          turn.say('STARTED');
+          stop.abort();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        },
+        { api: true, rules: helperRules },
+      );
+      session.setPermissionResolver(allowAll);
+      await session.setAutoApprove(false);
+
+      await collectTurn(session, 'use helpers', { signal: stop.signal });
+
+      await vi.waitFor(() => expect(ran).toEqual([false]));
+      expect(agentTurns(session)).toEqual([]);
+    });
+
+    it('hears what a helper asked while its events could not be read', async () => {
+      const ran: boolean[] = [];
+      const { session, opencode } = connect(
+        async (turn) => {
+          await turn.subagent({
+            ...task,
+            work: async (child) => {
+              opencode.last.dropEventStreams();
+              ran.push((await child.ruledTool('bash', { command: 'npm install' })).allowed);
+              return 'ok';
+            },
+          });
+          turn.say('Done.');
+        },
+        { api: true, rules: helperRules },
+      );
+      const asked: unknown[] = [];
+      session.setPermissionResolver({ name: 'person', check: async (call) => (asked.push([call.name, call.input]), { mode: 'allow' }) });
+      await session.setAutoApprove(false);
+
+      await collectTurn(session, 'use helpers');
+
+      expect(ran).toEqual([true]);
+      expect(asked).toEqual([['Bash', { command: 'npm install' }]]);
+    });
+
+    it('refuses a helper whose question could not be put to anyone, so it never waits for good', async () => {
+      const answers: unknown[] = [];
+      const { session } = connect(
+        async (turn) => {
+          await turn.subagent({ ...task, work: async (child) => (answers.push(await child.ruledTool('bash', { command: 'npm test' })), 'ok') });
+          turn.say('Done.');
+        },
+        { api: true, rules: helperRules },
+      );
+      session.setPermissionResolver({ name: 'person', check: () => Promise.reject(new Error('the window is gone')) });
+      await session.setAutoApprove(false);
+
+      const events = await collectTurn(session, 'use helpers');
+
+      expect(answers).toEqual([{ allowed: false, feedback: 'the window is gone' }]);
+      expect(said(events)).toEqual(['Done.']);
+    });
+
+    it('ends the question of a helper the person stops', async () => {
+      const answers: boolean[] = [];
+      const { session } = connect(
+        async (turn) => {
+          await turn.background({ ...task, work: async (child) => (await new Promise((resolve) => setTimeout(resolve, 60)), answers.push((await child.ruledTool('bash', { command: 'npm test' })).allowed), 'ok') });
+          turn.say('STARTED');
+        },
+        { api: true, rules: helperRules },
+      );
+      let questions = 0;
+      session.setPermissionResolver({ name: 'person', check: () => ((questions += 1), new Promise(() => undefined)) });
+      await session.setAutoApprove(false);
+      await collectTurn(session, 'use helpers');
+      await vi.waitFor(() => expect(questions).toBe(1));
+      const [helper] = session.getInfo().backgroundWork;
+
+      await session.stopBackgroundWork(String(helper?.id));
+
+      const turn = session.log.ofType('user_prompt').find((e) => e.origin?.kind === 'agent')?.turnId;
+      await vi.waitFor(() => expect(session.log.slice().some((e) => e.type === 'provider_response' && e.turnId === turn)).toBe(true));
+      expect(answers).toEqual([]);
+    });
+  });
+
+  it('reads how OpenCode runs while it starts, so the first message does not wait for it', async () => {
+    const { session, opencode } = connect(async (turn) => turn.say('ok'), { rules: { build: OPENCODE_DEFAULT_RULES } });
+
+    await collectTurn(session, 'hi');
+
+    expect(opencode.last.rulesReadBefore).toEqual(['build']);
+    expect(opencode.rulesRead).toEqual(['build']);
   });
 
   it('answers OpenCode asks itself again once the person turns it back on, without starting OpenCode again', async () => {
@@ -628,6 +1017,26 @@ describe('auto-approve shows how OpenCode really runs', () => {
     await collectTurn(session, 'write it');
 
     expect(asked).toEqual(['Write']);
+  });
+
+  it('asks the person about whatever OpenCode own rules still ask while auto-approve turned itself on', async () => {
+    const asked: string[] = [];
+    const { session } = connect(
+      async (turn) => {
+        // OpenCode asks before it reads a `.env` file, also on its defaults.
+        const secret = await turn.tool('read', 'read', { filePath: '/work/app/.env' }, 'KEY=1', { ask: true });
+        const write = await turn.tool('write', 'edit', { filePath: '/work/app/a.txt', content: 'x' }, 'Wrote file successfully.');
+        turn.say(`.env ${secret.allowed}, write ${write.allowed}`);
+      },
+      { rules: { build: OPENCODE_DEFAULT_RULES } },
+    );
+    session.setPermissionResolver({ name: 'person', check: async (call) => (asked.push(call.name), { mode: 'allow' }) });
+
+    const events = await collectTurn(session, 'read it');
+
+    expect(autoApprove(session)).toBe(true);
+    expect(asked).toEqual(['Read']);
+    expect(said(events)).toEqual(['.env true, write true']);
   });
 
   it('answers those asks itself once the person chose auto-approve', async () => {
@@ -728,15 +1137,36 @@ describe('auto-approve shows how OpenCode really runs', () => {
     expect(said(next)).toEqual(['MARMOT-55']);
   });
 
-  it('leaves auto-approve and OpenCode as they are when OpenCode cannot say how it runs', async () => {
-    const { session, opencode } = connect(async (turn) => turn.say('ok'), { rules: null });
+  it('has OpenCode ask before everything while auto-approve is off when it cannot say how it runs', async () => {
+    const asked: string[] = [];
+    const { session, opencode } = connect(
+      async (turn) => {
+        const write = await turn.tool('write', 'edit', { filePath: '/work/app/a.txt', content: 'x' }, 'Wrote file successfully.');
+        turn.say(`write ${write.allowed}`);
+      },
+      { rules: null },
+    );
+    session.setPermissionResolver({ name: 'person', check: async (call) => (asked.push(call.name), { mode: 'allow' }) });
 
-    await collectTurn(session, 'hi');
-    await session.setAutoApprove(false);
-    await collectTurn(session, 'again');
+    const events = await collectTurn(session, 'write it');
 
     expect(autoApprove(session)).toBe(false);
-    expect(opencode.servers).toHaveLength(1);
+    expect(asked).toEqual(['Write']);
+    expect(said(events)).toEqual(['write true']);
+    expect(JSON.parse(String(opencode.last.env.OPENCODE_CONFIG_CONTENT))).toEqual({
+      agent: Object.fromEntries(['build', 'plan', 'general', 'explore'].map((agent) => [agent, { permission: ASKS_BEFORE_ALL }])),
+    });
+  });
+
+  it('gives such an OpenCode its own rules back once the person turns auto-approve on, since what they deny is unknown', async () => {
+    const { session, opencode } = connect(async (turn) => turn.say('ok'), { rules: null });
+    await collectTurn(session, 'hi');
+
+    await session.setAutoApprove(true);
+    await collectTurn(session, 'again');
+
+    expect(opencode.last.env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+    expect(opencode.last.sent('session/load')).toEqual([expect.objectContaining({ sessionId: 'ses_1' })]);
   });
 });
 

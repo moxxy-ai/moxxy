@@ -7,8 +7,9 @@
  * Owns the `session.info` fetch (with the fresh-runner retry), the shared
  * per-session model override (`chatStore` mirror), and the optimistic mode
  * flip. Switching a provider hits `session.setProvider`; picking a model
- * commits `session.setModel`; switching a mode commits `session.setMode` then
- * dispatches the canonical refresh event so every info-derived surface re-reads.
+ * commits `session.setModel`; switching a mode commits `session.setMode`. Both
+ * then dispatch the canonical refresh event so every info-derived surface
+ * re-reads.
  */
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -23,6 +24,12 @@ import { isSwitchingProvider, switchProvider, useAwaitedProvider } from './provi
 import { pushToast } from '../../notices/toast-store';
 
 const SESSION_INFO_RETRY_MS = 250;
+
+/** What the runner last said, and which chat on which connection it was about. */
+interface KnownInfo {
+  readonly source: string;
+  readonly info: SessionInfo | null;
+}
 
 export interface AgentSession {
   readonly catalogWorkspaceId?: string;
@@ -61,13 +68,15 @@ export function useAgentSession(
   disabled: boolean,
   modelOwner?: ModelOwner,
 ): AgentSession {
-  const [sessionInfo, setInfo] = useState<SessionInfo | null>(null);
   const { snapshot } = useConnection(workspaceId);
-  const connectedRefreshKey =
-    snapshot?.phase.phase === 'connected'
-      ? `${snapshot.phase.sessionId}:${snapshot.phase.activeProvider ?? ''}:${snapshot.phase.activeMode ?? ''}`
-      : snapshot?.phase.phase ?? 'missing';
-  const runnerConnected = snapshot?.phase.phase === 'connected';
+  const connected = snapshot?.phase.phase === 'connected' ? snapshot.phase : null;
+  // A new mode or provider is still the same chat on the same connection.
+  const source = `${workspaceId}:${connected ? connected.sessionId : (snapshot?.phase.phase ?? 'missing')}`;
+  const [known, setKnown] = useState<KnownInfo>({ source, info: null });
+  // Dropped while rendering, so not one frame shows another chat's model, and for good: a chat that lost its process
+  // comes back as the same session on a new one, which starts with the defaults.
+  if (known.source !== source) setKnown({ source, info: null });
+  const sessionInfo = known.source === source ? known.info : null;
   const ownsModel = modelOwner !== undefined;
   const catalogWorkspaceId = modelOwner?.catalogWorkspaceId ?? null;
   const { catalog } = useWorkspaceModelCatalog(catalogWorkspaceId);
@@ -78,36 +87,23 @@ export function useAgentSession(
   const awaitedProvider = useAwaitedProvider(workspaceId);
   const ownAgentAnswer = useOwnAgentAnswer(workspaceId, sessionInfo);
 
-  const refresh = (): void => {
-    void api()
-      .invoke('session.info', { workspaceId })
-      .then((raw) => setInfo(raw))
-      .catch(() => {});
-  };
-
+  // Read again at the start and end of every turn and on every change. What is known stands until the answer.
   useEffect(() => {
     let cancelled = false;
     let retryTimer: number | undefined;
-    const scheduleRetry = (fetchInfo: () => void): void => {
-      if (cancelled) return;
-      window.clearTimeout(retryTimer);
-      retryTimer = window.setTimeout(fetchInfo, SESSION_INFO_RETRY_MS);
-    };
-    setInfo(null);
+    let asked = 0;
+    let answered = 0;
     const fetchInfo = (): void => {
-      window.clearTimeout(retryTimer);
-      void api()
-        .invoke('session.info', { workspaceId })
-        .then((raw) => {
-          if (cancelled) return;
-          if (!isSessionInfoReady(raw)) {
-            setInfo(null);
-            scheduleRetry(fetchInfo);
-            return;
-          }
-          setInfo(raw);
-        })
-        .catch(() => scheduleRetry(fetchInfo));
+      const read = ++asked;
+      const take = (raw: SessionInfo | null): void => {
+        // Reads overlap, and an older answer can come after a newer one.
+        if (cancelled || read < answered) return;
+        answered = read;
+        window.clearTimeout(retryTimer);
+        if (isSessionInfoReady(raw)) setKnown({ source, info: raw });
+        else retryTimer = window.setTimeout(fetchInfo, SESSION_INFO_RETRY_MS);
+      };
+      void api().invoke('session.info', { workspaceId }).then(take, () => take(null));
     };
     fetchInfo();
     // Re-fetch when something switched the mode out-of-band (e.g. the Goal
@@ -118,7 +114,7 @@ export function useAgentSession(
       window.clearTimeout(retryTimer);
       window.removeEventListener(SESSION_INFO_REFRESH_EVENT, fetchInfo);
     };
-  }, [workspaceId, disabled, connectedRefreshKey, runnerConnected]);
+  }, [workspaceId, source, disabled, connected?.activeProvider, connected?.activeMode]);
 
   useEffect(() => {
     const provider = info?.activeProvider;
@@ -126,13 +122,14 @@ export function useAgentSession(
     // overwrite it.
     if (!provider || ownsModel) return;
     void applyModelPreference(workspaceId, provider);
-  }, [info?.activeProvider, workspaceId, ownsModel]);
+    // Also after a turn (`disabled`): without a pick, the host may have looked up a model for that turn alone.
+  }, [info?.activeProvider, workspaceId, ownsModel, disabled]);
 
   const onMode = (next: string): void => {
     // Optimistic flip so the picker updates instantly — the IPC fires a
     // fire-and-forget RPC, then the refresh below confirms. Without this the
     // value visibly snaps back to the old one for a beat.
-    setInfo((cur) => (cur ? { ...cur, activeMode: next } : cur));
+    setKnown((cur) => (cur.info ? { ...cur, info: { ...cur.info, activeMode: next } } : cur));
     void (async () => {
       try {
         await api().invoke('session.setMode', { workspaceId, mode: next });
@@ -180,7 +177,7 @@ export function useAgentSession(
     }
     chatStore.setModel(workspaceId, model, contextWindow ?? null);
     setModelPreference(workspaceId, provider, model, contextWindow ?? null);
-    refresh();
+    window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT));
   };
 
   const modes = info?.modes ?? [];

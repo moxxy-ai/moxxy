@@ -69,6 +69,7 @@ export interface InteractiveSessionProps {
    * accessor because the registry is populated during `bootstrap`.
    */
   readonly getChannels?: () => ReadonlyArray<ChannelDef>;
+  /** Only a model the person named: without one, turns run on the session's own, for the provider it is really on. */
   readonly model?: string;
   /**
    * Optional version string surfaced in the logo + session-info panel.

@@ -30,6 +30,13 @@ export interface PermissionPresentation {
   readonly sessionScope: { readonly inputKeys: ReadonlyArray<string> };
 }
 
+/** The tools that only look, with the inputs that say where: an agent's own search names the folder `path`, Moxxy's `cwd`. */
+const LOOKS: ReadonlyMap<string, { readonly keys: ReadonlyArray<string>; readonly title: string; readonly action: string }> = new Map([
+  ['Read', { keys: ['file_path'], title: 'Read this file?', action: 'read this file' }],
+  ['Glob', { keys: ['path', 'cwd'], title: 'List files here?', action: 'list files here' }],
+  ['Grep', { keys: ['path', 'cwd'], title: 'Search files here?', action: 'search files here' }],
+]);
+
 /** Translate an internal tool request into the decision the user is making. */
 export function describePermissionRequest(
   call: PendingToolCall,
@@ -64,30 +71,31 @@ export function describePermissionRequest(
     };
   }
 
-  if (call.name === 'Read' || call.name === 'Glob' || call.name === 'Grep') {
-    const key = call.name === 'Read' ? 'file_path' : 'cwd';
-    const target = stringInput(input, key, workspace);
-    const action =
-      call.name === 'Read'
-        ? 'read this file'
-        : call.name === 'Glob'
-          ? 'list files here'
-          : 'search files here';
+  const look = LOOKS.get(call.name);
+  if (look) {
+    const key = look.keys.find((candidate) => typeof input[candidate] === 'string');
+    const location = key === undefined ? workspace : stringInput(input, key, workspace);
+    // Moxxy's own look-only tools ask only about what lies outside, also where a
+    // link in the workspace leads; an agent may ask about any place.
+    const asksAnywhere = ctx.toolPermission !== undefined && ctx.toolPermission.workspace === undefined;
+    const outside = !asksAnywhere || relativeInside(location, workspace) === null;
     return {
-      title: 'Access outside this workspace?',
-      action: `Moxxy wants to ${action}.`,
+      title: outside ? 'Access outside this workspace?' : look.title,
+      action: `Moxxy wants to ${look.action}.`,
       targetLabel: 'Location',
-      target: displayPath(target, workspace),
-      impact: `This can reveal files that are not part of ${workspaceName}.`,
+      target: displayPath(location, workspace),
+      impact: outside
+        ? `This can reveal files that are not part of ${workspaceName}.`
+        : 'This only reads. Nothing on disk changes.',
       sessionLabel: 'allow this location for this run',
-      sessionScope: { inputKeys: [key] },
+      sessionScope: { inputKeys: look.keys },
     };
   }
 
   const inputKeys = Object.keys(input).sort();
   return {
     title: 'Allow this action?',
-    action: terminalSafeText(ctx.toolDescription ?? `Moxxy wants to use ${call.name}.`, 160),
+    action: terminalSafeText(ctx.toolDescription?.trim() || `Moxxy wants to use ${call.name}.`, 160),
     targetLabel: 'Action',
     target: terminalSafeText(call.name, 80),
     impact: 'This optional capability needs your approval before it can continue.',
@@ -176,11 +184,15 @@ function presentKeys(input: Record<string, unknown>, keys: ReadonlyArray<string>
 
 function displayPath(candidate: string, workspace: string): string {
   if (!path.isAbsolute(candidate)) return terminalSafeText(candidate, 240);
-  const fromWorkspace = path.relative(workspace, candidate);
-  if (fromWorkspace === '' || (!fromWorkspace.startsWith(`..${path.sep}`) && fromWorkspace !== '..')) {
-    return terminalSafeText(fromWorkspace || '.', 240);
-  }
-  return terminalSafeText(candidate, 240);
+  return terminalSafeText(relativeInside(candidate, workspace) ?? candidate, 240);
+}
+
+/** The path as seen from the workspace (`.` for its root), or null when it lies outside. */
+function relativeInside(candidate: string, workspace: string): string | null {
+  const relative = path.relative(workspace, path.resolve(workspace, candidate));
+  // An absolute answer is another drive on Windows.
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+  return relative || '.';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

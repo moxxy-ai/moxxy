@@ -22,10 +22,10 @@ export interface ModelOption extends ModelChoice {
 
 export type ApplyModelResult =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: 'unknown-provider' | 'not-connected'; readonly message: string };
+  | { readonly ok: false; readonly reason: 'unknown-provider' | 'not-connected' | 'refused'; readonly message: string };
 
-/** The session surface model switching needs (a core Session satisfies it). */
-export type ModelSwitchSession = Pick<ClientSession, 'providers'> &
+/** The session surface model switching needs (a core Session and a runner's client satisfy it). */
+export type ModelSwitchSession = Pick<ClientSession, 'providers' | 'setActiveProvider'> &
   Pick<SessionLike, 'readyProviders' | 'credentialResolver'>;
 
 const SEPARATOR = '::';
@@ -84,16 +84,29 @@ function setupHint(provider: string): string {
 }
 
 /**
- * Make `choice.provider` the active provider (resolving its credentials and
- * dropping the cached client, exactly like the TUI picker). The model itself is
- * per-turn (`runTurn({ model })`), so the caller passes `choice.model` on.
+ * Put the conversation on another provider, with its credentials; rejects when
+ * it can't be. A client joined to a runner leaves it to the runner, which alone
+ * holds the keys. In the session's own process the cached client is dropped, or
+ * the fresh credentials would not reach it.
+ */
+export async function switchProvider(session: ModelSwitchSession, name: string): Promise<void> {
+  if (session.setActiveProvider) return session.setActiveProvider(name);
+  const config = session.credentialResolver ? await session.credentialResolver(name) : {};
+  const def = session.providers.list().find((p) => p.name === name);
+  if (def) session.providers.replace(def);
+  session.providers.setActive(name, config);
+}
+
+/**
+ * Make `choice.provider` the active provider, exactly like the TUI picker. The
+ * model itself is per-turn (`runTurn({ model })`), so the caller passes
+ * `choice.model` on.
  */
 export async function applyModelChoice(
   session: ModelSwitchSession,
   choice: ModelChoice,
 ): Promise<ApplyModelResult> {
-  const def = session.providers.list().find((p) => p.name === choice.provider);
-  if (!def) {
+  if (!session.providers.list().some((p) => p.name === choice.provider)) {
     return { ok: false, reason: 'unknown-provider', message: `unknown provider: ${choice.provider}` };
   }
   if (session.providers.getActiveName() === choice.provider) return { ok: true };
@@ -104,8 +117,10 @@ export async function applyModelChoice(
       message: `${choice.provider} isn't connected. Run \`${setupHint(choice.provider)}\` then restart the channel.`,
     };
   }
-  const config = session.credentialResolver ? await session.credentialResolver(choice.provider) : {};
-  session.providers.replace(def);
-  session.providers.setActive(choice.provider, config);
+  try {
+    await switchProvider(session, choice.provider);
+  } catch (err) {
+    return { ok: false, reason: 'refused', message: err instanceof Error ? err.message : String(err) };
+  }
   return { ok: true };
 }

@@ -48,12 +48,14 @@ export const InputBox: React.FC<InputBoxProps> = ({ model, modeBadge, yolo, voic
   if (voicePhase && voicePhase !== 'idle') {
     return <VoiceInputBox phase={voicePhase} model={model} modeBadge={modeBadge} {...input} />;
   }
-  if (yolo) {
-    return <YoloInputBox model={model} modeBadge={modeBadge} {...input} />;
-  }
+  // One tree with auto-approve on and off: it may change while the person writes,
+  // and a prompt in another tree would start over, empty.
   return (
     <Box flexDirection="column" width="100%">
-      <PromptInput {...input} surface />
+      {yolo ? <TopEdge label={YOLO_LABEL} accent={Colors.busy} /> : null}
+      <Box flexDirection="column" width="100%" {...(yolo ? borderBelowEdge(Colors.busy) : {})}>
+        <PromptInput {...input} surface={!yolo} />
+      </Box>
       {model || modeBadge ? <BottomBadge model={model} modeBadge={modeBadge} /> : null}
     </Box>
   );
@@ -68,23 +70,10 @@ const VoiceInputBox: React.FC<{ phase: Exclude<VoicePhase, 'idle'> } & Omit<Inpu
   const isRecording = phase === 'recording';
   const accent = isRecording ? Colors.danger : Colors.busy;
   const label = isRecording ? VOICE_REC_LABEL : VOICE_TRANSCRIBE_LABEL;
-  const term = process.stdout.columns ?? 80;
-  const innerWidth = Math.max(label.length + 4, term - 2);
-  const dashesBefore = Math.max(1, innerWidth - label.length - RIGHT_PAD);
   return (
     <Box flexDirection="column" width="100%">
-      <Box>
-        <Text color={accent}>{'┌' + '─'.repeat(dashesBefore)}</Text>
-        <Text backgroundColor={accent} color="black" bold>{label}</Text>
-        <Text color={accent}>{'─'.repeat(RIGHT_PAD) + '┐'}</Text>
-      </Box>
-      <Box
-        flexDirection="column"
-        width="100%"
-        borderStyle={Border.style}
-        borderColor={accent}
-        borderTop={false}
-      >
+      <TopEdge label={label} accent={accent} />
+      <Box flexDirection="column" width="100%" {...borderBelowEdge(accent)}>
         <PromptInput {...input} />
       </Box>
       {model || modeBadge ? <BottomBadge model={model} modeBadge={modeBadge} /> : null}
@@ -93,38 +82,23 @@ const VoiceInputBox: React.FC<{ phase: Exclude<VoicePhase, 'idle'> } & Omit<Inpu
 };
 
 /**
- * YOLO variant: top edge is hand-drawn so the `YOLO` label can sit IN
- * the border line. The rest of the box uses Ink's normal rounded
- * border with the top edge disabled.
+ * The top edge is hand-drawn so the label can sit IN the border line. The rest
+ * of the box uses Ink's normal border with the top edge disabled.
  */
-const YoloInputBox: React.FC<Omit<InputBoxProps, 'yolo'>> = ({
-  model,
-  modeBadge,
-  ...input
-}) => {
+const TopEdge: React.FC<{ label: string; accent: string }> = ({ label, accent }) => {
   const term = process.stdout.columns ?? 80;
-  const innerWidth = Math.max(YOLO_LABEL.length + 4, term - 2);
-  const dashesBefore = Math.max(1, innerWidth - YOLO_LABEL.length - RIGHT_PAD);
+  const innerWidth = Math.max(label.length + 4, term - 2);
+  const dashesBefore = Math.max(1, innerWidth - label.length - RIGHT_PAD);
   return (
-    <Box flexDirection="column" width="100%">
-      <Box>
-        <Text color={Colors.busy}>{'┌' + '─'.repeat(dashesBefore)}</Text>
-        <Text backgroundColor={Colors.busy} color="black" bold>{YOLO_LABEL}</Text>
-        <Text color={Colors.busy}>{'─'.repeat(RIGHT_PAD) + '┐'}</Text>
-      </Box>
-      <Box
-        flexDirection="column"
-        width="100%"
-        borderStyle={Border.style}
-        borderColor={Colors.busy}
-        borderTop={false}
-      >
-        <PromptInput {...input} />
-      </Box>
-      {model || modeBadge ? <BottomBadge model={model} modeBadge={modeBadge} /> : null}
+    <Box>
+      <Text color={accent}>{'┌' + '─'.repeat(dashesBefore)}</Text>
+      <Text backgroundColor={accent} color="black" bold>{label}</Text>
+      <Text color={accent}>{'─'.repeat(RIGHT_PAD) + '┐'}</Text>
     </Box>
   );
 };
+
+const borderBelowEdge = (accent: string) => ({ borderStyle: Border.style, borderColor: accent, borderTop: false });
 
 const BottomBadge: React.FC<{ model?: string; modeBadge?: string }> = ({ model, modeBadge }) => (
   <Box justifyContent="flex-end">

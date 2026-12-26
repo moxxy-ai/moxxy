@@ -29,7 +29,10 @@ export const OPENCODE_SERVER_PASSWORD_ENV = 'OPENCODE_SERVER_PASSWORD';
 /** OpenCode 1.19's switch for subagents that work on after its turn (`task` with `background: true`). */
 export const OPENCODE_BACKGROUND_SUBAGENTS_ENV = 'OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS';
 export const OPENCODE_MODELS_ARGS = ['models'] as const;
+/** One agent's settings, its rules among them, by its name (OpenCode 1). */
 export const OPENCODE_DEBUG_AGENT_ARGS = ['debug', 'agent'] as const;
+/** Every agent's settings at once (OpenCode 2, which has no `debug agent`). */
+export const OPENCODE_DEBUG_AGENTS_ARGS = ['debug', 'agents'] as const;
 export const OPENCODE_DEBUG_CONFIG_ARGS = ['debug', 'config'] as const;
 export const OPENCODE_AUTH_LIST_ARGS = ['auth', 'list'] as const;
 export const OPENCODE_AUTH_LOGIN_ARGS = ['auth', 'login'] as const;

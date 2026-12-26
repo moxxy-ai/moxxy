@@ -32,6 +32,7 @@ import {
 } from '@moxxy/sdk';
 import { HISTORY_PAGE_MAX_CHARS, asToolCallId, assertDefined } from '@moxxy/sdk';
 import type {
+  AgentApprovalDecision,
   AssistantMessageEvent,
   UserPromptAttachment,
   CommandOutput,
@@ -2168,6 +2169,78 @@ describe("the agent's background work (protocol v29)", () => {
     expect(await desktop.stopBackgroundWork('gone')).toBe(false);
     expect(provider.stopped.map((stop) => stop.workId)).toEqual(['b1', 'gone']);
     expect(provider.running.has('b1')).toBe(false);
+  });
+});
+
+describe('a question in a turn the agent started by itself', () => {
+  /** An agent that asks before each turn's change and keeps what it was answered; the host lets nothing through. */
+  async function serveAsking() {
+    const answers: AgentApprovalDecision[] = [];
+    const provider = new FakeAgentProvider(async function* (req) {
+      answers.push(await req.host.approve({ callId: `write-${answers.length}`, name: 'Write', input: { file_path: 'a.txt' } }));
+      yield { type: 'message', text: 'ok' };
+    });
+    const { session, socketPath } = await serve(provider);
+    session.setPermissionResolver({ name: 'host', check: async () => ({ mode: 'deny', reason: 'asked on the host' }) });
+    /** The agent goes on by itself; resolves with what its question was answered. */
+    const goOn = async (): Promise<AgentApprovalDecision | undefined> => {
+      const before = answers.length;
+      provider.startAgentTurn(String(session.id), 'A background task needs your permission');
+      await waitFor(() => answers.length > before);
+      return answers.at(-1);
+    };
+    return { session, socketPath, goOn };
+  }
+
+  async function attachAnswering(socketPath: string, role: string) {
+    const remote = await attach(socketPath, role);
+    const asked: Array<string | undefined> = [];
+    remote.setPermissionResolver({
+      name: role,
+      check: async (_call, ctx) => {
+        asked.push(ctx.turnId);
+        return { mode: 'allow' };
+      },
+    });
+    // Answered after the resolver was announced: the runner knows by then that this client answers questions.
+    await remote.stopBackgroundWork('none');
+    return { remote, asked };
+  }
+
+  it('goes to the client whose turn ran last', async () => {
+    const { session, socketPath, goOn } = await serveAsking();
+    const desktop = await attachAnswering(socketPath, 'desktop');
+    const terminal = await attachAnswering(socketPath, 'tui');
+    for await (const _event of desktop.remote.runTurn('write a file')) void _event;
+
+    expect(await goOn()).toEqual({ allow: true });
+
+    const own = session.log.ofType('user_prompt').at(-1);
+    expect(own?.origin?.kind).toBe('agent');
+    expect(desktop.asked.at(-1)).toBe(own?.turnId);
+    expect(terminal.asked).toEqual([]);
+  });
+
+  it('goes to another client once that one is gone', async () => {
+    const { socketPath, goOn } = await serveAsking();
+    const first = await attachAnswering(socketPath, 'desktop');
+    for await (const _event of first.remote.runTurn('write a file')) void _event;
+    await first.remote.close();
+    const again = await attachAnswering(socketPath, 'desktop');
+
+    expect(await goOn()).toEqual({ allow: true });
+    expect(again.asked).toHaveLength(1);
+  });
+
+  it('stays with the host when the last turn was its own', async () => {
+    const { session, socketPath, goOn } = await serveAsking();
+    const desktop = await attachAnswering(socketPath, 'desktop');
+    for await (const _event of desktop.remote.runTurn('write a file')) void _event;
+    for await (const _event of session.runTurn('from the host')) void _event;
+    desktop.asked.length = 0;
+
+    expect(await goOn()).toEqual({ allow: false, reason: 'asked on the host' });
+    expect(desktop.asked).toEqual([]);
   });
 });
 

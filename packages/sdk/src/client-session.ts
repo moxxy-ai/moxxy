@@ -97,6 +97,9 @@ export interface ClientSession extends SessionLike {
   readonly synthesizers: SynthesizersClientView;
   readonly requirements: RequirementsClientView;
   readonly permissions: PermissionsClientView;
+  /** Have the runner switch the conversation's provider: only it holds the keys. Resolves once
+   *  it has, rejects with why it can't. Optional: a client that holds the session itself has none. */
+  setActiveProvider?(name: string): Promise<void>;
   /** Switch the conversation's auto-approve (read it from `getInfo().autoApprove`).
    *  Optional: a client of a runner without the shared switch has none. */
   setAutoApprove?(enabled: boolean): Promise<void>;

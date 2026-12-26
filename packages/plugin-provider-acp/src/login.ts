@@ -4,6 +4,7 @@ import { moxxyOwnVariables, readCliVersion } from '@moxxy/agent-connection-kit';
 import { spawnExecutableTarget, type ExecutableTarget } from '@moxxy/sdk/server';
 import type { ProviderAuthContext, ProviderOAuthResult, ProviderOAuthStatus } from '@moxxy/sdk';
 import {
+  OPENCODE_DEBUG_AGENTS_ARGS,
   OPENCODE_DEBUG_AGENT_ARGS,
   OPENCODE_DEBUG_CONFIG_ARGS,
   OPENCODE_AUTH_LIST_ARGS,
@@ -17,7 +18,7 @@ import {
   OPENCODE_STANDALONE_FLAG,
 } from './constants.js';
 import { opencodeHasSharedServer, opencodeTarget } from './executable.js';
-import type { OpenCodeRule, ReadAgentMcpServers, ReadAgentRules } from './rules.js';
+import { rulesOfAgent, rulesOfAgents, type ReadAgentMcpServers, type ReadAgentRules } from './rules.js';
 import { openCodeMcpServersFrom } from './opencode-mcp-sources.js';
 
 export type OpenCodeState = 'signed-in' | 'missing' | 'error';
@@ -115,39 +116,43 @@ export async function listOpenCodeModels(executable = resolveOpenCodeExecutable(
     .filter((line) => MODEL_ID.test(line));
 }
 
-/** The rules of one of the person's OpenCode agents (`opencode debug agent <name>`), read where the conversation runs. */
+/**
+ * The rules of the person's OpenCode agents, read where the conversation runs.
+ * OpenCode 2 prints those of every agent (`debug agents`), OpenCode 1 those of
+ * one by its name (`debug agent build`). Each refuses the other's command at
+ * once, so both are asked together, whatever version runs.
+ */
 export function readOpenCodeRules(executable = resolveOpenCodeExecutable()): ReadAgentRules {
-  return async ({ cwd, agent }) => {
-    const result = await runCommandImpl(executable, [...OPENCODE_DEBUG_AGENT_ARGS, agent], { cwd });
-    if (result.error || result.code !== 0) return undefined;
-    try {
-      const { permission } = JSON.parse(result.stdout) as { permission?: unknown };
-      return Array.isArray(permission) ? permission.filter(isRule) : undefined;
-    } catch {
-      return undefined;
-    }
+  return async ({ cwd, agents }) => {
+    const [every, ...named] = await Promise.all([
+      printedJson(executable, OPENCODE_DEBUG_AGENTS_ARGS, cwd),
+      ...agents.map((agent) => printedJson(executable, [...OPENCODE_DEBUG_AGENT_ARGS, agent], cwd)),
+    ]);
+    const byName = agents.flatMap((agent, i) => {
+      const rules = rulesOfAgent(named[i]);
+      return rules ? [[agent, rules] as const] : [];
+    });
+    return new Map([...byName, ...rulesOfAgents(every)]);
   };
 }
 
 /** The person's own MCP servers that are on, from the config OpenCode resolves in `cwd` (`opencode debug config`). */
 export function readOpenCodeMcpServers(executable = resolveOpenCodeExecutable()): ReadAgentMcpServers {
   return async ({ cwd }) => {
-    const result = await runCommandImpl(executable, [...OPENCODE_DEBUG_CONFIG_ARGS], { cwd });
-    if (result.error || result.code !== 0) return undefined;
-    try {
-      return openCodeMcpServersFrom(JSON.parse(result.stdout));
-    } catch {
-      return undefined;
-    }
+    const config = await printedJson(executable, OPENCODE_DEBUG_CONFIG_ARGS, cwd);
+    return config === undefined ? undefined : openCodeMcpServersFrom(config);
   };
 }
 
-function isRule(value: unknown): value is OpenCodeRule {
-  const rule = value as Partial<OpenCodeRule> | null;
-  return (
-    typeof rule === 'object' && rule !== null && typeof rule.permission === 'string' && typeof rule.pattern === 'string'
-    && (rule.action === 'allow' || rule.action === 'ask' || rule.action === 'deny')
-  );
+/** The JSON an OpenCode command prints in `cwd`; `undefined` when it fails or prints something else. */
+async function printedJson(executable: string, args: readonly string[], cwd: string): Promise<unknown> {
+  const result = await runCommandImpl(executable, args, { cwd });
+  if (result.error || result.code !== 0) return undefined;
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    return undefined;
+  }
 }
 
 export async function opencodeLogin(ctx: ProviderAuthContext): Promise<ProviderOAuthResult> {

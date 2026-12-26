@@ -315,6 +315,32 @@ describe("OpenCode 2's subagents", () => {
   });
 });
 
+describe('a call the agent only asks about, as OpenCode 2 does for a subagent of its own', () => {
+  const ask = { toolCallId: 'call_9', title: 'npm test', kind: 'execute' as const, status: 'pending' as const, rawInput: { command: 'npm test' } };
+
+  it('is closed at the end of the turn with what the person decided, since the agent reports nothing more of it', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.callFor(ask);
+    t.decided('call_9', true);
+    t.callFor({ ...ask, toolCallId: 'call_10' });
+    t.decided('call_10', false);
+
+    expect(t.finish()).toEqual([
+      { type: 'tool_result', callId: 'call_9', ok: true, output: 'Allowed. It goes on in the background.' },
+      { type: 'tool_result', callId: 'call_10', ok: false, error: 'Not allowed, so it did not run.' },
+    ]);
+  });
+
+  it('is left to the agent once it reports it', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.callFor(ask);
+    t.decided('call_9', true);
+    t.update({ sessionUpdate: 'tool_call_update', toolCallId: 'call_9', status: 'in_progress', kind: 'execute', title: 'npm test', rawInput: { command: 'npm test' } });
+
+    expect(t.finish()).toEqual([]);
+  });
+});
+
 describe('ACP presentation across agents', () => {
   it('displays the actual before/after diff when an agent supplies no OpenCode metadata', () => {
     const t = new AcpTurnTranslator('mcp_moxxy_', '/repo');

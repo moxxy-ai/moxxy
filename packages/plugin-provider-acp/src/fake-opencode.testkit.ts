@@ -17,7 +17,7 @@ import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/typ
 import { readLines } from '@moxxy/agent-connection-kit';
 import type { AcpConnection } from './acp-session.js';
 import type { AcpContentBlock, AcpPermissionOutcome, AcpToolKind, AcpUsage } from './protocol.js';
-import type { OpenCodeRule } from './rules.js';
+import type { AgentRules, OpenCodeRule } from './rules.js';
 
 export interface FakeModel {
   readonly id: string;
@@ -29,11 +29,12 @@ export interface FakeOpenCodeDefaults {
   readonly mode?: string;
   readonly models?: ReadonlyArray<FakeModel>;
   /**
-   * The rules `opencode debug agent <name>` reports, per agent; `null` when
-   * OpenCode cannot say. By default the person set OpenCode to ask before
-   * edits and commands.
+   * The rules OpenCode reports, per agent; `null` when it cannot say. By
+   * default the person set OpenCode to ask before edits and commands.
    */
   readonly rules?: Readonly<Record<string, ReadonlyArray<OpenCodeRule>>> | null;
+  /** Every agent's rules are read at once, as OpenCode 2 reports them; else only those of the agents asked for. */
+  readonly listsAgents?: boolean;
   /** Names of the person's own OpenCode skills, announced with its commands as a session opens. */
   readonly ownSkills?: ReadonlyArray<string>;
   /** The person's home folder, whose skill folders OpenCode reads itself; none by default. */
@@ -42,7 +43,8 @@ export interface FakeOpenCodeDefaults {
   readonly mcpServers?: ReadonlyArray<string>;
   /**
    * Serve OpenCode's HTTP API beside ACP, as `opencode acp --port` does with
-   * background subagents on: its event stream and session abort, behind a password.
+   * background subagents on, behind a password: its event stream, session
+   * abort, its agents' rules, and what its subagents ask.
    */
   readonly api?: boolean;
 }
@@ -127,6 +129,12 @@ export interface FakeTurn {
   background(task: FakeBackgroundTask): Promise<string>;
   /** OpenCode's `task` tool as it runs by default: the turn waits for the subagent, whose steps only the HTTP API reports. */
   subagent(task: FakeSubagentTask): Promise<void>;
+  /**
+   * What an OpenCode 2 subagent does, which works on after the turn: by the
+   * rules of its own agent OpenCode may ask about it, as the conversation's
+   * session, and it reports nothing else. Resolves with whether it ran.
+   */
+  helperTool(agent: string, name: string, kind: AcpToolKind, input: Record<string, unknown>): Promise<boolean>;
 }
 
 export interface FakeSubagentTask {
@@ -148,7 +156,19 @@ export interface FakeChild {
   /** Aborted when its session is aborted (`POST /session/{id}/abort`, or the conversation's session cancelled). */
   readonly signal: AbortSignal;
   tool(name: string, input: Record<string, unknown>, output: string): void;
+  /**
+   * A tool the rules of the subagent's own agent decide about. OpenCode 1 asks
+   * on the HTTP API only and waits for the answer there; refused with words,
+   * the subagent reads them (`feedback`).
+   */
+  ruledTool(name: string, input: Record<string, unknown>, opts?: { readonly outside?: string }): Promise<{ readonly allowed: boolean; readonly feedback?: string }>;
   say(text: string): void;
+}
+
+/** What a subagent of OpenCode 1 asks, as `permission.asked` and `GET /permission` give it. */
+interface FakeAsk {
+  readonly info: { readonly id: string; readonly sessionID: string; readonly permission: string; readonly patterns: ReadonlyArray<string>; readonly metadata: Record<string, unknown>; readonly always: ReadonlyArray<string>; readonly tool: { readonly messageID: string; readonly callID: string } };
+  readonly settle: (answer: { readonly allowed: boolean; readonly feedback?: string }) => void;
 }
 
 /** A turn OpenCode starts by itself: its ACP updates arrive outside any `session/prompt`. */
@@ -157,7 +177,8 @@ export interface FakeOwnTurn {
   think(text: string): void;
 }
 
-export type OpenCodeScene = (turn: FakeTurn) => Promise<void | { readonly error: { readonly code: number; readonly message: string } }>;
+/** How a turn ends other than well: with an error, or, as OpenCode 2 ends one whose ask was refused, as cancelled. */
+export type OpenCodeScene = (turn: FakeTurn) => Promise<void | { readonly error: { readonly code: number; readonly message: string } } | { readonly stopReason: 'cancelled' }>;
 
 const DEFAULT_MODELS: ReadonlyArray<FakeModel> = [
   { id: 'opencode/big-pickle' },
@@ -191,11 +212,12 @@ export class FakeOpenCode {
   };
 
   /** What Moxxy reads to learn how OpenCode runs. */
-  readonly readRules = async (opts: { readonly cwd: string; readonly agent: string }): Promise<ReadonlyArray<OpenCodeRule> | undefined> => {
-    this.rulesRead.push(opts.agent);
-    const { rules } = this.defaults;
-    if (rules === null) return undefined;
-    return rules ? rules[opts.agent] : ASKING_RULES;
+  readonly readRules = async ({ agents }: { readonly cwd: string; readonly agents: ReadonlyArray<string> }): Promise<AgentRules> => {
+    this.rulesRead.push(...agents);
+    const { rules, listsAgents = false } = this.defaults;
+    if (rules === null) return new Map();
+    if (!rules) return new Map(agents.map((agent) => [agent, ASKING_RULES]));
+    return new Map(Object.entries(rules).filter(([agent]) => listsAgents || agents.includes(agent)));
   };
 
   readonly rulesRead: string[] = [];
@@ -213,6 +235,8 @@ export class FakeOpenCodeServer {
   readonly requests: Array<{ readonly method: string; readonly params: Record<string, unknown> }> = [];
   readonly sessions = new Map<string, FakeSession>();
   readonly connection: AcpConnection;
+  /** The agents whose rules Moxxy had asked for when it started this one. */
+  readonly rulesReadBefore: ReadonlyArray<string>;
   /** How Moxxy answered each permission ask, in order. */
   readonly permissionAnswers: AcpPermissionOutcome[] = [];
   closed = false;
@@ -230,6 +254,11 @@ export class FakeOpenCodeServer {
   /** Subagent sessions still working, by id: aborting one stops it. */
   private readonly children = new Map<string, { readonly parent: string; readonly stop: AbortController }>();
   private childCount = 0;
+  /** What subagents ask on the HTTP API and wait for, by the ask's id. */
+  private readonly asks = new Map<string, FakeAsk>();
+  private askCount = 0;
+  /** How Moxxy answered them, in order. */
+  readonly askReplies: Array<Record<string, unknown>> = [];
   /** Every HTTP request Moxxy made, as `METHOD /path`, and how many were refused for a wrong password. */
   readonly httpRequests: string[] = [];
   refusedHttp = 0;
@@ -241,6 +270,7 @@ export class FakeOpenCodeServer {
     readonly cwd: string,
     readonly env: Readonly<Record<string, string>>,
   ) {
+    this.rulesReadBefore = [...opencode.rulesRead];
     readLines(this.fromMoxxy, (line) => void this.receive(line));
     this.connection = {
       readable: this.toMoxxy,
@@ -275,6 +305,12 @@ export class FakeOpenCodeServer {
     return this.streams.size;
   }
 
+  /** The event streams break off; Moxxy has to connect again. */
+  dropEventStreams(): void {
+    for (const stream of this.streams) stream.end();
+    this.streams.clear();
+  }
+
   /** One event on every open stream, shaped as OpenCode 1.19 sends it. */
   emit(type: string, properties: Record<string, unknown>): void {
     for (const stream of this.streams) if (!stream.writableEnded) stream.write(`data: ${JSON.stringify({ type, properties })}\n\n`);
@@ -302,7 +338,51 @@ export class FakeOpenCodeServer {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end('true');
       return;
     }
+    if (req.method === 'GET' && url.pathname === '/agent') {
+      const { rules } = this.opencode.defaults;
+      if (rules === null) return void res.writeHead(500).end();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(Object.entries(rules ?? {}).map(([name, permission]) => ({ name, mode: 'all', permission }))));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/permission') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify([...this.asks.values()].map(({ info }) => info)));
+      return;
+    }
+    const reply = /^\/permission\/([^/]+)\/reply$/.exec(url.pathname);
+    if (req.method === 'POST' && reply) {
+      let body = '';
+      req.on('data', (chunk: Buffer) => (body += String(chunk)));
+      req.on('end', () => {
+        const known = this.replyToAsk(decodeURIComponent(reply[1] ?? ''), JSON.parse(body) as { reply: string; message?: string });
+        res.writeHead(known ? 200 : 404, { 'Content-Type': 'application/json' }).end(String(known));
+      });
+      return;
+    }
     res.writeHead(404).end();
+  }
+
+  /** OpenCode 1.19 takes one refusal as the answer to everything else that subagent asks; only the refused call gets the words. */
+  private replyToAsk(id: string, answer: { readonly reply: string; readonly message?: string }): boolean {
+    const ask = this.asks.get(id);
+    if (!ask) return false;
+    this.askReplies.push({ ...answer });
+    const settle = (settled: FakeAsk, result: { readonly allowed: boolean; readonly feedback?: string }) => {
+      this.asks.delete(settled.info.id);
+      this.emit('permission.replied', { sessionID: settled.info.sessionID, requestID: settled.info.id, reply: answer.reply });
+      settled.settle(result);
+    };
+    settle(ask, { allowed: answer.reply !== 'reject', ...(answer.message ? { feedback: answer.message } : {}) });
+    if (answer.reply === 'reject') for (const other of [...this.asks.values()]) if (other.info.sessionID === ask.info.sessionID) settle(other, { allowed: false });
+    return true;
+  }
+
+  /** A subagent asks and waits: on the event stream, and in the list of what waits. */
+  private askFromChild(sessionID: string, callID: string, permission: string, metadata: Record<string, unknown>): Promise<{ readonly allowed: boolean; readonly feedback?: string }> {
+    return new Promise((settle) => {
+      const info = { id: `per_${++this.askCount}`, sessionID, permission, patterns: ['*'], metadata, always: ['*'], tool: { messageID: `msg_${callID}`, callID } };
+      this.asks.set(info.id, { info, settle });
+      this.emit('permission.asked', info);
+    });
   }
 
   /** OpenCode 1.19 cancels the background subagents of a session it is told to cancel. */
@@ -491,14 +571,16 @@ export class FakeOpenCodeServer {
     // OpenCode settles its tools long after a prompt arrives (it saves the
     // message and builds the system prompt first); a re-read in flight lands.
     await session.reading;
+    let stopReason = 'end_turn';
     try {
       const outcome = await Promise.race([this.opencode.scene(this.turn(session, prompt, text, stop.signal, (u) => (usage = u))), stopped]);
       if (outcome && outcome !== 'stopped' && 'error' in outcome) throw Object.assign(new Error(outcome.error.message), { code: outcome.error.code });
+      if (outcome && outcome !== 'stopped' && 'stopReason' in outcome) ({ stopReason } = outcome);
     } finally {
       this.active = undefined;
     }
     if (stop.signal.aborted) return { stopReason: 'cancelled', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, _meta: {} };
-    return { stopReason: 'end_turn', usage, _meta: {} };
+    return { stopReason, usage, _meta: {} };
   }
 
   private turn(session: FakeSession, prompt: ReadonlyArray<AcpContentBlock>, text: string, signal: AbortSignal, setUsage: (usage: AcpUsage) => void): FakeTurn {
@@ -525,7 +607,7 @@ export class FakeOpenCodeServer {
         const announced = kind === 'execute' ? { cwd: session.cwd } : {};
         this.update(session, { sessionUpdate: 'tool_call', toolCallId, title: name, kind, status: 'pending', locations: [], rawInput: announced });
         let answer: AcpPermissionOutcome | undefined;
-        const ruled = this.ruleFor(session, name, input);
+        const ruled = this.ruleFor(session.mode, name, input);
         const asks = opts.ask === true || ruled === 'ask';
         // OpenCode 1.18 asks about a change while the call is pending, and about anything else once it runs.
         const running = () => this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress', kind, title, locations: [], rawInput: input });
@@ -542,17 +624,8 @@ export class FakeOpenCodeServer {
           return { allowed: false };
         }
         if (asks) {
-          answer = (await this.request('session/request_permission', {
-            sessionId: session.id,
-            // OpenCode 1.18 asks about a change with the file and its diff, not the tool's own input.
-            toolCall: { toolCallId, title, kind, status: 'pending', locations: [], rawInput: kind === 'edit' ? changeAsked(input) : input },
-            options: [
-              { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
-              { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
-              { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
-            ],
-          })) as AcpPermissionOutcome;
-          this.permissionAnswers.push(answer);
+          // OpenCode 1.18 asks about a change with the file and its diff, not the tool's own input.
+          answer = await this.askPermission(session, { toolCallId, title, kind, status: 'pending', locations: [], rawInput: kind === 'edit' ? changeAsked(input) : input });
           const chosen = answer.outcome.outcome === 'selected' ? answer.outcome.optionId : 'reject';
           if (chosen === 'reject') {
             const rejected = 'The user rejected permission to use this specific tool call.';
@@ -567,6 +640,12 @@ export class FakeOpenCodeServer {
         }
         this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', title, content: [{ type: 'content', content: { type: 'text', text: output } }], rawOutput: { output, metadata: { truncated: false } } });
         return { allowed: true, ...(answer ? { answer } : {}) };
+      },
+      helperTool: async (agent, name, kind, input) => {
+        const ruled = this.ruleFor(agent, name, input);
+        if (ruled !== 'ask') return ruled !== 'deny';
+        // OpenCode 2 names the tool of a subagent's call apart from the title it gives it.
+        return allows(await this.askPermission(session, { toolCallId: `call_helper_${++calls}`, name, title: `helps: ${String(input.command ?? input.path)}`, kind, status: 'pending', locations: [], rawInput: input }));
       },
       callMoxxyTool: async (name, args) => {
         const toolCallId = `call_${session.id}_${++calls}`;
@@ -631,6 +710,21 @@ export class FakeOpenCodeServer {
         emit({ status: 'running', input: toolInput, time: { start: 1 } });
         emit({ status: 'completed', input: toolInput, output, metadata: {}, title: name, time: { start: 1, end: 2 } });
       },
+      ruledTool: async (name, toolInput, opts = {}) => {
+        const callID = `call_${id}_${parts + 1}`;
+        const partId = `prt_${id}_${++parts}`;
+        const emit = (state: Record<string, unknown>) => this.emit('message.part.updated', { sessionID: id, part: { type: 'tool', tool: name, callID, sessionID: id, id: partId, state } });
+        emit({ status: 'pending', input: {}, raw: '' });
+        emit({ status: 'running', input: toolInput, time: { start: 1 } });
+        const ruled = this.ruleFor(input.subagent_type, name, toolInput);
+        const change = name === 'write' || name === 'edit';
+        let answer: { readonly allowed: boolean; readonly feedback?: string } = { allowed: ruled !== 'deny' };
+        if (answer.allowed && opts.outside !== undefined) answer = await this.askFromChild(id, callID, 'external_directory', outsideAsked(name === 'bash', toolInput, opts.outside));
+        if (answer.allowed && ruled === 'ask') answer = await this.askFromChild(id, callID, change ? 'edit' : name, change ? changeAsked(toolInput) : toolInput);
+        if (answer.allowed) emit({ status: 'completed', input: toolInput, output: 'done', metadata: {}, title: name, time: { start: 1, end: 2 } });
+        else emit({ status: 'error', input: toolInput, error: 'The user rejected permission to use this specific tool call.', time: { start: 1, end: 2 } });
+        return answer;
+      },
       say: (text) => part({ type: 'text', text, time: { start: 1, end: 2 } }),
     };
     const run = async (): Promise<string | undefined> => {
@@ -684,20 +778,17 @@ export class FakeOpenCodeServer {
     this.emit('session.idle', { sessionID: session.id });
   }
 
-  /**
-   * What the rules Moxxy handed this OpenCode (`OPENCODE_CONFIG_CONTENT`, the
-   * agent's own permissions, last matching pattern wins) say about a call.
-   */
-  /** OpenCode 1.18's `external_directory` ask, as its ACP agent sends it: a command names its folders, a file its parent. */
+  /** OpenCode 1.18's `external_directory` ask, as its ACP agent sends it. */
   private async askOutside(session: FakeSession, toolCallId: string, kind: AcpToolKind, input: Record<string, unknown>, outside: string): Promise<boolean> {
-    const parentDir = kind === 'execute' ? outside : outside.slice(0, outside.lastIndexOf('/'));
-    const rawInput =
-      kind === 'execute'
-        ? { command: input.command, directories: [outside], patterns: [`${outside}/*`] }
-        : { filepath: outside, parentDir };
+    const rawInput = outsideAsked(kind === 'execute', input, outside);
+    const title = kind === 'execute' ? input.command : rawInput.parentDir;
+    return allows(await this.askPermission(session, { toolCallId, title, kind: 'other', status: 'pending', locations: [{ path: outside }], rawInput }));
+  }
+
+  private async askPermission(session: FakeSession, toolCall: Record<string, unknown>): Promise<AcpPermissionOutcome> {
     const answer = (await this.request('session/request_permission', {
       sessionId: session.id,
-      toolCall: { toolCallId, title: kind === 'execute' ? input.command : parentDir, kind: 'other', status: 'pending', locations: [{ path: outside }], rawInput },
+      toolCall,
       options: [
         { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
         { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
@@ -705,13 +796,17 @@ export class FakeOpenCodeServer {
       ],
     })) as AcpPermissionOutcome;
     this.permissionAnswers.push(answer);
-    return answer.outcome.outcome === 'selected' && answer.outcome.optionId !== 'reject';
+    return answer;
   }
 
-  private ruleFor(session: FakeSession, tool: string, input: Record<string, unknown>): string | undefined {
+  /**
+   * What the rules Moxxy handed this OpenCode (`OPENCODE_CONFIG_CONTENT`, the
+   * agent's own permissions, last matching pattern wins) say about a call.
+   */
+  private ruleFor(agent: string, tool: string, input: Record<string, unknown>): string | undefined {
     const content = this.env.OPENCODE_CONFIG_CONTENT;
     if (!content) return undefined;
-    const permissions = (JSON.parse(content) as { agent?: Record<string, { permission?: Record<string, unknown> }> }).agent?.[session.mode]?.permission;
+    const permissions = (JSON.parse(content) as { agent?: Record<string, { permission?: Record<string, unknown> }> }).agent?.[agent]?.permission;
     if (!permissions) return undefined;
     const key = tool === 'write' || tool === 'edit' || tool === 'patch' ? 'edit' : tool;
     const rule = permissions[key];
@@ -744,6 +839,17 @@ function changeAsked(input: Record<string, unknown>): Record<string, unknown> {
   const file = String(input.filePath);
   const after = String(input.content ?? input.newString ?? '');
   return { filepath: file, diff: `Index: ${file}\n--- ${file}\n+++ ${file}\n@@ -0,0 +1 @@\n+${after}\n` };
+}
+
+/** What OpenCode says of work outside the project: a command names its folders, a file its parent. */
+function outsideAsked(command: boolean, input: Record<string, unknown>, outside: string): Record<string, unknown> {
+  return command
+    ? { command: input.command, directories: [outside], patterns: [`${outside}/*`] }
+    : { filepath: outside, parentDir: outside.slice(0, outside.lastIndexOf('/')) };
+}
+
+function allows(answer: AcpPermissionOutcome): boolean {
+  return answer.outcome.outcome === 'selected' && answer.outcome.optionId !== 'reject';
 }
 
 function wildcard(pattern: string): RegExp {

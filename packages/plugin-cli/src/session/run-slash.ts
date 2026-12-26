@@ -17,7 +17,8 @@ export interface SlashDeps {
   modeName: string;
   setSystemNotice: (msg: string | null) => void;
   setOverlay: React.Dispatch<React.SetStateAction<Overlay>>;
-  setYolo: React.Dispatch<React.SetStateAction<boolean>>;
+  /** Flip the conversation's auto-approve; resolves to what is in force then. */
+  toggleAutoApprove: () => Promise<boolean>;
   setPicker: React.Dispatch<React.SetStateAction<Picker>>;
   queueRef: React.MutableRefObject<Array<{ text: string; attachments: UserPromptAttachment[] }>>;
   setQueueCount: React.Dispatch<React.SetStateAction<number>>;
@@ -172,16 +173,7 @@ export function runSlash(cmd: string, deps: SlashDeps): void {
       return startGoal(deps, args);
     case 'auto-approve':
     case 'yolo':
-      deps.setYolo((y) => {
-        const next = !y;
-        deps.setSystemNotice(
-          next
-            ? '⚠ auto-approve ON — every tool call is allowed for the rest of this run'
-            : 'auto-approve OFF — action approvals will resume',
-        );
-        return next;
-      });
-      return;
+      return toggleAutoApprove(deps);
     default:
       deps.setSystemNotice(`unknown command: ${cmd}   (try /help)`);
       return;
@@ -218,6 +210,23 @@ function runRegisteredCommand(
     }
   })();
   return true;
+}
+
+function toggleAutoApprove(deps: SlashDeps): void {
+  void deps
+    .toggleAutoApprove()
+    .then((on) =>
+      deps.setSystemNotice(
+        on
+          ? '⚠ auto-approve ON — every tool call is allowed for the rest of this run'
+          : 'auto-approve OFF — action approvals will resume',
+      ),
+    )
+    .catch((err) =>
+      deps.setSystemNotice(
+        `failed to switch auto-approve: ${err instanceof Error ? err.message : String(err)}`,
+      ),
+    );
 }
 
 function handleQueue(deps: SlashDeps): void {
