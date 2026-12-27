@@ -18,7 +18,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Socket } from 'node:net';
@@ -158,7 +158,9 @@ export class RunnerSupervisor extends EventEmitter {
    */
   async setCwd(cwd: string | null): Promise<void> {
     if (this.cwd === cwd) return;
+    const moves = !isSameFolder(this.cwd, cwd);
     this.cwd = cwd;
+    if (!moves) return;
     // A runner left alive between attempts would otherwise be re-attached in
     // the OLD directory, so stop it even when no link is up.
     if (this.session || this.child) {
@@ -953,4 +955,14 @@ function protocolIncompatiblePhase(msg: string): ConnectionPhase {
     detail: msg,
     hint: 'This app version needs a newer moxxy CLI. Update the CLI (or reinstall the app) to continue.',
   };
+}
+
+/** Whether two paths lead to one folder: a chat records the real path of a project that was opened through a link. */
+function isSameFolder(one: string | null, other: string | null): boolean {
+  if (one === null || other === null) return false;
+  try {
+    return realpathSync.native(one) === realpathSync.native(other);
+  } catch {
+    return false;
+  }
 }
