@@ -21,6 +21,7 @@ function fileWith(text: string): string {
 describe('what a command printed, as text to read', () => {
   it('has no colours, titles or cursor moves', () => {
     expect(commandOutput('\u001b[32mready\u001b[0m in 5 ms\u001b[2K\n\u001b]0;dev server\u0007done\n')).toBe('ready in 5 ms\ndone\n');
+    expect(commandOutput('\u001b]2;C:\\work - dev\u001b\\ready at \u001b]8;;http://localhost:5173/\u0007localhost\u001b]8;;\u0007\n')).toBe('ready at localhost\n');
   });
 
   it('shows a progress line as it stands now, and Windows line ends as plain ones', () => {
