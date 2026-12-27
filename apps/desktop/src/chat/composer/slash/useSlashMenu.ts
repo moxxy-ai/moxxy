@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { CommandInfo } from '../../command-palette/types';
 import type { MentionKey } from '../useComposerMentions';
-import { slashInvocation, slashOptions, slashQuery, type SlashOption, type SlashSource } from './slash-commands';
+import { slashInvocation, slashOptions, slashQuery, startingRow, type SlashOption, type SlashSource } from './slash-commands';
 import { useSlashWorkflows } from './useSlashWorkflows';
 
 /** What a composer knows of its session; the menu reads the workflows itself. */
@@ -54,8 +54,8 @@ export function useSlashMenu(
   }, [query]);
 
   const open = query !== null && options.length > 0 && !dismissed;
-  // Typing more narrows the list, so the highlight goes back to its top.
-  const active = highlight.query === query ? Math.min(highlight.index, options.length - 1) : 0;
+  // Typing more narrows the list, so the highlight starts over.
+  const active = highlight.query === query ? Math.min(highlight.index, options.length - 1) : startingRow(options, query ?? '');
 
   /** What an option does, with the words typed after it (none when it was picked from the menu). */
   const run = (option: SlashOption, rest: string): void => {

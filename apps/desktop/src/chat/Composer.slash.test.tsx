@@ -54,11 +54,11 @@ afterEach(() => {
   __setApiOverride(null);
 });
 
-function renderComposer(props: Partial<Parameters<typeof Composer>[0]> = {}) {
+function renderComposer(props: Partial<Parameters<typeof Composer>[0]> = {}, session: Partial<SessionInfo> = {}) {
   const onMode = vi.fn();
   const onSend = vi.fn();
   const agent: AgentSession = {
-    info,
+    info: { ...info, ...session },
     selectedModel: null,
     modes: ['default', 'plan', 'goal', 'research'],
     onMode,
@@ -135,6 +135,18 @@ describe('Composer slash menu', () => {
     const { input } = renderComposer();
 
     type(input, '/comp');
+    enter(input);
+
+    await waitFor(() => expect(sent('session.runCommand')).toEqual([{ workspaceId: WORKSPACE, name: 'compact', args: '' }]));
+    expect(input.value).toBe('');
+  });
+
+  it('runs the action the word names in full, whatever skill starts with that word', async () => {
+    const skills = [{ id: 'user/compact-notes', name: 'compact-notes', description: 'Shorten my notes' }];
+    const { input } = renderComposer({}, { skills });
+
+    type(input, '/compact');
+    expect(screen.getByRole('option', { selected: true }).textContent).toContain('/compact');
     enter(input);
 
     await waitFor(() => expect(sent('session.runCommand')).toEqual([{ workspaceId: WORKSPACE, name: 'compact', args: '' }]));

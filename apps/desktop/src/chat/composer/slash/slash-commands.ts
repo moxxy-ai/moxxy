@@ -156,6 +156,16 @@ export function slashOptions(source: SlashSource, query: string): SlashOption[] 
   ];
 }
 
+/** Whether `word` is the option's whole name, or another name it goes by. */
+function isCalled(option: SlashOption, word: string): boolean {
+  return [option.name, ...option.aliases].some((name) => name.toLowerCase() === word.toLowerCase());
+}
+
+/** The row highlighted before the arrows move: what the word names in full, else the first. A skill is called by its @ mention. */
+export function startingRow(options: ReadonlyArray<SlashOption>, query: string): number {
+  return Math.max(0, options.findIndex((option) => option.section !== 'Skills' && isCalled(option, query)));
+}
+
 /**
  * A typed line that names a mode or an action and gives it words
  * (`/goal ship it`). A skill is called by its @ mention, and anything else
@@ -167,9 +177,7 @@ export function slashInvocation(
 ): { readonly option: SlashOption; readonly rest: string } | null {
   const typed = /^\/([\p{L}\p{N}_-]+)\s+([\s\S]*)$/u.exec(draft);
   if (!typed) return null;
-  const word = (typed[1] ?? '').toLowerCase();
-  const option = [...modeOptions(source), ...actionOptions(source)].find(
-    (candidate) => candidate.name.toLowerCase() === word || candidate.aliases.some((alias) => alias.toLowerCase() === word),
-  );
+  const word = typed[1] ?? '';
+  const option = [...modeOptions(source), ...actionOptions(source)].find((candidate) => isCalled(candidate, word));
   return option ? { option, rest: (typed[2] ?? '').trim() } : null;
 }
