@@ -222,6 +222,7 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
   // Read beside the plugins: right after a computer starts, a virus scanner
   // checks every file, and over a hundred skills would add seconds at the end.
   const skillsWithPlugins = startSkillDiscovery({
+    cwd: opts.cwd,
     projectDir: config.skills?.projectDir ?? defaultProjectSkillsDir(opts.cwd),
     userDir: config.skills?.userDir ?? defaultUserSkillsDir(),
     builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,

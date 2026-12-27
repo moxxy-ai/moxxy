@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { moxxyHome } from '@moxxy/sdk/server';
 import { mergeConfigs } from './merge.js';
+import { withProjectSkillFolders } from './project-skill-folders.js';
 import { moxxyConfigSchema, type MoxxyConfig } from './schema.js';
 import { hashConfigFile, isConfigTrusted, trustConfig } from './config-trust.js';
 import {
@@ -109,7 +110,10 @@ export async function loadConfig(opts: LoadConfigOptions): Promise<LoadedConfig>
     const projectPath = await findUpward(opts.cwd, CONFIG_NAMES);
     if (projectPath) {
       const loaded = await loadGuarded(projectPath, { allowExecutable, opts, warn, skipped });
-      if (loaded) lower.push({ scope: 'project', path: projectPath, config: loaded });
+      if (loaded) {
+        const config = await withProjectSkillFolders(loaded, { file: projectPath, cwd: opts.cwd, warn });
+        lower.push({ scope: 'project', path: projectPath, config });
+      }
     }
   }
 

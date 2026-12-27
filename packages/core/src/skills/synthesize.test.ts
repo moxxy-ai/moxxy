@@ -32,8 +32,8 @@ const draftReply = (): ReadonlyArray<ProviderEvent> => [
 
 let tmp: string;
 
-const newSessionWithProvider = (provider: InlineProvider) => {
-  const session = new Session({ cwd: '/tmp', silent: true });
+const newSessionWithProvider = (provider: InlineProvider, cwd = '/tmp') => {
+  const session = new Session({ cwd, silent: true });
   const providerPlugin = definePlugin({
     name: 'shim',
     providers: [
@@ -256,7 +256,7 @@ describe('reading a skill', () => {
 
 describe('skill folders read again before a turn', () => {
   async function sessionWithSkillSavedLater(rescanBeforeTurns: boolean): Promise<Session> {
-    const session = newSessionWithProvider(new InlineProvider([]));
+    const session = newSessionWithProvider(new InlineProvider([]), path.join(tmp, 'project'));
     session.pluginHost.registerStatic(
       buildSynthesizeSkillPlugin(session, { userDir: path.join(tmp, 'user'), projectDir: path.join(tmp, 'project'), rescanBeforeTurns }),
     );
@@ -271,6 +271,18 @@ describe('skill folders read again before a turn', () => {
     await session.refreshSkills?.();
 
     expect(session.skills.byName('weekly-report')).toBeDefined();
+  });
+
+  it('keeps the links of the project inside it, as at the start of the chat', async () => {
+    const session = await sessionWithSkillSavedLater(true);
+    await fs.mkdir(path.join(tmp, 'private', 'mine'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'private', 'mine', 'SKILL.md'), '---\nname: mine\ndescription: d\n---\nbody\n');
+    await fs.symlink(path.join(tmp, 'private', 'mine'), path.join(tmp, 'project', 'mine'), 'junction');
+
+    await session.refreshSkills?.();
+
+    expect(session.skills.byName('weekly-report')).toBeDefined();
+    expect(session.skills.byName('mine')).toBeUndefined();
   });
 
   it('reads nothing again unless asked to, since the rescan replaces skills registered in memory alone', async () => {

@@ -240,6 +240,7 @@ export function buildSynthesizeSkillPlugin(
   const rescan = async (): Promise<number> => {
     const { discoverSkills } = await import('./loader.js');
     const discovered = await discoverSkills({
+      cwd: session.cwd,
       projectDir: opts.projectDir ?? defaultProjectSkillsDir(session.cwd),
       userDir: opts.userDir ?? defaultUserSkillsDir(),
       ...(opts.builtinDir ? { builtinDir: opts.builtinDir } : {}),

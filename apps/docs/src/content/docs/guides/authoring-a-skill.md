@@ -42,8 +42,15 @@ skills:
     - ~/work/team-skills
 ```
 
-In `~/.moxxy/skills`, `./.moxxy/skills` and the folders of `extraDirs`, a skill can be a link to a
-file or a folder kept elsewhere. Moxxy skips a link to a whole disk.
+A skill can also be a link to a file or a folder:
+
+- In your own folders (`~/.moxxy/skills`, and `extraDirs` outside the project) the link can lead anywhere
+  except to a whole disk.
+- In a project's folders it leads only inside that project: its git repository, or the working
+  folder when there is none.
+
+A `moxxy.config.yaml` in a project names skill folders of that project. For skills your team keeps
+next to its projects, list their folder in `extraDirs` in your own `~/.moxxy/config.yaml`.
 
 A skill you save or change while a chat is open counts from your next message in it.
 
@@ -67,8 +74,8 @@ folders is shown once: the copy the agent loads, by the order above. The home `~
 Moxxy ignores files named `._*.md` in both the Skills view and the agent. macOS can create these
 files to store metadata when copying a skill. Keep the skill itself in a file such as `design.md`.
 
-A file whose frontmatter fails the limits below is skipped by the agent; the desktop Skills view
-lists it with the reason. `allowed-tools` may be a list or one string (`Read Grep`, `Read, Bash(git:*)`),
+A file whose frontmatter fails the limits below is skipped by the agent, and so is a project's link that
+leads out of the project; the desktop Skills view lists both with the reason. `allowed-tools` may be a list or one string (`Read Grep`, `Read, Bash(git:*)`),
 as the Agent Skills format writes it. `triggers` and `tags` may be a list or one string too. Fields
 Moxxy does not know, such as `metadata:` with fields of its own, are left alone.
 

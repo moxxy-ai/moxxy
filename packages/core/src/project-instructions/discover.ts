@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { repositoryRoot } from '@moxxy/sdk/server';
 
 /** Checked in this order in every folder; the first non-empty one is used (Codex's rule, CLAUDE.md as fallback). */
 export const INSTRUCTION_FILE_NAMES = ['AGENTS.override.md', 'AGENTS.md', 'CLAUDE.md'] as const;
@@ -52,22 +53,8 @@ async function hasText(file: string): Promise<boolean> {
 
 /** `cwd` and its parents up to the repository root, root first; only `cwd` when no root is found. */
 async function foldersFromRoot(cwd: string): Promise<string[]> {
-  const chain: string[] = [];
-  let dir = cwd;
-  for (;;) {
-    chain.unshift(dir);
-    if (await exists(path.join(dir, '.git'))) return chain;
-    const parent = path.dirname(dir);
-    if (parent === dir) return [cwd];
-    dir = parent;
-  }
-}
-
-async function exists(file: string): Promise<boolean> {
-  try {
-    await fs.stat(file);
-    return true;
-  } catch {
-    return false;
-  }
+  const root = (await repositoryRoot(cwd)) ?? cwd;
+  const chain = [cwd];
+  while (chain[0] !== root) chain.unshift(path.dirname(chain[0]!));
+  return chain;
 }

@@ -386,6 +386,101 @@ describe('discoverSkills: folders other agents share (.agents/skills, .claude/sk
   });
 });
 
+describe('discoverSkills: links in a project', () => {
+  const at = (...parts: string[]) => path.join(tmp, ...parts);
+  const repo = (...parts: string[]) => at('repo', ...parts);
+  const link = async (from: string, to: string) => {
+    await fs.mkdir(path.dirname(from), { recursive: true });
+    await fs.symlink(to, from, 'junction');
+  };
+  const folderSkill = async (dir: string, name = path.basename(dir)) => {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: d\n---\nbody`);
+  };
+  /** The skills a chat in `cwd` gets, from the folders a chat reads. */
+  const load = async (cwd = repo(), opts: Parameters<typeof discoverSkills>[0] = {}) =>
+    (
+      await discoverSkills({
+        cwd,
+        projectDir: path.join(cwd, '.moxxy', 'skills'),
+        sharedProjectDirs: defaultSharedProjectSkillsDirs(cwd),
+        userDir: at('home', '.moxxy', 'skills'),
+        logger: silentLogger,
+        ...opts,
+      })
+    ).map((s) => s.frontmatter.name).sort();
+
+  beforeEach(async () => {
+    await fs.mkdir(repo('.git'), { recursive: true });
+    await folderSkill(at('private', 'mine'));
+  });
+
+  it('lead to skills kept elsewhere in the project', async () => {
+    await folderSkill(repo('team', 'review'));
+    await link(repo('.moxxy', 'skills', 'review'), repo('team', 'review'));
+    // How `npx skills` installs one skill for several agents.
+    await folderSkill(repo('.agents', 'skills', 'shared'));
+    await link(repo('.claude', 'skills', 'shared'), repo('.agents', 'skills', 'shared'));
+
+    expect(await load()).toEqual(['review', 'shared']);
+  });
+
+  it('lead nowhere outside it, and the skills beside such a link load', async () => {
+    for (const agent of ['moxxy', 'claude', 'agents']) {
+      await folderSkill(repo(`.${agent}`, 'skills', `own-${agent}`));
+      await link(repo(`.${agent}`, 'skills', 'out'), at('private', 'mine'));
+    }
+    if (symlinkedFiles) {
+      await fs.symlink(at('private', 'mine', 'SKILL.md'), repo('.moxxy', 'skills', 'flat.md'));
+      await fs.mkdir(repo('.agents', 'skills', 'file'));
+      await fs.symlink(at('private', 'mine', 'SKILL.md'), repo('.agents', 'skills', 'file', 'SKILL.md'));
+    }
+
+    expect(await load()).toEqual(['own-agents', 'own-claude', 'own-moxxy']);
+  });
+
+  it('hold for a skills folder that is a link itself', async () => {
+    await folderSkill(repo('.agents', 'skills', 'shared'));
+    await link(repo('.claude', 'skills'), repo('.agents', 'skills'));
+    await link(repo('.moxxy', 'skills'), at('private'));
+
+    expect(await load()).toEqual(['shared']);
+  });
+
+  it('reach the whole repository from a chat in one of its folders', async () => {
+    await folderSkill(repo('skills', 'common'));
+    await link(repo('packages', 'a', '.moxxy', 'skills', 'common'), repo('skills', 'common'));
+
+    expect(await load(repo('packages', 'a'))).toEqual(['common']);
+  });
+
+  it('stay in the working folder outside a repository', async () => {
+    await folderSkill(at('plain', 'kept', 'near'));
+    await link(at('plain', '.moxxy', 'skills', 'near'), at('plain', 'kept', 'near'));
+    await link(at('plain', '.moxxy', 'skills', 'out'), at('private', 'mine'));
+
+    expect(await load(at('plain'))).toEqual(['near']);
+  });
+
+  it("do not limit the person's own folders, nor a plugin linked into the project", async () => {
+    await link(at('home', '.moxxy', 'skills', 'mine'), at('private', 'mine'));
+    await folderSkill(at('elsewhere', 'team'));
+    await link(at('extra', 'team'), at('elsewhere', 'team'));
+    await folderSkill(at('dev', 'plugin', 'skills', 'packaged'));
+    await link(repo('node_modules', 'plugin'), at('dev', 'plugin'));
+
+    expect(await load(repo(), { extraDirs: [at('extra')], pluginDirs: [repo('node_modules', 'plugin', 'skills')] })).toEqual(['mine', 'packaged', 'team']);
+  });
+
+  it('hold in every folder of the project the config adds', async () => {
+    await folderSkill(repo('more', 'added'));
+    await link(repo('more', 'out'), at('private', 'mine'));
+
+    expect(await load(repo(), { extraDirs: [repo('more')] })).toEqual(['added']);
+    expect(await load(repo(), { userDir: repo('more') })).toEqual(['added']);
+  });
+});
+
 describe('reading many skills', () => {
   /** Counts how many skill files are open at once; every read still goes to the disk. */
   const watchReads = () => {
