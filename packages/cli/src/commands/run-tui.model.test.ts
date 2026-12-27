@@ -77,8 +77,10 @@ function terminal(): RenderOptions {
 // developer's, and the status line takes its width: a wide one shows the tokens left.
 vi.spyOn(process.stdout, 'write').mockReturnValue(true);
 Object.defineProperty(process.stdout, 'columns', { value: 120, configurable: true });
-// A run listens for Ctrl+C until its process ends, and this process goes on.
+// A run listens for Ctrl+C until its process ends, and ends it a few seconds
+// after it closed at the latest. This process goes on.
 vi.spyOn(process, 'once').mockReturnThis();
+vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
 /** The files of the conversations a test opened. */
 const files = vi.spyOn(SessionPersistence.prototype, 'attach');
 
