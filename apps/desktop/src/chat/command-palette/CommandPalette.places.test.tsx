@@ -25,7 +25,15 @@ beforeEach(() => {
   __setApiOverride({
     invoke: vi.fn(async (command: string) =>
       command === 'session.info'
-        ? { commands: [{ name: 'compact', description: 'Compact context' }] }
+        ? {
+            commands: [
+              { name: 'compact', description: 'Compact context' },
+              { name: 'exit', description: 'Leave moxxy' },
+              { name: 'help', description: 'Show the commands available here' },
+              { name: 'pair', description: 'Pair a chat', channels: ['telegram'] },
+              { name: 'review', description: 'Review the changes', channels: ['tui', 'desktop'] },
+            ],
+          }
         : null,
     ),
     subscribe: () => () => undefined,
@@ -87,6 +95,16 @@ describe('CommandPalette places', () => {
     expect(locked).toBeDisabled();
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(onPlace).not.toHaveBeenCalled();
+  });
+
+  it('offers the actions meant for a window, as the slash menu does', async () => {
+    const { field } = renderPalette();
+    expect(await screen.findByRole('option', { name: /Review/ })).toBeTruthy();
+    for (const action of [/^Exit/, /^Help/, /^Pair/]) {
+      expect(screen.queryByRole('option', { name: action })).toBeNull();
+    }
+    fireEvent.change(field, { target: { value: 'pair' } });
+    expect(screen.queryByRole('option', { name: /Pair/ })).toBeNull();
   });
 
   it('is only actions when it is given no places', async () => {

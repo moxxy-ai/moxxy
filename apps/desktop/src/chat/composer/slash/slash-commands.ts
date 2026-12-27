@@ -8,6 +8,7 @@ import { mentionOptions } from '@moxxy/client-core';
 import type { SkillInfo } from '@moxxy/sdk';
 import { humanize } from '../../command-palette/steppers';
 import type { CommandInfo } from '../../command-palette/types';
+import { windowCommands } from '../../command-palette/window-commands';
 import { modeMeta } from '../../modes/mode-meta';
 
 export type SlashAction =
@@ -53,9 +54,6 @@ export interface SlashSource {
   readonly workflows: ReadonlyArray<SlashWorkflow>;
 }
 
-/** Actions of the terminal client that do nothing in a window: it has no process to quit, and the menu is its help. */
-const NOT_HERE: ReadonlySet<string> = new Set(['exit', 'help']);
-const CHANNEL = 'desktop';
 /** Skills shown before a word narrows them, so the actions under them stay in reach. */
 const SKILLS_UNFILTERED = 6;
 const SKILLS_FILTERED = 8;
@@ -85,9 +83,6 @@ function modeOptions(source: SlashSource): SlashOption[] {
 }
 
 function actionOptions(source: SlashSource): SlashOption[] {
-  const commands = source.commands.filter(
-    (command) => !NOT_HERE.has(command.name) && (!command.channels || command.channels.includes(CHANNEL)),
-  );
   return [
     {
       section: 'Actions',
@@ -98,7 +93,7 @@ function actionOptions(source: SlashSource): SlashOption[] {
       active: source.autoApprove,
       action: { kind: 'auto-approve' },
     },
-    ...commands.map((command): SlashOption => ({
+    ...windowCommands(source.commands).map((command): SlashOption => ({
       section: 'Actions',
       name: command.name,
       aliases: command.aliases ?? [],

@@ -105,7 +105,7 @@ Every other place is reached two ways, and both read one list,
 | Way in | Where |
 |---|---|
 | Account menu | The row at the foot of the sidebar. It lists every place, the command palette and the keyboard shortcuts. |
-| Command palette | ⌘K / Ctrl+K, from any view. It lists the same places and the current run's actions, and it finds what is inside a place by its own name. |
+| Command palette | ⌘K / Ctrl+K, from any view. It lists the same places and the current run's actions, and it finds what is inside a place by its own name. The actions are the ones the slash menu offers (`chat/command-palette/window-commands.ts`). |
 
 The palette searches one index, `shell/navigation/places.ts`: the places above,
 every settings section and the options inside it (`settings/sections.ts`), the
