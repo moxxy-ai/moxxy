@@ -246,7 +246,8 @@ function expectTurn({ text, errors }, pattern, what) {
 async function checkBackgroundWork(runner, kind, ask) {
   const { session } = runner;
   const marker = `moxxy-live-bg-${process.pid}-${runner.agent}-${kind}`;
-  const command = `node -e "console.log('moxxy is listening');setTimeout(()=>{},300000)" ${marker}`;
+  // It goes on printing, as a server at work does.
+  const command = `node -e "setInterval(()=>console.log('moxxy is listening'),500)" ${marker}`;
   const listed = () => session.getInfo().backgroundWork ?? [];
   const before = new Set(listed().map((work) => work.id));
   expectTurn(await runner.turn(ask(command)), /BG STARTED/i, 'no BG STARTED in the reply');

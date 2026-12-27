@@ -1553,6 +1553,15 @@ describe('work Codex leaves running when its turn ends', () => {
     expect(await session.readBackgroundOutput('bg-1')).toBeNull();
   });
 
+  it('does not call a running command silent before Codex has sent anything it printed', async () => {
+    const command = { type: 'commandExecution', id: 'bg-1', command: "/bin/zsh -lc 'python3 -m http.server'", cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
+    const { session, ids, later } = await leaveRunning((turn) => turn.started(command));
+    expect(await session.readBackgroundOutput('bg-1')).toBeNull();
+
+    later('item/commandExecution/outputDelta', { ...ids, itemId: 'bg-1', delta: 'GET / 200\n' });
+    await vi.waitFor(async () => expect(await session.readBackgroundOutput('bg-1')).toBe('GET / 200\n'));
+  });
+
   it("lists a subagent going on after the turn, with what it says as it works, until it ends", async () => {
     const activity = (kind: string) => ({ type: 'subAgentActivity', id: `act-${kind}`, kind, agentThreadId: 'thread-child', agentPath: '/root/check_later' });
     const child = { threadId: 'thread-child', turnId: 'turn-child' };

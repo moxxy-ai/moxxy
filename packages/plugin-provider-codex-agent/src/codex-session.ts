@@ -559,9 +559,12 @@ export class CodexAgentSession implements LiveSession {
     );
   }
 
-  /** What a command Codex runs in the background has printed; `null` when Codex runs no such command. */
+  /**
+   * What a command Codex runs in the background has printed; `null` when Codex runs no such command or has sent nothing of it.
+   * Codex sends what comes from a moment after the start (0.180.0), so nothing sent does not say that nothing was printed.
+   */
   readOutput(workId: string): string | null {
-    return this.leftRunning.has(workId) ? (this.commands.get(workId)?.printed.text ?? '') : null;
+    return (this.leftRunning.has(workId) && this.commands.get(workId)?.printed.text) || null;
   }
 
   /** What Codex still does with no Moxxy turn running. */
