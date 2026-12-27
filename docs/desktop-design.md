@@ -420,10 +420,13 @@ browser, `browser.showUrl` for the Moxxy browser. The pane lives in the main
 window, the only window that offers it, so main sends that window
 `browser.showUrl` with one id per click (and says the browser is unavailable
 when the window is closed); the workbench shows the browser and the pane opens
-the address in a new tab (`shell/surfaces/browser-link-requests.ts`), even when
+the address in a new tab (`shell/surfaces/browser-requests.ts`), even when
 the pane was not open yet. A pane opened for a link starts at the link alone,
 without its home tab: with both, whichever page loaded last came to the front,
-often Google. In the browser's own tab strip a tab is a share of the strip's
+often Google. A tab an agent asks for (`browser.openTab`) takes the same way, so
+an agent browses in any chat, also one the person is not looking at: the pane
+starts out of sight (`shell/surfaces/useBrowserStarted.ts`) and what is on
+screen stays. In the browser's own tab strip a tab is a share of the strip's
 width (`22cqi`, the strip being a size container), not of the tab list: the list
 is only as wide as its tabs, so a share of it left the list wider than its one
 tab and the + for a new tab past an empty gap.

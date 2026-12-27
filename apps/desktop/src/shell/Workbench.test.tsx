@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { __setApiOverride } from '@moxxy/client-core';
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { Workbench, workbenchTabForTool } from './Workbench';
+import { takeBrowserRequests } from './surfaces/browser-requests';
 
 // The panes themselves are out of scope here: they mount xterm (a real canvas)
 // and their own IPC. These tests are about the tab strip's contract — how you get
@@ -226,6 +227,25 @@ describe('Workbench, the browser', () => {
   it('is not started before it is first opened', () => {
     render(bench('terminal'));
     expect(screen.queryByTestId('pane-browser')).toBeNull();
+  });
+
+  it.each([null, 'terminal'] as const)('starts out of sight when an agent asks for a tab while the person looks at %s', (tab) => {
+    const pushed = new Map<string, (payload: unknown) => void>();
+    __setApiOverride({
+      invoke: vi.fn(async () => ({ desks: [], activeId: null })),
+      subscribe: (channel: string, listener: (payload: unknown) => void) => {
+        pushed.set(channel, listener);
+        return () => pushed.delete(channel);
+      },
+    } as unknown as MoxxyApi);
+    const onPick = vi.fn();
+    render(<Workbench tab={tab} onPick={onPick} onClose={vi.fn()} workspaceId="ws" />);
+
+    act(() => pushed.get('browser.openTab')?.({ requestId: 'open1', url: 'https://example.com/' }));
+
+    expect(shown()).toBe('false');
+    expect(onPick).not.toHaveBeenCalled();
+    expect(takeBrowserRequests()).toEqual([{ url: 'https://example.com/', requestId: 'open1' }]);
   });
 });
 

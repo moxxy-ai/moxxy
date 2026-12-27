@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { askBrowserFor, hasBrowserRequests, onBrowserRequest, takeBrowserRequests } from './browser-link-requests';
+import { askBrowserFor, askBrowserForAgent, hasBrowserRequests, onBrowserRequest, takeBrowserRequests } from './browser-requests';
 
-describe('browser link requests (a chat link waiting for the browser pane)', () => {
+describe('browser requests (a page waiting for the browser pane)', () => {
   it('keeps an address until the pane takes it, then forgets it', () => {
     askBrowserFor({ requestId: 'r1', url: 'https://a.b' });
-    expect(takeBrowserRequests()).toEqual(['https://a.b']);
+    expect(takeBrowserRequests()).toEqual([{ url: 'https://a.b' }]);
     expect(takeBrowserRequests()).toEqual([]);
   });
 
@@ -15,7 +15,13 @@ describe('browser link requests (a chat link waiting for the browser pane)', () 
     askBrowserFor({ requestId: 'r2', url: 'https://c.d' });
     off();
     expect(heard).toBe(1);
-    expect(takeBrowserRequests()).toEqual(['https://c.d']);
+    expect(takeBrowserRequests()).toEqual([{ url: 'https://c.d' }]);
+  });
+
+  it('keeps an agent tab with the id main waits for, also when it equals the id of a link', () => {
+    askBrowserFor({ requestId: 'same', url: 'https://link.example' });
+    askBrowserForAgent({ requestId: 'same', url: 'https://agent.example' });
+    expect(takeBrowserRequests()).toEqual([{ url: 'https://link.example' }, { url: 'https://agent.example', requestId: 'same' }]);
   });
 
   it('tells whether an address waits without taking it', () => {

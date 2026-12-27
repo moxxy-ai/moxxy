@@ -159,7 +159,7 @@ export function useBrowserTabs(): BrowserTabsApi {
     [refresh],
   );
 
-  const { panes, openPane, closeHostedTab, openAgentPane, reconcile, noteAdoption } = useBrowserPanes();
+  const { panes, openPane, closeHostedTab, reconcile, noteAdoption } = useBrowserPanes();
   const closeTab = useCallback(async (tabId: string) => {
     if (!closeHostedTab(tabId)) await release(tabId);
   }, [closeHostedTab, release]);
@@ -193,9 +193,6 @@ export function useBrowserTabs(): BrowserTabsApi {
 
   useEffect(() => {
     void refresh();
-    const offOpen = api().subscribe('browser.openTab', ({ requestId, url }) => {
-      openAgentPane(requestId, url);
-    });
     // The agent can switch, open and close tabs. Without this the strip would
     // show a set the page no longer matches.
     const offTabs = api().subscribe('browser.tabsChanged', ({ tabs: next, activeTabId: active, control: drives }) => {
@@ -247,12 +244,11 @@ export function useBrowserTabs(): BrowserTabsApi {
         .finally(() => requestAnimationFrame(() => requestAnimationFrame(done)));
     });
     return () => {
-      offOpen();
       offTabs();
       offHandoff();
       offFocus();
     };
-  }, [refresh, openAgentPane, reconcile]);
+  }, [refresh, reconcile]);
 
   return {
     tabs,
