@@ -183,6 +183,65 @@ describe("discoverSkills: what the person's own skill folder holds", () => {
     }
   });
 
+  describe('a link to a whole disk', () => {
+    const disk = path.parse(os.tmpdir()).root;
+
+    /** The folders read, by where they really are. The disk reads as empty here, so no test walks it. */
+    const watchFolders = () => {
+      const readdir = fs.readdir.bind(fs);
+      const folders: string[] = [];
+      const spy = vi.spyOn(fs, 'readdir').mockImplementation((async (...args: Parameters<typeof fs.readdir>) => {
+        const real = await fs.realpath(args[0] as string).catch(() => String(args[0]));
+        folders.push(real);
+        return real === disk ? [] : readdir(...args);
+      }) as typeof fs.readdir);
+      return { folders, stop: () => spy.mockRestore() };
+    };
+
+    it('is not searched when it sits among the skills, and the skills beside it load', async () => {
+      const project = path.join(tmp, 'repo', '.moxxy', 'skills');
+      await writeSkill(project, 'present');
+      await fs.symlink(disk, path.join(project, 'disk'), 'junction');
+      const { folders, stop } = watchFolders();
+      try {
+        expect(await load({ projectDir: project })).toEqual(['present']);
+        expect(folders).not.toContain(disk);
+      } finally {
+        stop();
+      }
+    });
+
+    it('is not searched when it stands in for the skills folder itself', async () => {
+      const project = path.join(tmp, 'repo', '.moxxy', 'skills');
+      await fs.mkdir(path.dirname(project), { recursive: true });
+      await fs.symlink(disk, project, 'junction');
+      await writeSkill(user(), 'mine');
+      const { folders, stop } = watchFolders();
+      try {
+        expect(await load({ projectDir: project })).toEqual(['mine']);
+        expect(folders).not.toContain(disk);
+      } finally {
+        stop();
+      }
+    });
+  });
+
+  it('reads a skills folder that is itself a link to one kept elsewhere', async () => {
+    await writeSkill(path.join(tmp, 'dotfiles', 'skills'), 'kept');
+    await fs.symlink(path.join(tmp, 'dotfiles', 'skills'), user(), 'junction');
+
+    expect(await load()).toEqual(['kept']);
+  });
+
+  it('reads a repo of skills whose skills folder is a link to the repo', async () => {
+    const repo = path.join(tmp, 'repo');
+    await writeSkill(path.join(repo, 'shipping'), 'ship');
+    await fs.mkdir(path.join(repo, '.moxxy'));
+    await fs.symlink(repo, path.join(repo, '.moxxy', 'skills'), 'junction');
+
+    expect(await load({ projectDir: path.join(repo, '.moxxy', 'skills') })).toEqual(['ship']);
+  });
+
   it('loads a skill whose version is a number, or whose lists are written as text', async () => {
     await fs.mkdir(user(), { recursive: true });
     await fs.writeFile(path.join(user(), 'a.md'), '---\nname: numbered\ndescription: d\nversion: 1.0\n---\nbody');

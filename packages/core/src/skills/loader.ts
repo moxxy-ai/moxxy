@@ -82,13 +82,25 @@ export function startSkillDiscovery(
 }
 
 async function loadSource(source: SkillSource, logger?: Logger): Promise<ReadonlyArray<DiscoveredSkill>> {
-  const files = source.sharedFolder ? await listSharedDir(source.dir) : await listDir(source.dir, logger);
+  const files = source.sharedFolder ? await listSharedDir(source.dir) : await listSource(source.dir, logger);
   const skills = await mapWithConcurrency(files, SKILL_READ_CONCURRENCY, (file) => loadFile(file, source, logger));
   return skills.filter((skill) => skill !== undefined);
 }
 
 /** Cap directory recursion so a pathologically deep (or hostile) skills tree can't blow the stack at boot. */
 const MAX_SKILL_DIR_DEPTH = 8;
+
+/** Every skill file of a source. Its folder can be a link itself; one to a whole disk is not searched. */
+async function listSource(dir: string, logger?: Logger): Promise<string[]> {
+  const linked = await fs.lstat(dir).then((stats) => stats.isSymbolicLink(), () => false);
+  if (linked && isWholeDisk(await fs.realpath(dir).catch(() => dir))) return [];
+  return listDir(dir, logger);
+}
+
+/** `/`, or the top of a drive on Windows. */
+function isWholeDisk(dir: string): boolean {
+  return dir === path.parse(dir).root;
+}
 
 /** Every skill file under `dir`. Links are followed, though not again inside a linked folder, so no circle of them is walked. */
 async function listDir(dir: string, logger?: Logger, depth = 0, followLinks = true): Promise<string[]> {
@@ -121,12 +133,12 @@ async function listDir(dir: string, logger?: Logger, depth = 0, followLinks = tr
   return out;
 }
 
-/** What a link in `dir` leads to; nothing for a broken one, or one that leads back to a folder `dir` is in. */
+/** What a link in `dir` leads to; nothing for a broken one, a whole disk, or one that leads back to a folder `dir` is in. */
 async function linkTarget(dir: string, name: string): Promise<import('node:fs').Stats | undefined> {
   try {
     const link = path.join(dir, name);
     const [target, here, stats] = await Promise.all([fs.realpath(link), fs.realpath(dir), fs.stat(link)]);
-    return here === target || here.startsWith(target + path.sep) ? undefined : stats;
+    return isWholeDisk(target) || here === target || here.startsWith(target + path.sep) ? undefined : stats;
   } catch {
     return undefined;
   }

@@ -43,7 +43,7 @@ skills:
 ```
 
 In `~/.moxxy/skills`, `./.moxxy/skills` and the folders of `extraDirs`, a skill can be a link to a
-file or a folder kept elsewhere.
+file or a folder kept elsewhere. Moxxy skips a link to a whole disk.
 
 A skill you save or change while a chat is open counts from your next message in it.
 
