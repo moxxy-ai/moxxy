@@ -3,12 +3,12 @@ import { clearUsageStats, readSessionIndex } from '@moxxy/core';
 import { loadConfig, setCategoryDefault } from '@moxxy/config';
 import { SETTINGS_KNOBS } from './settings-descriptors.js';
 import type { ClientSession as Session } from '@moxxy/sdk';
-import type { UserPromptAttachment } from '@moxxy/sdk';
 import { isSelectableMode } from '@moxxy/sdk';
 import type { ListPickerOption, ListPickerTab } from '../components/ListPicker.js';
 import type { Overlay, Picker } from './types.js';
 import { buildSlashSuggestions, formatTokensShort } from './helpers.js';
 import { buildSessionPickerOptions } from './sessions-picker.js';
+import type { TurnRunnerHandle } from './use-turn-runner.js';
 
 export interface SlashDeps {
   session: Session;
@@ -20,8 +20,8 @@ export interface SlashDeps {
   /** Flip the conversation's auto-approve; resolves to what is in force then. */
   toggleAutoApprove: () => Promise<boolean>;
   setPicker: React.Dispatch<React.SetStateAction<Picker>>;
-  queueRef: React.MutableRefObject<Array<{ text: string; attachments: UserPromptAttachment[] }>>;
-  setQueueCount: React.Dispatch<React.SetStateAction<number>>;
+  waiting: TurnRunnerHandle['waiting'];
+  dropAll: TurnRunnerHandle['dropAll'];
   performSessionAction: (action: 'new' | 'clear' | 'exit', notice?: string) => void;
   /** Start a turn with the given text (used by /goal to kick off autonomous
    *  work immediately). Does not clear the system notice, unlike handleSubmit. */
@@ -230,22 +230,21 @@ function toggleAutoApprove(deps: SlashDeps): void {
 }
 
 function handleQueue(deps: SlashDeps): void {
-  if (deps.queueRef.current.length === 0) {
+  const waiting = deps.waiting();
+  if (waiting.length === 0) {
     deps.setSystemNotice('no messages queued');
     return;
   }
-  const previews = deps.queueRef.current
+  const previews = waiting
     .map((q, i) => `${i + 1}. ${q.text.length > 80 ? q.text.slice(0, 77) + '…' : q.text}`)
     .join('\n');
   deps.setSystemNotice(
-    `${deps.queueRef.current.length} queued message${deps.queueRef.current.length === 1 ? '' : 's'}:\n${previews}`,
+    `${waiting.length} queued message${waiting.length === 1 ? '' : 's'}:\n${previews}`,
   );
 }
 
 function handleClearQueue(deps: SlashDeps): void {
-  const n = deps.queueRef.current.length;
-  deps.queueRef.current = [];
-  deps.setQueueCount(0);
+  const n = deps.dropAll();
   deps.setSystemNotice(
     n === 0 ? 'queue was already empty' : `dropped ${n} queued message${n === 1 ? '' : 's'}`,
   );

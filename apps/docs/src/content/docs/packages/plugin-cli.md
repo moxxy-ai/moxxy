@@ -70,7 +70,7 @@ the editor's parser so they reach the handler even while typing:
 | `Ctrl+C` | Close the terminal app. |
 | `Ctrl+O` | Toggle expand/collapse of all live tool-call blocks. |
 | `Ctrl+T` | Force-send the first queued message — runs alone after the current turn, bypassing the auto-merge. |
-| `Ctrl+B` | Drop the first queued message. |
+| `Ctrl+B` | Drop the message the strip shows: the one sent ahead, or the first queued one. |
 | `↑` | Edit the first queued message; again, the next one. |
 
 ## Live tool blocks
@@ -104,9 +104,9 @@ and a dim strip appears directly above the input box:
 `Ctrl+T` pops the head of the queue into a "priority" slot — when the
 current turn ends, the priority message runs alone (bypassing the
 default behavior of joining all queued messages into one follow-up).
-`Ctrl+B` drops the first queued message without running it. `/queue`
-and `/clear-queue` slash commands still work for reviewing or
-emptying the whole backlog.
+`Ctrl+B` drops the message the strip shows without running it, also one
+that was sent ahead. The `/queue` and `/clear-queue` slash commands
+review and empty the whole backlog, the message sent ahead included.
 
 ### Editing a queued message
 

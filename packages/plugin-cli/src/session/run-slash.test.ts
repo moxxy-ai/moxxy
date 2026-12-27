@@ -417,8 +417,8 @@ function baseDeps(): SlashDeps {
     setOverlay: () => undefined,
     toggleAutoApprove: async () => false,
     setPicker: () => undefined,
-    queueRef: { current: [] },
-    setQueueCount: () => undefined,
+    waiting: () => [],
+    dropAll: () => 0,
     performSessionAction: () => undefined,
     submitPrompt: () => undefined,
   } as unknown as SlashDeps;

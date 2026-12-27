@@ -51,12 +51,11 @@ export interface TurnRunnerHandle {
   /** Pop the head of the queue and mark it as the priority next-turn.
    *  A message that is already next stays it. Returns whether one is next. */
   forceSendFirst: () => boolean;
-  /** Remove the head of the queue without running it. */
+  /** Remove the first message that waits, the one that is next included.
+   *  Returns whether there was one. */
   dropFirst: () => boolean;
-  /** Clear (or set) the single priority slot. Used by session resets
-   *  (/new, /clear) to drop a force-sent message that must NOT survive the
-   *  wipe. Keeps the mirrored ref + state in sync. */
-  setPriority: (value: QueuedMessage | null) => void;
+  /** Remove every message that waits. Returns how many there were. */
+  dropAll: () => number;
   /** Every message that waits, in the order it will be sent. */
   waiting: () => ReadonlyArray<QueuedMessage>;
   /** The waiting message that is being edited. Neither it nor any behind it is
@@ -203,10 +202,22 @@ export function useTurnRunner(opts: TurnRunnerOptions): TurnRunnerHandle {
   };
 
   const dropFirst = (): boolean => {
+    if (priorityRef.current) {
+      setPriority(null);
+      return true;
+    }
     if (queueRef.current.length === 0) return false;
     queueRef.current.shift();
     setQueueCount(queueRef.current.length);
     return true;
+  };
+
+  const dropAll = (): number => {
+    const dropped = waiting().length;
+    setPriority(null);
+    queueRef.current = [];
+    setQueueCount(0);
+    return dropped;
   };
 
   return {
@@ -223,7 +234,7 @@ export function useTurnRunner(opts: TurnRunnerOptions): TurnRunnerHandle {
     priorityMessage,
     forceSendFirst,
     dropFirst,
-    setPriority,
+    dropAll,
     waiting,
     editing,
     editingRef,

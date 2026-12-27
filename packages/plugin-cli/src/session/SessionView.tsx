@@ -332,13 +332,10 @@ export const SessionView: React.FC<SessionViewProps> = ({
     permissions.setPendingApproval(null);
     turn.setBusy(false);
     autoApprove.forgetLocal();
-    turn.queueRef.current = [];
-    turn.setQueueCount(0);
-    // Drop any force-sent priority message too. Aborting the turn above runs
-    // its finally, which drains the priority slot — without this, a message
-    // force-sent (Ctrl+T) before /new would execute AFTER the wipe and
-    // re-seed the just-cleared context.
-    turn.setPriority(null);
+    // Aborting the turn above runs its finally, which sends what waits —
+    // without this, a message written before the reset would execute AFTER
+    // the wipe and re-seed the just-cleared context.
+    turn.dropAll();
     if (turn.editingRef.current) queueEdit.cancel();
     // Wipe the history at its source. `session.reset` is the authoritative
     // path on both session kinds: a local Session clears its EventLog AND
@@ -383,8 +380,8 @@ export const SessionView: React.FC<SessionViewProps> = ({
         setOverlay,
         toggleAutoApprove: () => autoApprove.toggle(),
         setPicker,
-        queueRef: turn.queueRef,
-        setQueueCount: turn.setQueueCount,
+        waiting: turn.waiting,
+        dropAll: turn.dropAll,
         performSessionAction,
         runSpeak: (arg: string) => readAloud.handleCommand(arg),
         canSwitchSession: canSwitchSession ?? false,

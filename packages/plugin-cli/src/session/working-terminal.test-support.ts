@@ -67,6 +67,7 @@ export async function workingTerminal({ supportsImages = false } = {}) {
   const settle = (key?: string) => new Promise((resolve) => setTimeout(resolve, key === ESC ? 90 : 30));
   await settle();
   return {
+    session,
     agent,
     settle,
     async press(...what: string[]) {
