@@ -38,7 +38,7 @@ violet, and orange holds contrast on both a white page and a dark terminal.
 
 The terminal art in `packages/plugin-cli/src/logo-data.ts` is built from the
 same master: the ribbon sampled to a character ramp, the visor blank and the two
-eyes solid.
+eyes solid blocks. In the small art each eye is one block in one row.
 
 **Not yet redrawn for this mark:** a wordmark, the lockups and the social card.
 Their previous versions are in `alternates/weave/`.

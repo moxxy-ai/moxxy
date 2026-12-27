@@ -7,8 +7,8 @@
 
 /**
  * The moxxy mark as grayscale ASCII art: the ribbon sampled to a character
- * ramp, the visor left blank and the two eyes solid, generated from the master
- * picture by `assets/brand/build.sh`. Drawn dim-gray everywhere it appears
+ * ramp, the visor left blank and the two eyes solid blocks, generated from the
+ * master picture by `assets/brand/build.sh`. Drawn dim-gray everywhere it appears
  * (boot screen, TUI header, `--help`/`--version`, init wizard) so the banner
  * reads as quiet chrome in any terminal theme.
  *
@@ -26,10 +26,10 @@ const LOGO_ART_RAW: ReadonlyArray<string> = [
   '*@@@@@%=:.     .:=+*%@@@@@@@@@@@@@@@@@@@@-',
   '%@@@@@=               .:-==+*##%%@@@@@@@@@',
   '%@@@@#                             .*@@@@@:',
-  '%@@@@+       @@@          @@@       +@@@@@-',
-  '#@@@@=       @@@          @@@       +@@@@@-',
-  '#@@@@#       @@@          @@@       +@@@@@:',
-  '*@@@@@.      @@@           @@       #@@@@@.',
+  '%@@@@+       ███          ███       +@@@@@-',
+  '#@@@@=       ███          ███       +@@@@@-',
+  '#@@@@#       ███          ███       +@@@@@:',
+  '*@@@@@.                             #@@@@@.',
   '=@@@@@%###-:::.                   :#@@@@@*',
   ' *@@@@@@@%#****+=-------=====+++*%@@@@@@#.',
   '  -#@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@+',
@@ -53,16 +53,17 @@ export const LOGO_LINES: ReadonlyArray<string> = LOGO_ART_RAW.map((l) => l.padEn
 /**
  * A half-height rendition of the same mark for the TUI boot screen. It keeps
  * the face (visor and both eyes) without spending most of a normal terminal
- * viewport on branding. Unlike the wordmark fallback, this is still the moxxy
- * mark users see in the full banner.
+ * viewport on branding. Each eye is one block in one row, so it stays one eye in
+ * a terminal that leaves a gap between lines. Unlike the wordmark fallback, this
+ * is still the moxxy mark users see in the full banner.
  */
 const COMPACT_LOGO_ART_RAW: ReadonlyArray<string> = [
   '    .:-:.      ...',
   '  -*@@@@@%+*#%@@@@#-',
   ':#@@@@%@@@@@@@@@@@@@*.',
   '%@@*.   .:=+**#%%@@@@#',
-  '%@@    @      @    @@@.',
-  '%@%    @      @    @@@.',
+  '%@@                @@@.',
+  '%@%    █      █    @@@.',
   '#@@+-:..          -@@%',
   '.#@@@%%##*****###%@@%:',
   '  .:-==+***#@@@@@@#-',
