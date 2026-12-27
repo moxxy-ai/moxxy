@@ -101,11 +101,11 @@ function restOf(rest: ReadonlyArray<Skill>): string {
 /** The characters each of `count` skills gets, its name included, when they share `room`. */
 const roomForEach = (count: number, room: number): number => Math.min(ENTRY_LIMIT, Math.max(ENTRY_MINIMUM, Math.floor(room / count) - 1));
 
-/** The skills' descriptions, each as long as a list of them all allows, for an agent that makes the list itself. */
-export function shortDescriptions(skills: ReadonlyArray<Skill>): string[] {
+/** Each skill with a description as long as a list of them all allows, for an agent that makes the list itself. */
+export function withShortDescriptions(skills: ReadonlyArray<Skill>): ReadonlyArray<readonly [skill: Skill, description: string]> {
   const each = roomForEach(skills.length, LONG_LIST_LIMIT);
   // One that has no room left beside its name is described by the name.
-  return skills.map((skill) => entryOf(skill, each).slice(`- ${skill.frontmatter.name}: `.length).trim() || skill.frontmatter.name);
+  return skills.map((skill) => [skill, entryOf(skill, each).slice(`- ${skill.frontmatter.name}: `.length).trim() || skill.frontmatter.name]);
 }
 
 /** Each skill described as far as the room for all of them allows. */

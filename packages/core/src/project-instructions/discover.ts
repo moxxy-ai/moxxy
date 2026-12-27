@@ -59,7 +59,9 @@ async function hasText(file: string): Promise<boolean> {
 /** `cwd` and its parents up to the repository root, root first; only `cwd` when no root is found. */
 async function foldersFromRoot(cwd: string): Promise<string[]> {
   const root = (await repositoryRoot(cwd)) ?? cwd;
-  const chain = [cwd];
-  while (chain[0] !== root) chain.unshift(path.dirname(chain[0]!));
-  return chain;
+  const chain: string[] = [];
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    chain.unshift(dir);
+    if (dir === root) return chain;
+  }
 }

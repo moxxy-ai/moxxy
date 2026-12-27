@@ -892,7 +892,7 @@ export class FakeOpenCodeServer {
     client.setNotificationHandler(ToolListChangedNotificationSchema, read);
     const readSkills = () =>
       (session.reading = client.request({ method: 'skills/list' }, SKILL_LIST).then(({ skills }) => {
-        session.moxxySkills = new Map(skills.map((skill) => [skill.frontmatter.name, skill.resources[0]!]));
+        session.moxxySkills = new Map(skills.flatMap(({ frontmatter, resources: [file] }) => (file ? [[frontmatter.name, file] as const] : [])));
       }));
     if (takesSkills) client.setNotificationHandler(ResourceListChangedNotificationSchema, readSkills);
     await read();
@@ -905,7 +905,9 @@ export class FakeOpenCodeServer {
     if (!skill) throw new Error('not found');
     const kept = session.openedSkills.get(skill.digest);
     if (kept !== undefined) return kept;
-    const { contents } = await this.moxxyClients.get(session.id)!.readResource({ uri: skill.uri });
+    const client = this.moxxyClients.get(session.id);
+    if (!client) throw new Error('not connected');
+    const { contents } = await client.readResource({ uri: skill.uri });
     const text = contents.map((content) => ('text' in content ? content.text : '')).join('');
     if (`sha256:${createHash('sha256').update(text).digest('hex')}` !== skill.digest) throw new Error('digest mismatch');
     session.openedSkills.set(skill.digest, text);

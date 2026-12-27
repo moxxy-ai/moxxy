@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { skillInstructions, type AgentToolOutcome, type Skill } from '@moxxy/sdk';
-import { MOXXY_TOOLS_NOTE, shortDescriptions } from './agent-skills.js';
+import { MOXXY_TOOLS_NOTE, withShortDescriptions } from './agent-skills.js';
 import type { McpSkill, McpSkillSource } from './mcp-server.js';
 
 /** The names the Agent Skills format takes; Moxxy takes a few more. */
@@ -20,8 +20,7 @@ export function mcpSkillsFrom(
   load: (name: string) => Promise<AgentToolOutcome>,
   instructions: string,
 ): McpSkillSource {
-  const descriptions = shortDescriptions(skills);
-  const files = skills.map((skill, index) => fileOf(skill, descriptions[index]!));
+  const files = withShortDescriptions(skills).map(([skill, description]) => fileOf(skill, description));
   return {
     instructions,
     list: () => files.map(({ entry }) => entry),
