@@ -52,8 +52,9 @@ const START_WITHIN_MS = TICK_MS || (process.platform === 'darwin' ? 1000 : 2000)
 /** The processes this OpenCode started itself, in order. Outside Windows only those at the head of a group of their own, as its commands are. */
 const ownProcesses = () =>
   new Promise((resolve) => {
+    // [wmisearcher] is part of PowerShell itself: for a module's cmdlet it first looks through every module on the disk, which can take longer than LOOK_FOR_MS.
     const [file, args] = WINDOWS
-      ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process -Filter "ParentProcessId=' + process.pid + '" | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }']]
+      ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', '([wmisearcher]"SELECT ProcessId, CreationDate FROM Win32_Process WHERE ParentProcessId=' + process.pid + '").Get() | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset][Management.ManagementDateTimeConverter]::ToDateTime($_.CreationDate)).ToUnixTimeMilliseconds())" }']]
       : ['ps', ['-axo', 'pid=,ppid=,pgid=,lstart=']];
     execFile(file, args, { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, timeout: LOOK_FOR_MS, maxBuffer: Infinity, windowsHide: true }, (error, printed) => {
       if (error) return resolve([]);

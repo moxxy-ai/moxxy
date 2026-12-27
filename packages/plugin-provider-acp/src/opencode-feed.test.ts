@@ -229,11 +229,13 @@ describe('stopping what OpenCode 2 runs', () => {
     const older = () => plugged('acp', '2.1.4');
     /** `ps` tells a start to the second, so commands of one second are the hard ones to tell apart. */
     const startOfASecond = () => new Promise((resolve) => setTimeout(resolve, 1000 - (Date.now() % 1000)));
+    /** Linux may tell a start up to two seconds early: what began before that is no command of now. */
+    const pastDoubt = () => new Promise((resolve) => setTimeout(resolve, 2100));
 
     it('ends the command with everything it started, and nothing else OpenCode runs', async () => {
       const { feed, host } = await older();
       const other = program(join(folder(), 'other'));
-      await startOfASecond();
+      await pastDoubt();
       const { ended } = await host.command(() => unnamedCommand('ses_1'));
       const nested = await vi.waitFor(async () => {
         const pid = Number(await feed.output('sh_1'));
