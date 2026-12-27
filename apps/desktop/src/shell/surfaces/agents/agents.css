@@ -156,6 +156,7 @@ button.agent-work:active { transform: scale(0.97); filter: none; }
   cursor: pointer;
 }
 .agents-pane__stop:disabled { opacity: 0.6; cursor: default; }
+.agents-pane__error { color: var(--color-red-text); font-size: var(--type-meta); }
 .agents-pane__link {
   align-self: flex-start;
   padding: 0;

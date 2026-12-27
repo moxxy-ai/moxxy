@@ -31,6 +31,7 @@ export function AgentsPane({ workspaceId }: { readonly workspaceId: string | nul
         item={work.selected}
         now={now}
         stopping={work.stopping.has(work.selected.id)}
+        stopFailed={work.stopFailed.has(work.selected.id)}
         onBack={() => work.select(null)}
         onStop={(id) => void work.stop(id)}
         onShowInChat={workspaceId ? (eventId) => showInChat(workspaceId, eventId) : null}
@@ -158,6 +159,7 @@ function WorkDetail({
   item,
   now,
   stopping,
+  stopFailed,
   onBack,
   onStop,
   onShowInChat,
@@ -166,6 +168,7 @@ function WorkDetail({
   readonly item: AgentWorkItem;
   readonly now: number;
   readonly stopping: boolean;
+  readonly stopFailed: boolean;
   readonly onBack: () => void;
   readonly onStop: (id: string) => void;
   readonly onShowInChat: ((eventId: string) => void) | null;
@@ -183,6 +186,11 @@ function WorkDetail({
           <span className="agent-work__meta">
             {workMeta(item, now)} · {stopping ? 'Stopping…' : STATUS_TEXT[item.status]}
           </span>
+          {stopFailed && (
+            <span className="agents-pane__error" role="alert">
+              Couldn't stop it. It is still running.
+            </span>
+          )}
         </span>
         {item.status === 'running' && (
           <button type="button" className="agents-pane__stop" disabled={stopping} onClick={() => onStop(item.id)}>

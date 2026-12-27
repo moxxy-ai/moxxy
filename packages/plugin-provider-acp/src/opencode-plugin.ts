@@ -25,9 +25,10 @@ export interface OpenCodePlugin {
  * and `{ answer, value }` to Moxxy, `{ ask, stop }` and `{ ask, output }` back.
  * An event keeps the shape OpenCode gives it, less what tools read or answered.
  */
-const PLUGIN = String.raw`import { spawn } from 'node:child_process';
+const PLUGIN = String.raw`import { execFile, spawn } from 'node:child_process';
 import { open } from 'node:fs/promises';
 import { connect } from 'node:net';
+import { isAbsolute } from 'node:path';
 
 const WHOLE = new Set([
   'session.created',
@@ -40,6 +41,33 @@ const WHOLE = new Set([
   'session.text.ended',
 ]);
 const FORCE_AFTER_MS = 3000;
+const LOOK_FOR_MS = 6000;
+const BEGIN_WITHIN_MS = 500;
+const WINDOWS = process.platform === 'win32';
+/** Windows tells a start by a clock that ticks every 16 ms. */
+const TICK_MS = WINDOWS ? 16 : 0;
+/** A process started when the system says, or up to this much later: "ps" says the second, on Linux at times the one before. */
+const START_WITHIN_MS = TICK_MS || (process.platform === 'darwin' ? 1000 : 2000);
+
+/** The processes this OpenCode started itself, in order. Outside Windows only those at the head of a group of their own, as its commands are. */
+const ownProcesses = () =>
+  new Promise((resolve) => {
+    const [file, args] = WINDOWS
+      ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process -Filter "ParentProcessId=' + process.pid + '" | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }']]
+      : ['ps', ['-axo', 'pid=,ppid=,pgid=,lstart=']];
+    execFile(file, args, { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, timeout: LOOK_FOR_MS, maxBuffer: Infinity, windowsHide: true }, (error, printed) => {
+      if (error) return resolve([]);
+      const own = [];
+      for (const line of printed.split('\n')) {
+        const [pid, ...rest] = line.trim().split(/\s+/);
+        if (WINDOWS) own.push({ pid: Number(pid), started: Number(rest[0]) });
+        else if (Number(rest[0]) === process.pid && rest[1] === pid) own.push({ pid: Number(pid), started: Date.parse(rest.slice(2).join(' ') + ' UTC') });
+      }
+      return resolve(own.sort((a, b) => a.started - b.started || a.pid - b.pid));
+    });
+  });
+
+const versionOf = (text) => text.split('.').reduce((sum, part) => sum * 1000 + parseInt(part, 10), 0);
 
 export default {
   id: 'moxxy',
@@ -53,6 +81,24 @@ export default {
     const parents = new Map();
     /** Stopped subagents. OpenCode would wake one with the result of what it waited for. */
     const stopped = new Set();
+    /** OpenCode says which process a command is: always from 2.4.4 on, most times from 2.3.0 on. */
+    let named = versionOf(ctx.app?.version ?? '0') >= versionOf('2.4.4');
+    let last = Promise.resolve();
+    let began = () => undefined;
+    /** Where OpenCode does not, a command starts once the one before it began: their order then tells them apart. */
+    const inTurn = () => {
+      if (named || over.signal.aborted) return undefined;
+      const before = last;
+      last = before.then(
+        () =>
+          new Promise((resolve) => {
+            began = () => setTimeout(resolve, 2 * TICK_MS);
+            setTimeout(resolve, BEGIN_WITHIN_MS);
+          }),
+      );
+      return before;
+    };
+    ctx.shell.hook('create.before', inTurn).catch(() => undefined);
     const socket = connect(port, '127.0.0.1');
     const send = (message) => socket.write(JSON.stringify(message) + '\n');
 
@@ -79,8 +125,12 @@ export default {
       }
       if (type === 'session.inbox.enqueued' && data.item.type === 'synthetic') return { sessionID: data.sessionID, metadata: data.item.payload.metadata };
       if (type === 'shell.created') {
-        const { id, command, file, pid, metadata } = data.info;
-        shells.set(id, { file, pid, sessionID: metadata.sessionID });
+        const { id, command, file, pid, metadata, time } = data.info;
+        // A command on another computer keeps its file there ("gpu:/…"), and its number means nothing here.
+        const here = isAbsolute(file);
+        shells.set(id, { file, here, pid: here ? pid : undefined, sessionID: metadata.sessionID, asked: time?.started, told: Date.now() });
+        named = Boolean(pid);
+        began();
         return { id, command, sessionID: metadata.sessionID };
       }
       if (type === 'shell.exited') {
@@ -111,6 +161,34 @@ export default {
         return false;
       }
     };
+    /**
+     * Finds the processes of the commands OpenCode does not name: a command's is the one OpenCode started between
+     * asking for it and telling of it. Of commands that began close to one another, the order says which is which;
+     * a command stays without one when that leaves a doubt.
+     */
+    const findProcesses = async () => {
+      const unnamed = () => [...shells.values()].filter(({ here, pid }) => here && !pid);
+      if (!unnamed().length) return;
+      const own = await ownProcesses();
+      const known = new Set([...shells.values()].map(({ pid }) => pid));
+      const left = unnamed().sort((a, b) => a.asked - b.asked);
+      const fits = (run, command) => run.started <= command.told && run.started + START_WITHIN_MS > command.asked;
+      const atOnce = (one, other) => one !== other && one.asked < other.told + TICK_MS && other.asked < one.told + TICK_MS;
+      const processOf = (shell) => {
+        let commands = [shell];
+        let runs = [];
+        for (let before = 0; commands.length !== before; ) {
+          before = commands.length;
+          runs = own.filter((run) => !known.has(run.pid) && commands.some((command) => fits(run, command)));
+          commands = left.filter((command) => runs.some((run) => fits(run, command)));
+        }
+        return runs.length !== commands.length || commands.some((other) => atOnce(shell, other)) ? undefined : runs[commands.indexOf(shell)]?.pid;
+      };
+      const found = left.map(processOf);
+      left.forEach((shell, at) => {
+        shell.pid = found[at];
+      });
+    };
     const endShell = (id) => {
       const { pid } = shells.get(id);
       if (!pid || !end(pid, 'SIGTERM')) return false;
@@ -120,11 +198,15 @@ export default {
     const interrupt = (id) => ctx.session.interrupt({ sessionID: id }).then(({ interrupted }) => interrupted, () => false);
     const endSession = async (id) => {
       stopped.add(id);
-      const ended = [await interrupt(id), ...[...shells].filter(([, shell]) => shell.sessionID === id).map(([shell]) => endShell(shell))];
+      const interrupted = await interrupt(id);
+      await findProcesses();
+      const ended = [interrupted, ...[...shells].filter(([, shell]) => shell.sessionID === id).map(([shell]) => endShell(shell))];
       for (const [child, parent] of parents) if (parent === id) ended.push(await endSession(child));
       return ended.includes(true);
     };
     const stop = async (id) => {
+      // Before an interrupt: it ends the commands a subagent waits for, whose processes then go on a moment unnamed.
+      await findProcesses();
       if (shells.has(id)) return endShell(id);
       const ended = await endSession(id);
       if (!ended) stopped.delete(id);

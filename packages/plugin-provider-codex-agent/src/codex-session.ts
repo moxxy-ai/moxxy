@@ -62,6 +62,7 @@ import type {
   CodexUserInput,
   CodexUserInputQuestion,
 } from './protocol.js';
+import { knownItem } from './protocol.js';
 import {
   TurnTranslator,
   answersMessage,
@@ -71,6 +72,7 @@ import {
   shownCommand,
   toCodexInput,
   toUserInputAnswers,
+  toolCallOf,
   type CodexAskedQuestions,
   type CodexToolCall,
 } from './translate.js';
@@ -256,6 +258,17 @@ interface AskedQuestion {
   refused?: boolean;
 }
 
+/** A command Codex runs. */
+interface RunningCommand {
+  /** The thread it runs in, the conversation's or a subagent's: where Codex lists and ends it. */
+  readonly threadId: string;
+  /** The Codex turn that started it: what Stop ends. */
+  readonly turnId: string;
+  readonly call: CodexToolCall;
+  /** The end of what it has printed. */
+  readonly printed: OutputTail;
+}
+
 const MAX_STDERR = 2048;
 /** Codex reads `.agents/skills` itself (repo and home), never `.claude/skills`. */
 const CODEX_SKILL_FOLDERS = ['agents'] as const;
@@ -311,10 +324,8 @@ export class CodexAgentSession implements LiveSession {
   private restoredElsewhere = false;
   /** Codex turns that belong to the Moxxy turn running now. */
   private readonly myTurns = new Set<string>();
-  /** The Codex turn each command still running started in, by item id: what Stop ends. */
-  private readonly commandTurns = new Map<string, string>();
-  /** The end of what each command still running has printed, by item id. */
-  private readonly outputs = new Map<string, OutputTail>();
+  /** Every command still running, by item id: the conversation's and its subagents'. */
+  private readonly commands = new Map<string, RunningCommand>();
   /** Subagents Codex started; they work in threads of their own and may outlive a turn. */
   private readonly subagents = new CodexSubagents();
   /** Calls Codex left running when its turn ended, by item id; their end is shown when it comes. */
@@ -521,24 +532,36 @@ export class CodexAgentSession implements LiveSession {
     }
   }
 
-  /** Stop one work Codex runs in the background (`AgentBackgroundWork.id`); `false` when Codex runs no such work. */
+  /** Stop one work Codex runs in the background (`AgentBackgroundWork.id`); `false` when Codex runs no such work, or does not stop it. */
   async stopWork(workId: string): Promise<boolean> {
-    if (this.leftRunning.has(workId)) {
-      this.stopping.add(workId);
-      const stopped = await this.terminateCommand(workId);
-      if (!stopped) this.stopping.delete(workId);
-      return stopped;
-    }
-    const turn = this.subagents.turnOf(workId);
-    if (turn === undefined) return false;
-    this.stopping.add(workId);
-    await this.client.request('turn/interrupt', { threadId: workId, turnId: turn }).catch(() => undefined);
+    if (this.leftRunning.has(workId)) return this.stopAs(workId, this.terminateCommand(workId));
+    const turnId = this.subagents.turnOf(workId);
+    if (turnId === undefined || !(await this.stopAs(workId, this.ends('turn/interrupt', { threadId: workId, turnId })))) return false;
+    // As in the conversation, Codex leaves an interrupted turn's commands running. One it does not end stays listed, to be stopped on its own.
+    const started = [...this.commands].filter(([, command]) => command.turnId === turnId);
+    await Promise.all(started.map(([id]) => this.stopAs(id, this.terminateCommand(id))));
     return true;
+  }
+
+  /** Whether the work ended as asked; until it is known, its end counts as the person's. */
+  private async stopAs(workId: string, asked: Promise<boolean>): Promise<boolean> {
+    this.stopping.add(workId);
+    const stopped = await asked;
+    if (!stopped) this.stopping.delete(workId);
+    return stopped;
+  }
+
+  /** Ask Codex to end something; whether it did. For a command it did not end, Codex answers `terminated: false`. */
+  private ends(method: string, params: Record<string, unknown>): Promise<boolean> {
+    return this.client.request<{ readonly terminated?: boolean } | undefined>(method, params).then(
+      (answer) => answer?.terminated !== false,
+      () => false,
+    );
   }
 
   /** What a command Codex runs in the background has printed; `null` when Codex runs no such command. */
   readOutput(workId: string): string | null {
-    return this.leftRunning.has(workId) ? (this.outputs.get(workId)?.text ?? '') : null;
+    return this.leftRunning.has(workId) ? (this.commands.get(workId)?.printed.text ?? '') : null;
   }
 
   /** What Codex still does with no Moxxy turn running. */
@@ -546,7 +569,7 @@ export class CodexAgentSession implements LiveSession {
     if (!this.alive) return undefined;
     if (this.activeTurn !== undefined || this.agentTurnPending) return 'its agent is in a turn';
     // Every command still running counts, also one a failed or stopped turn left, which the background work does not list.
-    return this.commandTurns.size > 0 || this.workNow().length > 0 ? 'its agent works in the background' : undefined;
+    return this.commands.size > 0 || this.workNow().length > 0 ? 'its agent works in the background' : undefined;
   }
 
   async close(): Promise<void> {
@@ -773,6 +796,7 @@ export class CodexAgentSession implements LiveSession {
       // though the subagents keep them for Stop.
       if (isTurnEvent(item.method) && params.threadId !== this.threadId) {
         yield* this.subagents.fromThread(item.method, params);
+        this.noteSubagentTurn(item.method, params);
         continue;
       }
       if (item.method === 'turn/started') {
@@ -834,13 +858,14 @@ export class CodexAgentSession implements LiveSession {
         }
         continue;
       }
-      if (typeof params.threadId === 'string' && params.threadId !== this.threadId) {
-        yield* this.subagents.fromThread(item.method, params);
-        continue;
-      }
       const ended = this.endOfLeftRunning(item.method, params);
       if (ended) {
-        yield* ended.events;
+        // What the person stopped is ended for them already; it shows in the Agents pane only.
+        if (!ended.stopped) yield* ended.events;
+        continue;
+      }
+      if (typeof params.threadId === 'string' && params.threadId !== this.threadId) {
+        yield* this.subagents.fromThread(item.method, params);
         continue;
       }
       if (!this.belongsHere(params)) continue;
@@ -1008,55 +1033,62 @@ export class CodexAgentSession implements LiveSession {
    * not this turn's to stop.
    */
   private async endCommandsOf(turns: ReadonlySet<string>): Promise<void> {
-    await this.terminateWhere((itemId) => {
-      const turn = this.commandTurns.get(itemId);
-      return turn !== undefined && turns.has(turn);
+    await this.terminateWhere(this.threadId, (itemId) => {
+      const command = this.commands.get(itemId);
+      return command !== undefined && turns.has(command.turnId);
     });
   }
 
   /** End the command a call left running, found by the item that started it; `false` when no such command runs. */
   private async terminateCommand(itemId: string): Promise<boolean> {
-    return (await this.terminateWhere((id) => id === itemId)) > 0;
+    const command = this.commands.get(itemId);
+    return command !== undefined && (await this.terminateWhere(command.threadId, (id) => id === itemId)) > 0;
   }
 
-  /** End every background command of the thread whose item `pick` chooses; how many it ended. */
-  private async terminateWhere(pick: (itemId: string) => boolean): Promise<number> {
+  /**
+   * End every background command of a thread whose item `pick` chooses; how many it ended.
+   * Codex keeps a subagent's commands in the subagent's own thread, also once the subagent is done (0.180.0).
+   */
+  private async terminateWhere(threadId: string, pick: (itemId: string) => boolean): Promise<number> {
     let ended = 0;
     let cursor: string | null = null;
     do {
       const page: CodexBackgroundTerminals | undefined = await this.client
-        .request<CodexBackgroundTerminals>('thread/backgroundTerminals/list', { threadId: this.threadId, ...(cursor ? { cursor } : {}) })
+        .request<CodexBackgroundTerminals>('thread/backgroundTerminals/list', { threadId, ...(cursor ? { cursor } : {}) })
         .catch(() => undefined);
       if (!page) return ended;
       for (const terminal of page.data) {
-        if (!pick(terminal.itemId)) continue;
-        await this.client.request('thread/backgroundTerminals/terminate', { threadId: this.threadId, processId: terminal.processId }).catch(() => undefined);
-        ended += 1;
+        if (pick(terminal.itemId) && (await this.ends('thread/backgroundTerminals/terminate', { threadId, processId: terminal.processId }))) ended += 1;
       }
       cursor = page.nextCursor;
     } while (cursor);
     return ended;
   }
 
-  /** Which Codex turn started each command, noted as Codex reports it, ahead of the turn reading it. */
+  /** Every command Codex runs and what it prints, noted as Codex reports it, ahead of the turn reading it. */
   private noteCommand(method: string, params: unknown): void {
-    if (method !== 'item/started' && method !== 'item/completed') return;
-    const note = params as { threadId?: unknown; turnId?: unknown; item?: { type?: unknown; id?: unknown } } | undefined;
-    if (note?.threadId !== this.threadId || note.item?.type !== 'commandExecution' || typeof note.item.id !== 'string') return;
-    if (method === 'item/completed') {
-      this.commandTurns.delete(note.item.id);
-      this.outputs.delete(note.item.id);
-    } else if (typeof note.turnId === 'string') {
-      this.commandTurns.set(note.item.id, note.turnId);
-      this.outputs.set(note.item.id, new OutputTail());
+    const note = (params ?? {}) as { threadId?: unknown; turnId?: unknown; item?: unknown; itemId?: unknown; delta?: unknown };
+    if (method === 'item/commandExecution/outputDelta') {
+      const command = this.commands.get(String(note.itemId));
+      if (command && command.threadId === note.threadId && typeof note.delta === 'string') command.printed.add(note.delta);
+      return;
     }
+    const item = knownItem(note.item);
+    if (item?.type !== 'commandExecution') return;
+    if (method === 'item/completed') this.commands.delete(item.id);
+    const call = toolCallOf(item);
+    if (method !== 'item/started' || !call || typeof note.threadId !== 'string' || typeof note.turnId !== 'string') return;
+    this.commands.set(item.id, { threadId: note.threadId, turnId: note.turnId, call, printed: new OutputTail() });
   }
 
-  /** What a command prints, kept for whoever opens it while it runs in the background. */
-  private noteOutput(params: unknown): void {
-    const note = params as { threadId?: unknown; itemId?: unknown; delta?: unknown } | undefined;
-    if (note?.threadId !== this.threadId || typeof note.itemId !== 'string' || typeof note.delta !== 'string') return;
-    this.outputs.get(note.itemId)?.add(note.delta);
+  /** A subagent's turn ended: the commands it leaves running go on in the background from then on. */
+  private noteSubagentTurn(method: string, params: Record<string, unknown>): void {
+    if (method !== 'turn/completed') return;
+    const turn = params.turn as CodexTurn | undefined;
+    const left = [...this.commands].filter(([, command]) => command.turnId === turn?.id);
+    for (const [id, command] of left) this.leftRunning.set(id, command.call);
+    // Subagents that end in the conversation's turn and leave nothing are that turn's own work.
+    if (left.length > 0 || this.shownWork.length > 0) this.reportWork();
   }
 
   private belongsHere(params: Record<string, unknown>): boolean {
@@ -1067,7 +1099,6 @@ export class CodexAgentSession implements LiveSession {
   private onNotification(method: string, params: unknown): void {
     if (method === 'mcpServer/startupStatus/updated') this.noteMcpStartup(params);
     this.noteCommand(method, params);
-    if (method === 'item/commandExecution/outputDelta') this.noteOutput(params);
     // In a turn the goal's state is read in order with everything else Codex sent.
     if (this.inTurn) {
       this.inbox.push({ kind: 'note', method, params });
@@ -1118,23 +1149,24 @@ export class CodexAgentSession implements LiveSession {
    */
   private noteLate(method: string, params: unknown): void {
     const p = (params ?? {}) as Record<string, unknown>;
-    // A subagent's steps are recorded as they come.
-    if (typeof p.threadId === 'string' && p.threadId !== this.threadId) {
-      const events = this.subagents.fromThread(method, p);
-      this.report(events);
-      // A subagent stopped in its own thread asks no turn: the person stopped it.
-      if (events.some((event) => event.type === 'subagent_completed')) {
-        this.stopping.delete(p.threadId);
-        this.reportWork();
-      }
-      return;
-    }
     const ended = this.endOfLeftRunning(method, p);
     if (ended) {
       // What the person stopped is ended for them already; it asks no turn.
       if (ended.stopped) return;
       this.late.push(...ended.events);
       this.askForTurn('A command Codex left running finished', ended.id);
+      return;
+    }
+    // A subagent's steps are recorded as they come.
+    if (typeof p.threadId === 'string' && p.threadId !== this.threadId) {
+      const events = this.subagents.fromThread(method, p);
+      this.report(events);
+      this.noteSubagentTurn(method, p);
+      // A subagent stopped in its own thread asks no turn: the person stopped it.
+      if (events.some((event) => event.type === 'subagent_completed')) {
+        this.stopping.delete(p.threadId);
+        this.reportWork();
+      }
       return;
     }
     if (!isSubagentActivity(method, p)) return;

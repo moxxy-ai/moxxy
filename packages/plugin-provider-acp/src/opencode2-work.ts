@@ -253,9 +253,9 @@ export class OpenCode2Work implements OpenCodeWork {
   }
 
   /** The conversation gets the result of a subagent (`childID`) or a command and goes on with it by itself. */
-  private handedResult({ childID, shellID }: Record<string, unknown>): HelperNews {
+  private handedResult({ childID, shellID, state }: Record<string, unknown>): HelperNews {
     const helper = this.current.get(String(childID));
-    if (helper) return { ...quiet, finished: { workId: helper.callId, label: helper.label, how: helper.end ?? 'goes on' } };
+    if (helper) return { ...quiet, finished: { workId: helper.callId, label: helper.label, how: helper.end ?? (state === 'cancelled' ? 'was stopped' : 'goes on') } };
     const command = this.commands.get(String(shellID));
     return command?.end ? { ...quiet, finished: { workId: command.id, label: command.label, how: command.end } } : quiet;
   }

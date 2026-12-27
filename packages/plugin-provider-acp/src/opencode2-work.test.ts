@@ -68,6 +68,8 @@ describe("OpenCode 2's subagents, read from its events", () => {
     expect(finished('succeeded', 'completed')).toEqual({ workId: 'call_1', label: 'inspect', how: 'finished' });
     expect(finished('failed', 'error')).toEqual({ workId: 'call_1', label: 'inspect', how: 'failed' });
     expect(finished('interrupted', 'cancelled')).toEqual({ workId: 'call_1', label: 'inspect', how: 'was stopped' });
+    // Up to 2.2 OpenCode hands on a stopped one's result before it says that it stopped.
+    expect(following(...startsHelper()).take(helperResult('cancelled')).finished).toEqual({ workId: 'call_1', label: 'inspect', how: 'was stopped' });
     expect(following(...startsHelper()).take(helperResult('completed', 'ses_other'))).toEqual(quiet);
   });
 

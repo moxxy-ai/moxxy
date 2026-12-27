@@ -30,8 +30,9 @@ export interface OpenedFeed {
 }
 
 const LOOPBACK = '127.0.0.1';
-/** How long the plugin has to answer. */
+/** How long the plugin has to answer, and to stop what it may first have to look for. */
 const ANSWER_MS = 5_000;
+const STOP_MS = 15_000;
 /** How long, and how much, a connection has to give the token. */
 const TOKEN_MS = 5_000;
 const TOKEN_BYTES = 1_024;
@@ -87,7 +88,7 @@ class Listener implements OpenCodeFeed {
   }
 
   async stop(id: string): Promise<boolean> {
-    return (await this.ask({ stop: id }, (value) => value === true)) === true;
+    return (await this.ask({ stop: id }, (value) => value === true, STOP_MS)) === true;
   }
 
   async output(id: string): Promise<string | null> {
@@ -96,15 +97,15 @@ class Listener implements OpenCodeFeed {
   }
 
   /** The first answer that `settles` it, of the plugin's connections in turn. */
-  private async ask(question: Record<string, unknown>, settles: (value: unknown) => boolean): Promise<unknown> {
+  private async ask(question: Record<string, unknown>, settles: (value: unknown) => boolean, withinMs = ANSWER_MS): Promise<unknown> {
     for (const plugin of [...this.plugins]) {
-      const value = await this.askOne(plugin, question);
+      const value = await this.askOne(plugin, question, withinMs);
       if (settles(value)) return value;
     }
     return undefined;
   }
 
-  private askOne(plugin: Socket, question: Record<string, unknown>): Promise<unknown> {
+  private askOne(plugin: Socket, question: Record<string, unknown>, withinMs: number): Promise<unknown> {
     const ask = (this.asked += 1);
     return new Promise((resolve) => {
       const answer = (value: unknown): void => {
@@ -114,7 +115,7 @@ class Listener implements OpenCodeFeed {
         resolve(value);
       };
       const gone = (): void => answer(null);
-      const timer = setTimeout(gone, ANSWER_MS);
+      const timer = setTimeout(gone, withinMs);
       this.waiting.set(ask, answer);
       plugin.once('close', gone);
       plugin.write(`${JSON.stringify({ ask, ...question })}\n`);

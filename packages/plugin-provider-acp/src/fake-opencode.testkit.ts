@@ -907,25 +907,45 @@ export class FakePluginHost {
   /** Sessions at work, which an interrupt stops. */
   readonly working = new Set<string>();
   readonly interrupted: string[] = [];
+  /** What an interrupt ends besides the session's turn. */
+  onInterrupt: (sessionID: string) => void = () => undefined;
+  private beforeCommand: ((invocation: Record<string, unknown>) => Promise<void> | void) | undefined;
 
   /** `app`: what runs the plugin (`acp`, `cli`). */
-  constructor(private readonly app: string = 'acp') {}
+  constructor(
+    private readonly app: string = 'acp',
+    private readonly version: string = '2.6.7',
+  ) {}
 
   async load(plugin: OpenCodePlugin): Promise<void> {
     const loaded = (await import(/* @vite-ignore */ pathToFileURL(join(plugin.package, 'index.js')).href)) as {
       readonly default: { setup(ctx: Record<string, unknown>): (() => void) | undefined };
     };
     this.cleanup = loaded.default.setup({
-      app: { name: this.app, version: '2.6.7' },
+      app: { name: this.app, version: this.version },
       options: plugin.options,
       event: { subscribe: ({ signal }: { readonly signal: AbortSignal }) => this.subscribe(signal) },
       session: {
         interrupt: async ({ sessionID }: { readonly sessionID: string }) => {
           this.interrupted.push(sessionID);
+          this.onInterrupt(sessionID);
           return { interrupted: this.working.delete(sessionID) };
         },
       },
+      shell: {
+        hook: async (_name: 'create.before', before: (invocation: Record<string, unknown>) => Promise<void> | void) => {
+          this.beforeCommand = before;
+        },
+      },
     });
+  }
+
+  /** Starts a command as OpenCode does: once the plugin let it, and told of when it runs. */
+  async command<T extends { readonly info: Record<string, unknown> }>(start: () => T): Promise<T> {
+    await this.beforeCommand?.({ command: 'npm run dev' });
+    const started = start();
+    this.emit('shell.created', { info: started.info });
+    return started;
   }
 
   emit(type: string, data: Record<string, unknown>): void {

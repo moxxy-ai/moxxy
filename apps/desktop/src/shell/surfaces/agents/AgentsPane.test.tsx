@@ -24,13 +24,13 @@ const helper = (subtype: string, payload: Record<string, unknown>) =>
 const work = (subtype: string, payload: Record<string, unknown>) =>
   event({ type: 'plugin_event', pluginId: '@moxxy/agent-connection', subtype, payload: { provider: 'claude-code', ...payload } });
 
-function host(running: ReadonlyArray<AgentBackgroundWork>) {
+function host(running: ReadonlyArray<AgentBackgroundWork>, stop: () => Promise<boolean> = async () => true) {
   const calls: Array<[string, unknown]> = [];
   __setApiOverride({
     invoke: async (cmd: string, args: unknown) => {
       calls.push([cmd, args]);
       if (cmd === 'session.info') return { backgroundWork: running };
-      if (cmd === 'session.stopBackgroundWork') return true;
+      if (cmd === 'session.stopBackgroundWork') return stop();
       return undefined;
     },
     subscribe: () => () => undefined,
@@ -203,6 +203,35 @@ describe('AgentsPane', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Earlier' })).getByRole('button', { name: '1 command' }));
     fireEvent.click(screen.getByRole('button', { name: /npm test/ }));
     expect(screen.getByText('1 failed')).toBeTruthy();
+  });
+
+  it('says when a running work could not be stopped, and lets the person try again', async () => {
+    const id = ws();
+    let answer: (stopped: boolean) => void = () => undefined;
+    host([server, { id: 'b2', kind: 'command', label: 'npm run watch' }], () => new Promise((resolve) => (answer = resolve)));
+    render(<AgentsPane workspaceId={id} />);
+    fireEvent.click(await screen.findByRole('button', { name: '2 commands' }));
+    const open = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+    const stop = () => screen.getByRole('button', { name: 'Stop' });
+
+    open(/npm run dev/);
+    fireEvent.click(stop());
+    await act(async () => answer(false));
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't stop it. It is still running.");
+    expect(stop()).toBeEnabled();
+    open(/All work/);
+    open(/npm run watch/);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    open(/All work/);
+    open(/npm run dev/);
+    fireEvent.click(stop());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/Stopping…$/)).toBeVisible();
+    await act(async () => answer(false));
+    expect(screen.getByRole('alert')).toBeVisible();
+    act(() => seed(id, [work('background_work_ended', { id: 'b1', kind: 'command', label: 'npm run dev', status: 'completed' })]));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   /** Opens the output of the one running command of a chat whose host answers `printed.current`. */
