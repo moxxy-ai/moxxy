@@ -22,6 +22,9 @@ const ENTRY_MINIMUM = 40;
 /** The project's skills first: with many skills, the first ones are the ones an agent reads best. */
 const SCOPE_ORDER: ReadonlyArray<SkillScope> = ['project', 'user', 'plugin', 'builtin'];
 
+/** Stands before a skill's own text. */
+export const MOXXY_TOOLS_NOTE = "The Moxxy tools this skill names are the ones Moxxy's MCP server gives you.";
+
 const INTRO =
   "Read one of the person's Moxxy skills: a playbook they keep in Moxxy for a kind of task. " +
   'When their request matches one listed here, call this with its name first and follow the instructions it returns. ' +
@@ -95,9 +98,19 @@ function restOf(rest: ReadonlyArray<Skill>): string {
   return rest.length === 0 ? '' : REST_INTRO + roomForAll(rest, LONG_LIST_LIMIT - REST_INTRO.length - 100);
 }
 
+/** The characters each of `count` skills gets, its name included, when they share `room`. */
+const roomForEach = (count: number, room: number): number => Math.min(ENTRY_LIMIT, Math.max(ENTRY_MINIMUM, Math.floor(room / count) - 1));
+
+/** The skills' descriptions, each as long as a list of them all allows, for an agent that makes the list itself. */
+export function shortDescriptions(skills: ReadonlyArray<Skill>): string[] {
+  const each = roomForEach(skills.length, LONG_LIST_LIMIT);
+  // One that has no room left beside its name is described by the name.
+  return skills.map((skill) => entryOf(skill, each).slice(`- ${skill.frontmatter.name}: `.length).trim() || skill.frontmatter.name);
+}
+
 /** Each skill described as far as the room for all of them allows. */
 function roomForAll(skills: ReadonlyArray<Skill>, room: number): string {
-  const each = Math.min(ENTRY_LIMIT, Math.max(ENTRY_MINIMUM, Math.floor(room / skills.length) - 1));
+  const each = roomForEach(skills.length, room);
   return listed(skills.map((skill) => entryOf(skill, each)), room, (left) => `- and ${left} more: call this with no name for the full list.`).text;
 }
 
@@ -135,7 +148,7 @@ export async function readSkill(
     content: [
       {
         type: 'text',
-        text: `# ${skill.frontmatter.name}\n\nThe Moxxy tools this skill names are the ones Moxxy's MCP server gives you.\n\n${text}`,
+        text: `# ${skill.frontmatter.name}\n\n${MOXXY_TOOLS_NOTE}\n\n${text}`,
       },
     ],
   };

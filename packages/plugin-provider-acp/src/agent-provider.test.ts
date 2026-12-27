@@ -1265,6 +1265,65 @@ describe("the person's Moxxy skills on OpenCode", () => {
     expect(opencode.servers).toHaveLength(1);
     expect(read).toEqual([{ content: [{ type: 'text', text: expect.stringContaining('Steps for monthly-invoices.') }] }]);
   });
+
+  describe('when OpenCode takes them among its own, as OpenCode 2 does', () => {
+    const opensInvoices: OpenCodeScene = async (turn) => {
+      turn.say('I will look at the skill.');
+      turn.say(` It says: ${await turn.openMoxxySkill('monthly-invoices')}`);
+    };
+
+    it('shows one use of a skill once, by what Moxxy recorded', async () => {
+      const { session } = withSkills(opensInvoices, { takesSkills: true });
+      session.skills.register(skill('monthly-invoices'));
+
+      const events = await collectTurn(session, 'do the invoices');
+
+      expect(shownCalls(events)).toEqual([{ name: 'load_skill', input: { name: 'monthly-invoices' } }]);
+      expect(events.filter((event) => event.type === 'skill_invoked')).toEqual([expect.objectContaining({ name: 'monthly-invoices' })]);
+      expect(said(events)).toEqual(['I will look at the skill.', expect.stringContaining('Steps for monthly-invoices.')]);
+    });
+
+    it('shows a later use too, for which OpenCode has the text already', async () => {
+      const { session } = withSkills(opensInvoices, { takesSkills: true });
+      session.skills.register(skill('monthly-invoices'));
+      await collectTurn(session, 'do the invoices');
+
+      const events = await collectTurn(session, 'do them again');
+
+      expect(shownCalls(events)).toEqual([{ name: 'Skill', input: { name: 'monthly-invoices' } }]);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'tool_result', ok: true, output: expect.stringContaining('Steps for monthly-invoices.') }));
+    });
+
+    it('shows one that was not opened once, with the reason', async () => {
+      const { session } = withSkills(
+        async (turn) => {
+          session.skills.unregister('monthly-invoices');
+          await opensInvoices(turn);
+        },
+        { takesSkills: true },
+      );
+      session.skills.register(skill('monthly-invoices'));
+
+      const events = await collectTurn(session, 'do the invoices');
+
+      expect(shownCalls(events)).toEqual([{ name: 'load_skill', input: { name: 'monthly-invoices' } }]);
+      expect(events.filter((event) => event.type === 'tool_result')).toEqual([expect.objectContaining({ ok: false, error: expect.objectContaining({ message: expect.stringContaining('no skill named "monthly-invoices"') }) })]);
+      expect(said(events).join(' ')).toContain('Unable to load skill');
+    });
+
+    it('gives it the new text of a skill changed during the conversation', async () => {
+      const { opencode, session } = withSkills(opensInvoices, { takesSkills: true });
+      session.skills.register(skill('monthly-invoices'));
+      await collectTurn(session, 'do the invoices');
+      session.skills.replace({ ...skill('monthly-invoices'), body: 'New steps.' });
+
+      const events = await collectTurn(session, 'do them again');
+
+      expect(said(events).join(' ')).toContain('New steps.');
+      expect(shownCalls(events)).toEqual([{ name: 'load_skill', input: { name: 'monthly-invoices' } }]);
+      expect(opencode.servers).toHaveLength(1);
+    });
+  });
 });
 
 describe('plan and goal mode', () => {

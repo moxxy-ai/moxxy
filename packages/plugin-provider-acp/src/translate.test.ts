@@ -34,6 +34,57 @@ describe('the file tools of OpenCode 2, which call the file `path`', () => {
   });
 });
 
+describe("OpenCode's own skill tool", () => {
+  const call = (id: string, skill: Record<string, unknown>): AcpSessionUpdate => ({ sessionUpdate: 'tool_call', toolCallId: id, title: 'skill', kind: 'other', status: 'in_progress', rawInput: skill });
+  const failed = (id: string, why: string): AcpSessionUpdate => ({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed', content: [{ type: 'content', content: { type: 'text', text: why } }] });
+  const loaded = (name: string) => ({ name: 'load_skill', input: { name } });
+
+  it.each([
+    ['OpenCode 1', { name: 'deploy' }],
+    ['OpenCode 2', { id: 'deploy' }],
+    ["OpenCode 2, with a skill of Moxxy's", { id: 'moxxy:deploy' }],
+  ])('names the skill it opens: %s', (_which, input) => {
+    expect(shownCall('skill', 'other', input)).toEqual({ name: 'Skill', input: { name: 'deploy' } });
+  });
+
+  it('shows a skill of its own as it opens it', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+
+    expect(t.update(call('1', { id: 'deploy' }))).toEqual([{ type: 'tool_call', callId: '1', name: 'Skill', input: { name: 'deploy' } }]);
+  });
+
+  it('leaves out only the skill Moxxy gave it, when it opens two at once', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.update(call('1', { id: 'moxxy:deploy' }));
+    t.update(call('2', { id: 'moxxy:invoices' }));
+    t.noteToolResult(loaded('invoices'), { ok: true, output: 'Steps' });
+
+    expect(t.update(finished('1', 'Kept steps', {}))).toEqual([
+      { type: 'tool_call', callId: '1', name: 'Skill', input: { name: 'deploy' } },
+      { type: 'tool_result', callId: '1', ok: true, output: 'Kept steps' },
+    ]);
+    expect(t.update(finished('2', 'Steps', {}))).toEqual([]);
+  });
+
+  it('keeps what was said before a skill Moxxy gave it, also when it reports the call only once it is over, and twice', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I will look.' } });
+    t.update({ sessionUpdate: 'tool_call', toolCallId: '1', title: 'skill', kind: 'other', status: 'pending', rawInput: { id: 'moxxy:deploy' } });
+    t.noteToolResult(loaded('deploy'), { ok: true, output: 'Steps' });
+
+    expect(t.update(finished('1', 'Steps', {}))).toEqual([{ type: 'message', text: 'I will look.', stopReason: 'tool_use' }]);
+    expect(t.update(finished('1', 'Steps', {}))).toEqual([]);
+  });
+
+  it('shows that it could not open a skill Moxxy gave it', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.noteToolResult(loaded('deploy'), { ok: true, output: 'Steps' });
+    t.update(call('1', { id: 'moxxy:deploy' }));
+
+    expect(t.update(failed('1', 'Unable to load skill'))).toContainEqual({ type: 'tool_result', callId: '1', ok: false, error: 'Unable to load skill' });
+  });
+});
+
 describe("OpenCode's file changes", () => {
   it('show an edit as a diff, from the unified diff in its metadata', () => {
     const t = new AcpTurnTranslator('moxxy_', '/repo');
@@ -137,7 +188,7 @@ describe("OpenCode's images", () => {
   it('omits just the recalled image echoed by an active execute call, preserving its other images', () => {
     const t = new AcpTurnTranslator('moxxy_', '/repo');
     t.update({ sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'execute', status: 'in_progress' });
-    t.noteToolResult('recall', { ok: true, output: {
+    t.noteToolResult({ name: 'recall', input: {} }, { ok: true, output: {
       restoredAttachment: { seq: 0, index: 0 }, base64: 'CARD', mediaType: 'image/jpeg',
     } });
 

@@ -12,6 +12,7 @@ import {
 import { LOAD_SKILL, readSkill, skillsNote, skillTool } from './agent-skills.js';
 import type { LentWorkingPictures } from './lent-pictures.js';
 import type { McpCallResult, McpContent, McpTool, McpToolHandler } from './mcp-server.js';
+import { hasPortableName, mcpSkillsFrom } from './mcp-skills.js';
 import { CALL_TOOL, DESCRIBE_TOOLS, FIND_TOOLS, callCatalogTool, catalogTools, isCatalogTool } from './tool-catalog.js';
 
 /** A Moxxy tool result as an MCP tool result: what the model would see, pixels included. */
@@ -56,6 +57,10 @@ const aboutExecute = (namespace: string): string =>
   'them by name, such as `goal_complete` or `ask_user`, call it that way. In plan mode, first read the files the plan is about, ' +
   'then hand it over through `plan_complete` instead of writing it as a message.';
 
+/** For an agent that lists Moxxy's skills with its own (see mcp-skills.ts). */
+const aboutOwnSkillTool = (namespace: string): string =>
+  `The person's Moxxy skills are among your own skills, as \`${namespace}:<name>\`: open them with your own skill tool.`;
+
 /** The only two of Moxxy's own rules a vendor agent gets: how she speaks of herself, and a first sentence before the tools. */
 const AGENT_RULES = [SELF_REFERENCE_NOTE, SAY_FIRST_NOTE].join('\n\n');
 
@@ -81,7 +86,8 @@ export interface MoxxyToolsOptions {
   /**
    * The name of Moxxy's server inside the agent's `execute` tool, for an agent that reaches MCP tools
    * through it. Its prompt holds the server's instructions but not the tools, so the instructions say
-   * how to call them and name the skills too.
+   * how to call them and name the skills too. When it takes skills from an MCP server, it gets them
+   * that way instead (see mcp-skills.ts).
    */
   readonly executeNamespace?: string;
   /** The skills the agent has itself and Moxxy too: not listed, read out when it asks for one here (see agent-skills.ts). */
@@ -110,12 +116,17 @@ export function moxxyToolsHandler(
     return outcome;
   };
   const about = moxxyInstructions([...tools.map((tool) => tool.name), ...(skill ? [skill.name] : [])], options.catalog && lent.length > 0, options.executeNamespace);
-  const note = options.executeNamespace !== undefined ? skillsNote(skills) : undefined;
+  const loadSkill = (name: string) => run(LOAD_SKILL, { name });
+  const namespace = options.executeNamespace;
+  const told = (...parts: ReadonlyArray<string | undefined>) => [about, ...parts].filter(Boolean).join('\n\n');
   return {
-    instructions: note ? `${about}\n\n${note}` : about,
+    instructions: namespace === undefined ? about : told(skillsNote(skills)),
+    ...(namespace === undefined
+      ? {}
+      : { skills: mcpSkillsFrom(skills.filter(hasPortableName), loadSkill, told(aboutOwnSkillTool(namespace), skillsNote(skills.filter((entry) => !hasPortableName(entry))))) }),
     list: () => listed,
     call: async (name, input) => {
-      if (skill && name === LOAD_SKILL) return readSkill(skills, input, (skillName) => run(LOAD_SKILL, { name: skillName }), options.leftToAgent);
+      if (skill && name === LOAD_SKILL) return readSkill(skills, input, loadSkill, options.leftToAgent);
       if (options.catalog && isCatalogTool(name)) return callCatalogTool(tools, name, input, run, toMcpResult);
       return toMcpResult(await run(name, input));
     },

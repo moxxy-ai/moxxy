@@ -8,7 +8,7 @@
  * Moxxy's tools are called over Moxxy's MCP server with the real MCP client.
  * What OpenCode does in a turn is a scene the test writes.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter, on } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -16,8 +16,9 @@ import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ResourceListChangedNotificationSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { readLines } from '@moxxy/agent-connection-kit';
+import { z } from 'zod/v3';
 import type { AcpConnection } from './acp-session.js';
 import { openCodeFeed } from './opencode-feed.js';
 import type { OpenCodePlugin } from './opencode-plugin.js';
@@ -57,6 +58,8 @@ export interface FakeOpenCodeDefaults {
    * plugin is put in. The server's `plugins` gives it what happens there.
    */
   readonly pluginHome?: string;
+  /** Take the skills of an MCP server among its own, as OpenCode 2 does (opencode.ai/docs/skills). */
+  readonly takesSkills?: boolean;
 }
 
 /** OpenCode 1.18's answer to `session/load` that fails, whether or not the session exists. */
@@ -65,6 +68,11 @@ const SERVICE_FAILURE = { code: -32603, message: 'Internal error: OpenCode servi
 const MODEL_LATENCY_MS = 30;
 /** How many sessions one `session/list` page holds here, so Moxxy has to page. */
 const LIST_PAGE = 2;
+
+/** What an agent that takes skills from an MCP server asks it for (skills.extensions.modelcontextprotocol.io). */
+const SKILL_LIST = z.object({
+  skills: z.array(z.object({ frontmatter: z.object({ name: z.string() }).passthrough(), resources: z.array(z.object({ uri: z.string(), digest: z.string() })) })),
+});
 
 /** OpenCode 1.18's own rules for the build agent, abridged: everything allowed. */
 export const OPENCODE_DEFAULT_RULES: ReadonlyArray<OpenCodeRule> = [
@@ -93,7 +101,11 @@ export interface FakeSession {
   moxxyTools: ReadonlyArray<string>;
   /** What Moxxy's MCP server says of itself, which OpenCode puts in its prompt. */
   moxxyInstructions?: string;
-  /** The read of the Moxxy tools in flight, if any. */
+  /** The Moxxy skills OpenCode has among its own, by name; read again when Moxxy says they changed. */
+  moxxySkills: ReadonlyMap<string, { readonly uri: string; readonly digest: string }>;
+  /** The texts of the skills it opened, by digest: it opens one it has read from here. */
+  readonly openedSkills: Map<string, string>;
+  /** The read of the Moxxy tools or skills in flight, if any. */
   reading?: Promise<void>;
   /** What a later `session/load` replays: the updates this session sent. */
   readonly history: Array<Record<string, unknown>>;
@@ -129,6 +141,8 @@ export interface FakeTurn {
    */
   tool(name: string, kind: AcpToolKind, input: Record<string, unknown>, output: string, opts?: ToolOptions): Promise<{ readonly allowed: boolean; readonly answer?: AcpPermissionOutcome }>;
   callMoxxyTool(name: string, args: Record<string, unknown>): Promise<{ content: unknown; isError?: boolean }>;
+  /** OpenCode 2's own skill tool with a skill of Moxxy's. Resolves with the text the model reads. */
+  openMoxxySkill(name: string): Promise<string>;
   usage(usage: AcpUsage): void;
   /**
    * OpenCode's `task` tool with `background: true` (1.19): the subagent works
@@ -519,6 +533,8 @@ export class FakeOpenCodeServer {
           effort: undefined,
           mcp: mcpOf(params.mcpServers),
           moxxyTools: [],
+          moxxySkills: new Map(),
+          openedSkills: new Map(),
           history: [],
         };
         await this.connectMoxxy(session);
@@ -533,7 +549,7 @@ export class FakeOpenCodeServer {
           this.opencode.loadFailures = Math.max(0, this.opencode.loadFailures - 1);
           throw Object.assign(new Error(SERVICE_FAILURE.message), SERVICE_FAILURE);
         }
-        const session: FakeSession = { ...saved, mcp: mcpOf(params.mcpServers), moxxyTools: [], history: saved.history };
+        const session: FakeSession = { ...saved, mcp: mcpOf(params.mcpServers), moxxyTools: [], moxxySkills: new Map(), history: saved.history };
         await this.connectMoxxy(session);
         this.sessions.set(session.id, session);
         // OpenCode replays the whole conversation before it answers.
@@ -686,6 +702,19 @@ export class FakeOpenCodeServer {
         const text = (result.content as Array<{ type: string; text?: string }>).flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n');
         this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: result.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text } }] });
         return { content: result.content, ...(result.isError ? { isError: true } : {}) };
+      },
+      openMoxxySkill: async (name) => {
+        const toolCallId = `call_${session.id}_${++calls}`;
+        this.update(session, { sessionUpdate: 'tool_call', toolCallId, title: 'skill', kind: 'other', status: 'pending', locations: [], rawInput: {} });
+        // OpenCode 2.6.7 says a skill is opened only once it has read it.
+        const read = await this.readMoxxySkill(session, name).then(
+          (text) => ({ status: 'completed', text }),
+          (error: Error) => ({ status: 'failed', text: `Unable to load skill moxxy:${name}: ${error.message}` }),
+        );
+        const call = { toolCallId, kind: 'other', title: 'skill', locations: [], rawInput: { id: `moxxy:${name}` } };
+        this.update(session, { sessionUpdate: 'tool_call_update', status: 'in_progress', ...call });
+        this.update(session, { sessionUpdate: 'tool_call_update', status: read.status, ...call, content: [{ type: 'content', content: { type: 'text', text: read.text } }] });
+        return read.text;
       },
       usage: (usage) => setUsage(usage),
       background: async (task) => {
@@ -850,7 +879,8 @@ export class FakeOpenCodeServer {
    */
   private async connectMoxxy(session: FakeSession): Promise<void> {
     if (!session.mcp) return;
-    const client = new Client({ name: 'opencode', version: '1.18.35' });
+    const { takesSkills = false } = this.opencode.defaults;
+    const client = new Client({ name: 'opencode', version: '1.18.35' }, { capabilities: takesSkills ? { extensions: { 'io.modelcontextprotocol/skills': {} } } : {} });
     await client.connect(new StreamableHTTPClientTransport(new URL(session.mcp.url), { requestInit: { headers: session.mcp.headers } }));
     this.mcpClients.push(client);
     this.moxxyClients.set(session.id, client);
@@ -860,7 +890,26 @@ export class FakeOpenCodeServer {
         session.moxxyTools = tools.map((tool) => tool.name);
       }));
     client.setNotificationHandler(ToolListChangedNotificationSchema, read);
+    const readSkills = () =>
+      (session.reading = client.request({ method: 'skills/list' }, SKILL_LIST).then(({ skills }) => {
+        session.moxxySkills = new Map(skills.map((skill) => [skill.frontmatter.name, skill.resources[0]!]));
+      }));
+    if (takesSkills) client.setNotificationHandler(ResourceListChangedNotificationSchema, readSkills);
     await read();
+    if (takesSkills) await readSkills();
+  }
+
+  /** One of Moxxy's skills: from Moxxy the first time, checked against the list, then from what OpenCode keeps. */
+  private async readMoxxySkill(session: FakeSession, name: string): Promise<string> {
+    const skill = session.moxxySkills.get(name);
+    if (!skill) throw new Error('not found');
+    const kept = session.openedSkills.get(skill.digest);
+    if (kept !== undefined) return kept;
+    const { contents } = await this.moxxyClients.get(session.id)!.readResource({ uri: skill.uri });
+    const text = contents.map((content) => ('text' in content ? content.text : '')).join('');
+    if (`sha256:${createHash('sha256').update(text).digest('hex')}` !== skill.digest) throw new Error('digest mismatch');
+    session.openedSkills.set(skill.digest, text);
+    return text;
   }
 }
 

@@ -764,7 +764,7 @@ export class AcpAgentSession implements LiveSession {
 
   private async answerMoxxyTool(item: Extract<Item, { kind: 'moxxy-tool' }>, req: AgentStepRequest, translator: AcpTurnTranslator): Promise<void> {
     const outcome = await req.host.runTool(item.call);
-    translator.noteToolResult(item.call.name, outcome);
+    translator.noteToolResult(item.call, outcome);
     item.resolve(outcome);
   }
 

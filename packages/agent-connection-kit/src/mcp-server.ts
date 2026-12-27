@@ -6,11 +6,15 @@ import { waitFor, type WakeSource } from '@moxxy/sdk';
 /**
  * The MCP server through which a vendor agent calls Moxxy's own tools.
  * Streamable HTTP, stateless, answering every request with one JSON object:
- * only `initialize`, `ping`, `tools/list` and `tools/call` are needed, plus the
- * event stream that carries `notifications/tools/list_changed` to an agent that
- * reads the list once (OpenCode). Written by hand because the MCP SDK is kept
- * out of the CLI bundle.
+ * only `initialize`, `ping`, `tools/list` and `tools/call` are needed, the Skills
+ * extension for an agent that takes skills from a server, plus the event stream
+ * that carries `notifications/tools/list_changed` to an agent that reads the
+ * list once (OpenCode). Written by hand because the MCP SDK is kept out of the
+ * CLI bundle.
  */
+
+/** The MCP extension for the skills of a server (skills.extensions.modelcontextprotocol.io); an agent that takes them says so as it connects. */
+export const SKILLS_EXTENSION = 'io.modelcontextprotocol/skills';
 
 export interface McpTool {
   readonly name: string;
@@ -29,10 +33,29 @@ export interface McpCallResult {
   readonly isError?: boolean;
 }
 
+/** A skill as the Skills extension lists it. */
+export interface McpSkill {
+  /** The address of its SKILL.md. */
+  readonly uri: string;
+  readonly frontmatter: { readonly name: string; readonly description: string };
+  readonly resources: ReadonlyArray<{ readonly uri: string; readonly digest: string; readonly size: number }>;
+}
+
+/** The skills for an agent that takes them from the server and opens them with its own skill tool. */
+export interface McpSkillSource {
+  /** What such an agent is told instead of the handler's `instructions`. */
+  readonly instructions: string;
+  list(): ReadonlyArray<McpSkill>;
+  /** The text at `uri`, or `undefined` when no skill has it; throws when it may not be read now. */
+  read(uri: string): Promise<string | undefined>;
+}
+
 /** The tools of the turn that is running now. */
 export interface McpToolHandler {
   /** What the agent is told about these tools as it connects (MCP `instructions`); agents read it once. */
   readonly instructions?: string;
+  /** Offered to an agent that says it takes skills from a server. */
+  readonly skills?: McpSkillSource;
   list(): ReadonlyArray<McpTool>;
   call(name: string, args: unknown, signal: AbortSignal): Promise<McpCallResult>;
 }
@@ -44,8 +67,8 @@ export interface MoxxyMcpServer {
   /** Point the server at the tools of another turn, or at none between turns. */
   setHandler(handler: McpToolHandler | undefined): void;
   /**
-   * Make sure the agent has this turn's tools. An agent that already read
-   * another list is told it changed, and this resolves once it read the list
+   * Make sure the agent has this turn's tools and skills. An agent that already
+   * read another list is told it changed, and this resolves once it read the list
    * again: `false` when it did not within `timeoutMs`.
    */
   announceTools(opts?: AnnounceOptions): Promise<boolean>;
@@ -66,7 +89,13 @@ export interface MoxxyMcpServerOptions {
 export const MCP_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const ANNOUNCE_TIMEOUT_MS = 5_000;
-const LIST_CHANGED = `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })}\n\n`;
+const noticeOf = (method: string) => `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method })}\n\n`;
+const TOOLS_CHANGED = noticeOf('notifications/tools/list_changed');
+/** The extension has no notice of its own: the agent reads the skills again with the server's resources. */
+const SKILLS_CHANGED = noticeOf('notifications/resources/list_changed');
+
+/** The skills are those of the moment: the agent asks again rather than keep them. */
+const UNCACHED = { ttlMs: 0, cacheScope: 'private' } as const;
 
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
@@ -100,6 +129,8 @@ export async function startMoxxyMcpServer(opts: MoxxyMcpServerOptions = {}): Pro
   const streams = new Set<ServerResponse>();
   /** The tools as the agent last read them; `undefined` until it reads them. */
   let listed: string | undefined;
+  /** The skills as the agent last read them; `undefined` until it reads them. */
+  let listedSkills: string | undefined;
   const wakers = new Set<() => void>();
   const changed = () => wakers.forEach((wake) => wake());
   const onChange: WakeSource = (wake) => {
@@ -112,8 +143,10 @@ export async function startMoxxyMcpServer(opts: MoxxyMcpServerOptions = {}): Pro
       case 'initialize': {
         const requested = (params as { protocolVersion?: unknown } | undefined)?.protocolVersion;
         const protocolVersion = isSupportedVersion(requested) ? requested : MCP_PROTOCOL_VERSIONS[0];
-        const instructions = handler?.instructions;
-        return { protocolVersion, capabilities: { tools: { listChanged: true } }, serverInfo, ...(instructions ? { instructions } : {}) };
+        const skills = takesSkills(params) ? handler?.skills : undefined;
+        const instructions = (skills ?? handler)?.instructions;
+        const capabilities = { tools: { listChanged: true }, ...(skills ? { resources: { listChanged: true }, extensions: { [SKILLS_EXTENSION]: {} } } : {}) };
+        return { protocolVersion, capabilities, serverInfo, ...(instructions ? { instructions } : {}) };
       }
       case 'ping':
         return {};
@@ -121,10 +154,30 @@ export async function startMoxxyMcpServer(opts: MoxxyMcpServerOptions = {}): Pro
         return { tools: handler ? handler.list() : [] };
       case 'tools/call':
         return callTool(params, signal);
+      case 'skills/list':
+        return { skills: skillsNow(), ...UNCACHED };
+      case 'skills/get': {
+        const uri = uriOf(params);
+        const skill = skillsNow().find((entry) => entry.uri === uri);
+        if (!skill) throw new RpcError(INVALID_PARAMS, `Unknown skill: ${uri}`);
+        return { skill, ...UNCACHED };
+      }
+      case 'resources/list':
+        return { resources: [] };
+      case 'resources/templates/list':
+        return { resourceTemplates: [] };
+      case 'resources/read': {
+        const uri = uriOf(params);
+        const text = await handler?.skills?.read(uri);
+        if (text === undefined) throw new RpcError(INVALID_PARAMS, `Unknown resource: ${uri}`);
+        return { contents: [{ uri, mimeType: 'text/markdown', text }] };
+      }
       default:
         throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
     }
   };
+
+  const skillsNow = () => handler?.skills?.list() ?? [];
 
   const callTool = async (params: unknown, signal: AbortSignal): Promise<McpCallResult> => {
     const { name, arguments: args } = (params ?? {}) as { name?: unknown; arguments?: unknown };
@@ -183,6 +236,9 @@ export async function startMoxxyMcpServer(opts: MoxxyMcpServerOptions = {}): Pro
       if (message.method === 'tools/list') {
         listed = signatureOf((result as { tools: ReadonlyArray<McpTool> }).tools);
         changed();
+      } else if (message.method === 'skills/list') {
+        listedSkills = JSON.stringify((result as { skills: ReadonlyArray<McpSkill> }).skills);
+        changed();
       }
     } catch (err) {
       const code = err instanceof RpcError ? err.code : -32603;
@@ -198,7 +254,11 @@ export async function startMoxxyMcpServer(opts: MoxxyMcpServerOptions = {}): Pro
     changed();
   };
 
-  const current = () => signatureOf(handler ? handler.list() : []);
+  /** The notices the agent still needs; none for a list it never read, as it reads this one when it does. */
+  const outdated = (): string[] => [
+    ...(listed !== undefined && listed !== signatureOf(handler ? handler.list() : []) ? [TOOLS_CHANGED] : []),
+    ...(listedSkills !== undefined && listedSkills !== JSON.stringify(skillsNow()) ? [SKILLS_CHANGED] : []),
+  ];
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -216,15 +276,15 @@ export async function startMoxxyMcpServer(opts: MoxxyMcpServerOptions = {}): Pro
       handler = next;
     },
     async announceTools({ timeoutMs = ANNOUNCE_TIMEOUT_MS, signal } = {}) {
-      // An agent that never read the list reads this one when it does.
-      if (listed === undefined || listed === current()) return true;
+      const notices = outdated();
+      if (notices.length === 0) return true;
       let told = false;
       const outcome = await waitFor(
         () => {
-          if (listed === current()) return true;
+          if (outdated().length === 0) return true;
           if (!told && streams.size > 0) {
             told = true;
-            for (const stream of streams) stream.write(LIST_CHANGED);
+            for (const stream of streams) for (const notice of notices) stream.write(notice);
           }
           return undefined;
         },
@@ -243,6 +303,17 @@ export async function startMoxxyMcpServer(opts: MoxxyMcpServerOptions = {}): Pro
 
 function isSupportedVersion(value: unknown): value is (typeof MCP_PROTOCOL_VERSIONS)[number] {
   return typeof value === 'string' && (MCP_PROTOCOL_VERSIONS as ReadonlyArray<string>).includes(value);
+}
+
+function takesSkills(params: unknown): boolean {
+  const { capabilities } = (params ?? {}) as { capabilities?: { extensions?: Record<string, unknown> } };
+  return capabilities?.extensions?.[SKILLS_EXTENSION] !== undefined;
+}
+
+function uriOf(params: unknown): string {
+  const uri = (params as { uri?: unknown } | undefined)?.uri;
+  if (typeof uri !== 'string') throw new RpcError(INVALID_PARAMS, 'The request needs a uri');
+  return uri;
 }
 
 function signatureOf(tools: ReadonlyArray<McpTool>): string {

@@ -3,6 +3,8 @@ export {
   MCP_PROTOCOL_VERSIONS,
   type McpCallResult,
   type McpContent,
+  type McpSkill,
+  type McpSkillSource,
   type McpTool,
   type McpToolHandler,
   type MoxxyMcpServer,

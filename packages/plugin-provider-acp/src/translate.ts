@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { AgentStepEvent, AgentToolOutcome, ContentBlock, FileDiffDisplay, TokenUsage, ToolImage } from '@moxxy/sdk';
+import type { AgentStepEvent, AgentToolCall, AgentToolOutcome, ContentBlock, FileDiffDisplay, TokenUsage, ToolImage } from '@moxxy/sdk';
 import { diffPathIn, fileDiffFromPatch, fileDiffFromText, imageToolOutput, parseUnifiedDiff, restoredAttachmentRef, stepListOutput, stepsFromTodos, toolImagesOf, WORKING_RETENTION } from '@moxxy/sdk';
 import type { LentWorkingPictures } from '@moxxy/agent-connection-kit';
 import type { AcpContentBlock, AcpSessionUpdate, AcpToolCall, AcpToolKind, AcpUsage } from './protocol.js';
@@ -37,6 +37,8 @@ export class AcpTurnTranslator {
   /** Plans the agent reported this prompt; each is shown as a call of its own. */
   private plans = 0;
   private readonly planPrefix = randomUUID().slice(0, 8);
+  /** The skills the agent asked Moxxy for and has not said it opened, and whether it got them. */
+  private readonly skillsAsked = new Map<string, boolean>();
 
   /**
    * `cwd`: the project folder, which the paths of file diffs are shown relative to.
@@ -52,8 +54,11 @@ export class AcpTurnTranslator {
     private readonly hearsBackground: () => boolean = () => false,
   ) {}
 
-  /** An enclosing execute may echo pixels after recall already recorded their reference. */
-  noteToolResult(name: string, outcome: AgentToolOutcome): void {
+  /** What Moxxy recorded itself, so the agent's own report of it is not shown again. */
+  noteToolResult({ name, input }: Pick<AgentToolCall, 'name' | 'input'>, outcome: AgentToolOutcome): void {
+    const skill = asRecord(input).name;
+    if (name === 'load_skill' && typeof skill === 'string') this.skillsAsked.set(skill, outcome.ok);
+    // An enclosing execute may echo pixels after recall already recorded their reference.
     if (name !== 'recall' || !outcome.ok || !restoredAttachmentRef(outcome.output)) return;
     const image = toolImagesOf(outcome.output)?.images[0];
     if (!image) return;
@@ -158,6 +163,18 @@ export class AcpTurnTranslator {
     }
 
     const events: AgentStepEvent[] = [];
+    const lentSkill = state.shown ? undefined : lentSkillOf(state);
+    if (lentSkill !== undefined && started) {
+      // Whether Moxxy shows this use is known once the call is over: the agent asks Moxxy only for a text it does not have.
+      events.push(...this.flushThought(), ...this.flushText('tool_use'));
+      if (!done || state.ended) return events;
+      const given = this.skillsAsked.get(lentSkill);
+      this.skillsAsked.delete(lentSkill);
+      if (given === (update.status === 'completed')) {
+        state.ended = true;
+        return events;
+      }
+    }
     if (!state.shown && !started) {
       const preview = shownCall(state.tool, state.kind, state.input);
       return [{ type: 'activity', phase: preview.name === 'web_search' ? 'searching' : 'preparing_tool', toolName: preview.name }];
@@ -263,6 +280,11 @@ export class AcpTurnTranslator {
   }
 }
 
+/** How OpenCode 2 names a skill it took from Moxxy's MCP server. */
+const LENT_SKILL = 'moxxy:';
+const lentSkillName = (id: unknown): string | undefined => (typeof id === 'string' && id.startsWith(LENT_SKILL) ? id.slice(LENT_SKILL.length) : undefined);
+const lentSkillOf = ({ tool, input }: CallState): string | undefined => (tool === 'skill' ? lentSkillName(input.id) : undefined);
+
 /** OpenCode's tool that hands a task to a subagent (`task` in OpenCode 1, `subagent` in 2); ACP reports the task and its answer, not the subagent's own calls. */
 const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['task', 'subagent']);
 /** OpenCode 1.19's answer to a `task` call with `background: true`: the subagent's session, still running. */
@@ -330,8 +352,9 @@ export function shownCall(tool: string, kind: AcpToolKind | undefined, input: Re
     case 'task':
     case 'subagent':
       return { name: 'Task', input: input };
+    // OpenCode 2 names the skill `id`, and one it took from an MCP server by that server too.
     case 'skill':
-      return { name: 'Skill', input: input };
+      return { name: 'Skill', input: typeof input.id === 'string' ? { name: lentSkillName(input.id) ?? input.id } : input };
     case 'apply_patch':
     case 'patch':
       return { name: 'apply_patch', input: input };
