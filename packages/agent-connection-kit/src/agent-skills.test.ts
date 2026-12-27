@@ -119,7 +119,7 @@ describe('the tool through which the agent reads a Moxxy skill', () => {
 });
 
 describe('an agent that keeps MCP tools out of its prompt (OpenCode 2)', () => {
-  const IN_INSTRUCTIONS = { skillsInInstructions: true };
+  const IN_INSTRUCTIONS = { executeNamespace: 'moxxy' };
 
   it('is told the skills in the instructions it reads as it connects', () => {
     const instructions = idleToolsHandler([], [deploy, invoices], IN_INSTRUCTIONS).instructions ?? '';
@@ -129,6 +129,16 @@ describe('an agent that keeps MCP tools out of its prompt (OpenCode 2)', () => {
     expect(instructions).toContain('- monthly-invoices: About monthly-invoices');
     expect(idleToolsHandler([], [deploy]).instructions).not.toContain('deploy-staging');
     expect(idleToolsHandler([], [], IN_INSTRUCTIONS).instructions).not.toContain('load_skill');
+  });
+
+  it("is told how to reach Moxxy's tools through its own `execute`, by the name the server has there", () => {
+    const told = idleToolsHandler([], [], { executeNamespace: 'moxxy' }).instructions ?? '';
+
+    expect(told).toContain('await tools.moxxy.<name>({...})');
+    expect(told).toContain('search({ query: "<name>", namespace: "moxxy" })');
+    expect(told).toMatch(/In plan mode, first read the files .* then hand it over through `plan_complete`/);
+    expect(idleToolsHandler([], []).instructions).not.toContain('execute');
+    expect(idleToolsHandler([], [], { catalog: true }).instructions).not.toContain('execute');
   });
 
   it('is told every one of very many skills, in fewer words each', () => {

@@ -1216,6 +1216,7 @@ describe("the person's Moxxy skills on OpenCode", () => {
     await collectTurn(session, 'do the invoices');
 
     expect(opencode.last.session?.moxxyInstructions).toContain('- monthly-invoices: About monthly-invoices');
+    expect(opencode.last.session?.moxxyInstructions).toContain('await tools.moxxy.<name>({...})');
   });
 
   describe('with a skill of the same name in a folder OpenCode reads itself', () => {

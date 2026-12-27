@@ -360,9 +360,9 @@ export class AcpAgentSession implements LiveSession {
   }
 
   /** How this agent is shown Moxxy's tools and skills. */
-  private get lentAs(): Pick<MoxxyToolsOptions, 'catalog' | 'skillsInInstructions'> {
-    const { catalog = false, skillsInInstructions = false } = this.settings.agent;
-    return { catalog, skillsInInstructions };
+  private get lentAs(): Pick<MoxxyToolsOptions, 'catalog' | 'executeNamespace'> {
+    const { catalog = false, toolsThroughExecute, mcpServerName } = this.settings.agent;
+    return { catalog, ...(toolsThroughExecute ? { executeNamespace: mcpServerName } : {}) };
   }
 
   /** A Moxxy skill named like one of the agent's own commands or skills is left to the agent's. */

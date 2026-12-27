@@ -49,6 +49,13 @@ const ABOUT_CATALOG =
   `Moxxy's tools are reached through three of them: ${FIND_TOOLS} lists them by group and finds one by what it does, ` +
   `${DESCRIBE_TOOLS} shows a tool's input, and ${CALL_TOOL} runs it.`;
 
+/** For an agent that reaches the tools of an MCP server through its own `execute`, under the name the server has in its session. */
+const aboutExecute = (namespace: string): string =>
+  `They may not be in your list of tools: then they are inside your \`execute\` tool, as \`await tools.${namespace}.<name>({...})\`, ` +
+  `and \`search({ query: "<name>", namespace: "${namespace}" })\` there shows what each takes. When a message asks for one of ` +
+  'them by name, such as `goal_complete` or `ask_user`, call it that way. In plan mode, first read the files the plan is about, ' +
+  'then hand it over through `plan_complete` instead of writing it as a message.';
+
 /** The only two of Moxxy's own rules a vendor agent gets: how she speaks of herself, and a first sentence before the tools. */
 const AGENT_RULES = [SELF_REFERENCE_NOTE, SAY_FIRST_NOTE].join('\n\n');
 
@@ -57,9 +64,10 @@ export const AGENT_RULES_NOTE =
   'Moxxy is the app the person writes to you through. Two rules hold for this whole conversation; there is no need to bring them up.\n\n' +
   AGENT_RULES;
 
-export function moxxyInstructions(toolNames: ReadonlyArray<string>, catalog = false): string {
+export function moxxyInstructions(toolNames: ReadonlyArray<string>, catalog = false, executeNamespace?: string): string {
   const browser = toolNames.some((name) => name.startsWith('browser_'));
-  return [ABOUT_MOXXY, AGENT_RULES, ...(catalog ? [ABOUT_CATALOG] : []), ...(browser ? [ABOUT_BROWSER] : [])].join('\n\n');
+  const about = executeNamespace === undefined ? ABOUT_MOXXY : `${ABOUT_MOXXY} ${aboutExecute(executeNamespace)}`;
+  return [about, AGENT_RULES, ...(catalog ? [ABOUT_CATALOG] : []), ...(browser ? [ABOUT_BROWSER] : [])].join('\n\n');
 }
 
 export interface MoxxyToolsOptions {
@@ -70,8 +78,12 @@ export interface MoxxyToolsOptions {
   readonly catalog?: boolean;
   /** Told about every working screenshot a tool returns, for an agent that reports them again (see lent-pictures.ts). */
   readonly lentPictures?: LentWorkingPictures;
-  /** Name the skills in the server's instructions too, for an agent whose prompt holds those but not the tools of an MCP server. */
-  readonly skillsInInstructions?: boolean;
+  /**
+   * The name of Moxxy's server inside the agent's `execute` tool, for an agent that reaches MCP tools
+   * through it. Its prompt holds the server's instructions but not the tools, so the instructions say
+   * how to call them and name the skills too.
+   */
+  readonly executeNamespace?: string;
   /** The skills the agent has itself and Moxxy too: not listed, read out when it asks for one here (see agent-skills.ts). */
   readonly leftToAgent?: ReadonlyArray<Skill>;
 }
@@ -97,8 +109,8 @@ export function moxxyToolsHandler(
     if (outcome.ok) options.lentPictures?.note(outcome.output);
     return outcome;
   };
-  const about = moxxyInstructions([...tools.map((tool) => tool.name), ...(skill ? [skill.name] : [])], options.catalog && lent.length > 0);
-  const note = options.skillsInInstructions ? skillsNote(skills) : undefined;
+  const about = moxxyInstructions([...tools.map((tool) => tool.name), ...(skill ? [skill.name] : [])], options.catalog && lent.length > 0, options.executeNamespace);
+  const note = options.executeNamespace !== undefined ? skillsNote(skills) : undefined;
   return {
     instructions: note ? `${about}\n\n${note}` : about,
     list: () => listed,
