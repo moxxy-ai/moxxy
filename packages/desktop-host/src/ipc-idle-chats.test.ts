@@ -47,6 +47,8 @@ async function open(id: string): Promise<void> {
 
 /** Whether the chat still has a process once so many minutes went by. */
 async function after(minutes: number): Promise<boolean> {
+  // What a window tells a chat when it opens has long arrived by then: calls are answered in order.
+  await pool.get('idle')?.remote()?.listSurfaces();
   vi.setSystemTime(Date.now() + minutes * 60_000);
   await idleChats.look();
   return pool.get('idle') !== null;
