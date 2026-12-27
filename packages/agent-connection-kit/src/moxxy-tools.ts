@@ -118,12 +118,13 @@ export function moxxyToolsHandler(
   const about = moxxyInstructions([...tools.map((tool) => tool.name), ...(skill ? [skill.name] : [])], options.catalog && lent.length > 0, options.executeNamespace);
   const loadSkill = (name: string) => run(LOAD_SKILL, { name });
   const namespace = options.executeNamespace;
+  const [portable, others] = [skills.filter(hasPortableName), skills.filter((entry) => !hasPortableName(entry))];
   const told = (...parts: ReadonlyArray<string | undefined>) => [about, ...parts].filter(Boolean).join('\n\n');
   return {
     instructions: namespace === undefined ? about : told(skillsNote(skills)),
     ...(namespace === undefined
       ? {}
-      : { skills: mcpSkillsFrom(skills.filter(hasPortableName), loadSkill, told(aboutOwnSkillTool(namespace), skillsNote(skills.filter((entry) => !hasPortableName(entry))))) }),
+      : { skills: mcpSkillsFrom(portable, loadSkill, told(portable.length > 0 ? aboutOwnSkillTool(namespace) : undefined, skillsNote(others))) }),
     list: () => listed,
     call: async (name, input) => {
       if (skill && name === LOAD_SKILL) return readSkill(skills, input, loadSkill, options.leftToAgent);

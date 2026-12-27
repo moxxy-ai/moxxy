@@ -116,6 +116,13 @@ describe("Moxxy's skills for an agent that takes skills from an MCP server", () 
     expect((await connect(server)).getInstructions()).toContain('moxxy:<name>');
   });
 
+  it('are spoken of only when there is one to open', async () => {
+    const told = async (...skills: Skill[]) => (await connect((await serve(skills)).server)).getInstructions();
+
+    expect(await told()).not.toContain('moxxy:<name>');
+    expect(await told(skill('double--hyphen'))).not.toContain('moxxy:<name>');
+  });
+
   it('stay in the instructions for an agent that does not take skills from a server', async () => {
     const { server } = await serve([invoices]);
     const client = await connect(server, false);
