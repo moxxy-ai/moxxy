@@ -61,7 +61,7 @@ from `@moxxy/core` for TUI components that need to read user prefs
 ## TUI hotkeys
 
 Most keys are scoped to the input editor (Ctrl+A/E/K/U/W/Y, Tab,
-Alt+Arrows, etc.). Three global hotkeys always fire — routed through
+Alt+Arrows, etc.). These global hotkeys always fire — routed through
 the editor's parser so they reach the handler even while typing:
 
 | Key | Effect |
@@ -70,6 +70,7 @@ the editor's parser so they reach the handler even while typing:
 | `Ctrl+O` | Toggle expand/collapse of all live tool-call blocks. |
 | `Ctrl+T` | Force-send the first queued message — runs alone after the current turn, bypassing the auto-merge. |
 | `Ctrl+B` | Drop the first queued message. |
+| `↑` | Edit the first queued message; again, the next one. |
 
 ## Live tool blocks
 
@@ -95,7 +96,7 @@ and a dim strip appears directly above the input box:
 
 ```
 ──────────────────────────────
-↑ queued: fetch latest stats · +2 more · ⌃t send · ⌃b drop
+↑ queued: fetch latest stats · +2 more · ↑ edit · ⌃t send · ⌃b drop
 [input box]
 ```
 
@@ -105,6 +106,27 @@ default behavior of joining all queued messages into one follow-up).
 `Ctrl+B` drops the first queued message without running it. `/queue`
 and `/clear-queue` slash commands still work for reviewing or
 emptying the whole backlog.
+
+### Editing a queued message
+
+`↑` opens the first queued message in the input box, with its images,
+and the strip says how the edit ends:
+
+```
+──────────────────────────────
+↑ editing 1 of 3 · Enter save · Esc cancel · ↑ next message
+› fetch latest stats
+```
+
+The message keeps its place in the queue. It is not sent while you edit
+it, nor is any message behind it; when its turn has come meanwhile, it
+goes out as soon as you save or cancel. `↑` again keeps your changes and
+opens the next message. Taking `[Image #N]` out of the text takes the
+image out of the message.
+
+What you had in the input box before comes back when the edit ends. The
+words in the box, of an edit or of a new message, also stay when the
+agent asks for a permission in between.
 
 ## Auto-approve
 

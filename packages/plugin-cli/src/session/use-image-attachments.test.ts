@@ -82,3 +82,37 @@ describe('useImageAttachments leak guard (u-image-1)', () => {
     expect((ok as unknown[]).length).toBe(1);
   });
 });
+
+describe('useImageAttachments while a waiting message is edited', () => {
+  const vision = { supportsImages: true };
+  const paste = (handle: ReturnType<typeof mountFresh>, name: string) =>
+    handle.registerImage({ absPath: `/${name}`, mediaType: 'image/png', name });
+  const names = (resolved: unknown) => (resolved as Array<{ name: string }>).map((image) => image.name);
+
+  it('keeps the images of the message under the numbers its text names, and of the draft for later', async () => {
+    const handle = mountFresh();
+    paste(handle, 'first.png');
+    paste(handle, 'second.png');
+    const text = 'only [Image #2]';
+    const attachments = await handle.resolveAttachments(text, vision, 'openai', 'gpt-test');
+    if (!Array.isArray(attachments)) throw new Error('expected the image');
+    expect(paste(handle, 'draft.png')).toBe('[Image #1]');
+
+    const draft = handle.swapPending(handle.pendingOf({ text, attachments }));
+    expect(paste(handle, 'added.png')).toBe('[Image #3]');
+    const saved = await handle.resolveAttachments('[Image #3] and [Image #2]', vision, 'openai', 'gpt-test');
+    expect(names(saved)).toEqual(['added.png', 'second.png']);
+
+    handle.swapPending(draft);
+    expect(names(await handle.resolveAttachments('[Image #1]', vision, 'openai', 'gpt-test'))).toEqual(['draft.png']);
+  });
+
+  it('drops an image whose placeholder was taken out of the text', async () => {
+    const handle = mountFresh();
+    paste(handle, 'first.png');
+    const attachments = await handle.resolveAttachments('see [Image #1]', vision, 'openai', 'gpt-test');
+    if (!Array.isArray(attachments)) throw new Error('expected the image');
+    handle.swapPending(handle.pendingOf({ text: 'see [Image #1]', attachments }));
+    expect(await handle.resolveAttachments('see', vision, 'openai', 'gpt-test')).toEqual([]);
+  });
+});

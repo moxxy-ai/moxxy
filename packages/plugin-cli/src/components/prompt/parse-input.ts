@@ -10,6 +10,10 @@ export interface ParseCtx {
   dispatch: (a: Action) => void;
   onSubmit: () => void;
   onCancel: () => void;
+  /** Esc, when the session takes it for something of its own. */
+  onEscape?: () => void;
+  /** ↑ while no command list is open. No-op when unset. */
+  onUp?: () => void;
   onSlashUp: () => void;
   onSlashDown: () => void;
   onSlashAccept: () => void;
@@ -177,9 +181,12 @@ export function parseInputChunk(chunk: string, ctx: ParseCtx): string {
       }
       const { action, len } = matched;
       if (action === 'esc-clear') {
-        ctx.onCancel();
+        (ctx.onEscape ?? ctx.onCancel)();
+      } else if (action === 'escape') {
+        ctx.onEscape?.();
       } else if (action === 'up') {
         if (ctx.slashOpen) ctx.onSlashUp();
+        else ctx.onUp?.();
       } else if (action === 'down') {
         if (ctx.slashOpen) ctx.onSlashDown();
       } else if (action === 'left') {

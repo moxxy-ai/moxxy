@@ -12,6 +12,7 @@ import { ListPicker } from '../components/ListPicker.js';
 import { QueueView } from '../components/QueueView.js';
 import type { SlashCommand } from '../components/SlashCommands.js';
 import type { ExternalInsert } from '../components/prompt/external-insert.js';
+import type { PromptField } from '../components/prompt/prompt-field.js';
 import type { QueuedMessage } from './use-turn-runner.js';
 import type { PendingApproval, PendingPermission, Picker } from './types.js';
 import type { VoicePhase } from './use-voice-input.js';
@@ -44,6 +45,13 @@ interface InteractiveZoneProps {
   queueMessages: ReadonlyArray<QueuedMessage>;
   /** Single-slot priority message set by Ctrl+T. */
   priorityMessage: QueuedMessage | null;
+  /** The waiting message that is open in the input box. */
+  editingMessage: QueuedMessage | null;
+  /** ↑: open the first message that waits, then the next one. */
+  onEditNext: () => void;
+  onEditCancel: () => void;
+  /** The words of the input box, which outlive it while a dialog is in its place. */
+  field: PromptField;
   /** Ctrl+<letter> hotkeys plumbed into the input editor (Ink's useInput
    *  can't see these once PromptInput holds stdin). */
   commandHotkeys: Record<string, () => void>;
@@ -84,6 +92,10 @@ export const InteractiveZone: React.FC<InteractiveZoneProps> = ({
   slashCommands,
   queueMessages,
   priorityMessage,
+  editingMessage,
+  onEditNext,
+  onEditCancel,
+  field,
   commandHotkeys,
   onShiftTab,
   externalInsert,
@@ -189,14 +201,17 @@ export const InteractiveZone: React.FC<InteractiveZoneProps> = ({
   // has breathing room from the chat above.
   return (
     <Box flexDirection="column" marginTop={1}>
-      <QueueView messages={queueMessages} priority={priorityMessage} />
+      <QueueView messages={queueMessages} priority={priorityMessage} editing={editingMessage} />
       <InputBox
+        field={field}
         onSubmit={onSubmit}
+        onUp={onEditNext}
+        onEscape={editingMessage ? onEditCancel : undefined}
         disabled={false}
         yolo={yolo}
         voicePhase={voicePhase}
-        slashCommands={slashCommands}
-        placeholder={buildPromptPlaceholder(busy, voiceReady)}
+        slashCommands={editingMessage ? NO_COMMANDS : slashCommands}
+        placeholder={editingMessage ? EDIT_PLACEHOLDER : buildPromptPlaceholder(busy, voiceReady)}
         onPasteText={onPasteText}
         commandHotkeys={commandHotkeys}
         onShiftTab={onShiftTab}
@@ -205,6 +220,10 @@ export const InteractiveZone: React.FC<InteractiveZoneProps> = ({
     </Box>
   );
 };
+
+/** A message that waits is sent as text, also when it starts with a slash. */
+const NO_COMMANDS: ReadonlyArray<SlashCommand> = [];
+const EDIT_PLACEHOLDER = 'write the message anew, or press Esc to keep it as it was';
 
 export function buildPromptPlaceholder(busy: boolean, voiceReady = true): string {
   if (busy) return 'add a follow-up — it will run after the current response';

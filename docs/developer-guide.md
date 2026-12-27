@@ -180,6 +180,11 @@ edit (the conversation is cleared, or the chat refused the message before it), t
 message comes back to the field as written so far. When the Mini Chat closes, it
 goes to the field in the main window.
 
+The terminal edits in its input box (`useQueueEdit` in `packages/plugin-cli`). The
+words of the box live in a `PromptField` outside the component, so they stay when
+a dialog takes its place. `edit` of the turn runner says which message is open,
+and the runner sends nothing from that message on until the edit ends.
+
 ### Auto-approve while a chat starts
 
 The switch belongs to the conversation: its log records it, and the runner

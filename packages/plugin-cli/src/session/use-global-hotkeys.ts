@@ -17,7 +17,8 @@ export interface GlobalHotkeysOptions {
  *
  * Every other "always-on" hotkey (Ctrl+O for live-block expand, Ctrl+T
  * to force-send a queued message, Ctrl+B to drop one) is routed
- * through `PromptInput.commandHotkeys` instead — once PromptInput owns
+ * through `PromptInput.commandHotkeys` instead, and ↑ and Esc for the edit of a
+ * queued message through its `onUp` and `onEscape` — once PromptInput owns
  * stdin, Ink's `useInput` stops receiving keystrokes.
  */
 export function useGlobalHotkeys(opts: GlobalHotkeysOptions): void {

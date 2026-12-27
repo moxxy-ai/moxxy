@@ -7,6 +7,7 @@ import {
   type UserPromptAttachment,
 } from '@moxxy/sdk';
 import { ChatView } from '../components/ChatView.js';
+import { createPromptField } from '../components/prompt/prompt-field.js';
 import { StatusLine } from '../components/StatusLine.js';
 import { AgentComputerLine } from '../components/AgentComputerLine.js';
 import { AccountLimitLine } from '../components/AccountLimitLine.js';
@@ -29,6 +30,7 @@ import { useAgentCliNotice } from './use-agent-cli-notice.js';
 import { useEventStream } from './use-event-stream.js';
 import { useImageAttachments } from './use-image-attachments.js';
 import { useTurnRunner } from './use-turn-runner.js';
+import { useQueueEdit } from './use-queue-edit.js';
 import { useAutoApprove } from './use-auto-approve.js';
 import { usePermissionQueue } from './use-permission-queue.js';
 import { useQuestion } from './use-question.js';
@@ -133,7 +135,8 @@ export const SessionView: React.FC<SessionViewProps> = ({
 
   useGlobalHotkeys({
     busy: turn.busy,
-    overlayOpen,
+    // In an edit Esc belongs to the edit, not to the agent's turn.
+    overlayOpen: overlayOpen || turn.editing != null,
     turnControllerRef: turn.turnControllerRef,
     setSystemNotice,
   });
@@ -165,7 +168,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
   // Ctrl+<letter> assignments honor `tui.keys` overrides (env-projected by
   // the launcher); the voice key stays fixed on 'r'.
   const tuiKeys = parseTuiKeyOverrides(process.env.MOXXY_TUI_KEYS);
-  const commandHotkeys: Record<string, () => void> = {
+  const queueHotkeys: Record<string, () => void> = {
     [tuiKeys.forceSend]: () => {
       const moved = turn.forceSendFirst();
       setSystemNotice(
@@ -180,6 +183,9 @@ export const SessionView: React.FC<SessionViewProps> = ({
         dropped ? 'queue: dropped the first queued message' : 'queue: nothing to drop',
       );
     },
+  };
+  const commandHotkeys: Record<string, () => void> = {
+    ...(turn.editing ? {} : queueHotkeys),
     [tuiKeys.toggleTools]: () => {
       // Static transcript rows are committed to terminal scrollback. An
       // explicit details toggle therefore performs one intentional redraw so
@@ -206,6 +212,15 @@ export const SessionView: React.FC<SessionViewProps> = ({
   const providerName = session.providers.getActiveName() ?? '(none)';
   const sessionInfo = session.getInfo();
   const activeModel = resolveActiveModel(sessionInfo, activeModelOverride, model);
+  const resolveImages = (text: string) =>
+    images.resolveAttachments(
+      text,
+      resolveActiveDescriptor(session, activeModel),
+      providerName,
+      activeModel,
+    );
+  const [field] = useState(createPromptField);
+  const queueEdit = useQueueEdit({ turn, field, images, resolveImages, setNotice: setSystemNotice });
   const contextWindow = resolveContextWindow(session, activeModel);
   // Re-estimated every render (~30Hz while streaming), but the estimator is
   // incrementally cached per log: an unchanged log is a pure cache hit and an
@@ -324,6 +339,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
     // force-sent (Ctrl+T) before /new would execute AFTER the wipe and
     // re-seed the just-cleared context.
     turn.setPriority(null);
+    if (turn.editingRef.current) queueEdit.cancel();
     // Wipe the history at its source. `session.reset` is the authoritative
     // path on both session kinds: a local Session clears its EventLog AND
     // truncates the persistence sidecar (so --resume can't resurrect the
@@ -390,12 +406,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
     // Resolve image attachments at submit time so each queued message
     // carries its own snapshot of bytes; the placeholder counter resets
     // here so the next message starts numbering from #1 again.
-    const resolved = await images.resolveAttachments(
-      text,
-      resolveActiveDescriptor(session, activeModel),
-      providerName,
-      activeModel,
-    );
+    const resolved = await resolveImages(text);
     if (!Array.isArray(resolved)) {
       setSystemNotice(resolved.error);
       return;
@@ -533,6 +544,10 @@ export const SessionView: React.FC<SessionViewProps> = ({
         slashCommands={slashSuggestions}
         queueMessages={turn.queueRef.current}
         priorityMessage={turn.priorityMessage}
+        editingMessage={turn.editing}
+        onEditNext={() => void queueEdit.openNext()}
+        onEditCancel={queueEdit.cancel}
+        field={field}
         commandHotkeys={commandHotkeys}
         onShiftTab={cycleMode}
         externalInsert={voice.externalInsert}
@@ -557,7 +572,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
           }
           setPicker(null);
         }}
-        onSubmit={handleSubmit}
+        onSubmit={turn.editing ? queueEdit.save : handleSubmit}
         onPasteText={images.handlePasteText}
       />
       <StatusLine

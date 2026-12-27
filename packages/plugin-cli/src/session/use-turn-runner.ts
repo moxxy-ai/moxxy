@@ -49,7 +49,7 @@ export interface TurnRunnerHandle {
    *  can render it distinctly. */
   priorityMessage: QueuedMessage | null;
   /** Pop the head of the queue and mark it as the priority next-turn.
-   *  No-op when the queue is empty. Returns whether anything moved. */
+   *  A message that is already next stays it. Returns whether one is next. */
   forceSendFirst: () => boolean;
   /** Remove the head of the queue without running it. */
   dropFirst: () => boolean;
@@ -57,6 +57,15 @@ export interface TurnRunnerHandle {
    *  (/new, /clear) to drop a force-sent message that must NOT survive the
    *  wipe. Keeps the mirrored ref + state in sync. */
   setPriority: (value: QueuedMessage | null) => void;
+  /** Every message that waits, in the order it will be sent. */
+  waiting: () => ReadonlyArray<QueuedMessage>;
+  /** The waiting message that is being edited. Neither it nor any behind it is
+   *  sent until the edit ends or moves on. */
+  editing: QueuedMessage | null;
+  editingRef: React.MutableRefObject<QueuedMessage | null>;
+  /** Start an edit, move it to another message, or end it with null. What was
+   *  held by it and is ready goes out at once. */
+  edit: (message: QueuedMessage | null) => void;
 }
 
 export function useTurnRunner(opts: TurnRunnerOptions): TurnRunnerHandle {
@@ -79,6 +88,9 @@ export function useTurnRunner(opts: TurnRunnerOptions): TurnRunnerHandle {
     priorityRef.current = value;
     setPriorityMessage(value);
   };
+  // Mirrored into a ref for the same reason: the drain reads the latest value.
+  const [editing, setEditing] = useState<QueuedMessage | null>(null);
+  const editingRef = useRef<QueuedMessage | null>(null);
   const busyRef = useRef(false);
   // Per-turn abort controller. Esc while busy aborts THIS turn without
   // poisoning the session's own controller, so the next prompt still
@@ -124,49 +136,65 @@ export function useTurnRunner(opts: TurnRunnerOptions): TurnRunnerHandle {
       setBusy(false);
       busyRef.current = false;
       setBusyStartedAt(null);
-      // Drain order:
-      //   1. Priority slot (force-sent) runs ALONE so the user can land
-      //      a single targeted follow-up without it merging with whatever
-      //      else they typed.
-      //   2. Remaining queue concatenates into one follow-up turn — the
-      //      model sees accumulated input as one coherent prompt rather
-      //      than N micro-turns.
-      // else-if rather than an early `return` inside finally (a return in
-      // finally is unsafe — it would swallow the try/catch outcome). The else
-      // gives the same "priority runs alone, otherwise drain the queue".
-      if (priorityRef.current) {
-        const p = priorityRef.current;
-        setPriority(null);
-        await runTurnWith(p.text, p.attachments);
-      } else if (queueRef.current.length > 0) {
-        // Take a bounded batch: at most MAX_DRAIN_MESSAGES messages and
-        // MAX_DRAIN_CHARS of joined text, leaving the rest queued for the next
-        // drain (which auto-runs because the queue stays non-empty). Always
-        // take at least one message so the queue can't stall.
-        const batch: QueuedMessage[] = [];
-        let chars = 0;
-        while (queueRef.current.length > 0 && batch.length < MAX_DRAIN_MESSAGES) {
-          const next = queueRef.current[0]!;
-          const projected = chars + next.text.length;
-          if (batch.length > 0 && projected > MAX_DRAIN_CHARS) break;
-          batch.push(queueRef.current.shift()!);
-          chars = projected;
-        }
-        const remaining = queueRef.current.length;
-        setQueueCount(remaining);
-        if (remaining > 0) {
-          opts.onNotice?.(
-            `queued input is large — sending ${batch.length} message${batch.length === 1 ? '' : 's'} now, ${remaining} will follow`,
-          );
-        }
-        const joinedText = batch.map((b) => b.text).join('\n\n');
-        const joinedAtts = batch.flatMap((b) => b.attachments);
-        await runTurnWith(joinedText, joinedAtts);
-      }
+      await sendWaiting();
     }
   };
 
+  // Drain order:
+  //   1. Priority slot (force-sent) runs ALONE so the user can land
+  //      a single targeted follow-up without it merging with whatever
+  //      else they typed.
+  //   2. Remaining queue concatenates into one follow-up turn — the
+  //      model sees accumulated input as one coherent prompt rather
+  //      than N micro-turns.
+  // Either stops at the message that is being edited.
+  const sendWaiting = async (): Promise<void> => {
+    const held = editingRef.current;
+    if (priorityRef.current) {
+      const p = priorityRef.current;
+      if (p === held) return;
+      setPriority(null);
+      await runTurnWith(p.text, p.attachments);
+      return;
+    }
+    // Take a bounded batch: at most MAX_DRAIN_MESSAGES messages and
+    // MAX_DRAIN_CHARS of joined text, leaving the rest queued for the next
+    // drain (which auto-runs because the queue stays non-empty). Always
+    // take at least one message so the queue can't stall.
+    const batch: QueuedMessage[] = [];
+    let chars = 0;
+    while (queueRef.current.length > 0 && batch.length < MAX_DRAIN_MESSAGES) {
+      const next = queueRef.current[0]!;
+      if (next === held) break;
+      const projected = chars + next.text.length;
+      if (batch.length > 0 && projected > MAX_DRAIN_CHARS) break;
+      batch.push(queueRef.current.shift()!);
+      chars = projected;
+    }
+    if (batch.length === 0) return;
+    const remaining = queueRef.current.length;
+    setQueueCount(remaining);
+    if (remaining > 0 && queueRef.current[0] !== held) {
+      opts.onNotice?.(
+        `queued input is large — sending ${batch.length} message${batch.length === 1 ? '' : 's'} now, ${remaining} will follow`,
+      );
+    }
+    const joinedText = batch.map((b) => b.text).join('\n\n');
+    const joinedAtts = batch.flatMap((b) => b.attachments);
+    await runTurnWith(joinedText, joinedAtts);
+  };
+
+  const waiting = (): ReadonlyArray<QueuedMessage> =>
+    priorityRef.current ? [priorityRef.current, ...queueRef.current] : queueRef.current;
+
+  const edit = (message: QueuedMessage | null): void => {
+    editingRef.current = message;
+    setEditing(message);
+    if (!busyRef.current) void sendWaiting();
+  };
+
   const forceSendFirst = (): boolean => {
+    if (priorityRef.current) return true;
     if (queueRef.current.length === 0) return false;
     const first = queueRef.current.shift()!;
     setQueueCount(queueRef.current.length);
@@ -196,5 +224,9 @@ export function useTurnRunner(opts: TurnRunnerOptions): TurnRunnerHandle {
     forceSendFirst,
     dropFirst,
     setPriority,
+    waiting,
+    editing,
+    editingRef,
+    edit,
   };
 }

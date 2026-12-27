@@ -11,6 +11,9 @@ export interface EscapeMatch {
     | 'delete'
     | 'word-back-delete'
     | 'esc-clear'
+    // Esc on its own, from a terminal that names the key (kitty protocol). The
+    // session may take it; the field itself does nothing with it.
+    | 'escape'
     // 'noop' = "consume `len` bytes but do nothing" — for unrecognized
     // kitty/CSI/SS3 sequences from fancy terminals. Distinct from
     // 'esc-clear' (which CLEARS the input via onCancel): overloading
@@ -43,6 +46,7 @@ export function matchEscape(rest: string): EscapeMatch | null {
       if (keycode === 9 && hasShiftModifier(modifiers)) {
         return { action: 'shift-tab', len: kitty[0].length };
       }
+      if (keycode === 27) return { action: 'escape', len: kitty[0].length };
       if (hasCtrlModifier(modifiers)) {
         const letter = keycodeToLetter(keycode);
         if (letter) {

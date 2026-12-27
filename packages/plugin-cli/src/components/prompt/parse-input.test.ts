@@ -93,3 +93,33 @@ describe('parseInputChunk Ctrl+C', () => {
     expect(actions).toEqual([]);
   });
 });
+
+describe('parseInputChunk keys the session may take', () => {
+  const taken = (chunk: string, overrides: Partial<ParseCtx> = {}): string[] => {
+    const calls: string[] = [];
+    const { ctx } = makeCtx({
+      onUp: () => calls.push('up'),
+      onEscape: () => calls.push('escape'),
+      onCancel: () => calls.push('clear'),
+      onSlashUp: () => calls.push('slash up'),
+      ...overrides,
+    });
+    parseInputChunk(chunk, ctx);
+    return calls;
+  };
+
+  it('hands ↑ on when no command list is open', () => {
+    expect(taken('\x1b[A')).toEqual(['up']);
+    expect(taken('\x1b[A', { slashOpen: true })).toEqual(['slash up']);
+  });
+
+  it('hands Esc on, however the terminal sends it', () => {
+    expect(taken('\x1b[27u')).toEqual(['escape']);
+    expect(taken('\x1b\x1b')).toEqual(['escape']);
+  });
+
+  it('leaves the field alone when nobody takes Esc', () => {
+    expect(taken('\x1b[27u', { onEscape: undefined })).toEqual([]);
+    expect(taken('\x1b\x1b', { onEscape: undefined })).toEqual(['clear']);
+  });
+});
