@@ -14,7 +14,7 @@ import { createIpcPersistence } from './chatPersistence.js';
 import { ChatStoreBridge, useChat } from './useChat.js';
 import { composerDraftStore } from './composerDraftStore.js';
 import { releaseHeldMessages, useChatsHoldingMessages } from './heldMessages.js';
-import { giveBackWaiting } from './turnQueue.js';
+import { dropQueuedMessage, endQueuedEdit, giveBackWaiting } from './turnQueue.js';
 
 let seq = 0;
 const newChat = (): string => `held-${(seq += 1)}`;
@@ -510,5 +510,165 @@ describe('messages still waiting when the conversation is cleared', () => {
     expect(inField(id)?.text).toBe('for the old one');
     expect(waiting(id)).toEqual([]);
     expect(prompts()).toEqual(['running']);
+  });
+});
+
+describe('a waiting message that is being edited', () => {
+  const FILE = { path: '/a.txt', name: 'a.txt' };
+  const OTHER = { path: '/b.txt', name: 'b.txt' };
+
+  /** A chat at work with these messages behind its turn, the one named open for editing. */
+  async function editing(edited: string, ...messages: string[]) {
+    const id = newChat();
+    const chat = open(id);
+    await act(() => chat.current.send('running'));
+    emit('runner.event', { workspaceId: id, event: promptEvent('turn of running', 'running') });
+    for (const message of messages) await act(() => chat.current.send(message, [FILE]));
+    sent = [];
+    act(() => chatStore.startEdit(id, chatStore.getQueue(id).find((turn) => turn.prompt === edited)!.id));
+    return { id, chat, write: (text: string, files = [FILE]) => act(() => chatStore.writeEdit(id, text, files)) };
+  }
+  const end = (id: string, outcome: 'save' | 'cancel'): void => act(() => endQueuedEdit(id, outcome));
+
+  it('keeps its place and its files, and goes out as it was saved', async () => {
+    const { id, write } = await editing('second', 'first', 'second', 'third');
+    const before = chatStore.getQueue(id).map((turn) => turn.id);
+
+    write('  second,\nsaid better ');
+    expect(waiting(id)).toEqual(['first', 'second', 'third']);
+    end(id, 'save');
+
+    expect(waiting(id)).toEqual(['first', 'second,\nsaid better', 'third']);
+    expect(chatStore.getQueue(id).map((turn) => turn.id)).toEqual(before);
+    expect(chatStore.getQueue(id)[1]!.attachments).toEqual([FILE]);
+    expect(chatStore.getEdit(id)).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it('can change its files too', async () => {
+    const { id, write } = await editing('first', 'first');
+    write('first', [OTHER]);
+    end(id, 'save');
+    expect(chatStore.getQueue(id)[0]!.attachments).toEqual([OTHER]);
+
+    act(() => chatStore.startEdit(id, chatStore.getQueue(id)[0]!.id));
+    write('first', []);
+    end(id, 'save');
+    expect(chatStore.getQueue(id)[0]!.attachments).toBeUndefined();
+  });
+
+  it('is as it was after a cancel, and is never saved empty', async () => {
+    const { id, write } = await editing('first', 'first');
+    write('something else', []);
+    end(id, 'cancel');
+    expect(chatStore.getQueue(id)[0]).toMatchObject({ prompt: 'first', attachments: [FILE] });
+
+    act(() => chatStore.startEdit(id, chatStore.getQueue(id)[0]!.id));
+    write('  ', []);
+    end(id, 'save');
+    expect(chatStore.getQueue(id)[0]).toMatchObject({ prompt: 'first', attachments: [FILE] });
+  });
+
+  it('is not sent when its turn comes, and goes out once when it is saved', async () => {
+    const { id, write } = await editing('first', 'first', 'second');
+    write('half a sent');
+
+    complete(id, 'turn of running');
+    expect(sent).toEqual([]);
+    expect(chatStore.getEdit(id)).toMatchObject({ prompt: 'half a sent', due: true });
+
+    write('a whole sentence');
+    end(id, 'save');
+    await waitFor(() => expect(chatStore.getChat(id).activeTurnId).toBe('turn of a whole sentence'));
+    expect(sent).toEqual([{ workspaceId: id, prompt: 'a whole sentence', attachments: [FILE] }]);
+    expect(waiting(id)).toEqual(['second']);
+  });
+
+  it('goes out as it was when the edit is cancelled after its turn came', async () => {
+    const { id, write } = await editing('first', 'first');
+    write('changed my mind');
+    complete(id, 'turn of running');
+
+    end(id, 'cancel');
+
+    await waitFor(() => expect(prompts()).toEqual(['first']));
+  });
+
+  it('lets the messages before it go', async () => {
+    const { id } = await editing('second', 'first', 'second');
+
+    complete(id, 'turn of running');
+    await waitFor(() => expect(chatStore.getChat(id).activeTurnId).toBe('turn of first'));
+    complete(id, 'turn of first');
+
+    expect(prompts()).toEqual(['first']);
+    expect(waiting(id)).toEqual(['second']);
+  });
+
+  it('is not overtaken by a message sent while the chat waits for it', async () => {
+    const { id, chat } = await editing('first', 'first');
+    complete(id, 'turn of running');
+
+    await act(() => chat.current.send('spoken meanwhile'));
+
+    expect(sent).toEqual([]);
+    expect(waiting(id)).toEqual(['first', 'spoken meanwhile']);
+  });
+
+  it('waits for the turn that began meanwhile', async () => {
+    const { id } = await editing('first', 'first');
+    complete(id, 'turn of running');
+    emit('runner.turn.started', { workspaceId: id, turnId: 'a scheduled run' });
+
+    end(id, 'save');
+    expect(sent).toEqual([]);
+
+    complete(id, 'a scheduled run');
+    await waitFor(() => expect(prompts()).toEqual(['first']));
+  });
+
+  it('waits as well when the chat becomes ready during the edit', async () => {
+    const id = newChat();
+    const chat = open(id);
+    act(() => chat.current.sendWhenReady('one'));
+    act(() => chat.current.sendWhenReady('two'));
+    act(() => chatStore.startEdit(id, chatStore.getQueue(id)[0]!.id));
+
+    await release(id);
+    expect(sent).toEqual([]);
+
+    act(() => chatStore.writeEdit(id, 'one, edited'));
+    end(id, 'save');
+    await waitFor(() => expect(prompts()).toEqual(['one, edited']));
+    expect(waiting(id)).toEqual(['two']);
+  });
+
+  it('comes back to the field as written so far when its conversation is cleared', async () => {
+    const { id, write } = await editing('first', 'first', 'second');
+    write('first, half edi');
+
+    emit('chat.cleared', { workspaceId: id });
+
+    expect(inField(id)).toEqual({ text: 'first, half edi\n\nsecond', attachments: [FILE, FILE] });
+    expect(chatStore.getEdit(id)).toBeNull();
+  });
+
+  it('can be dropped from another window, and the queue moves on', async () => {
+    const { id } = await editing('first', 'first', 'second');
+    complete(id, 'turn of running');
+
+    act(() => dropQueuedMessage(id, chatStore.getQueue(id)[0]!.id));
+
+    expect(chatStore.getEdit(id)).toBeNull();
+    await waitFor(() => expect(prompts()).toEqual(['second']));
+  });
+
+  it('is nothing to edit once it has left the queue', () => {
+    const id = newChat();
+    act(() => chatStore.startEdit(id, 'q-1'));
+    act(() => chatStore.writeEdit(id, 'text'));
+    end(id, 'save');
+    expect(chatStore.getEdit(id)).toBeNull();
+    expect(waiting(id)).toEqual([]);
   });
 });

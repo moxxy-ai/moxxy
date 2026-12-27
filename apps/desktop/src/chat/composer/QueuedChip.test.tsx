@@ -22,4 +22,14 @@ describe('QueuedChip compact presentation', () => {
     fireEvent.click(remove);
     expect(onRemove).toHaveBeenCalledOnce();
   });
+
+  it('offers to edit the message only where it can be edited', () => {
+    const onEdit = vi.fn();
+    const { rerender } = render(<QueuedChip text="follow-up" onRemove={() => {}} onEdit={onEdit} compact />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message' }));
+    expect(onEdit).toHaveBeenCalledOnce();
+
+    rerender(<QueuedChip text="follow-up" onRemove={() => {}} compact />);
+    expect(screen.queryByRole('button', { name: 'Edit queued message' })).toBeNull();
+  });
 });

@@ -14,5 +14,11 @@
  */
 
 export { chatStore } from './chat-store/store.js';
-export { EMPTY_SNAPSHOT, type ChatSnapshot, type QueuedTurn, type TurnContent } from './chat-store/state.js';
+export {
+  EMPTY_SNAPSHOT,
+  type ChatSnapshot,
+  type QueuedEdit,
+  type QueuedTurn,
+  type TurnContent,
+} from './chat-store/state.js';
 export { EMPTY_USAGE, type UsageSnapshot } from './chat-store/usage.js';

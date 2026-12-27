@@ -468,6 +468,15 @@ objective. It says it the way a run says its state, as a toned dot and a line
 of text (`.status-chip`), never as a filled capsule: amber for what runs
 without asking, the accent for a goal. The model is read in the header.
 
+A message sent while a turn runs waits as a chip above the field, with Edit,
+Next and ×. Edit opens the whole message and its files in a dialog
+(`QueuedMessageModal`), with the keys of the field: Enter saves, Shift+Enter
+starts a new line, Escape cancels. The message keeps its place in the queue, and
+what is in the field stays there. While the dialog is open the message is not
+sent, and none behind it. If its turn comes meanwhile, the dialog says "The chat
+is waiting for this message. It is sent as soon as you save or cancel." The Mini
+Chat offers the same for the messages that wait in it.
+
 While a chat starts for the first time, the field opens as soon as its
 conversation is on screen; until then the loading screen stays. The field says
 "Moxxy is starting. You can already write…", and a message sent then waits as a

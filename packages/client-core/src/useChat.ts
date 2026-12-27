@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { api, getTransportRevision, subscribeTransport } from './transport.js';
 import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
-import { chatStore, EMPTY_SNAPSHOT } from './chatStore.js';
+import { isEmptyTurn, turnContent } from './chat-store/state.js';
+import { chatStore, EMPTY_SNAPSHOT, type QueuedEdit } from './chatStore.js';
 import { createIpcPersistence } from './chatPersistence.js';
 import { connectionStore } from './useConnection.js';
 import { owesAutoApprove, reportAutoApprove, settleAutoApprove } from './autoApprove.js';
@@ -11,11 +12,9 @@ import {
   drainQueue,
   giveBackWaiting,
   isChatBusy,
-  isEmptyTurn,
   noteTurnEnd,
   noteTurnPrompt,
   sendTurn,
-  turnContent,
 } from './turnQueue.js';
 import type { Extension, LiveTurnActivity } from './chatModel.js';
 
@@ -207,6 +206,11 @@ export function useQueuedTurns(
   );
 }
 
+/** The queued message of a chat that is open for editing, as written so far. */
+export function useQueuedEdit(workspaceId: string | null): QueuedEdit | null {
+  return useSyncExternalStore(chatStore.subscribe, () => (workspaceId ? chatStore.getEdit(workspaceId) : null));
+}
+
 /**
  * Per-workspace chat handle. Send/abort/clear are bound to the workspace
  * so the UI can target background workspaces too.
@@ -262,8 +266,8 @@ export function useChat(workspaceId: string | null): UseChat {
       if (isEmptyTurn(turn)) return;
       // Locked while the runner is compacting — don't send or even queue.
       if (chatStore.getChat(workspaceId).compacting) return;
-      // Behind a running turn, or behind messages that wait for the chat to be ready.
-      if (isChatBusy(workspaceId) || chatStore.isQueueHeld(workspaceId)) {
+      // Behind a running turn, or behind messages that wait for the chat to be ready or for an edit.
+      if (isChatBusy(workspaceId) || chatStore.isQueueHeld(workspaceId) || chatStore.waitsForEdit(workspaceId)) {
         chatStore.enqueue(workspaceId, turn.prompt, turn.attachments, turn.inlineAttachments);
         return;
       }

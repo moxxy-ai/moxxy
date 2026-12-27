@@ -9,6 +9,7 @@ import { Button, Icon, IconButton } from '@moxxy/desktop-ui';
 import { useShellNav } from '../shell/navigation/ShellNav';
 import {
   chatStore,
+  dropQueuedMessage,
   switchAutoApprove,
   useAutoApprove,
   useHoldsMessages,
@@ -23,6 +24,7 @@ import { composerPlaceholder } from './composer/composer-placeholder';
 import { SendButton } from './composer/SendButton';
 import { OverflowMenu, type OverflowMenuItem } from './composer/OverflowMenu';
 import { QueuedChip } from './composer/QueuedChip';
+import { QueuedMessageModal } from './composer/QueuedMessageModal';
 import { AttachmentChip } from './composer/AttachmentChip';
 import { ComposerAlert } from './composer/ComposerAlert';
 import { MentionMenu } from './composer/MentionMenu';
@@ -38,6 +40,7 @@ import { useDictation } from './composer/useDictation';
 import type { ComposerAttachment } from './composer/composer-attachment';
 import { useComposerAttachments } from './composer/useComposerAttachments';
 import { useComposerSubmit } from './composer/useComposerSubmit';
+import { useQueuedMessageEditor } from './composer/useQueuedMessageEditor';
 import { useStagedDraft } from './composer/useStagedDraft';
 import { waitingNotice } from './composer/waiting-notice';
 import { useAttachmentImagePreviews } from './image-preview/useAttachmentImagePreviews';
@@ -172,6 +175,7 @@ export function Composer({
   const canSubmit =
     writable && !needsRunner && (draft.trim().length > 0 || attachments.length > 0);
   const queued = useQueuedTurns(workspaceId);
+  const queuedEditor = useQueuedMessageEditor(workspaceId, focusInput);
   const held = useHoldsMessages(workspaceId) && queued.length > 0;
   const backgroundWork = useBackgroundWorkBar(workspaceId);
   // Whether tool calls skip the approval sheet; null while it cannot be known.
@@ -355,8 +359,9 @@ export function Composer({
                 key={q.id}
                 text={q.prompt}
                 {...(held ? { sendsWhen: 'the chat is ready' } : {})}
+                onEdit={() => queuedEditor.open(q.id)}
                 onForceSend={() => chatStore.forceSendNext(workspaceId, q.id)}
-                onRemove={() => chatStore.dropFromQueue(workspaceId, q.id)}
+                onRemove={() => dropQueuedMessage(workspaceId, q.id)}
               />
             ))}
           </div>
@@ -462,6 +467,7 @@ export function Composer({
           onClose={() => setActions(null)}
         />
       )}
+      {queuedEditor.dialog && <QueuedMessageModal {...queuedEditor.dialog} />}
     </form>
   );
 }

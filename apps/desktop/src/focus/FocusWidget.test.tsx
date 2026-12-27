@@ -1337,6 +1337,28 @@ describe('FocusWidget bidirectional sync', () => {
     expect(chatStore.getQueue('ws-test')).toHaveLength(0);
   });
 
+  it('edits a queued message in a dialog, as the desktop does', async () => {
+    installFakeApi();
+    render(<FocusWidget />);
+    fireEvent.click(screen.getByRole('button', { name: /click to expand/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^text$/i }));
+    const input = await screen.findByPlaceholderText(/message moxxy/i);
+    act(() => {
+      chatStore.dispatch('ws-test', { type: 'send_started', turnId: 't-running' });
+      chatStore.enqueue('ws-test', 'queued prompt');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message' }));
+    const text = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    expect(text.value).toBe('queued prompt');
+    fireEvent.change(text, { target: { value: 'edited prompt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(chatStore.getQueue('ws-test').map((turn) => turn.prompt)).toEqual(['edited prompt']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(input);
+  });
+
   it('gets back a message its chat refused, and one held while the chat was away goes out by itself', async () => {
     const info = { providers: [{ name: 'claude-code', models: [] }], modes: ['default'] };
     const spy = installFakeApi({ sessionInfo: info });

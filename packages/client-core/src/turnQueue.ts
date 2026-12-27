@@ -4,7 +4,6 @@
  * ends, and the release of messages held while a chat was starting.
  */
 
-import type { UserPromptAttachment } from '@moxxy/sdk';
 import { api } from './transport.js';
 import { chatStore, type TurnContent } from './chatStore.js';
 import { composerDraftStore } from './composerDraftStore.js';
@@ -26,23 +25,6 @@ const listening = new Set<EarlyNews>();
 export function isChatBusy(workspaceId: string): boolean {
   const chat = chatStore.getChat(workspaceId);
   return chat.activeTurnId !== null || chat.sending;
-}
-
-export function turnContent(
-  prompt: string,
-  attachments?: ReadonlyArray<{ path: string; name: string }>,
-  inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
-): TurnContent {
-  return {
-    prompt,
-    ...(attachments && attachments.length > 0 ? { attachments } : {}),
-    ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
-  };
-}
-
-/** Nothing to send: no words and no files. */
-export function isEmptyTurn(turn: TurnContent): boolean {
-  return !turn.prompt && !turn.attachments && !turn.inlineAttachments;
 }
 
 /** Fire a turn against the runner; rejects when it was not taken. The runner
@@ -123,4 +105,22 @@ export function drainQueue(workspaceId: string): void {
   if (chatStore.isQueueHeld(workspaceId)) return;
   const next = chatStore.shiftQueue(workspaceId);
   if (next) void sendTurn(workspaceId, next);
+}
+
+/** End the edit of a waiting message: `save` puts the words written in its place, `cancel` leaves it as it was. */
+export function endQueuedEdit(workspaceId: string, outcome: 'save' | 'cancel'): void {
+  moveOnAfter(workspaceId, () => chatStore.endEdit(workspaceId, outcome));
+}
+
+/** Take one waiting message out of a chat's queue, also one that is being edited. */
+export function dropQueuedMessage(workspaceId: string, id: string): void {
+  moveOnAfter(workspaceId, () => chatStore.dropFromQueue(workspaceId, id));
+}
+
+/** The queue stops at a message that is being edited when its turn comes. Nothing
+ *  else starts it again, so whatever ends that edit does. */
+function moveOnAfter(workspaceId: string, change: () => void): void {
+  const waited = chatStore.waitsForEdit(workspaceId);
+  change();
+  if (waited && !chatStore.waitsForEdit(workspaceId) && !isChatBusy(workspaceId)) drainQueue(workspaceId);
 }

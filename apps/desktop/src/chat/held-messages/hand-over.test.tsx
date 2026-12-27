@@ -86,6 +86,26 @@ describe('the Mini Chat closing', () => {
     expect([chatStore.getQueue('a'), chatStore.getQueue('b')]).toEqual([[], []]);
   });
 
+  it('leaves a message that was being edited to the field, as written so far', () => {
+    chatStore.enqueue('a', 'first');
+    const edited = chatStore.enqueue('a', 'second', [FILE]);
+    chatStore.startEdit('a', edited);
+    chatStore.writeEdit('a', 'second, half edi', [FILE]);
+    setSessionDraft('a', 'the next thought');
+
+    close();
+
+    expect(sent('chat.handOver')).toEqual([
+      {
+        waiting: [{ workspaceId: 'a', prompt: 'first' }],
+        written: [
+          { workspaceId: 'a', prompt: 'second, half edi', attachments: [FILE] },
+          { workspaceId: 'a', prompt: 'the next thought' },
+        ],
+      } satisfies UnsentMessages,
+    ]);
+  });
+
   it('says nothing when everything was sent', () => {
     close();
     expect(calls).toEqual([]);

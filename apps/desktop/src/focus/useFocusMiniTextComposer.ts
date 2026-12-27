@@ -7,10 +7,11 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react';
-import { chatStore, useQueuedTurns, type UseChat } from '@moxxy/client-core';
+import { dropQueuedMessage, useQueuedTurns, type UseChat } from '@moxxy/client-core';
 import type { ComposerAttachment } from '@/chat/composer/composer-attachment';
 import { useComposerAttachments } from '@/chat/composer/useComposerAttachments';
 import { useSessionDraft } from '@/chat/composer/sessionDrafts';
+import { useQueuedMessageEditor, type QueuedMessageEditor } from '@/chat/composer/useQueuedMessageEditor';
 import { useStagedDraft } from '@/chat/composer/useStagedDraft';
 import { useAttachmentImagePreviews } from '@/chat/image-preview/useAttachmentImagePreviews';
 import { useImagePreview } from '@/chat/image-preview/useImagePreview';
@@ -50,7 +51,10 @@ export interface FocusMiniTextComposer {
     readonly key: string;
     readonly prompt: string;
     readonly onRemove: () => void;
+    /** Only for a message that waits in this window. */
+    readonly onEdit?: () => void;
   }>;
+  readonly queuedEdit: QueuedMessageEditor['dialog'];
   readonly submit: () => void;
   readonly abort: () => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -74,6 +78,7 @@ export function useFocusMiniTextComposer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const focusInput = useCallback(() => inputRef.current?.focus(), []);
   const localQueuedTurns = useQueuedTurns(workspaceId);
+  const { open: editQueued, dialog: queuedEdit } = useQueuedMessageEditor(workspaceId, focusInput);
   const {
     attachments,
     addAttachment,
@@ -169,13 +174,14 @@ export function useFocusMiniTextComposer({
   };
 
   const removeQueued = useCallback((id: string): void => {
-    if (workspaceId) chatStore.dropFromQueue(workspaceId, id);
+    if (workspaceId) dropQueuedMessage(workspaceId, id);
   }, [workspaceId]);
   const queued = useMemo(() => [
     ...localQueuedTurns.map((turn) => ({
       key: `local:${turn.id}`,
       prompt: turn.prompt,
       onRemove: () => removeQueued(turn.id),
+      onEdit: () => editQueued(turn.id),
     })),
     ...remoteQueuedTurns.map((turn) => ({
       key: `remote:${turn.id}`,
@@ -183,6 +189,7 @@ export function useFocusMiniTextComposer({
       onRemove: () => onRemoveRemoteQueuedTurn(turn.id),
     })),
   ], [
+    editQueued,
     localQueuedTurns,
     onRemoveRemoteQueuedTurn,
     remoteQueuedTurns,
@@ -218,6 +225,7 @@ export function useFocusMiniTextComposer({
     goalArmed,
     standDownGoal,
     queued,
+    queuedEdit,
     submit,
     abort,
     onKeyDown,

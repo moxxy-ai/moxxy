@@ -11,10 +11,16 @@ import { unsentDrafts } from '../composer/sessionDrafts';
 export function useHandOverOnClose(): void {
   useEffect(() => {
     const handOver = (): void => {
-      const waiting = chatStore.waitingChats().flatMap((workspaceId) =>
-        chatStore.takeQueue(workspaceId).map(({ id: _id, ...turn }): UnsentMessage => ({ workspaceId, ...turn })),
-      );
-      const written = [
+      const waiting: UnsentMessage[] = [];
+      const written: UnsentMessage[] = [];
+      for (const workspaceId of chatStore.waitingChats()) {
+        // One that is being edited is not finished, so it goes on in the field.
+        const edited = chatStore.getEdit(workspaceId)?.id;
+        for (const { id, ...turn } of chatStore.takeQueue(workspaceId)) {
+          (id === edited ? written : waiting).push({ workspaceId, ...turn });
+        }
+      }
+      written.push(
         ...unsentDrafts(),
         // Given back to a chat whose field was not on screen since.
         ...composerDraftStore.takeAll().map(
@@ -24,7 +30,7 @@ export function useHandOverOnClose(): void {
             ...(attachments.length > 0 ? { attachments } : {}),
           }),
         ),
-      ];
+      );
       if (waiting.length + written.length > 0) void api().invoke('chat.handOver', { waiting, written });
     };
     window.addEventListener('pagehide', handOver);

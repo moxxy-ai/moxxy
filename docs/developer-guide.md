@@ -166,6 +166,20 @@ model, effort, fast mode and auto-approve chosen in it. That happens for every
 chat that holds a message, also one that is not on screen, and in the Mini Chat
 too, which has its own queue.
 
+### Editing a message that waits
+
+The words written so far live next to the queue (`chatStore.startEdit`,
+`writeEdit`), and the queue keeps the message as it was until it is saved. The
+queue stops at a message that is being edited: `shiftQueue` gives nothing away
+and marks the edit as `due`. `endQueuedEdit` and `dropQueuedMessage` end the edit
+and let the queue move on, so the app calls these two and not the store. A
+message sent while the queue stands still lines up behind.
+
+An edit survives a visit to another chat. When the queue is taken out during an
+edit (the conversation is cleared, or the chat refused the message before it), the
+message comes back to the field as written so far. When the Mini Chat closes, it
+goes to the field in the main window.
+
 ### Auto-approve while a chat starts
 
 The switch belongs to the conversation: its log records it, and the runner

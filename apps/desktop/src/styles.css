@@ -3598,6 +3598,45 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   padding: var(--space-8) var(--space-12) 0;
 }
 
+/* A queued message opened from its chip: the whole text, as tall as it needs. */
+.queued-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+.queued-edit__text {
+  field-sizing: content;
+  width: 100%;
+  min-height: 112px;
+  max-height: 46dvh;
+  box-sizing: border-box;
+  padding: var(--space-8) var(--space-12);
+  overflow-y: auto;
+  resize: none;
+  font-family: var(--font-prose);
+  font-size: var(--type-prose);
+  line-height: 22px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-block);
+}
+.queued-edit__text:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+.queued-edit__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+.queued-edit__hint {
+  margin: 0;
+  font-size: var(--type-row);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
 .cmdbar__notice {
   display: flex;
   align-items: center;

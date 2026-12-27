@@ -39,7 +39,7 @@ export * from './composerDraftStore.js';
 // Hooks.
 export * from './useChat.js';
 export * from './heldMessages.js';
-export { giveBackWaiting } from './turnQueue.js';
+export { dropQueuedMessage, endQueuedEdit, giveBackWaiting } from './turnQueue.js';
 export * from './useConnection.js';
 export * from './useWorkflowApprovals.js';
 export * from './useQuestion.js';
