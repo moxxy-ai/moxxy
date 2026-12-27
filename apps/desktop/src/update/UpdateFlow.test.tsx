@@ -72,7 +72,7 @@ describe('UpdateFlow', () => {
     const onCover = (covering: boolean): void => void covers.push(covering);
     const { rerender } = render(<UpdateFlow runner="starting" onboarded onCover={onCover} />);
     const dialog = await screen.findByRole('dialog', { name: 'Finishing the update' });
-    expect(covers.at(-1)).toBe(true);
+    await waitFor(() => expect(covers.at(-1)).toBe(true));
 
     emit('app.setup.changed', setUp);
     rerender(<UpdateFlow runner="ready" onboarded onCover={onCover} />);
