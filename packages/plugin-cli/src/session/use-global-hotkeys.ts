@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useInput } from 'ink';
+import { matchEscape } from '../components/prompt/escape.js';
 
 export interface GlobalHotkeysOptions {
   busy: boolean;
@@ -26,7 +27,10 @@ export function useGlobalHotkeys(opts: GlobalHotkeysOptions): void {
     (input, key) => {
       if (!opts.busy) return;
       if (opts.overlayOpen) return;
-      const isCancel = key.escape || (key.ctrl && input === 'c');
+      // Ink does not know the Esc of a terminal that names its keys and hands
+      // it on as text, without the leading ESC byte.
+      const namedEsc = matchEscape(`\x1b${input}`)?.action === 'escape';
+      const isCancel = key.escape || namedEsc || (key.ctrl && input === 'c');
       if (isCancel) {
         const ctrl = opts.turnControllerRef.current;
         if (ctrl && !ctrl.signal.aborted) {

@@ -40,6 +40,10 @@ describe('matchEscape — kitty keyboard protocol (CSI <code>;<mods> u)', () => 
     expect(matchEscape(`${ESC}[27u`)).toEqual<EscapeMatch>({ action: 'escape', len: 5 });
   });
 
+  it('Ctrl+Shift+C stays with the terminal, whose copy key it is', () => {
+    expect(matchEscape(`${ESC}[99;6u`)).toEqual<EscapeMatch>({ action: 'noop', len: 7 });
+  });
+
   it('a kitty key we do not handle is consumed as a noop (not rendered as junk, not a clear)', () => {
     // keycode 99 ('c') with no modifier → no special handling → consume.
     expect(matchEscape(`${ESC}[99u`)).toMatchObject({ action: 'noop', len: 5 });

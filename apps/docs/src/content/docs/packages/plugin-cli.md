@@ -66,7 +66,8 @@ the editor's parser so they reach the handler even while typing:
 
 | Key | Effect |
 |---|---|
-| `Esc` / `Ctrl+C` | Cancel the current turn (only while busy, no overlay open). |
+| `Esc` | Cancel the current turn (only while busy, no overlay open). Twice clears the input. |
+| `Ctrl+C` | Close the terminal app. |
 | `Ctrl+O` | Toggle expand/collapse of all live tool-call blocks. |
 | `Ctrl+T` | Force-send the first queued message — runs alone after the current turn, bypassing the auto-merge. |
 | `Ctrl+B` | Drop the first queued message. |

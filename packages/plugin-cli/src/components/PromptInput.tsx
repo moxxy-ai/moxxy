@@ -53,7 +53,8 @@ export interface PromptInputProps {
   readonly onShiftTab?: () => void;
   /** ↑ while no command list is open. */
   readonly onUp?: () => void;
-  /** Esc, when the session takes it for something of its own. */
+  /** Esc, when the session takes it for something of its own. Unset, pressing it
+   *  twice clears the field. */
   readonly onEscape?: () => void;
   /**
    * Ctrl+C handler. In raw mode the terminal hands us a literal `0x03` byte
@@ -203,15 +204,29 @@ export const PromptInput: React.FC<PromptInputProps> = ({
     // ignore the escape silently — Shift+Enter will still submit (same
     // as before) in those, and users can use `\` + Enter as a fallback.
     process.stdout.write('\x1b[>1u');
+    // Set both back, also when the process ends at once (Ctrl+C): the shell
+    // that comes next would get keys it cannot read.
+    const resetModes = (): void => {
+      process.stdout.write('\x1b[?2004l\x1b[<u');
+    };
+    process.once('exit', resetModes);
 
     let remainder = '';
     let loneEsc: ReturnType<typeof setTimeout> | undefined;
+    let escapedOnce = false;
+    const handleEscape = (): void => {
+      const taken = onEscapeRef.current;
+      if (taken) taken();
+      else if (escapedOnce) handleCancel();
+      escapedOnce = !taken && !escapedOnce;
+    };
     const parseCtx: Parameters<typeof parseInputChunk>[1] = {
       inPaste: false,
       pasteAccum: { text: '' },
       dispatch: field.dispatch,
       onSubmit: handleSubmit,
       onCancel: handleCancel,
+      onEscape: handleEscape,
       onSlashUp: () => setSlashCursor((c) => Math.max(0, c - 1)),
       onSlashDown: () => setSlashCursor((c) => Math.min(slashMatchesRef.current.length - 1, c + 1)),
       onSlashAccept: handleSlashAccept,
@@ -249,6 +264,7 @@ export const PromptInput: React.FC<PromptInputProps> = ({
       let local: State = { ...field.get() };
       const suppressed = disabledRef.current;
       const wrappedDispatch = (action: Action): void => {
+        escapedOnce = false;
         // When draining a stranded paste while disabled, let only the
         // paste lifecycle through so the reducer's `inPaste` flag clears
         // — but rewrite the terminal `paste-end` to insert NOTHING so the
@@ -273,13 +289,12 @@ export const PromptInput: React.FC<PromptInputProps> = ({
       // the parent (e.g. queue actions whose closure changes on every
       // render) sees the latest references.
       parseCtx.commandHotkeys = commandHotkeysRef.current;
-      parseCtx.onEscape = onEscapeRef.current;
       const chunk = remainder + data.toString('utf8');
       remainder = parseInputChunk(chunk, parseCtx);
-      if (remainder === '\x1b' && onEscapeRef.current) {
+      if (remainder === '\x1b') {
         loneEsc = setTimeout(() => {
           remainder = '';
-          onEscapeRef.current?.();
+          handleEscape();
         }, LONE_ESC_MS);
       }
     };
@@ -290,9 +305,8 @@ export const PromptInput: React.FC<PromptInputProps> = ({
       clearTimeout(loneEsc);
       // The rest of a paste goes to whatever took the field's place.
       if (field.get().inPaste) field.dispatch({ type: 'paste-end', overrideText: '' });
-      process.stdout.write('\x1b[?2004l');
-      // Pop the kitty keyboard-protocol flag we pushed on mount.
-      process.stdout.write('\x1b[<u');
+      process.off('exit', resetModes);
+      resetModes();
       // Leave rawMode toggled — Ink owns the lifecycle; other
       // components might still need raw input.
     };

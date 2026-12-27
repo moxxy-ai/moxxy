@@ -10,7 +10,7 @@ export interface ParseCtx {
   dispatch: (a: Action) => void;
   onSubmit: () => void;
   onCancel: () => void;
-  /** Esc, when the session takes it for something of its own. */
+  /** Esc on its own. */
   onEscape?: () => void;
   /** ↑ while no command list is open. No-op when unset. */
   onUp?: () => void;
@@ -210,7 +210,8 @@ export function parseInputChunk(chunk: string, ctx: ParseCtx): string {
       } else if (action === 'shift-tab') {
         ctx.onShiftTab?.();
       } else if (action === 'command-hotkey' && matched.letter) {
-        ctx.commandHotkeys?.[matched.letter]?.();
+        // The terminal named the key: do what its control byte does.
+        parseInputChunk(String.fromCharCode(matched.letter.charCodeAt(0) - 96), ctx);
       }
       // action === 'noop' falls through here: consume `len` bytes (below)
       // and dispatch nothing — used for unrecognized terminal sequences so
