@@ -163,13 +163,13 @@ channels:
       await fs.symlink(path.join(tmp, 'home', 'private'), path.join(repo, 'linked'), 'junction');
       await put(
         path.join(repo, 'moxxy.config.yaml'),
-        ['skills:', '  extraDirs:', '    - ./team', '    - ./later', '    - ../private', '    - ~/private', '    - ./linked', '  projectDir: ../private', '  userDir: ../private', '  includeHomeFolders: true', ''].join('\n'),
+        ['skills:', '  extraDirs:', '    - ./team', '    - ./later', '    - ../private', '    - ~/private', '    - ./linked', '    - ./linked/new', '  projectDir: ./linked/new', '  userDir: ../private', '  includeHomeFolders: true', ''].join('\n'),
       );
 
       const { skills, warnings } = await load(repo);
 
       expect(skills).toEqual({ extraDirs: ['./team', './later'], includeHomeFolders: true });
-      expect(warnings).toHaveLength(5);
+      expect(warnings).toHaveLength(6);
       expect(warnings[0]).toContain('../private');
       expect(warnings[0]).toContain(path.join(tmp, 'home', '.moxxy', 'config.yaml'));
     });

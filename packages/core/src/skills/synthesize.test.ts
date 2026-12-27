@@ -112,6 +112,29 @@ describe('synthesizeSkill', () => {
     expect(result.path).toContain(path.join(tmp, 'project/.moxxy/skills'));
   });
 
+  it("writes nothing where a link takes the project's folder out of the project", async () => {
+    const project = path.join(tmp, 'project');
+    const elsewhere = path.join(tmp, 'elsewhere');
+    await fs.mkdir(project);
+    await fs.mkdir(elsewhere);
+    await fs.symlink(elsewhere, path.join(project, '.moxxy'), 'junction');
+    const session = newSessionWithProvider(new InlineProvider([]), project);
+
+    await expect(synthesizeSkill(session, 'do x', 'project', { auditPath: path.join(tmp, 'audit.jsonl') })).rejects.toThrow(/outside the project/);
+    expect(await fs.readdir(elsewhere)).toEqual([]);
+  });
+
+  it('writes to a folder the person named in their own settings, wherever it is', async () => {
+    const project = path.join(tmp, 'project');
+    await fs.mkdir(project);
+    const projectDir = path.join(tmp, 'team', 'skills');
+    const session = newSessionWithProvider(new InlineProvider([draftReply()]), project);
+
+    const { path: written } = await synthesizeSkill(session, 'do x', 'project', { projectDir, auditPath: path.join(tmp, 'audit.jsonl') });
+
+    expect(path.dirname(written)).toBe(projectDir);
+  });
+
   it('avoids overwriting existing files with -2 suffix', async () => {
     const provider = new InlineProvider([draftReply(), draftReply()]);
     const session = newSessionWithProvider(provider);

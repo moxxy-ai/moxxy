@@ -1,7 +1,6 @@
-import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { isInsideFolder, leadsInto, moxxyPath, projectFolder } from '@moxxy/sdk/server';
+import { moxxyPath, projectFolder, staysInFolder } from '@moxxy/sdk/server';
 import type { MoxxyConfig } from './schema.js';
 
 /**
@@ -19,7 +18,7 @@ export async function withProjectSkillFolders(
 
   const keeps = async (key: string, dir: string): Promise<boolean> => {
     const full = path.resolve(cwd, dir.replace(/^~(?=$|[\\/])/, os.homedir()));
-    if (isInsideFolder(project, full) && ((await leadsInto(project, full)) || !(await exists(full)))) return true;
+    if (await staysInFolder(project, full)) return true;
     warn(
       `ignoring skills.${key} "${dir}" from ${file}: it is outside the project. ` +
         `To use it, add it to your own settings (${moxxyPath('config.yaml')})`,
@@ -39,8 +38,4 @@ export async function withProjectSkillFolders(
       ...(userDir !== undefined && (await keeps('userDir', userDir)) ? { userDir } : {}),
     },
   };
-}
-
-async function exists(file: string): Promise<boolean> {
-  return fs.lstat(file).then(() => true, () => false);
 }

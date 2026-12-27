@@ -47,7 +47,7 @@ A skill can also be a link to a file or a folder:
 - In your own folders (`~/.moxxy/skills`, and `extraDirs` outside the project) the link can lead anywhere
   except to a whole disk.
 - In a project's folders it leads only inside that project: its git repository, or the working
-  folder when there is none.
+  folder when there is none. A new skill for the project is saved inside it as well.
 
 A `moxxy.config.yaml` in a project names skill folders of that project. For skills your team keeps
 next to its projects, list their folder in `extraDirs` in your own `~/.moxxy/config.yaml`.

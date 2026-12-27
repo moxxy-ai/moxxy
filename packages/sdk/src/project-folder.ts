@@ -19,8 +19,16 @@ export async function repositoryRoot(cwd: string): Promise<string | undefined> {
  * own files are, not a project's: nothing for a chat that works there.
  */
 export async function projectFolder(cwd: string): Promise<string | undefined> {
-  const folders = [await repositoryRoot(cwd), path.resolve(cwd)];
-  return folders.find((folder) => folder !== undefined && !isInsideFolder(folder, os.homedir()));
+  for (const folder of [await repositoryRoot(cwd), path.resolve(cwd)]) {
+    if (folder !== undefined && !(await holdsHome(folder))) return folder;
+  }
+  return undefined;
+}
+
+/** By the paths alone, and with links followed: either may be opened through one. */
+async function holdsHome(folder: string): Promise<boolean> {
+  const home = os.homedir();
+  return isInsideFolder(folder, home) || leadsInto(folder, home);
 }
 
 /** Whether `target` is `folder` or lies under it, by the paths alone. */
@@ -36,6 +44,24 @@ export async function leadsInto(folder: string, target: string): Promise<boolean
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether `target` lies under `folder` by its path and really is there too, with
+ * every link followed. One that does not exist yet goes by the nearest folder
+ * above it that does, which is where it would be made.
+ */
+export async function staysInFolder(folder: string, target: string): Promise<boolean> {
+  if (!isInsideFolder(folder, target)) return false;
+  const top = path.resolve(folder);
+  let there = path.resolve(target);
+  while (there !== top && !(await isThere(there))) there = path.dirname(there);
+  return leadsInto(top, there);
+}
+
+/** A link counts as itself, also one that leads nowhere. */
+async function isThere(file: string): Promise<boolean> {
+  return fs.lstat(file).then(() => true, () => false);
 }
 
 async function exists(file: string): Promise<boolean> {

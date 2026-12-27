@@ -12,6 +12,7 @@ import {
   matchLoadableTools,
   skillInstructions,
 } from '@moxxy/sdk';
+import { isInsideFolder, projectFolder, staysInFolder } from '@moxxy/sdk/server';
 import { z } from 'zod/v3';
 import { defaultProjectSkillsDir, defaultUserSkillsDir, type SharedSkillDir } from './loader.js';
 import { draftSkill } from './synthesize-draft.js';
@@ -63,6 +64,12 @@ export async function synthesizeSkill(
    */
   turnId?: TurnId,
 ): Promise<SynthesizedSkill> {
+  const baseDir =
+    scope === 'project'
+      ? opts.projectDir ?? defaultProjectSkillsDir(session.cwd)
+      : opts.userDir ?? defaultUserSkillsDir();
+  if (scope === 'project') await assertStaysInProject(session.cwd, baseDir);
+
   const provider = session.providers.getActive();
   // Prefer the model the conversation last ran on over the provider's first
   // descriptor; 'default' matches run-turn's terminal fallback (never a
@@ -70,10 +77,6 @@ export async function synthesizeSkill(
   const model = resolveTurnModel(session, provider, opts.model) ?? 'default';
   const draft = await draftSkill(provider, model, intent, session.signal);
 
-  const baseDir =
-    scope === 'project'
-      ? opts.projectDir ?? defaultProjectSkillsDir(session.cwd)
-      : opts.userDir ?? defaultUserSkillsDir();
   await fs.mkdir(baseDir, { recursive: true });
 
   // Validate the LLM-drafted frontmatter against the published schema BEFORE
@@ -152,6 +155,13 @@ export async function synthesizeSkill(
   }
 
   return { skill, path: finalPath, scope };
+}
+
+/** The project's own folder may be, or lie behind, a link out of the project: the loader reads no skill there, so none is written. */
+async function assertStaysInProject(cwd: string, dir: string): Promise<void> {
+  const project = await projectFolder(cwd);
+  if (!project || !isInsideFolder(project, path.resolve(dir)) || (await staysInFolder(project, path.resolve(dir)))) return;
+  throw new Error(`synthesize_skill: a link takes ${dir} outside the project, so the skill was not saved. Save it with scope "user" instead.`);
 }
 
 function slugify(name: string): string {
