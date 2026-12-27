@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Box, useStdin } from 'ink';
 import {
   BUILTIN_SLASH_COMMANDS,
@@ -11,6 +11,7 @@ import type { ExternalInsert } from './prompt/external-insert.js';
 import { reducer, type Action, type State } from './prompt/reducer.js';
 import { parseInputChunk } from './prompt/parse-input.js';
 import { createPromptField, type PromptField } from './prompt/prompt-field.js';
+import { useFieldState } from './prompt/use-field-state.js';
 
 /**
  * How long a lone ESC byte waits for the rest of an arrow or function key before
@@ -114,7 +115,7 @@ export const PromptInput: React.FC<PromptInputProps> = ({
 }) => {
   const [ownField] = React.useState(createPromptField);
   const field = sessionField ?? ownField;
-  const state = useSyncExternalStore(field.subscribe, field.get);
+  const state = useFieldState(field);
   const [slashCursor, setSlashCursor] = React.useState(0);
 
   // Refs so the data handler (registered once on mount) reads the

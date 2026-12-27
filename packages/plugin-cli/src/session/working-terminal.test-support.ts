@@ -70,6 +70,8 @@ export async function workingTerminal({ supportsImages = false } = {}) {
     session,
     agent,
     settle,
+    /** Keys that come without a pause before the next ones. */
+    type: terminal.press,
     async press(...what: string[]) {
       for (const key of what) {
         terminal.press(key);

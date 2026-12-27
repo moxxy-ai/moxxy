@@ -1,6 +1,6 @@
 /** The message box and its keys, in the whole terminal view. */
 import { describe, expect, it, vi } from 'vitest';
-import { ENTER, ESC, UP, workingTerminal } from './working-terminal.test-support.js';
+import { ENTER, ESC, UP, paste, workingTerminal } from './working-terminal.test-support.js';
 
 describe('Esc outside an edit', () => {
   for (const [terminalKind, esc] of [
@@ -57,6 +57,27 @@ describe('the words in the field', () => {
     expect(t.field()).toBe('a draft');
     expect(t.screen()).not.toContain('editing');
   });
+});
+
+describe('many characters at once', () => {
+  const long = 'word '.repeat(40).trim();
+  // A terminal that does not mark a paste hands it over like typed text, and a
+  // long one, marked or not, comes in many pieces.
+  for (const [what, pieces, left] of [
+    ['a text in one piece', [long], long],
+    ['a key held down', [long, '\x7f'.repeat(150)], long.slice(0, -150)],
+    ['a marked paste in many pieces', paste(long).match(/.{1,2}/gs)!, long],
+  ] as const) {
+    it(`reach the field without a complaint on the screen: ${what}`, async () => {
+      const complaint = vi.spyOn(console, 'error').mockReturnValue();
+      const t = await workingTerminal();
+      for (const piece of pieces) t.type(piece);
+      await t.settle();
+      expect(t.screen().replace(/\s+/g, ' ')).toContain(left);
+      expect(complaint).not.toHaveBeenCalled();
+      complaint.mockRestore();
+    });
+  }
 });
 
 describe('the modes of the terminal', () => {
