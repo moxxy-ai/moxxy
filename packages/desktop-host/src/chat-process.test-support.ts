@@ -58,6 +58,7 @@ session.pluginHost.registerStatic(definePlugin({
   },
 }));
 session.providers.setActive('one');
+log('started', helper.pid);
 const server = await startRunnerServer(session, { socketPath: process.env.MOXXY_RUNNER_SOCKET });
 const end = async () => {
   await server.close();
@@ -68,7 +69,6 @@ const end = async () => {
 };
 process.on('SIGTERM', () => void end());
 if (!is('old')) acceptRelease(session, server, { end: () => void end() });
-log('started', helper.pid);
 `;
 
 /** A Moxxy home of its own whose chats run in the stand-in CLI. */

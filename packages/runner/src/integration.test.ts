@@ -2242,6 +2242,23 @@ describe('a question in a turn the agent started by itself', () => {
     expect(again.asked).toHaveLength(1);
   });
 
+  it('goes to another client also when that one leaves while it is asked', async () => {
+    const { socketPath, goOn } = await serveAsking();
+    const terminal = await attachAnswering(socketPath, 'tui');
+    for await (const _event of terminal.remote.runTurn('write a file')) void _event;
+    const desktop = await attachAnswering(socketPath, 'desktop');
+    terminal.remote.setPermissionResolver({
+      name: 'closes',
+      check: () => {
+        void terminal.remote.close();
+        return new Promise(() => undefined);
+      },
+    });
+
+    expect(await goOn()).toEqual({ allow: true });
+    expect(desktop.asked).toHaveLength(1);
+  });
+
   it('stays with the host when the last turn was its own', async () => {
     const { session, socketPath, goOn } = await serveAsking();
     const desktop = await attachAnswering(socketPath, 'desktop');

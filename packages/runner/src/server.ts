@@ -273,12 +273,14 @@ export class RunnerServer {
   /**
    * What only the server sees still needs this process, when a client asks
    * whether it may end (see `release.ts`): clients besides the one that asks,
-   * and calls besides the question itself.
+   * and calls besides the question itself. A connection that only looks whether
+   * the process is there attaches to nothing and is no client.
    */
   inUse(): ReadonlyArray<string> {
+    const attached = [...this.clients].filter((client) => client.attached).length;
     const answering = [...this.clients].reduce((sum, client) => sum + client.peer.answering, 0);
     return [
-      ...(this.clients.size > 1 ? ['another client is attached'] : []),
+      ...(attached > 1 ? ['another client is attached'] : []),
       ...(answering > 1 ? ['a call is being answered'] : []),
     ];
   }
@@ -784,6 +786,8 @@ export class RunnerServer {
           { signal: this.turnControllers.get(scope.turnId)?.controller.signal, timeoutMs: CLIENT_REQUEST_TIMEOUT_MS },
         );
       } catch {
+        // It left while it was asked: a question the agent has of its own goes on to the next client.
+        if (scope.client.peer.isClosed && this.agentTurnScope(ctx.turnId)) return this.resolvePermission(call, ctx);
         return { mode: 'deny', reason: 'permission client unavailable' };
       } finally {
         answered();

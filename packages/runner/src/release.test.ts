@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { connect } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +37,7 @@ async function chatProcess(
     open.push({ close: () => remote.close() });
     return remote;
   };
-  return { session, server, end, attach, app: await attach('desktop') };
+  return { session, server, socketPath, end, attach, app: await attach('desktop') };
 }
 
 /** Run a command of the process the way a client on `channel` does. */
@@ -81,6 +83,15 @@ describe('asking a chat process to end itself', () => {
     await terminal.close();
     await vi.waitFor(async () => expect(await askToEnd(app)).toEqual({ kind: 'ending' }));
     await vi.waitFor(() => expect(end).toHaveBeenCalled());
+  });
+
+  it('ends one that somebody only looks whether it is there', async () => {
+    const { socketPath, app } = await chatProcess();
+    const look = connect(socketPath);
+    open.push({ close: () => void look.destroy() });
+    await once(look, 'connect');
+
+    expect(await askToEnd(app)).toEqual({ kind: 'ending' });
   });
 
   it('leaves one alone that still answers a call, such as the setup of a server', async () => {
