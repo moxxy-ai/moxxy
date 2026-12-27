@@ -2,8 +2,8 @@
  * A stand-in for the `agy` program, the external boundary of this connection:
  * a real executable in a temporary home, shaped after agy 1.6.4. `agy acp`
  * saves every chat it opens as `conversations/<id>.db` and `brain/<id>/`, and
- * holds the file until it ends. `agy conversations clean` removes the file
- * and leaves the folder.
+ * holds the file until it ends, asked to or because its input did. `agy
+ * conversations clean` removes the file and leaves the folder.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,12 +53,15 @@ if (command === 'conversations') {
 }
 if (command === 'acp') {
   let open;
-  const end = () => setTimeout(() => {
-    if (open) fs.rmSync(chat(open) + '-wal');
-    process.exit(0);
-  }, 50);
-  process.once('SIGTERM', end);
-  require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  let ending;
+  const end = () => {
+    ending ??= setTimeout(() => {
+      if (open) fs.rmSync(chat(open) + '-wal');
+      process.exit(0);
+    }, 50);
+  };
+  process.on('SIGTERM', end);
+  require('node:readline').createInterface({ input: process.stdin }).on('close', end).on('line', (line) => {
     const { id, method } = JSON.parse(line);
     const answer = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
     if (method === 'initialize') answer({ protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] });

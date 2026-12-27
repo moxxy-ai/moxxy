@@ -114,9 +114,14 @@ describe('readLines', () => {
 
     /** Bytes asked for in blocks of their own, not cut from Node's shared pool. */
     async function reservedWhile(read: () => Promise<unknown>): Promise<number> {
-      const spies = [vi.spyOn(Buffer, 'allocUnsafeSlow'), vi.spyOn(Buffer, 'allocUnsafe'), vi.spyOn(Buffer, 'alloc')];
+      const own = [vi.spyOn(Buffer, 'allocUnsafeSlow'), vi.spyOn(Buffer, 'alloc')];
+      const pooledWhenSmall = vi.spyOn(Buffer, 'allocUnsafe');
       await read();
-      const bytes = spies.flatMap((spy) => spy.mock.calls.map(([size]) => size)).reduce((sum, size) => sum + size, 0);
+      const sizes = [
+        ...own.flatMap((spy) => spy.mock.calls.map(([size]) => size)),
+        ...pooledWhenSmall.mock.calls.map(([size]) => size).filter((size) => size >= Buffer.poolSize / 2),
+      ];
+      const bytes = sizes.reduce((sum, size) => sum + size, 0);
       vi.restoreAllMocks();
       return bytes;
     }

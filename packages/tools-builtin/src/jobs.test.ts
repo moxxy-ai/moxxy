@@ -69,7 +69,8 @@ describe('background jobs', () => {
   });
 
   it('a conversation is in use while its job runs, and only that conversation', async () => {
-    const id = await startJob('sleep 20');
+    const id = await startJob('echo up; sleep 20');
+    await wait({ jobId: id, until: 'up' });
     expect(inUse('jobs-session')).toBe('a background command runs');
     expect(inUse('other-session')).toBeUndefined();
 
