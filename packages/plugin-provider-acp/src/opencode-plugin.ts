@@ -44,7 +44,7 @@ const FORCE_AFTER_MS = 3000;
 const LOOK_FOR_MS = 6000;
 const BEGIN_WITHIN_MS = 500;
 const WINDOWS = process.platform === 'win32';
-/** Windows tells a start by a clock that ticks every 16 ms. */
+/** Windows tells a start by a clock that ticks every 16 ms, and the clock of Node can be as much behind it. */
 const TICK_MS = WINDOWS ? 16 : 0;
 /** A process started when the system says, or up to this much later: "ps" says the second, on Linux at times the one before. */
 const START_WITHIN_MS = TICK_MS || (process.platform === 'darwin' ? 1000 : 2000);
@@ -54,7 +54,7 @@ const ownProcesses = () =>
   new Promise((resolve) => {
     // [wmisearcher] is part of PowerShell itself: for a module's cmdlet it first looks through every module on the disk, which can take longer than LOOK_FOR_MS.
     const [file, args] = WINDOWS
-      ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', '([wmisearcher]"SELECT ProcessId, CreationDate FROM Win32_Process WHERE ParentProcessId=' + process.pid + '").Get() | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset][Management.ManagementDateTimeConverter]::ToDateTime($_.CreationDate)).ToUnixTimeMilliseconds())" }']]
+      ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', '([wmisearcher]"SELECT ProcessId, CreationDate FROM Win32_Process WHERE ProcessId<>$PID AND ParentProcessId=' + process.pid + '").Get() | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset][Management.ManagementDateTimeConverter]::ToDateTime($_.CreationDate)).ToUnixTimeMilliseconds())" }']]
       : ['ps', ['-axo', 'pid=,ppid=,pgid=,lstart=']];
     execFile(file, args, { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, timeout: LOOK_FOR_MS, maxBuffer: Infinity, windowsHide: true }, (error, printed) => {
       if (error) return resolve([]);
@@ -173,7 +173,7 @@ export default {
       const own = await ownProcesses();
       const known = new Set([...shells.values()].map(({ pid }) => pid));
       const left = unnamed().sort((a, b) => a.asked - b.asked);
-      const fits = (run, command) => run.started <= command.told && run.started + START_WITHIN_MS > command.asked;
+      const fits = (run, command) => run.started <= command.told + TICK_MS && run.started + START_WITHIN_MS > command.asked;
       const atOnce = (one, other) => one !== other && one.asked < other.told + TICK_MS && other.asked < one.told + TICK_MS;
       const processOf = (shell) => {
         let commands = [shell];
