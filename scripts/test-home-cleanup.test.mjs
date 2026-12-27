@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -10,7 +10,8 @@ const preset = resolve(import.meta.dirname, '../tooling/vitest-preset');
 
 /** One home per test file, on every run: left behind, they pile up by the thousand. */
 test('a test run removes the homes it made for its test files', () => {
-  const project = mkdtempSync(join(tmpdir(), 'moxxy-test-cleanup-'));
+  // Its long name: Windows may give the short one ("RUNNER~1"), and vitest looks its files up by the long.
+  const project = mkdtempSync(join(realpathSync.native(tmpdir()), 'moxxy-test-cleanup-'));
   try {
     writeFileSync(
       join(project, 'vitest.config.mjs'),

@@ -10,6 +10,7 @@
  *   asks-<chat>    a turn in it asks the person which colour they want
  *   writes-<chat>  a turn in it wants to write a file
  */
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,6 +71,9 @@ const end = async () => {
 process.on('SIGTERM', () => void end());
 if (!is('old')) acceptRelease(session, server, { end: () => void end() });
 `;
+
+/** Names of chats that no other test file has: on Windows a chat's address holds for the whole computer. */
+export const chatIds = <const T extends string[]>(...names: T) => names.map((name) => `${name}-${randomUUID().slice(0, 8)}`) as { [K in keyof T]: string };
 
 /** A Moxxy home of its own whose chats run in the stand-in CLI. */
 export class ChatProcesses {
