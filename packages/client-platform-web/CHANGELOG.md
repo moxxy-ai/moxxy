@@ -1,5 +1,13 @@
 # @moxxy/client-platform-web
 
+## 0.1.100
+
+### Patch Changes
+
+- Updated dependencies [a82e594]
+  - @moxxy/sdk@0.54.1
+  - @moxxy/client-core@0.17.16
+
 ## 0.1.99
 
 ### Patch Changes
