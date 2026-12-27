@@ -343,8 +343,8 @@ matches, and gets that skill's instructions. With many skills the description
 lists as many as fit and the agent can ask for the full list. Reading a skill
 never asks you for permission.
 
-OpenCode 2 lists them among its own skills, as `moxxy:<name>`, and opens them
-with its own `skill` tool. For that a skill's name is made of small letters,
+A newer OpenCode 2 lists them among its own skills, as `moxxy:<name>`, and opens
+them with its own `skill` tool. For that a skill's name is made of small letters,
 digits and single hyphens (`monthly-invoices`); one named otherwise is opened
 through `load_skill`.
 
