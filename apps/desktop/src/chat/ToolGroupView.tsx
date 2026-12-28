@@ -3,7 +3,7 @@ import {
   type LiveToolBlockData,
   type ToolCallBlockData,
 } from '@moxxy/chat-model';
-import { currentToolActivity } from './current-tool-activity';
+import { stepWords } from './step-words/step-words';
 import { ActivityRow } from './ActivityRow';
 import { iconForTool, statusOf, useActivityDisclosure, type ToolRowData, ActivityCount, stepDuration, ToolRows } from './SkillGroupView';
 import { useToolIcon } from './ToolIconContext';
@@ -36,7 +36,7 @@ export function ToolGroupView({
     >
       <ActivityRow
         icon="wrench"
-        label={current ? currentToolActivity(current.name, current.input) : 'Tool activity'}
+        label={current ? stepWords(current.name, current.input).now : 'Tool activity'}
         detailMeta={
           <>
             <ActivityCount total={rows.length} failed={errors} />
@@ -82,7 +82,7 @@ export function LiveToolGroupView({
     >
       <ActivityRow
         icon={latest ? iconForTool(latest.name, latestIcon) : 'wrench'}
-        label={current ? currentToolActivity(current.name, current.input) : summary}
+        label={current ? stepWords(current.name, current.input).now : summary}
         detailMeta={
           <>
             <ActivityCount total={rows.length} failed={errors} />

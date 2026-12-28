@@ -32,6 +32,7 @@ import {
 } from '@moxxy/sdk';
 import { HISTORY_PAGE_MAX_CHARS, asToolCallId, assertDefined } from '@moxxy/sdk';
 import type {
+  AgentApprovalDecision,
   AssistantMessageEvent,
   UserPromptAttachment,
   CommandOutput,
@@ -622,6 +623,16 @@ describe('runner end-to-end', () => {
     await expect(remote.setActiveProvider('missing-provider')).rejects.toThrow(
       /provider not registered/i,
     );
+  });
+
+  it('has the mode once an awaited switch answers, and rejects one the runner cannot make', async () => {
+    const { socketPath } = await serve(new FakeProvider({ script: [textReply('hi')] }));
+    const remote = await attach(socketPath);
+    const mode = remote.getInfo().activeMode!;
+
+    await remote.setActiveMode(mode);
+    expect(remote.getInfo().activeMode).toBe(mode);
+    await expect(remote.setActiveMode('missing-mode')).rejects.toThrow(/mode not registered/i);
   });
 
   it('broadcasts a turn started by one client to other attached clients', async () => {
@@ -1381,6 +1392,22 @@ describe('provider management (protocol v7)', () => {
     await session.agentClis.check();
     await waitFor(() => cliOf()?.state === 'current');
   });
+
+  it('provider.checkAgents answers though one agent never does', async () => {
+    const socketPath = tmpSocket();
+    const provider = new FakeProvider({ script: [textReply('hi')] });
+    const session = buildSession(provider);
+    session.providers.register({
+      name: 'codex-agent',
+      models: [],
+      createClient: () => provider,
+      agentCli: { check: () => new Promise(() => undefined) },
+    });
+    servers.push(await startRunnerServer(session, { socketPath, signInCheckLimitMs: 50 }));
+    const remote = await attach(socketPath);
+
+    await expect(remote.providerAdmin.checkAgents()).resolves.toBeUndefined();
+  }, 3_000);
 
   it("provider.closeAgentSessions ends the live sessions of one agent connection, and only its", async () => {
     const socketPath = tmpSocket();
@@ -2143,6 +2170,105 @@ describe("the agent's background work (protocol v29)", () => {
     expect(provider.stopped.map((stop) => stop.workId)).toEqual(['b1', 'gone']);
     expect(provider.running.has('b1')).toBe(false);
   });
+
+  it('a client reads what a command the agent runs in the background prints', async () => {
+    const provider = agent();
+    provider.printed.set('b1', 'compiling\nready\n');
+    const { socketPath } = await serve(provider);
+    const desktop = await attach(socketPath, 'desktop');
+
+    expect(await desktop.readBackgroundOutput('b1')).toBe('compiling\nready\n');
+    expect(await desktop.readBackgroundOutput('gone')).toBeNull();
+  });
+});
+
+describe('a question in a turn the agent started by itself', () => {
+  /** An agent that asks before each turn's change and keeps what it was answered; the host lets nothing through. */
+  async function serveAsking() {
+    const answers: AgentApprovalDecision[] = [];
+    const provider = new FakeAgentProvider(async function* (req) {
+      answers.push(await req.host.approve({ callId: `write-${answers.length}`, name: 'Write', input: { file_path: 'a.txt' } }));
+      yield { type: 'message', text: 'ok' };
+    });
+    const { session, socketPath } = await serve(provider);
+    session.setPermissionResolver({ name: 'host', check: async () => ({ mode: 'deny', reason: 'asked on the host' }) });
+    /** The agent goes on by itself; resolves with what its question was answered. */
+    const goOn = async (): Promise<AgentApprovalDecision | undefined> => {
+      const before = answers.length;
+      provider.startAgentTurn(String(session.id), 'A background task needs your permission');
+      await waitFor(() => answers.length > before);
+      return answers.at(-1);
+    };
+    return { session, socketPath, goOn };
+  }
+
+  async function attachAnswering(socketPath: string, role: string) {
+    const remote = await attach(socketPath, role);
+    const asked: Array<string | undefined> = [];
+    remote.setPermissionResolver({
+      name: role,
+      check: async (_call, ctx) => {
+        asked.push(ctx.turnId);
+        return { mode: 'allow' };
+      },
+    });
+    // Answered after the resolver was announced: the runner knows by then that this client answers questions.
+    await remote.stopBackgroundWork('none');
+    return { remote, asked };
+  }
+
+  it('goes to the client whose turn ran last', async () => {
+    const { session, socketPath, goOn } = await serveAsking();
+    const desktop = await attachAnswering(socketPath, 'desktop');
+    const terminal = await attachAnswering(socketPath, 'tui');
+    for await (const _event of desktop.remote.runTurn('write a file')) void _event;
+
+    expect(await goOn()).toEqual({ allow: true });
+
+    const own = session.log.ofType('user_prompt').at(-1);
+    expect(own?.origin?.kind).toBe('agent');
+    expect(desktop.asked.at(-1)).toBe(own?.turnId);
+    expect(terminal.asked).toEqual([]);
+  });
+
+  it('goes to another client once that one is gone', async () => {
+    const { socketPath, goOn } = await serveAsking();
+    const first = await attachAnswering(socketPath, 'desktop');
+    for await (const _event of first.remote.runTurn('write a file')) void _event;
+    await first.remote.close();
+    const again = await attachAnswering(socketPath, 'desktop');
+
+    expect(await goOn()).toEqual({ allow: true });
+    expect(again.asked).toHaveLength(1);
+  });
+
+  it('goes to another client also when that one leaves while it is asked', async () => {
+    const { socketPath, goOn } = await serveAsking();
+    const terminal = await attachAnswering(socketPath, 'tui');
+    for await (const _event of terminal.remote.runTurn('write a file')) void _event;
+    const desktop = await attachAnswering(socketPath, 'desktop');
+    terminal.remote.setPermissionResolver({
+      name: 'closes',
+      check: () => {
+        void terminal.remote.close();
+        return new Promise(() => undefined);
+      },
+    });
+
+    expect(await goOn()).toEqual({ allow: true });
+    expect(desktop.asked).toHaveLength(1);
+  });
+
+  it('stays with the host when the last turn was its own', async () => {
+    const { session, socketPath, goOn } = await serveAsking();
+    const desktop = await attachAnswering(socketPath, 'desktop');
+    for await (const _event of desktop.remote.runTurn('write a file')) void _event;
+    for await (const _event of session.runTurn('from the host')) void _event;
+    desktop.asked.length = 0;
+
+    expect(await goOn()).toEqual({ allow: false, reason: 'asked on the host' });
+    expect(desktop.asked).toEqual([]);
+  });
 });
 
 describe('running turns (protocol v22)', () => {
@@ -2367,3 +2493,54 @@ function assertQuestions(remote: RemoteSession) {
   if (!questions) throw new Error('RemoteSession has no questions slice');
   return questions;
 }
+
+describe('ephemeral turn activity streaming', () => {
+  it('streams live turn.activity notifications to clients without persisting them to the session log', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'activity', phase: 'thinking' };
+      yield { type: 'activity', phase: 'preparing_tool', toolName: 'Write' };
+      yield { type: 'text_delta', delta: 'All set.' };
+      yield { type: 'message', text: 'All set.', stopReason: 'end_turn' };
+    }, 'fake-activity-agent');
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'moxxy-activity-log-'));
+    const socketPath = tmpSocket();
+    const session = new Session({ cwd: process.cwd(), logger: silentLogger, permissionResolver: autoAllowResolver });
+    session.pluginHost.registerStatic(
+      definePlugin({
+        name: 'runner-activity-provider',
+        providers: [defineProvider({ name: provider.name, models: [...provider.models], createClient: () => provider })],
+      }),
+    );
+    session.providers.setActive(provider.name);
+    session.pluginHost.registerStatic(defaultModePlugin);
+    const persistence = new SessionPersistence({ sessionId: session.id, cwd: session.cwd, dir, logger: silentLogger });
+    const detachPersistence = persistence.attach(session.log);
+    const server = await startRunnerServer(session, { socketPath });
+    servers.push(server);
+
+    try {
+      const remote = await attach(socketPath, 'desktop');
+      const seen: Array<{ phase?: string; toolName?: string; turnId: string; ts: number }> = [];
+      const off = remote.onTurnActivity((activity) => seen.push(activity));
+
+      try {
+        for await (const _event of remote.runTurn('do work')) void _event;
+        await waitFor(() => seen.some((a) => a.phase === 'writing'));
+      } finally {
+        off();
+      }
+      expect(seen.map((a) => a.phase)).toEqual(expect.arrayContaining(['connecting', 'thinking', 'preparing_tool', 'writing']));
+      expect(seen.find((a) => a.phase === 'preparing_tool')).toMatchObject({ toolName: 'Write' });
+
+      // Durable session log stays completely clean of ephemeral activity entries.
+      await persistence.settleWrites();
+      await persistence.flush();
+      const restored = await restoreSessionEvents(session.id, dir, silentLogger);
+      expect(restored.every((e) => (e.type as string) !== 'activity')).toBe(true);
+      expect(session.log.slice().every((e) => (e.type as string) !== 'activity')).toBe(true);
+    } finally {
+      detachPersistence();
+      await removeDir(dir);
+    }
+  });
+});

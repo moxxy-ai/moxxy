@@ -36,9 +36,9 @@ async function drain(it: AsyncIterable<ProviderEvent>): Promise<ProviderEvent[]>
 }
 
 describe('AnthropicProvider OAuth mode', () => {
-  it('authenticates with a bearer token and suppresses the api key', () => {
+  it('authenticates with a bearer token and suppresses the api key', async () => {
     const p = new AnthropicProvider({ oauthToken: 'tok-123', oauthBeta: ['oauth-2025-04-20'] });
-    const client = (p as unknown as { client: { apiKey: unknown; authToken: unknown } }).client;
+    const client = await (p as unknown as { connect: () => Promise<{ apiKey: unknown; authToken: unknown }> }).connect();
     // apiKey null => SDK omits x-api-key; authToken => Authorization: Bearer.
     expect(client.apiKey).toBeNull();
     expect(client.authToken).toBe('tok-123');

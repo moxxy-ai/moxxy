@@ -32,8 +32,8 @@ const draftReply = (): ReadonlyArray<ProviderEvent> => [
 
 let tmp: string;
 
-const newSessionWithProvider = (provider: InlineProvider) => {
-  const session = new Session({ cwd: '/tmp', silent: true });
+const newSessionWithProvider = (provider: InlineProvider, cwd = '/tmp') => {
+  const session = new Session({ cwd, silent: true });
   const providerPlugin = definePlugin({
     name: 'shim',
     providers: [
@@ -110,6 +110,29 @@ describe('synthesizeSkill', () => {
     });
     expect(result.scope).toBe('project');
     expect(result.path).toContain(path.join(tmp, 'project/.moxxy/skills'));
+  });
+
+  it("writes nothing where a link takes the project's folder out of the project", async () => {
+    const project = path.join(tmp, 'project');
+    const elsewhere = path.join(tmp, 'elsewhere');
+    await fs.mkdir(project);
+    await fs.mkdir(elsewhere);
+    await fs.symlink(elsewhere, path.join(project, '.moxxy'), 'junction');
+    const session = newSessionWithProvider(new InlineProvider([]), project);
+
+    await expect(synthesizeSkill(session, 'do x', 'project', { auditPath: path.join(tmp, 'audit.jsonl') })).rejects.toThrow(/outside the project/);
+    expect(await fs.readdir(elsewhere)).toEqual([]);
+  });
+
+  it('writes to a folder the person named in their own settings, wherever it is', async () => {
+    const project = path.join(tmp, 'project');
+    await fs.mkdir(project);
+    const projectDir = path.join(tmp, 'team', 'skills');
+    const session = newSessionWithProvider(new InlineProvider([draftReply()]), project);
+
+    const { path: written } = await synthesizeSkill(session, 'do x', 'project', { projectDir, auditPath: path.join(tmp, 'audit.jsonl') });
+
+    expect(path.dirname(written)).toBe(projectDir);
   });
 
   it('avoids overwriting existing files with -2 suffix', async () => {
@@ -255,38 +278,60 @@ describe('reading a skill', () => {
 });
 
 describe('skill folders read again before a turn', () => {
-  class InlineAgentProvider extends InlineProvider {
-    override readonly name = 'inline-agent';
-    async *agentStep(): AsyncIterable<never> {}
-  }
-
-  async function startTurn(provider: InlineProvider, rescanBeforeAgentTurns: boolean): Promise<Session> {
-    const session = newSessionWithProvider(provider);
+  async function sessionWithSkillSavedLater(rescanBeforeTurns: boolean): Promise<Session> {
+    const session = newSessionWithProvider(new InlineProvider([]), path.join(tmp, 'project'));
     session.pluginHost.registerStatic(
-      buildSynthesizeSkillPlugin(session, { userDir: path.join(tmp, 'user'), projectDir: path.join(tmp, 'project'), rescanBeforeAgentTurns }),
+      buildSynthesizeSkillPlugin(session, { userDir: path.join(tmp, 'user'), projectDir: path.join(tmp, 'project'), rescanBeforeTurns }),
     );
     await fs.mkdir(path.join(tmp, 'project'), { recursive: true });
     await fs.writeFile(path.join(tmp, 'project', 'weekly-report.md'), '---\nname: weekly-report\ndescription: Write the weekly report\n---\nsteps\n');
-    await session.dispatcher.dispatchTurnStart({ ...session.appContext(), turnId: asTurnId('t1'), iteration: 0 });
     return session;
   }
 
-  it('finds a skill saved during the conversation before a turn on an agent connection', async () => {
-    const session = await startTurn(new InlineAgentProvider([]), true);
+  it('finds a skill saved during the conversation, whatever model runs the turn', async () => {
+    const session = await sessionWithSkillSavedLater(true);
+
+    await session.refreshSkills?.();
 
     expect(session.skills.byName('weekly-report')).toBeDefined();
   });
 
-  it('leaves the skills as they are on a model API, whose model calls reload_skills itself', async () => {
-    const session = await startTurn(new InlineProvider([]), true);
+  it('keeps the links of the project inside it, as at the start of the chat', async () => {
+    const session = await sessionWithSkillSavedLater(true);
+    await fs.mkdir(path.join(tmp, 'private', 'mine'), { recursive: true });
+    await fs.writeFile(path.join(tmp, 'private', 'mine', 'SKILL.md'), '---\nname: mine\ndescription: d\n---\nbody\n');
+    await fs.symlink(path.join(tmp, 'private', 'mine'), path.join(tmp, 'project', 'mine'), 'junction');
 
-    expect(session.skills.byName('weekly-report')).toBeUndefined();
+    await session.refreshSkills?.();
+
+    expect(session.skills.byName('weekly-report')).toBeDefined();
+    expect(session.skills.byName('mine')).toBeUndefined();
   });
 
-  it('leaves the skills as they are unless asked to, since the rescan replaces skills registered in memory alone', async () => {
-    const session = await startTurn(new InlineAgentProvider([]), false);
+  it('reads nothing again unless asked to, since the rescan replaces skills registered in memory alone', async () => {
+    expect((await sessionWithSkillSavedLater(false)).refreshSkills).toBeUndefined();
+  });
+});
 
-    expect(session.skills.byName('weekly-report')).toBeUndefined();
+describe("load_skill and a skill's own files", () => {
+  const load = async (file: string) => {
+    const session = newSessionWithProvider(new InlineProvider([]));
+    session.pluginHost.registerStatic(buildSynthesizeSkillPlugin(session));
+    session.skills.register({ id: asSkillId('user/charts'), path: file, scope: 'user', frontmatter: { name: 'charts', description: 'd' }, body: 'Read `references/colors.md`.' });
+    return (await session.tools.execute('load_skill', { name: 'charts' }, session.signal, { turnId: 't', sessionId: String(session.id), callId: 'c1' })) as { body: string };
+  };
+
+  it('says which folder they are in, for a skill that is a folder', async () => {
+    const folder = path.join(tmp, 'charts');
+
+    const { body } = await load(path.join(folder, 'SKILL.md'));
+
+    expect(body).toContain(folder);
+    expect(body.endsWith('Read `references/colors.md`.')).toBe(true);
+  });
+
+  it('leaves the text of a flat skill file as it is', async () => {
+    expect((await load(path.join(tmp, 'charts.md'))).body).toBe('Read `references/colors.md`.');
   });
 });
 

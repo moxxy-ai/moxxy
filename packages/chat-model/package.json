@@ -1,6 +1,6 @@
 {
   "name": "@moxxy/chat-model",
-  "version": "0.5.20",
+  "version": "0.5.23",
   "description": "UI-framework-neutral chat model: the event→block fold (tool/result pairing, skill + subagent + live-tool grouping), formatting helpers, a markdown AST, and a chunked append log. Shared by the Ink TUI, the desktop renderer, and future channels.",
   "keywords": [
     "moxxy",
@@ -28,18 +28,34 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "module": "./dist/index.js",
+      "node": {
+        "import": "./dist/node/index.js"
+      },
       "import": "./dist/index.js"
     },
     "./account-limit": {
       "types": "./dist/account-limit.d.ts",
+      "module": "./dist/account-limit.js",
+      "node": {
+        "import": "./dist/node/account-limit.js"
+      },
       "import": "./dist/account-limit.js"
     },
     "./format": {
       "types": "./dist/format.d.ts",
+      "module": "./dist/format.js",
+      "node": {
+        "import": "./dist/node/format.js"
+      },
       "import": "./dist/format.js"
     },
     "./markdown": {
       "types": "./dist/markdown/index.d.ts",
+      "module": "./dist/markdown/index.js",
+      "node": {
+        "import": "./dist/node/markdown/index.js"
+      },
       "import": "./dist/markdown/index.js"
     }
   },
@@ -48,7 +64,7 @@
     "src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node ../../scripts/bundle-for-node.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "clean": "rm -rf dist .turbo"

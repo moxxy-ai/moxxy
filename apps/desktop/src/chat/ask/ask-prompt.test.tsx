@@ -83,6 +83,18 @@ describe('useAskPrompt — a tool asking leave to run', () => {
     ]);
   });
 
+  it.each([['no description', undefined], ['an empty one', ''], ['a blank one', ' \n']])(
+    'shows the call alone for a tool with %s',
+    (_what, description) => {
+      const { current } = prompt({
+        ...permission('p7'),
+        tool: { name: 'Bash', input: { command: 'pnpm test' }, ...(description !== undefined ? { description } : {}) },
+      });
+      expect(current.command).toBe('pnpm test');
+      expect(current.prose).toBeUndefined();
+    },
+  );
+
   it('"Allow once" approves this one call only, and is not a session grant', () => {
     const { current } = prompt(permission('p4'));
     act(() => current.actions[0]?.onClick());

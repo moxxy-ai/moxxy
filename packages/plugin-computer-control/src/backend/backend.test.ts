@@ -655,6 +655,19 @@ describe('one state for every client and turn lifecycle', () => {
     expect(forModel(await run(tools, 'computer_get_app_state', { app: 'TextEdit' }, 'two'))).toContain('[0] window "Untitled"');
   });
 
+  it('a chat is in use while a turn of it holds the computer, and only that chat', async () => {
+    const { instance, tools } = backend();
+    const inUse = (sessionId: string) => instance.hooks.onIdleCheck?.({ sessionId } as unknown as AppContext);
+    expect(inUse('session')).toBeUndefined();
+
+    await requestAccess(tools, { apps: ['TextEdit'], reason: 'Edit' }, 'one');
+    expect(inUse('session')).toBe('Computer Use runs');
+    expect(inUse('another')).toBeUndefined();
+
+    await instance.release('session', 'one');
+    expect(inUse('session')).toBeUndefined();
+  });
+
   it('keeps Computer Use stopped for the rest of the turn after the panel Stop', async () => {
     const { instance, tools } = backend();
     const services = new Map<string, unknown>();

@@ -8,7 +8,11 @@ import type { WhatsAppAuthStorage } from './auth-state.js';
  */
 
 export interface WaMessageKey {
+  /** The chat: a phone-number JID, or the person's anonymous `@lid` id. */
   readonly remoteJid?: string | null;
+  /** The SENDER's other id in a one-to-one chat. On the account's own messages
+   *  that is the account itself, never the person it writes to. */
+  readonly remoteJidAlt?: string | null;
   readonly fromMe?: boolean | null;
   readonly id?: string | null;
   readonly participant?: string | null;
@@ -40,6 +44,8 @@ export interface WaSentMessage {
 export interface WhatsAppSocket {
   /** The linked account's raw JID once the connection is open; null before. */
   userJid(): string | null;
+  /** The same account's raw `@lid` id, which WhatsApp addresses most chats by. */
+  userLid(): string | null;
   onConnectionUpdate(cb: (update: WaConnectionUpdate) => void): void;
   onMessages(cb: (upsert: WaMessagesUpsert) => void): void;
   sendText(jid: string, text: string): Promise<WaSentMessage | null>;

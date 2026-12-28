@@ -32,7 +32,7 @@ import { goalModePlugin } from '@moxxy/mode-goal';
 import { AgentSessionPool } from '@moxxy/agent-connection-kit';
 import { CLAUDE_CODE_STARTER_MODEL, ClaudeAgentProvider } from './agent-provider.js';
 import type { ClaudeMessage } from './sdk-types.js';
-import { ClaudeAgentSession, toolsLentToClaude } from './agent-session.js';
+import { ClaudeAgentSession, supportsAdaptiveThinking, toolsLentToClaude } from './agent-session.js';
 import { FakeClaude, assistantText, assistantToolUse, toolResult, type ClaudeScene, type FakeTurn } from './fake-claude.testkit.js';
 
 const sessions: Session[] = [];
@@ -697,6 +697,28 @@ describe('turns Claude takes up by itself', () => {
     await vi.waitFor(() => expect(session.getInfo().scheduledWakeups).toEqual([]));
   });
 
+  it('counts as in use while it is to come back, also when it set that and its turn ended without saying when', async () => {
+    const { claude, session, pool } = connect(async function* (turn) {
+      if (turn.text === 'check CI later') await turn.preToolUse('ScheduleWakeup', { delaySeconds: 60 }, 'toolu_wake');
+      yield assistantText('ok');
+    });
+    session.setPermissionResolver(allowAll);
+    const agent = () => pool.inUse(String(session.id));
+    await collectTurn(session, 'hi');
+    expect(agent()).toBeUndefined();
+
+    claude.last.crons = undefined;
+    await collectTurn(session, 'check CI later');
+    expect(agent()).toBe('its agent set itself to come back');
+
+    claude.last.crons = [{ id: 'c1', schedule: '0 9 * * *', recurring: true, prompt: 'check CI' }];
+    await collectTurn(session, 'every day, please');
+    expect(agent()).toBe('its agent set itself to come back');
+    claude.last.crons = [];
+    await collectTurn(session, 'stop checking');
+    expect(agent()).toBeUndefined();
+  });
+
   it('lists nothing from a Claude too old to report what it set itself to come back for', async () => {
     const { session } = connect(async function* (turn) {
       turn.query.crons = undefined;
@@ -809,6 +831,23 @@ describe("Claude's work in the background", () => {
     removeDirSync(dir);
   });
 
+  it('reads what a command prints while Claude runs it, and nothing for work Claude does not run', async () => {
+    const { claude, session } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+
+    claude.last.taskOutputs.set('t2', { output: '\u001b[2mcompiling\u001b[0m\n', truncated: false });
+    expect(await session.readBackgroundOutput('t2')).toBe('compiling\n');
+    claude.last.taskOutputs.set('t2', { output: 'piling\nready on http://localhost:5173\n', truncated: true });
+    expect(await session.readBackgroundOutput('t2')).toBe('ready on http://localhost:5173\n');
+    expect(await session.readBackgroundOutput('nothing-like-it')).toBeNull();
+
+    // Claude refuses, as it does for a task that ended a moment ago.
+    claude.last.taskOutputs.delete('t2');
+    expect(await session.readBackgroundOutput('t2')).toBeNull();
+  });
+
   it("shows a background helper's steps and words as they happen, not at Claude's next turn, and each once", async () => {
     const { claude, session } = connect(launchHelper);
     session.setPermissionResolver(allowAll);
@@ -859,6 +898,21 @@ describe("Claude's work in the background", () => {
     expect(ended?.payload).toMatchObject({ childSessionId: 'toolu_agent', stopReason: 'stopped' });
   });
 
+  it('counts as in use while it runs something in the background, a helper it has not named yet too, and rests once that ended', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    const agent = () => pool.inUse(String(session.id));
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(agent()).toBe('its agent works in the background'));
+
+    claude.last.sendBetweenTurns([system({ subtype: 'task_notification', task_id: 't2', tool_use_id: 'toolu_bg', status: 'completed', output_file: '', summary: '' }), tasks()]);
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
+
+    claude.last.sendBetweenTurns([tasks({ task_id: 't9', task_type: 'local_agent', description: 'Not named yet' })]);
+    await vi.waitFor(() => expect(agent()).toBe('its agent works in the background'));
+    expect(session.getInfo().backgroundWork).toEqual([]);
+  });
+
   it("lists nothing running once the conversation's Claude is closed, as its work ends with it", async () => {
     const { session, pool } = connect(startServer);
     session.setPermissionResolver(allowAll);
@@ -868,6 +922,130 @@ describe("Claude's work in the background", () => {
     await pool.close(String(session.id));
 
     await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
+  });
+
+  it('has Claude end what it runs in the background before it closes, as on Windows that would go on without it', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+
+    await pool.close(String(session.id));
+
+    expect(claude.last.stoppedTasks).toEqual(['t2']);
+    expect(claude.last.interrupts).toBe(0);
+    expect(claude.last.closed).toBe(true);
+  });
+
+  it('has Claude end the command of a turn it is closed in', async () => {
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantToolUse('toolu_long', 'Bash', { command: 'npm run build' });
+      await new Promise(() => {});
+    });
+    session.setPermissionResolver(allowAll);
+    const turn = collectTurn(session, 'build it');
+    await vi.waitFor(() => expect(session.log.ofType('tool_call_requested')).toHaveLength(1));
+
+    await pool.close(String(session.id));
+    await turn;
+
+    expect(claude.last.interrupts).toBe(1);
+    expect(claude.last.closed).toBe(true);
+  });
+
+  it('closes a Claude that does not answer all the same, without asking one that does nothing', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+    const { last } = claude;
+    last.stopTask = () => new Promise(() => {});
+
+    await pool.close(String(session.id));
+
+    expect(last.closed).toBe(true);
+    expect(last.interrupts).toBe(0);
+  });
+
+  describe('closed on Windows, which ends Claude with the process that started it', () => {
+    const { platform } = process;
+    const on = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value, configurable: true });
+    afterEach(() => on(platform));
+
+    /** Close the conversation's Claude while it still ends a command; `ended` says that the command is gone. */
+    const closing = (claude: FakeClaude, session: Session, pool: AgentSessionPool<ClaudeAgentSession>) => {
+      let ended = () => {};
+      claude.last.lastWork = new Promise((resolve) => (ended = resolve));
+      const closed = vi.fn();
+      const done = pool.close(String(session.id)).then(closed);
+      return { closed, done, ended: () => ended() };
+    };
+    const longBuild: ClaudeScene = async function* () {
+      yield assistantToolUse('toolu_long', 'Bash', { command: 'npm run build' });
+      await new Promise(() => {});
+    };
+    const aMoment = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+    it('waits until Claude is gone, since it says that it ends a command before the command is gone', async () => {
+      const { claude, session, pool } = connect(startServer);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'start the dev server');
+      await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+      on('win32');
+
+      const { closed, done, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(claude.last.closed).toBe(true));
+      await aMoment();
+      expect(closed).not.toHaveBeenCalled();
+      ended();
+      await done;
+    });
+
+    it('waits for the command of a turn that was stopped a moment before too', async () => {
+      const stop = new AbortController();
+      const { claude, session, pool } = connect(longBuild);
+      session.setPermissionResolver(allowAll);
+      const turn = collectTurn(session, 'build it', { signal: stop.signal });
+      await vi.waitFor(() => expect(session.log.ofType('tool_call_requested')).toHaveLength(1));
+      stop.abort();
+      await turn;
+      on('win32');
+
+      const { closed, done, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(claude.last.closed).toBe(true));
+      await aMoment();
+      expect(closed).not.toHaveBeenCalled();
+      ended();
+      await done;
+    });
+
+    it('waits for no longer than a second when Claude does not go', async () => {
+      const { claude, session, pool } = connect(startServer);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'start the dev server');
+      await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+      on('win32');
+
+      const { done, ended } = closing(claude, session, pool);
+      await done;
+      ended();
+    });
+
+    it.each([
+      ['a Claude that ran nothing', 'win32', async function* () {
+        yield assistantText('done');
+      }],
+      ['one that goes on by itself, as on the other systems', 'linux', startServer],
+    ] as const)('does not wait for %s', async (_what, system, scene) => {
+      const { claude, session, pool } = connect(scene);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'go');
+      on(system);
+
+      const { closed, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(closed).toHaveBeenCalled(), { timeout: 500 });
+      ended();
+    });
   });
 });
 
@@ -890,6 +1068,58 @@ describe('stopping and failing', () => {
     expect(stopped.map((e) => e.type)).toContain('abort');
     expect(stopped).toContainEqual(expect.objectContaining({ type: 'tool_result', callId: 'toolu_10', ok: false }));
     expect(said(next)).toEqual(['back']);
+  });
+
+  it('stops the turn when the person pressed Stop while Claude was still reading the record of what it missed', async () => {
+    const controller = new AbortController();
+    const { claude, session } = connect(async function* (turn) {
+      if (turn.text.includes('another connection')) {
+        controller.abort();
+        await new Promise(() => {});
+      }
+      if (turn.text === 'download the film') {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        yield assistantToolUse('toolu_11', 'Bash', { command: 'yt-dlp film' });
+        yield toolResult('toolu_11', 'downloaded');
+      }
+      yield assistantText('ok');
+    });
+    addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('done elsewhere')] }));
+    await collectTurn(session, 'hello');
+    session.providers.setActive('stand-in');
+    await collectTurn(session, 'do it there');
+    session.providers.setActive('claude-code');
+
+    const stopped = await collectTurn(session, 'download the film', { signal: controller.signal });
+    const next = await collectTurn(session, 'again');
+
+    expect(stopped.map((e) => e.type)).not.toContain('tool_call_requested');
+    expect(stopped.map((e) => e.type)).toContain('abort');
+    // As after any Stop, Claude knows what the person had asked.
+    expect(claude.last.received.map((message) => JSON.stringify(message.message.content))).toContainEqual(expect.stringContaining('download the film'));
+    expect(said(next)).toEqual(['ok']);
+  });
+
+  it('stops the turn when the person pressed Stop before Claude was sent anything', async () => {
+    const controller = new AbortController();
+    const scene: ClaudeScene = async function* () {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      yield assistantToolUse('toolu_12', 'Bash', { command: 'yt-dlp film' });
+      yield toolResult('toolu_12', 'downloaded');
+      yield assistantText('downloaded');
+    };
+    const claude = new FakeClaude(scene);
+    const start = claude.query.bind(claude);
+    claude.query = (params) => {
+      controller.abort();
+      return start(params);
+    };
+    const { session } = connect(scene, { claude });
+
+    const stopped = await collectTurn(session, 'download the film', { signal: controller.signal });
+
+    expect(stopped.map((e) => e.type)).not.toContain('tool_call_requested');
+    expect(stopped.map((e) => e.type)).toContain('abort');
   });
 
   it('ends the turn with Claude own error, and starts Claude again for the next message', async () => {
@@ -1089,10 +1319,12 @@ describe("the person's Moxxy skills on Claude", () => {
   it("lists them in one tool Claude reads a skill with, leaving one Claude has itself to Claude's", async () => {
     let listed: string | undefined;
     let read: { content: unknown; isError?: boolean } | undefined;
+    let misplaced: { content: unknown; isError?: boolean } | undefined;
     const { session } = withSkills(async function* (turn) {
       const { tools } = await (await turn.query.moxxyClient()).listTools();
       listed = tools.find((tool) => tool.name === 'load_skill')?.description;
       read = await turn.callMoxxyTool('load_skill', { name: 'monthly-invoices' });
+      misplaced = await turn.callMoxxyTool('load_skill', { name: 'deploy-staging' });
       yield assistantText('ok');
     }, ['deploy-staging']);
     session.skills.register(skill('monthly-invoices'));
@@ -1103,6 +1335,8 @@ describe("the person's Moxxy skills on Claude", () => {
     expect(listed).toContain('- monthly-invoices: About monthly-invoices');
     expect(listed).not.toContain('deploy-staging');
     expect(read).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for monthly-invoices.') }] });
+    // Not listed, yet handed over when Claude looks for it in the wrong place.
+    expect(misplaced).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for deploy-staging.') }] });
     expect(events).toContainEqual(expect.objectContaining({ type: 'skill_invoked', name: 'monthly-invoices' }));
   });
 
@@ -1131,7 +1365,7 @@ describe("the person's Moxxy skills on Claude", () => {
         yield assistantText('ok');
       });
       connected.session.pluginHost.registerStatic(
-        buildSynthesizeSkillPlugin(connected.session, { userDir: join(root, 'user-skills'), projectDir, rescanBeforeAgentTurns: true }),
+        buildSynthesizeSkillPlugin(connected.session, { userDir: join(root, 'user-skills'), projectDir, rescanBeforeTurns: true }),
       );
       connected.session.setPermissionResolver(allowAll);
       await collectTurn(connected.session, 'hello');
@@ -1196,5 +1430,55 @@ describe('the Moxxy tools Claude gets', () => {
     const tools = ['Read', 'recall', 'session_recall', 'present_view'].map((name) => ({ name }) as ToolDef);
 
     expect(toolsLentToClaude(tools).map((tool) => tool.name)).toEqual(['recall', 'present_view']);
+  });
+});
+
+describe('Claude thinking display configuration', () => {
+  it('enables summarized adaptive thinking for supported models and omits it for older models', async () => {
+    const { claude, session } = connect(async function* () {
+      yield assistantText('ok');
+    });
+
+    await collectTurn(session, 'think deeply', { model: 'claude-opus-5-6' });
+    expect(claude.last.options.thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+
+    await collectTurn(session, 'older model', { model: 'claude-haiku-4-5-20251001' });
+    expect(claude.last.options.thinking).toBeUndefined();
+  });
+
+  it.each([
+    ['claude-opus-4-1-20250805', false],
+    ['claude-opus-4-20250514', false],
+    ['claude-sonnet-4-5[1m]', false],
+    ['claude-3-7-sonnet-20250219', false],
+    ['claude-opus-4-6', true],
+    ['claude-sonnet-4-6[1m]', true],
+    ['claude-haiku-5-5', true],
+    ['opus', true],
+  ])('%s thinks adaptively: %s', (model, adaptive) => {
+    expect(supportsAdaptiveThinking(model)).toBe(adaptive);
+  });
+});
+
+describe('live signals while Claude works', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('come from every message Claude sends, also one that shows nothing in the chat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    const { session } = connect(async function* () {
+      yield assistantToolUse('b1', 'Bash', { command: 'sleep 60' });
+      vi.setSystemTime(1_030_000);
+      yield { type: 'tool_progress', tool_use_id: 'b1', tool_name: 'Bash', parent_tool_use_id: null, elapsed_time_seconds: 30 } as unknown as ClaudeMessage;
+      yield toolResult('b1', 'ok');
+      yield assistantText('done');
+    });
+    const seen: Array<{ phase?: string; ts: number }> = [];
+    session.onTurnActivity((activity) => seen.push(activity));
+
+    await collectTurn(session, 'run it');
+
+    expect(seen).toContainEqual(expect.objectContaining({ ts: 1_030_000 }));
   });
 });

@@ -60,9 +60,14 @@ export interface UseAgentWork {
   readonly select: (workId: string | null) => void;
   /** Work a Stop was asked for that has not ended yet. */
   readonly stopping: ReadonlySet<string>;
+  /** Work that still runs after its last Stop failed. */
+  readonly stopFailed: ReadonlySet<string>;
   /** Stop one work; false when the agent runs no such work. */
   readonly stop: (workId: string) => Promise<boolean>;
 }
+
+/** Where the last Stop of a work stands, for as long as the work runs. */
+type StopState = 'asked' | 'failed';
 
 /**
  * A conversation's Agents panel: its helpers and background commands, read
@@ -78,7 +83,7 @@ export function useAgentWork(workspaceId: string | null): UseAgentWork {
     readonly work: ReadonlyArray<AgentBackgroundWork> | undefined;
     readonly wakeups: ReadonlyArray<AgentScheduledWakeup>;
   }>({ workspaceId: null, work: undefined, wakeups: [] });
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
+  const [stops, setStops] = useState<ReadonlyMap<string, StopState>>(new Map());
 
   useEffect(() => {
     if (!workspaceId) return undefined;
@@ -109,10 +114,11 @@ export function useAgentWork(workspaceId: string | null): UseAgentWork {
     () => (runningNow.workspaceId === workspaceId ? [...runningNow.wakeups].sort(soonestFirst) : []),
     [runningNow, workspaceId],
   );
-  const stopping = useMemo(() => {
-    const live = new Set(items.filter((item) => item.status === 'running').map((item) => item.id));
-    return new Set([...asked].filter((id) => live.has(id)));
-  }, [asked, items]);
+  const { stopping, stopFailed } = useMemo(() => {
+    const live = items.filter((item) => item.status === 'running').map((item) => item.id);
+    const inState = (state: StopState) => new Set(live.filter((id) => stops.get(stopKey(workspaceId, id)) === state));
+    return { stopping: inState('asked'), stopFailed: inState('failed') };
+  }, [items, stops, workspaceId]);
 
   const select = useCallback(
     (workId: string | null): void => {
@@ -124,17 +130,12 @@ export function useAgentWork(workspaceId: string | null): UseAgentWork {
   const stop = useCallback(
     async (workId: string): Promise<boolean> => {
       if (!workspaceId) return false;
-      setAsked((all) => new Set(all).add(workId));
+      const mark = (state: StopState): void => setStops((all) => new Map(all).set(stopKey(workspaceId, workId), state));
+      mark('asked');
       const stopped = await api()
         .invoke('session.stopBackgroundWork', { workspaceId, workId })
         .catch(() => false);
-      if (!stopped) {
-        setAsked((all) => {
-          const rest = new Set(all);
-          rest.delete(workId);
-          return rest;
-        });
-      }
+      if (!stopped) mark('failed');
       return stopped;
     },
     [workspaceId],
@@ -147,8 +148,14 @@ export function useAgentWork(workspaceId: string | null): UseAgentWork {
     selected: items.find((item) => item.id === pickedId) ?? null,
     select,
     stopping,
+    stopFailed,
     stop,
   };
+}
+
+/** Agents name their own work, so two conversations may use the same id. */
+function stopKey(workspaceId: string | null, workId: string): string {
+  return `${workspaceId}:${workId}`;
 }
 
 /** A wakeup with no known time goes last. */

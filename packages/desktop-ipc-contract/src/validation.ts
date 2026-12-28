@@ -232,6 +232,13 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   'app.bootHeartbeatFailed': z.object({ error: z.string().max(2048) }),
   'focus.toggle': z.undefined(),
   'window.presence': z.undefined(),
+  'window.chats': z
+    .object({
+      window: z.enum(['main', 'focus']),
+      shown: z.string().min(1).max(256).nullable(),
+      waiting: z.array(z.string().min(1).max(256)).max(10_000),
+    })
+    .strict(),
   'focus.moveBy': z.object({ dx: focusDelta, dy: focusDelta }).strict(),
   'focus.dragStart': z.object({ screenX: focusScreenPoint, screenY: focusScreenPoint }).strict(),
   'focus.dragMove': z.object({ screenX: focusScreenPoint, screenY: focusScreenPoint }).strict(),
@@ -449,6 +456,7 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
   // the boundary like the other dangerous commands.
   'session.setAutoApprove': z.object({ workspaceId: optionalWorkspace, enabled: z.boolean() }),
   'session.stopBackgroundWork': z.object({ workspaceId: optionalWorkspace, workId: z.string().min(1).max(256) }),
+  'session.readBackgroundOutput': z.object({ workspaceId: optionalWorkspace, workId: z.string().min(1).max(256) }),
   // An answer is the person's choice plus their own words: bounded like ask.respond's text.
   'session.shareEnv': z.object({
     workspaceId: z.string().min(1), questionId: z.string().min(1).max(128), value: z.string().min(1).max(65536).nullable(),
@@ -657,6 +665,7 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
     value: z.string().min(1).max(32_768),
   }),
   'settings.vaultDelete': z.object({ name: vaultKeyName }),
+  'ask.pending': z.undefined(),
   // Permission/approval reply — security-sensitive (it decides a tool call),
   // so the shape is locked down: a known requestId + a strict response.
   'ask.respond': z

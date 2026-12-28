@@ -101,6 +101,14 @@ export function useStreamingVoiceMode(
         enqueueAssistant(segmenterRef.current.push(event.delta));
         return;
       }
+      if (event.type === 'provider_request') {
+        // A new reply starts. Words still waiting for the end of their sentence
+        // belong to one that broke off, and the agent writes them again.
+        if (event.turnId !== turnIdRef.current) return;
+        segmenterRef.current.reset();
+        receivedChunkRef.current = false;
+        return;
+      }
       if (event.type === 'assistant_message') {
         if (turnIdRef.current === null) turnIdRef.current = event.turnId;
         if (event.turnId !== turnIdRef.current) return;

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { LentWorkingPictures } from '@moxxy/agent-connection-kit';
 import type { AcpSessionUpdate } from './protocol.js';
-import { AcpTurnTranslator } from './translate.js';
+import { AcpTurnTranslator, shownCall } from './translate.js';
 
 const started = (id: string, tool: string, rawInput: Record<string, unknown>): AcpSessionUpdate => ({
   sessionUpdate: 'tool_call',
@@ -22,6 +22,67 @@ const finished = (id: string, output: string, metadata: Record<string, unknown>,
   status: 'completed',
   content: [{ type: 'content', content: { type: 'text', text: output } }, ...content],
   rawOutput: { output, metadata },
+});
+
+describe('the file tools of OpenCode 2, which call the file `path`', () => {
+  it.each([
+    ['read', 'read', { path: 'src/price.js' }, { name: 'Read', input: { file_path: 'src/price.js' } }],
+    ['write', 'edit', { path: 'notes.txt', content: 'hi' }, { name: 'Write', input: { file_path: 'notes.txt', content: 'hi' } }],
+    ['edit', 'edit', { path: 'notes.txt', oldString: 'hi', newString: 'hello' }, { name: 'Edit', input: { file_path: 'notes.txt', old_string: 'hi', new_string: 'hello' } }],
+  ] as const)('names the file of a %s', (tool, kind, input, shown) => {
+    expect(shownCall(tool, kind, input)).toEqual(shown);
+  });
+});
+
+describe("OpenCode's own skill tool", () => {
+  const call = (id: string, skill: Record<string, unknown>): AcpSessionUpdate => ({ sessionUpdate: 'tool_call', toolCallId: id, title: 'skill', kind: 'other', status: 'in_progress', rawInput: skill });
+  const failed = (id: string, why: string): AcpSessionUpdate => ({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed', content: [{ type: 'content', content: { type: 'text', text: why } }] });
+  const loaded = (name: string) => ({ name: 'load_skill', input: { name } });
+
+  it.each([
+    ['OpenCode 1', { name: 'deploy' }],
+    ['OpenCode 2', { id: 'deploy' }],
+    ["OpenCode 2, with a skill of Moxxy's", { id: 'moxxy:deploy' }],
+  ])('names the skill it opens: %s', (_which, input) => {
+    expect(shownCall('skill', 'other', input)).toEqual({ name: 'Skill', input: { name: 'deploy' } });
+  });
+
+  it('shows a skill of its own as it opens it', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+
+    expect(t.update(call('1', { id: 'deploy' }))).toEqual([{ type: 'tool_call', callId: '1', name: 'Skill', input: { name: 'deploy' } }]);
+  });
+
+  it('leaves out only the skill Moxxy gave it, when it opens two at once', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.update(call('1', { id: 'moxxy:deploy' }));
+    t.update(call('2', { id: 'moxxy:invoices' }));
+    t.noteToolResult(loaded('invoices'), { ok: true, output: 'Steps' });
+
+    expect(t.update(finished('1', 'Kept steps', {}))).toEqual([
+      { type: 'tool_call', callId: '1', name: 'Skill', input: { name: 'deploy' } },
+      { type: 'tool_result', callId: '1', ok: true, output: 'Kept steps' },
+    ]);
+    expect(t.update(finished('2', 'Steps', {}))).toEqual([]);
+  });
+
+  it('keeps what was said before a skill Moxxy gave it, also when it reports the call only once it is over, and twice', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I will look.' } });
+    t.update({ sessionUpdate: 'tool_call', toolCallId: '1', title: 'skill', kind: 'other', status: 'pending', rawInput: { id: 'moxxy:deploy' } });
+    t.noteToolResult(loaded('deploy'), { ok: true, output: 'Steps' });
+
+    expect(t.update(finished('1', 'Steps', {}))).toEqual([{ type: 'message', text: 'I will look.', stopReason: 'tool_use' }]);
+    expect(t.update(finished('1', 'Steps', {}))).toEqual([]);
+  });
+
+  it('shows that it could not open a skill Moxxy gave it', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.noteToolResult(loaded('deploy'), { ok: true, output: 'Steps' });
+    t.update(call('1', { id: 'moxxy:deploy' }));
+
+    expect(t.update(failed('1', 'Unable to load skill'))).toContainEqual({ type: 'tool_result', callId: '1', ok: false, error: 'Unable to load skill' });
+  });
 });
 
 describe("OpenCode's file changes", () => {
@@ -127,7 +188,7 @@ describe("OpenCode's images", () => {
   it('omits just the recalled image echoed by an active execute call, preserving its other images', () => {
     const t = new AcpTurnTranslator('moxxy_', '/repo');
     t.update({ sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'execute', status: 'in_progress' });
-    t.noteToolResult('recall', { ok: true, output: {
+    t.noteToolResult({ name: 'recall', input: {} }, { ok: true, output: {
       restoredAttachment: { seq: 0, index: 0 }, base64: 'CARD', mediaType: 'image/jpeg',
     } });
 
@@ -284,21 +345,59 @@ describe("OpenCode 2's subagents", () => {
     ]);
   });
 
-  // OpenCode 2's `acp` reports neither what it does next nor its end, and cannot stop it: nothing would ever close it.
-  it('close a subagent OpenCode 2 started in the background, saying it works on there', () => {
-    const t = new AcpTurnTranslator('moxxy_', '/repo');
-    launched(t);
-    const output = 'The subagent is working in the background (sessionID: ses_child). You will be notified automatically when it finishes.';
+  const leftInBackground = (t: AcpTurnTranslator) =>
+    t.update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_1',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text: 'The subagent is working in the background (sessionID: ses_child). You will be notified automatically when it finishes.' } }],
+      rawOutput: { metadata: { sessionID: 'ses_child', status: 'running', truncated: false } },
+    });
 
-    expect(
-      t.update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'call_1',
-        status: 'completed',
-        content: [{ type: 'content', content: { type: 'text', text: output } }],
-        rawOutput: { metadata: { sessionID: 'ses_child', status: 'running', truncated: false } },
-      }),
-    ).toEqual([{ type: 'subagent_completed', id: 'call_1', text: 'Started in the background. OpenCode 2 does not report what it does there or when it ends.' }]);
+  it('leave a subagent working in the background open while OpenCode 2 tells of its end', () => {
+    const leftWorking = new Set<string>();
+    const t = new AcpTurnTranslator('moxxy_', '/repo', undefined, leftWorking, () => true);
+    launched(t);
+    expect([...leftWorking]).toEqual([]);
+
+    expect(leftInBackground(t)).toEqual([]);
+    expect([...leftWorking]).toEqual(['call_1']);
+  });
+
+  // `acp` alone reports neither what it does next nor its end: nothing would ever close it.
+  it('close a subagent working in the background when nothing tells of its end', () => {
+    const leftWorking = new Set<string>();
+    const t = new AcpTurnTranslator('moxxy_', '/repo', undefined, leftWorking);
+    launched(t);
+
+    expect(leftInBackground(t)).toEqual([{ type: 'subagent_completed', id: 'call_1', text: 'Started in the background. It works on there.' }]);
+    expect([...leftWorking]).toEqual(['call_1']);
+  });
+});
+
+describe('a call the agent only asks about, as OpenCode 2 does for a subagent of its own', () => {
+  const ask = { toolCallId: 'call_9', title: 'npm test', kind: 'execute' as const, status: 'pending' as const, rawInput: { command: 'npm test' } };
+
+  it('is closed at the end of the turn with what the person decided, since the agent reports nothing more of it', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.callFor(ask);
+    t.decided('call_9', true);
+    t.callFor({ ...ask, toolCallId: 'call_10' });
+    t.decided('call_10', false);
+
+    expect(t.finish()).toEqual([
+      { type: 'tool_result', callId: 'call_9', ok: true, output: 'Allowed. It goes on in the background.' },
+      { type: 'tool_result', callId: 'call_10', ok: false, error: 'Not allowed, so it did not run.' },
+    ]);
+  });
+
+  it('is left to the agent once it reports it', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    t.callFor(ask);
+    t.decided('call_9', true);
+    t.update({ sessionUpdate: 'tool_call_update', toolCallId: 'call_9', status: 'in_progress', kind: 'execute', title: 'npm test', rawInput: { command: 'npm test' } });
+
+    expect(t.finish()).toEqual([]);
   });
 });
 
@@ -349,4 +448,46 @@ it('routes the actual Antigravity file request through the Write policy', () => 
   const t = new AcpTurnTranslator('mcp_moxxy_');
   const { call } = t.callFor({ toolCallId: 'w', title: 'File denied.txt', kind: 'edit', rawInput: { Content: 'TEST', Path: 'denied.txt' } });
   expect(call).toEqual({ name: 'Write', input: { file_path: 'denied.txt', content: 'TEST' } });
+});
+
+describe('ACP ephemeral activity signals', () => {
+  it('signals tool preparation on pending tool calls and thinking on empty thought chunks without emitting premature tool_call events', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+
+    expect(
+      t.update({ sessionUpdate: 'tool_call', toolCallId: 'p1', title: 'write', kind: 'edit', status: 'pending', rawInput: {} }),
+    ).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Write' }]);
+    expect(
+      t.update({ sessionUpdate: 'tool_call', toolCallId: 'p2', title: 'websearch', kind: 'search', status: 'pending', rawInput: {} }),
+    ).toEqual([{ type: 'activity', phase: 'searching', toolName: 'web_search' }]);
+    expect(
+      t.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '' } }),
+    ).toEqual([{ type: 'activity', phase: 'thinking' }]);
+    expect(
+      t.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'non_text' } }),
+    ).toEqual([{ type: 'activity', phase: 'thinking' }]);
+    // Pending tool still emits its real tool_call once in_progress arrives with arguments.
+    expect(
+      t.update({ sessionUpdate: 'tool_call_update', toolCallId: 'p1', status: 'in_progress', rawInput: { filePath: '/repo/a.ts', content: 'x' } }),
+    ).toEqual([{ type: 'tool_call', callId: 'p1', name: 'Write', input: { file_path: '/repo/a.ts', content: 'x' } }]);
+  });
+
+  it('names a search of the files by its tool: only a web search is one of the web', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    const pending = (title: string) => t.update({ sessionUpdate: 'tool_call', toolCallId: title, title, kind: 'search', status: 'pending', rawInput: {} });
+
+    expect(pending('grep')).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Grep' }]);
+    expect(pending('glob')).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Glob' }]);
+  });
+
+  it('says OpenCode tries a request again, and tells a lost connection from a failed request', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    const retry = (value: unknown) => t.update({ sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': value } });
+    const failure = (type: string) => ({ attempt: 2, nextRetryAt: '2026-12-23T03:21:54.863Z', error: { type, message: 'it failed' } });
+
+    expect(retry(failure('provider.transport'))).toEqual([{ type: 'activity', phase: 'reconnecting' }]);
+    expect(retry(failure('provider.rate_limit'))).toEqual([{ type: 'activity', phase: 'retrying' }]);
+    // OpenCode clears the note as each attempt starts: nothing has come back yet.
+    expect(retry(null)).toEqual([]);
+  });
 });

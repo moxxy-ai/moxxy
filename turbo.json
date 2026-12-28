@@ -10,6 +10,7 @@
         "src/**",
         "skills/**",
         "scripts/**",
+        "$TURBO_ROOT$/scripts/bundle-for-node.mjs",
         "tsup.config.ts",
         "tsconfig*.json",
         "package.json"

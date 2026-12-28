@@ -48,6 +48,7 @@ export {
   handleSessionRecordExchange,
   handleSessionSetAutoApprove,
   handleSessionStopBackgroundWork,
+  handleSessionReadBackgroundOutput,
   handlePermissionAddAllow,
   handleCommandRun,
 } from './session-handlers.js';

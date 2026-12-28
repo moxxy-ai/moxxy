@@ -1,4 +1,4 @@
-import type { ComputerControlSnapshot, MoxxyEvent, SurfaceDataMessage } from '@moxxy/sdk';
+import type { ComputerControlSnapshot, MoxxyEvent, SurfaceDataMessage, TurnActivity } from '@moxxy/sdk';
 
 import type { OpenQuestion } from '@moxxy/sdk/questions';
 import type { AskRequest } from './ask.js';
@@ -8,7 +8,7 @@ import type { DeepLinkPayload } from './deep-link.js';
 import type { AppInstallProgress } from './apps.js';
 import type { DesksOverview } from './desks.js';
 import type { ChannelRuntimeStatus } from './channels.js';
-import type { RunTurnVisibility } from './chat.js';
+import type { RunTurnVisibility, UnsentMessages } from './chat.js';
 import type { BrowserControlState, BrowserCursor, BrowserTabInfo } from './browser.js';
 import type { AgentCliProgress, TranscriptionSettings } from './settings.js';
 import type { AppNotice } from './notices.js';
@@ -28,6 +28,8 @@ export interface IpcEvents {
   /** Runner event tagged with the workspace it came from so the
    *  renderer can dispatch into the right per-workspace chat state. */
   'runner.event': { workspaceId: string; event: MoxxyEvent };
+  /** Ephemeral live progress or heartbeat for an in-flight turn (never persisted). */
+  'runner.turn.activity': { workspaceId: string; activity: TurnActivity };
   'settings.mcpSetupProgress': { taskId: string; step: 'preparing' | 'testing' | 'adding' };
   'settings.mcpSetupQuestion': { taskId: string; question: OpenQuestion | null };
   'runner.turn.complete': {
@@ -72,6 +74,8 @@ export interface IpcEvents {
   'session.model.changed': { workspaceId: string; model: string | null; contextWindow?: number };
   /** The shared per-session auto-approve flag changed. */
   'session.autoApprove.changed': { workspaceId: string; enabled: boolean };
+  /** What was not sent in the Mini Chat, now that it closed. The main window takes it over. */
+  'chat.handedOver': UnsentMessages;
   /** The workspace transcript was cleared by another attached surface. */
   'chat.cleared': { workspaceId: string };
   /** A turn started from any attached surface. */

@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import type { BrowserWindow } from 'electron';
 
 import type { RemoteSession } from '@moxxy/runner';
-import { alwaysAllowRule, asTurnId, createDeferredPermissionResolver } from '@moxxy/sdk';
+import { alwaysAllowRule, asTurnId, createDeferredPermissionResolver, createSessionGrants } from '@moxxy/sdk';
 import type {
   DeferredPermissionResolver,
   PendingToolCall,
@@ -24,6 +24,7 @@ import type {
   PermissionDecision,
   QuestionAnswers,
   RunTurnOptions,
+  SessionGrants,
   UserPromptAttachment,
 } from '@moxxy/sdk';
 
@@ -43,8 +44,9 @@ interface ActiveTurn {
 export class SessionDriver {
   private readonly turns = new Map<string, ActiveTurn>();
   /** Turns another client of the conversation runs (a channel bot, the TUI),
-   *  as the runner reports them in `SessionInfo.runningTurns`. */
-  private readonly otherTurns = new Set<string>();
+   *  as the runner reports them in `SessionInfo.runningTurns`, each with what
+   *  withdraws its questions once it ended. */
+  private readonly otherTurns = new Map<string, AbortController>();
   private readonly disposes: Array<() => void> = [];
   /** Auto-approve ("yolo"): when true, tool calls run without opening the
    *  renderer's approval sheet. Toggled via the `session.setAutoApprove` IPC
@@ -64,9 +66,8 @@ export class SessionDriver {
    *  another 'closed' listener (which a re-bound focus widget would leak). */
   private readonly attachCleanups = new Map<BrowserWindow, () => void>();
   /** Asks the person through the renderer's sheet and remembers an "Allow for
-   *  this session" answer for the rest of the conversation. Replaced on `/new`,
-   *  so a new conversation starts with no session grants. */
-  private asker: DeferredPermissionResolver;
+   *  this session" answer in {@link grants}. */
+  private readonly asker: DeferredPermissionResolver;
 
   constructor(
     private readonly session: RemoteSession,
@@ -75,6 +76,9 @@ export class SessionDriver {
      *  event so the renderer can route it to the right per-workspace
      *  chat state. */
     private readonly workspaceId: string,
+    /** What the person allowed for the rest of the conversation, which outlives
+     *  this connection to it. */
+    private readonly grants: SessionGrants = createSessionGrants(),
   ) {
     if ('broadcast' in surface) this.eventSink = surface;
     else this.windows.add(surface);
@@ -84,6 +88,14 @@ export class SessionDriver {
       this.send('runner.event', { workspaceId, event });
     });
     this.disposes.push(logUnsub);
+
+    // Forward ephemeral live turn activity / heartbeats (never written to the log).
+    if (typeof this.session.onTurnActivity === 'function') {
+      const activityUnsub = this.session.onTurnActivity((activity) => {
+        this.send('runner.turn.activity', { workspaceId, activity });
+      });
+      this.disposes.push(activityUnsub);
+    }
 
     // Forward registry-snapshot pushes (`info.changed`) so the renderer's
     // info-derived views (Settings tabs, mode badge, action catalog) refresh
@@ -114,7 +126,9 @@ export class SessionDriver {
     // `/new` from another client of the conversation (a channel bot, the TUI)
     // wiped the runner's log: clear this chat too, or it keeps the old one.
     this.disposes.push(this.session.onReset(() => {
-      this.asker = this.createAsker();
+      // An answer still to come was asked for in the old one.
+      this.asker.abortAll('a new conversation started');
+      this.grants.forget();
       this.send('chat.cleared', { workspaceId });
     }));
 
@@ -135,10 +149,11 @@ export class SessionDriver {
     this.session.setPermissionResolver({
       name: 'desktop-ask',
       check: async (call, ctx) => {
-        // Auto-approve ("yolo") short-circuit: allow without prompting so
-        // goal mode (and any opted-in run) works hands-off. Mirrors the TUI's
-        // yolo flag, which the permission queue checks before showing a prompt.
-        if (this.autoApprove) return { mode: 'allow', decidedNow: true };
+        // Only a runner without the shared switch leaves auto-approve to this
+        // client. With one the session allows before it asks, and a call that
+        // still comes here is for the person to answer.
+        const shared = this.session.getInfo().autoApprove !== undefined;
+        if (this.autoApprove && !shared) return { mode: 'allow', decidedNow: true };
         return this.asker.check(call, ctx);
       },
     });
@@ -149,7 +164,7 @@ export class SessionDriver {
     this.session.setApprovalResolver({
       name: 'desktop-ask',
       confirm: async (request, context) => {
-        const signal = context ? this.turns.get(context.turnId)?.controller.signal : undefined;
+        const signal = context ? this.turnSignal(context.turnId) : undefined;
         const res = await openAsk(
           { workspaceId, kind: 'approval', approval: request },
           (channel, payload) => this.send(channel, payload),
@@ -187,11 +202,12 @@ export class SessionDriver {
     return createDeferredPermissionResolver({
       name: 'desktop-ask',
       prompt: (call, ctx) => this.askPerson(call, ctx),
+      grants: this.grants,
     });
   }
 
   private async askPerson(call: PendingToolCall, ctx: PermissionContext): Promise<PermissionDecision> {
-    const signal = ctx.turnId ? this.turns.get(ctx.turnId)?.controller.signal : undefined;
+    const signal = ctx.turnId ? this.turnSignal(ctx.turnId) : undefined;
     const res = await withComputerApprovalFocus(this.session.computerControl,
       String(this.session.id), call, ctx, signal, () => openAsk(
       {
@@ -214,6 +230,11 @@ export class SessionDriver {
     }
     // A sheet that vanished without an answer decided nothing: deny.
     return { mode: res.mode ?? 'deny' };
+  }
+
+  /** Aborts once the turn is stopped or, for one another client or the agent started, over. */
+  private turnSignal(turnId: string): AbortSignal | undefined {
+    return (this.turns.get(turnId)?.controller ?? this.otherTurns.get(turnId))?.signal;
   }
 
   /** True when this driver is bridging `session` — used by the IPC
@@ -322,7 +343,7 @@ export class SessionDriver {
    * interrupted pre-restart turn cannot be mistaken for running work. */
   activeForegroundTurnId(): string | null {
     let active: string | null = null;
-    for (const turnId of this.otherTurns) active = turnId;
+    for (const turnId of this.otherTurns.keys()) active = turnId;
     for (const [turnId, turn] of this.turns) {
       if (turn.visibility === 'foreground') active = turnId;
     }
@@ -352,6 +373,11 @@ export class SessionDriver {
     return this.session.stopBackgroundWork(workId);
   }
 
+  /** What a command the conversation's agent runs in the background has printed; `null` when the agent does not say. */
+  async readBackgroundOutput(workId: string): Promise<string | null> {
+    return this.session.readBackgroundOutput(workId);
+  }
+
   async setAutoApprove(on: boolean): Promise<void> {
     this.autoApprove = on;
     if (this.session.getInfo().autoApprove !== undefined) await this.session.setAutoApprove(on);
@@ -365,12 +391,18 @@ export class SessionDriver {
     const others = new Set(running.filter((turnId) => !this.turns.has(turnId)));
     for (const turnId of others) {
       if (this.otherTurns.has(turnId)) continue;
-      this.otherTurns.add(turnId);
+      this.otherTurns.set(turnId, new AbortController());
       this.send('runner.turn.started', { workspaceId: this.workspaceId, turnId, visibility: 'foreground' });
     }
-    for (const turnId of [...this.otherTurns]) {
-      if (others.has(turnId)) continue;
+    this.endOtherTurns(others);
+  }
+
+  /** Say that the shown turns of other clients ended, except those that still run. */
+  private endOtherTurns(running: ReadonlySet<string>): void {
+    for (const [turnId, over] of [...this.otherTurns]) {
+      if (running.has(turnId)) continue;
       this.otherTurns.delete(turnId);
+      over.abort();
       this.send('runner.turn.complete', { workspaceId: this.workspaceId, turnId, error: null });
     }
   }
@@ -391,15 +423,12 @@ export class SessionDriver {
     this.asker.abortAll('desktop session closed');
     for (const turn of this.turns.values()) turn.controller.abort();
     this.turns.clear();
-    // Drop 'closed' listeners on any still-open attached (secondary) windows
-    // so disposing this driver doesn't leave dangling listeners on them.
-    for (const cleanup of [...this.attachCleanups.values()]) {
-      try {
-        cleanup();
-      } catch {
-        /* ignore */
-      }
-    }
+    // Nobody else says any more when a turn of another client ends.
+    this.endOtherTurns(new Set());
+    // The windows stay: the turns aborted above still have to say in each of
+    // them that they ended. Only the 'closed' listeners go.
+    for (const [win, cleanup] of this.attachCleanups) win.removeListener('closed', cleanup);
+    this.attachCleanups.clear();
     for (const fn of this.disposes) {
       try {
         fn();

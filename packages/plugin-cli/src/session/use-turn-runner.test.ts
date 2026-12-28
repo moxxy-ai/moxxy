@@ -120,6 +120,32 @@ describe('useTurnRunner force-send drain (u79-1)', () => {
     expect(runs).toEqual(['A', 'B']);
   });
 
+  it('keeps the message that already runs next when the key is pressed again', async () => {
+    const runs: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const session = {
+      runTurn: (text: string) => {
+        runs.push(text);
+        return (async function* () {
+          if (text === 'A') await gate;
+        })();
+      },
+    } as unknown as Parameters<typeof useTurnRunner>[0]['session'];
+    const handle = mountFreshHook({ session, resolveModel: () => undefined, stream: makeStream() });
+
+    const turnPromise = handle.runTurnWith('A', []);
+    handle.queueRef.current.push({ text: 'B', attachments: [] }, { text: 'C', attachments: [] });
+    expect(handle.forceSendFirst()).toBe(true);
+    expect(handle.forceSendFirst()).toBe(true);
+    release();
+    await turnPromise;
+
+    expect(runs).toEqual(['A', 'B', 'C']);
+  });
+
   it('drains the queue (not priority) when nothing was force-sent', async () => {
     const runs: string[] = [];
     let release!: () => void;
@@ -186,5 +212,89 @@ describe('useTurnRunner force-send drain (u79-1)', () => {
 
     expect(runs).toEqual(['A', big, big]);
     expect(notices.some((n) => /will follow/.test(n))).toBe(true);
+  });
+});
+
+describe('useTurnRunner while a waiting message is edited', () => {
+  /** A runner whose first turn ends when `finish` is called; later ones end at once. */
+  function busyRunner(...waiting: string[]) {
+    const runs: string[] = [];
+    const notices: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const session = {
+      runTurn: (text: string) => {
+        runs.push(text);
+        return (async function* () {
+          if (text === 'A') await gate;
+        })();
+      },
+    } as unknown as Parameters<typeof useTurnRunner>[0]['session'];
+    const handle = mountFreshHook({
+      session,
+      resolveModel: () => undefined,
+      stream: makeStream(),
+      onNotice: (notice) => notices.push(notice),
+    });
+    const first = handle.runTurnWith('A', []);
+    for (const text of waiting) handle.queueRef.current.push({ text, attachments: [] });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    return {
+      handle,
+      runs,
+      notices,
+      settle,
+      finish: async () => {
+        release();
+        await first;
+      },
+    };
+  }
+
+  it('sends what waits before it, and holds it and what waits behind', async () => {
+    const { handle, runs, notices, finish, settle } = busyRunner('B', 'C', 'D');
+    handle.edit(handle.waiting()[1]!);
+    await finish();
+    expect(runs).toEqual(['A', 'B']);
+    expect(handle.busyRef.current).toBe(false);
+    expect(notices).toEqual([]);
+
+    handle.edit(null);
+    await settle();
+    expect(runs).toEqual(['A', 'B', 'C\n\nD']);
+  });
+
+  it('holds a message sent ahead, with the rest of the queue', async () => {
+    const { handle, runs, finish, settle } = busyRunner('B', 'C');
+    handle.forceSendFirst();
+    expect(handle.waiting().map((message) => message.text)).toEqual(['B', 'C']);
+    handle.edit(handle.waiting()[0]!);
+    await finish();
+    expect(runs).toEqual(['A']);
+
+    handle.edit(null);
+    await settle();
+    expect(runs).toEqual(['A', 'B', 'C']);
+  });
+
+  it('sends what is ready when the edit moves on to a later message', async () => {
+    const { handle, runs, finish, settle } = busyRunner('B', 'C');
+    handle.edit(handle.waiting()[0]!);
+    await finish();
+    handle.edit(handle.waiting()[1]!);
+    await settle();
+    expect(runs).toEqual(['A', 'B']);
+  });
+
+  it('sends nothing by itself when the edit ends while the agent works', async () => {
+    const { handle, runs, finish, settle } = busyRunner('B');
+    handle.edit(handle.waiting()[0]!);
+    handle.edit(null);
+    await settle();
+    expect(runs).toEqual(['A']);
+    await finish();
+    expect(runs).toEqual(['A', 'B']);
   });
 });

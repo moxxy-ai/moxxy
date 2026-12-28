@@ -17,7 +17,7 @@ import {
   type NpmCommand,
   type PackageRegistry,
 } from '../component-update.js';
-import { isManagedPackage, pruneComputerUpdates } from '../computer-update.js';
+import { forgetTreeHashes, isManagedPackage, pruneComputerUpdates } from '../computer-update.js';
 import { offerBundledComputerUpdate } from '../computer-update-runtime.js';
 import { offerBundledProviderUpdate, type ProviderUpdateOffer } from '../provider-update-runtime.js';
 import { restoreSeedNativeHelpers, seedPluginsFromResources } from '../seed-plugins.js';
@@ -192,6 +192,7 @@ export async function prepareInstalledApp(options: PrepareInstalledAppOptions): 
   } catch (error) {
     options.log?.(`startup setup failed: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
+    forgetTreeHashes();
     setup.finish();
   }
 }

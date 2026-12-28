@@ -591,6 +591,17 @@ describe('BrowserHost — a tab that closed between turns', () => {
     expect(host.agentTarget()).toBe('t3');
   });
 
+  it('opens an address in a new tab when the browser has none yet', async () => {
+    const first = fakeWc(1);
+    const host = hostWith(first);
+    host.setOpener(({ requestId }) => void host.register(1, requestId));
+
+    const reply = await host.goto('https://ovh.pl/vps');
+
+    expect(reply).toEqual({ ok: true, result: { url: 'https://ovh.pl/vps', tabId: 't1' } });
+    expect(host.agentTarget()).toBe('t1');
+  });
+
   it('acts on no other tab: a click there would land on a page the agent has not seen', async () => {
     const { host } = reopened();
 

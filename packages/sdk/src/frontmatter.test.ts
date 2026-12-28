@@ -142,6 +142,44 @@ describe('parseFrontmatter', () => {
   });
 });
 
+describe('headers other agents and editors write', () => {
+  it('reads a file that starts with a byte order mark, as PowerShell and Notepad save it', () => {
+    expect(parseFrontmatterFile('\uFEFF---\nname: demo\n---\nBody')).toEqual({ frontmatter: { name: 'demo' }, body: 'Body' });
+  });
+
+  it('keeps the fields under `metadata` apart from the fields of the file itself', () => {
+    const text = ['name: demo', 'metadata:', '  name: Other Name', '  version: 1.0', '  author: someone', 'license: MIT'].join('\n');
+
+    expect(parseFrontmatter(text)).toEqual({ name: 'demo', metadata: { name: 'Other Name', version: 1, author: 'someone' }, license: 'MIT' });
+  });
+
+  it('reads a `schedule:` block as the skill docs write it', () => {
+    expect(parseFrontmatter('name: demo\nschedule:\n  cron: "0 9 * * 1-5"\n  enabled: true\ntags: [a]')).toEqual({
+      name: 'demo',
+      schedule: { cron: '0 9 * * 1-5', enabled: true },
+      tags: ['a'],
+    });
+  });
+
+  it('joins a value written over several indented lines', () => {
+    expect(parseFrontmatter('description: Use it for charts,\n  tables: big and small,\n  and maps.\nname: demo')).toEqual({
+      description: 'Use it for charts, tables: big and small, and maps.',
+      name: 'demo',
+    });
+    expect(parseFrontmatter('description:\n  Use it for charts\n  and maps.\nname: demo')).toEqual({ description: 'Use it for charts and maps.', name: 'demo' });
+    expect(parseFrontmatter('description: "Use it for charts\n  and maps."\ntools: [Read,\n  Write]')).toEqual({ description: 'Use it for charts and maps.', tools: ['Read', 'Write'] });
+  });
+
+  it('reads a quote doubled inside single quotes as one', () => {
+    expect(parseFrontmatter("description: 'that format''s skill'")).toEqual({ description: "that format's skill" });
+  });
+
+  it('reads a list whose items are maps without letting their fields out', () => {
+    expect(parseFrontmatter('hooks:\n  - name: first\n    run: a\n  - name: second\nname: demo')).toMatchObject({ name: 'demo' });
+    expect(parseFrontmatter('hooks:\n  - name: first\n    run: a\nname: demo')).not.toHaveProperty('run');
+  });
+});
+
 describe('renderFrontmatter', () => {
   it('renders scalars, arrays, and quotes values that need it', () => {
     const rendered = renderFrontmatter({

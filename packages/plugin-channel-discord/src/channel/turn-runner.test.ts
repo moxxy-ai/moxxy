@@ -301,6 +301,7 @@ function heardTurn() {
     listener: {
       text: (delta: string) => spoken.push(delta),
       messageEnded: () => spoken.push('<end of message>'),
+      messageRestarted: () => spoken.push('<starts again>'),
       toolStarted: (callId: string, name: string, input: unknown) => heard.push(['started', callId, name, input]),
       toolFinished: (callId: string, ok: boolean) => heard.push(['finished', callId, ok]),
     },
@@ -325,6 +326,25 @@ describe('runDiscordTurn — the reply as it is written, for a call to speak', (
     );
 
     expect(spoken).toEqual(['Już ', 'sprawdzam.', '<end of message>', 'Gotowe', '<end of message>']);
+  });
+
+  it('says when a reply that broke off is written again from the start', async () => {
+    const { channel } = recordedChannel();
+    const { spoken, listener } = heardTurn();
+    const session = fakeSession(async (emit) => {
+      await emit({ type: 'provider_request' });
+      await emit({ type: 'assistant_chunk', delta: 'The build' });
+      await emit({ type: 'provider_request' });
+      await emit({ type: 'assistant_chunk', delta: 'The build passed.' });
+      await emit({ type: 'assistant_message', content: 'The build passed.' });
+    });
+
+    await runDiscordTurn(
+      { session, channel, typing: new TypingIndicator(), editFrameMs: 1_200, spokenTurn: listener },
+      { text: 'hej', controller: new AbortController(), turnId: asTurnId('t-again') },
+    );
+
+    expect(spoken).toEqual(['The build', '<starts again>', 'The build passed.', '<end of message>']);
   });
 
   it('passes a whole message on when the model did not stream it', async () => {

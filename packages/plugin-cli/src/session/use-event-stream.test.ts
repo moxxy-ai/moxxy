@@ -123,4 +123,14 @@ describe('useEventStream seeding (session switch / resume)', () => {
     append(ev('assistant_message'));
     expect(renderedEvents().map((e) => e.type)).toEqual(['user_message', 'assistant_message']);
   });
+
+  it('drops the words of a failed request once the next one starts', () => {
+    const { session, append } = fakeSession([]);
+    const { streamingBufferRef, cancelStreamFlush } = mount(session);
+    append(ev('assistant_chunk', { delta: 'The old ' }));
+    append(ev('provider_request'));
+    append(ev('assistant_chunk', { delta: 'The new answer' }));
+    expect(streamingBufferRef.current).toBe('The new answer');
+    cancelStreamFlush();
+  });
 });

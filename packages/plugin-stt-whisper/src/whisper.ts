@@ -1,7 +1,8 @@
-import OpenAI, { APIError, APIConnectionError, APIUserAbortError } from 'openai';
+import type OpenAI from 'openai';
 import {
   classifyHttpStatus,
   classifyNetworkError,
+  loadOnce,
   MoxxyError,
   type Transcriber,
   type TranscribeOptions,
@@ -38,7 +39,8 @@ export interface WhisperTranscriberOptions {
  */
 export class WhisperTranscriber implements Transcriber {
   readonly name: string;
-  private readonly client: OpenAI;
+  /** Loads the library (about 250 files) with the first recording. */
+  private readonly connect: () => Promise<OpenAI>;
   private readonly model: WhisperModel;
   private readonly defaultLanguage: string | undefined;
 
@@ -46,12 +48,17 @@ export class WhisperTranscriber implements Transcriber {
     this.model = opts.model ?? 'whisper-1';
     this.name = `openai-${this.model}`;
     this.defaultLanguage = opts.language;
-    this.client =
-      opts.client ??
-      new OpenAI({
-        apiKey: opts.apiKey ?? process.env.OPENAI_API_KEY,
-        ...(opts.baseURL ? { baseURL: opts.baseURL } : {}),
-      });
+    const { client } = opts;
+    if (client) {
+      this.connect = async () => client;
+      return;
+    }
+    const apiKey = opts.apiKey ?? process.env.OPENAI_API_KEY;
+    if (!apiKey) throw new Error('No OpenAI API key is set.');
+    this.connect = loadOnce(async () => {
+      const { default: Client } = await import('openai');
+      return new Client({ apiKey, ...(opts.baseURL ? { baseURL: opts.baseURL } : {}) });
+    });
   }
 
   async transcribe(
@@ -71,8 +78,8 @@ export class WhisperTranscriber implements Transcriber {
     // gpt-4o family return plain JSON. Branch so callers get rich segments when
     // available, and a graceful text-only result when not.
     if (this.model === 'whisper-1') {
-      const response = await this.run(() =>
-        this.client.audio.transcriptions.create(
+      const response = await this.run((client) =>
+        client.audio.transcriptions.create(
           {
             model: this.model,
             file,
@@ -109,8 +116,8 @@ export class WhisperTranscriber implements Transcriber {
       }
       return result;
     }
-    const response = await this.run(() =>
-      this.client.audio.transcriptions.create(
+    const response = await this.run((client) =>
+      client.audio.transcriptions.create(
         {
           model: this.model,
           file,
@@ -128,13 +135,15 @@ export class WhisperTranscriber implements Transcriber {
    * `MoxxyError`s (network vs. HTTP status) to match the codex sibling.
    * User aborts re-throw unchanged so cancellation isn't masked as an error.
    */
-  private async run<T>(call: () => Promise<T>): Promise<T> {
+  private async run<T>(call: (client: OpenAI) => Promise<T>): Promise<T> {
+    const client = await this.connect();
+    const { APIError, APIConnectionError, APIUserAbortError } = await import('openai');
     try {
-      return await call();
+      return await call(client);
     } catch (err) {
       // Intentional cancellation: propagate as-is so callers see the abort.
       if (err instanceof APIUserAbortError) throw err;
-      const ctx = { provider: WHISPER_PROVIDER_ID, url: this.client.baseURL };
+      const ctx = { provider: WHISPER_PROVIDER_ID, url: client.baseURL };
       if (err instanceof APIConnectionError) {
         const network = classifyNetworkError(err.cause ?? err, ctx);
         if (network) throw network;

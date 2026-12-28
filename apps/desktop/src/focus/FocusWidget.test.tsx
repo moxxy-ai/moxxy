@@ -21,7 +21,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { __setApiOverride, configurePlatform } from '@moxxy/client-core';
-import { askStore, chatStore } from '@moxxy/client-core';
+import { askStore, chatStore, composerDraftStore, connectionStore, reportAutoApprove } from '@moxxy/client-core';
 import type { MoxxyEvent } from '@moxxy/sdk';
 import { asToolCallId, asTurnId, assertDefined } from '@moxxy/sdk';
 import {
@@ -30,6 +30,7 @@ import {
   type ThemePreference,
 } from '@moxxy/desktop-ipc-contract';
 import { FocusWidget, focusActiveWidth } from './FocusWidget';
+import { setSessionDraft, setSessionFiles } from '@/chat/composer/sessionDrafts';
 import { __resetThemeForTests } from '@/lib/useTheme';
 import { style as focusStyle } from './focus-styles';
 import { DESKTOP_VOICE_CALL_CHANNEL } from '../voice-call/desktop-voice-call-bridge';
@@ -44,6 +45,8 @@ interface IpcSpy {
 }
 
 interface FakeApiOptions {
+  /** A command the main process answers with an error. */
+  readonly refuses?: string;
   /** Extra fields the runner reports in `session.info` (mode, auto-approve). */
   readonly sessionInfo?: Record<string, unknown>;
   readonly historyEvents?: ReadonlyArray<MoxxyEvent>;
@@ -103,6 +106,7 @@ function installFakeApi(options: FakeApiOptions = {}): IpcSpy {
   __setApiOverride({
     invoke: ((channel: string, args: unknown) => {
       invokes.push({ channel, args });
+      if (channel === options.refuses) return Promise.reject(new Error('refused'));
       // Connection / chat read APIs need sensible defaults so the
       // bridges don't reject on mount.
       if (channel === 'connection.snapshotAll') {
@@ -245,6 +249,11 @@ beforeEach(() => {
   // Each test gets a fresh workspace chat so latest-line / sending
   // states don't bleed across cases.
   chatStore.drop('ws-test');
+  setSessionDraft('ws-test', '');
+  setSessionFiles('ws-test', []);
+  reportAutoApprove('ws-test', false);
+  // A window opens without knowing the chat is there.
+  connectionStore.setSnapshot('ws-test', { phase: { phase: 'idle' }, cliPath: null, attempts: 0, log: [] });
   for (const ask of askStore.getAll()) askStore.resolve(ask.requestId);
 });
 
@@ -914,10 +923,10 @@ describe('FocusWidget stages', () => {
     expect(screen.getByRole('button', { name: /end voice mode/i })).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toMatch(/gemini tts or the offline voice/i);
 
+    const reads = (): number => spy.invokes.filter((invoke) => invoke.channel === 'session.info').length;
+    const before = reads();
     fireEvent.click(retry);
-    await waitFor(() => {
-      expect(spy.invokes.filter((invoke) => invoke.channel === 'session.info')).toHaveLength(2);
-    });
+    await waitFor(() => expect(reads()).toBe(before + 1));
   });
 
   it('hides Voice Mode entirely when offline voice is not installed', async () => {
@@ -1328,6 +1337,63 @@ describe('FocusWidget bidirectional sync', () => {
     expect(chatStore.getQueue('ws-test')).toHaveLength(0);
   });
 
+  it('edits a queued message in a dialog, as the desktop does', async () => {
+    installFakeApi();
+    render(<FocusWidget />);
+    fireEvent.click(screen.getByRole('button', { name: /click to expand/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^text$/i }));
+    const input = await screen.findByPlaceholderText(/message moxxy/i);
+    act(() => {
+      chatStore.dispatch('ws-test', { type: 'send_started', turnId: 't-running' });
+      chatStore.enqueue('ws-test', 'queued prompt');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message' }));
+    const text = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    expect(text.value).toBe('queued prompt');
+    fireEvent.change(text, { target: { value: 'edited prompt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(chatStore.getQueue('ws-test').map((turn) => turn.prompt)).toEqual(['edited prompt']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('gets back a message its chat refused, and one held while the chat was away goes out by itself', async () => {
+    const info = { providers: [{ name: 'claude-code', models: [] }], modes: ['default'] };
+    const spy = installFakeApi({ sessionInfo: info });
+    render(<FocusWidget />);
+    fireEvent.click(screen.getByRole('button', { name: /click to expand/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^text$/i }));
+    const input = (await screen.findByPlaceholderText(/message moxxy/i)) as HTMLTextAreaElement;
+
+    act(() => composerDraftStore.giveBack('ws-test', [{ prompt: 'refused', attachments: [{ path: '/a.png', name: 'a.png' }] }]));
+    expect(input.value).toBe('refused');
+    expect(screen.getByText('a.png')).toBeTruthy();
+
+    act(() => {
+      chatStore.holdQueue('ws-test');
+      chatStore.enqueue('ws-test', 'held');
+    });
+    await waitFor(() => expect(spy.invokes.filter((i) => i.channel === 'session.runTurn')).toHaveLength(1));
+    expect(spy.invokes.find((i) => i.channel === 'session.runTurn')?.args).toMatchObject({ prompt: 'held' });
+  });
+
+  it('still has what was written, texts and files, after the person went back to the pet', async () => {
+    installFakeApi();
+    render(<FocusWidget />);
+    fireEvent.click(screen.getByRole('button', { name: /click to expand/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^text$/i }));
+    await screen.findByPlaceholderText(/message moxxy/i);
+    act(() => composerDraftStore.giveBack('ws-test', [{ prompt: 'not sent', attachments: [{ path: '/a.png', name: 'a.png' }] }]));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^text$/i }));
+
+    expect(await screen.findByDisplayValue('not sent')).toBeTruthy();
+    expect(screen.getByText('a.png')).toBeTruthy();
+  });
+
   it('aborts the current turn from mini-text through the canonical session action', async () => {
     const spy = installFakeApi();
     render(<FocusWidget />);
@@ -1501,6 +1567,13 @@ describe('FocusWidget bidirectional sync', () => {
     await waitFor(() => {
       expect(screen.getByText(/response from the main window/i)).toBeTruthy();
     });
+  });
+
+  it('tells the host which chat it shows, so that chat keeps its process', async () => {
+    const spy = installFakeApi();
+    render(<FocusWidget />);
+    const report = { channel: 'window.chats', args: { window: 'focus', shown: 'ws-test', waiting: [] } };
+    await waitFor(() => expect(spy.invokes).toContainEqual(report));
   });
 
   it('recovers a main-chat task that started before Focus mounted', async () => {
@@ -1875,8 +1948,8 @@ describe('FocusWidget bidirectional sync', () => {
     });
     expect(previewButton.textContent).toContain('Finalny fragment do przewijania');
     expect(previewButton.textContent?.endsWith('...')).toBe(false);
-    expect(previewButton.getAttribute('style')).toContain('max-height: 84px');
-    expect(previewButton.getAttribute('style')).toContain('overflow-y: auto');
+    expect(previewButton.style.maxHeight).toBe('84px');
+    expect(previewButton.style.overflowY).toBe('auto');
   });
 
   it('reserves enough window height for a three-line inactive preview', async () => {
@@ -2263,7 +2336,7 @@ describe('FocusWidget bidirectional sync', () => {
     spy.emit('ask.request', permissionAsk('ask-focus-transparent-gutter'));
 
     const card = await screen.findByRole('group', { name: /approval required/i });
-    expect(card.parentElement?.getAttribute('style')).toContain('background: transparent');
+    expect(card.parentElement?.style.backgroundColor).toBe('transparent');
     expect(focusStyle.inactiveRootWithPreview).toMatchObject({
       background: 'transparent',
     });
@@ -2408,9 +2481,11 @@ describe('FocusWidget Mini Chat is the desktop composer', () => {
     await openMiniChat();
     expect(screen.queryByTestId('composer-auto-approve')).toBeNull();
 
-    info.autoApprove = true;
     info.activeMode = 'plan';
-    act(() => spy.emit('session.info.changed', { workspaceId: 'ws-test' }));
+    act(() => {
+      spy.emit('session.info.changed', { workspaceId: 'ws-test' });
+      spy.emit('session.autoApprove.changed', { workspaceId: 'ws-test', enabled: true });
+    });
 
     expect(await screen.findByTestId('composer-auto-approve')).toBeTruthy();
     expect(screen.getByTestId('composer-mode')).toHaveTextContent('Plan mode');
@@ -2541,8 +2616,8 @@ describe('FocusWidget Mini Chat slash menu', () => {
     ],
   };
 
-  async function openMiniChat(): Promise<{ readonly spy: IpcSpy; readonly input: HTMLTextAreaElement }> {
-    const spy = installFakeApi({ sessionInfo });
+  async function openMiniChat(options: FakeApiOptions = {}): Promise<{ readonly spy: IpcSpy; readonly input: HTMLTextAreaElement }> {
+    const spy = installFakeApi({ sessionInfo, ...options });
     render(<FocusWidget />);
     fireEvent.click(screen.getByRole('button', { name: /click to expand/i }));
     fireEvent.click(screen.getByRole('button', { name: /^text$/i }));
@@ -2606,6 +2681,18 @@ describe('FocusWidget Mini Chat slash menu', () => {
     expect(input.value).toBe('');
   });
 
+  /** The process of the chat went away: the next one starts in another mode. */
+  it('puts the line back when the chat does not take its mode, instead of sending it in another one', async () => {
+    const { spy, input } = await openMiniChat({ refuses: 'session.setMode' });
+
+    type(input, '/plan move the list to SQLite');
+    enter(input);
+
+    await waitFor(() => expect(sent(spy, 'session.setMode')).toHaveLength(1));
+    await waitFor(() => expect(input.value).toBe('/plan move the list to SQLite'));
+    expect(sent(spy, 'session.runTurn')).toEqual([]);
+  });
+
   it('arms a goal, and starts the run from the objective typed next', async () => {
     const { spy, input } = await openMiniChat();
 
@@ -2662,7 +2749,6 @@ describe('FocusWidget Mini Chat slash menu', () => {
       expect(sent(spy, 'session.setAutoApprove')).toEqual([{ workspaceId: 'ws-test', enabled: true }]),
     );
     expect(await screen.findByTestId('composer-auto-approve')).toBeTruthy();
-    act(() => chatStore.setAutoApprove('ws-test', false));
   });
 
   it('runs a workflow picked from the menu', async () => {

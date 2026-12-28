@@ -24,6 +24,8 @@ export interface WebhookDrainPollerOptions {
   readonly intervalMs?: number;
   /** Records older than this are swept regardless of owner. Default 7 days. */
   readonly staleMs?: number;
+  /** Aborted when this process ends: from then on queued deliveries wait for the chat's next process. */
+  readonly signal?: AbortSignal;
   readonly logger?: {
     info?(msg: string, meta?: Record<string, unknown>): void;
     warn?(msg: string, meta?: Record<string, unknown>): void;
@@ -35,6 +37,7 @@ const DEFAULT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 export class WebhookDrainPoller {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  private draining = 0;
   private chain: Promise<void> = Promise.resolve();
   private readonly intervalMs: number;
   private readonly staleMs: number;
@@ -42,6 +45,11 @@ export class WebhookDrainPoller {
   constructor(private readonly opts: WebhookDrainPollerOptions) {
     this.intervalMs = Math.max(250, opts.intervalMs ?? 1_500);
     this.staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
+  }
+
+  /** Whether a queued delivery is being looked for or fired. */
+  get busy(): boolean {
+    return this.draining > 0;
   }
 
   start(): void {
@@ -84,6 +92,17 @@ export class WebhookDrainPoller {
   }
 
   private async drain(): Promise<number> {
+    // A delivery is removed after its attempt, so one started by an ending process would be lost.
+    if (this.opts.signal?.aborted) return 0;
+    this.draining += 1;
+    try {
+      return await this.fireQueued();
+    } finally {
+      this.draining -= 1;
+    }
+  }
+
+  private async fireQueued(): Promise<number> {
     let records;
     try {
       records = await this.opts.queue.listOwned(this.opts.ownerSessionId);

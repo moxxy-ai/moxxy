@@ -19,6 +19,8 @@ import type {
   SessionInfo,
   GovernanceInfo,
   LLMProvider,
+  TurnActivity,
+  TurnId,
 } from '@moxxy/sdk';
 import { newSessionId, newTurnId } from './events/factory.js';
 import { runTurn as runTurnImpl } from './run-turn.js';
@@ -71,6 +73,7 @@ import {
   autoApproveRecorded,
   evaluateToolRule,
   isSelectableMode,
+  waitUpTo,
 } from '@moxxy/sdk';
 import type {
   ApprovalResolver,
@@ -89,8 +92,11 @@ import type {
   PermissionRule,
 } from '@moxxy/sdk';
 import { createLogger, silentLogger, type Logger } from './logger.js';
-import { clearRetainedChildren } from './subagents/registry.js';
+import { clearRetainedChildren, hasRetainedChildren } from './subagents/registry.js';
 import { AgentCliWatch } from './agent-cli-watch.js';
+
+/** How long a message waits for the agent to say how it runs on its own. */
+const OWN_SETTING_WAIT_MS = 10_000;
 
 export interface SessionOptions {
   readonly cwd: string;
@@ -266,6 +272,7 @@ export class Session implements ClientSession, SessionRuntime {
     this.questions = new SessionQuestionsImpl({
       log: this.log, sessionId: this.id,
       saveShared: (name, value) => this.services.require<{ setShared(name: string, value: string): Promise<void> }>('vault').setShared(name, value),
+      onAsked: (turnId) => this.emitTurnActivity({ sessionId: this.id, turnId, ts: Date.now(), phase: 'waiting_approval' }),
     });
     if (opts.log) {
       this.questions.closeLeftOver().catch((err: unknown) => {
@@ -293,8 +300,13 @@ export class Session implements ClientSession, SessionRuntime {
       stopRecording();
     };
     // A conversation on an agent connection shows how the agent really runs from the first moment.
-    const stopAdopting = this.providers.onActiveChange(() => void this.adoptOwnAutoApprove());
-    const stopAdoptingOnClear = this.log.onClear(() => void this.adoptOwnAutoApprove());
+    const adopt = (): void => {
+      this.ownAutoApproveAdopted = this.adoptOwnAutoApprove().catch((err: unknown) => {
+        this.logger.warn('recording how the agent runs on its own failed', { error: err instanceof Error ? err.message : String(err) });
+      });
+    };
+    const stopAdopting = this.providers.onActiveChange(adopt);
+    const stopAdoptingOnClear = this.log.onClear(adopt);
     this.stopAdoptingOwnAutoApprove = () => {
       stopAdopting();
       stopAdoptingOnClear();
@@ -499,9 +511,11 @@ export class Session implements ClientSession, SessionRuntime {
   }
 
   /** Switch auto-approve for this conversation. Recorded in the log so every
-   *  attached client (desktop, TUI, channel bot) sees the same state. */
+   *  attached client (desktop, TUI, channel bot) sees the same state, and so
+   *  the person's choice stands over the agent's own setup, also when it is
+   *  what the switch already said. */
   async setAutoApprove(enabled: boolean): Promise<void> {
-    if (this.autoApprove === enabled) return;
+    if (this.autoApprove === enabled && this.personChoseAutoApprove()) return;
     await this.log.append({
       type: 'plugin_event',
       sessionId: this.id,
@@ -649,6 +663,29 @@ export class Session implements ClientSession, SessionRuntime {
     return { turnId: newTurnId() };
   }
 
+  readonly runningTurns = new Set<TurnId>();
+
+  /** Set by the skills plugin when the host wants the skill folders read again before each turn. */
+  refreshSkills?: () => Promise<void>;
+
+  /**
+   * What still needs the process this conversation runs in, each in a few
+   * words; empty when it can end without losing anything. One step from the
+   * question to the answer, so a host that is told "nothing" can end it before
+   * anything else starts.
+   */
+  inUse(): ReadonlyArray<string> {
+    return [
+      ...(this.runningTurns.size > 0 ? ['a turn runs'] : []),
+      ...(this.questions.anyOpen ? ['a question waits for the person'] : []),
+      ...(this.surfaces.anyOpen ? ['a pane is open'] : []),
+      ...(this.runningWork.length > 0 ? ['the agent works in the background'] : []),
+      ...(this.scheduledWakeups.length > 0 ? ['the agent set itself to come back'] : []),
+      ...(hasRetainedChildren(this.id) ? ['a sub-agent waits to go on'] : []),
+      ...this.dispatcher.idleCheck(this.appContext()),
+    ];
+  }
+
   subscribe(fn: (e: MoxxyEvent) => void | Promise<void>): () => void {
     return this.log.subscribe(fn);
   }
@@ -664,6 +701,18 @@ export class Session implements ClientSession, SessionRuntime {
 
   private readonly stopWatchingAgentTurns: () => void;
   private readonly stopAdoptingOwnAutoApprove: () => void;
+  /** Settles once the active agent's own setting is read and on the switch, or cannot be. */
+  private ownAutoApproveAdopted: Promise<void> = Promise.resolve();
+
+  /**
+   * Wait until the switch says how the active agent runs, so a message sent
+   * while that is still being read (an agent may take seconds to say it) runs
+   * under the switch the person sees. An agent that never says it holds nothing
+   * up for longer than OWN_SETTING_WAIT_MS.
+   */
+  async autoApproveSettled(signal: AbortSignal): Promise<void> {
+    await waitUpTo(OWN_SETTING_WAIT_MS, this.ownAutoApproveAdopted, signal);
+  }
 
   /**
    * The person's switch stands on every connection the conversation goes to.
@@ -712,13 +761,15 @@ export class Session implements ClientSession, SessionRuntime {
    */
   private takeUpAgentTurn(start: AgentTurnStart): void {
     if (this.closed || start.sessionId !== String(this.id)) return;
+    const { turnId } = this.startTurn();
+    this.runningTurns.add(turnId);
     // What the agent reported of its background work before taking the turn up goes in the log first.
-    void this.recordingActivity.then(() => this.runAgentTurn(start));
+    void this.recordingActivity.then(() => this.runAgentTurn(start, turnId));
   }
 
-  private runAgentTurn(start: AgentTurnStart): void {
+  private runAgentTurn(start: AgentTurnStart, turnId: TurnId): void {
     if (this.closed) return;
-    const turn = this.runTurn(start.name, { origin: { kind: 'agent', name: start.name, ...(start.workId ? { workId: start.workId } : {}) } });
+    const turn = this.runTurn(start.name, { turnId, origin: { kind: 'agent', name: start.name, ...(start.workId ? { workId: start.workId } : {}) } });
     void (async () => {
       try {
         for await (const _event of turn) {
@@ -726,6 +777,8 @@ export class Session implements ClientSession, SessionRuntime {
         }
       } catch (err) {
         this.logger.error('a turn the agent started by itself failed', { error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        this.runningTurns.delete(turnId);
       }
     })();
   }
@@ -741,6 +794,7 @@ export class Session implements ClientSession, SessionRuntime {
   /** When the agent set itself to come back by itself, as it last said; like `runningWork`, gone with the process. */
   private scheduledWakeups: ReadonlyArray<AgentScheduledWakeup> = [];
   private readonly workListeners = new Set<() => void>();
+  private readonly activityListeners = new Set<(activity: TurnActivity) => void>();
   /** The agent's helpers between turns, by id, to name them in what they do later. */
   private readonly agentHelpers: SubagentNames = new Map();
 
@@ -778,6 +832,16 @@ export class Session implements ClientSession, SessionRuntime {
   }
 
   /**
+   * What a command the conversation's agent runs in the background
+   * (`AgentBackgroundWork.id`) has printed, its last lines. `null` when the
+   * agent runs no such command, or its connection does not say.
+   */
+  async readBackgroundOutput(workId: string): Promise<string | null> {
+    const provider = this.providers.getActiveName() ? this.providers.getActive() : undefined;
+    return (await provider?.readBackgroundOutput?.(String(this.id), workId)) ?? null;
+  }
+
+  /**
    * Wire-friendly snapshot of the registries for channels to render. Mirrors
    * what a `RemoteSession` fetches from the runner over RPC - keep the two in
    * sync.
@@ -795,6 +859,25 @@ export class Session implements ClientSession, SessionRuntime {
       stopCli();
       this.workListeners.delete(tell);
     };
+  }
+
+  /** Subscribe to ephemeral turn progress/heartbeat signals (never persisted to the event log). */
+  onTurnActivity(listener: (activity: TurnActivity) => void): () => void {
+    this.activityListeners.add(listener);
+    return () => {
+      this.activityListeners.delete(listener);
+    };
+  }
+
+  /** Broadcast an ephemeral turn progress/heartbeat signal to live subscribers. */
+  emitTurnActivity(activity: TurnActivity): void {
+    for (const listener of [...this.activityListeners]) {
+      try {
+        listener(activity);
+      } catch {
+        // Ephemeral status listeners must not interrupt the turn.
+      }
+    }
   }
 
   /**
@@ -909,6 +992,7 @@ export class Session implements ClientSession, SessionRuntime {
       hasSynthesizer: this.synthesizers.list().length > 0,
       activeSynthesizer: this.synthesizers.getActiveName(),
       autoApprove: this.autoApprove,
+      autoApproveFromAgent: autoApproveFromAgent(this.log.slice()),
       reasoningEffort: reasoningEffortOf(this.turnReasoning()),
       fast: this.fast,
       ...(defaultModel !== undefined ? { defaultModel } : {}),

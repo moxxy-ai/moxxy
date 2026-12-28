@@ -28,7 +28,7 @@ Choose the interface that fits the task while keeping the same underlying sessio
 
 | Channel | What it does | Command |
 |---|---|---|
-| TUI | Interactive, keyboard-driven terminal interface | `moxxy` |
+| TUI | Interactive, keyboard-driven terminal interface. `/auto-approve` (or `/yolo`) toggles running tool calls without asking; it is the conversation's own switch, the one Auto-approve in the desktop changes, and AUTO-APPROVE shows on the input box while it is on, whoever turned it on | `moxxy` |
 | Desktop | Native multi-workspace Electron app | [Download](https://moxxy.ai) |
 | Telegram | Text and voice access, paired by scanning a QR (or sending the six-digit code); `/voice` turns spoken replies on and off: while it is on, every reply (to a voice or a typed message) also comes as a voice message when a text-to-speech backend is set up, and while it is off replies are text only. A spoken reply uses a voice for the language it is written in, so a Polish reply is read with a Polish voice, and it is read as the desktop reads a reply aloud: a table row by row, an address as a link to its site. Telegram does not let bots take or place calls, so `/call` points to voice messages instead. It has its own model (`/model` shows the providers, then the chosen provider's models, with the current one in green; or Channels → Telegram → Setup) that never changes the model the desktop or TUI run with; the desktop's chat with the bot shows and runs that model, and a model picked in that chat's header becomes the bot's model. `/auto-approve` (or `/yolo`) toggles running tool calls without asking; it is the same switch as Auto-approve in the desktop's chat with the bot. `/new` starts a fresh conversation. In the desktop, Channels → Telegram is a live chat with the bot, with the same Stop, workbench and browser as Discord: write from Telegram or from the app, and a message written in the app is posted to Telegram with its reply. A turn the agent of an agent connection took up by itself (a helper it left working finished) is posted too: "agent continued: …", the helper's answer and what the agent said. A reply shows the agent's work above the answer: its tool calls, its list of steps as one list (✓ done, ● in progress, ○ waiting, "Steps · 2 of 4 done"), "Codex is using your computer · Arc" while the agent of an agent connection drives your apps (send `/cancel` to stop it), and file edits as diffs; images a tool returned (screenshots) follow the reply as photos, up to 10 per turn. The agent can push messages, and files you ask for (sent as documents, up to 50 MB), to you from any session (`telegram_send_message`) | `moxxy telegram` |
 | Discord | Text and voice access over DMs with code pairing; voice calls in a server voice channel — `/call` to call the bot, the agent calls you with `discord_call` (it joins your voice channel or rings with a DM link), talk over its reply to interrupt it, `/hangup` or leaving ends the call (see [Discord voice calls](discord-voice-calls.md)) ("typing…" shows while the bot works); its own model (`/model` suggests the available models as you type, or Channels → Discord → Setup; the desktop's chat with the bot shows and runs it, and a model picked in that chat's header becomes the bot's model); `/auto-approve` toggles running tool calls without asking — the same switch as Auto-approve in the desktop's chat with the bot; `/new` starts a fresh conversation, and the desktop's chat with the bot clears with it; in the desktop, Channels → Discord is a live chat with the bot — write from Discord or from the app, a message written in the app is posted to Discord with its reply (and the reply is said aloud while a call is on), and so is a turn the agent of an agent connection took up by itself ("agent continued: …", the helper's answer, what the agent said) — with Stop while the bot's agent works on a Discord request, and the same Terminal / Files / Diff / Browser workbench as a workspace chat (browser tabs stay open when you collapse the workbench or switch panes): a bot started from the app drives the app's browser, so you can watch it and take over there (a page's choice such as a cookie banner is asked in the Discord chat, since Discord shows no browser); a reply shows the agent's work above the answer — its tool calls, its list of steps as one list (✓ done, ● in progress, ○ waiting), the agents it spawned, "Codex is using your computer · Arc" while the agent of an agent connection drives your apps (send `/cancel` to stop it) — and file edits as diffs under it, with images a tool returned (screenshots) attached after the reply, up to 10 per turn; the agent can push progress DMs — and files you ask for, sent as attachments you can open or download, up to 10 MB per message — to you from any session (`discord_send_message`) | `moxxy channels discord` |
@@ -37,6 +37,22 @@ Choose the interface that fits the task while keeping the same underlying sessio
 | Webhooks | Prompts triggered by verified and filtered external POST requests | `moxxy serve` |
 
 See [Getting started](getting-started.md) for background service commands.
+
+### Messages that wait in the terminal
+
+A message you write while the agent works waits above the input box. When the agent is done, the waiting messages go to it together.
+
+| Key or command | What it does |
+|---|---|
+| `↑` | Opens the first waiting message in the input box, with its images. Press it again to keep your changes and open the next one. |
+| `Enter` | Saves the message in its place. |
+| `Esc` | Leaves the message as it was. |
+| `Ctrl+T` | Sends the first waiting message next, by itself. |
+| `Ctrl+B` | Drops the first waiting message. |
+| `/queue` | Lists the waiting messages. |
+| `/clear-queue` | Drops all of them. |
+
+An open message, and those behind it, wait until you save or leave it. Then the text you had in the input box comes back. `Ctrl+T` and `Ctrl+B` work while no message is open.
 
 ## Providers and modes
 
@@ -62,7 +78,8 @@ On API connections, the built-in `@moxxy/agent-conduct` plugin adds the same sho
 
 - Live facts — prices, timetables, availability, news, weather — are checked with a tool before the agent states them; an unchecked one is said to be unchecked.
 - Redoing earlier work (a new search, a new tab, another attempt) carries over every choice the user already settled, such as dates or one-way vs. return.
-- Moxxy uses feminine forms for herself in languages that mark gender (“sprawdziłam”, “jestem gotowa”). Voice Mode uses the same rule (`SELF_REFERENCE_NOTE`). [Agent connections](agent-connections.md#who-does-what) receive just this rule through Moxxy's MCP server. It applies only to Moxxy's own words, leaving quotations and the user's gender alone.
+- Moxxy uses feminine forms for herself in languages that mark gender (“sprawdziłam”, “jestem gotowa”). Voice Mode uses the same rule (`SELF_REFERENCE_NOTE`). It applies only to Moxxy's own words, leaving quotations and the user's gender alone.
+- Before the first tool of a request Moxxy says in one short sentence, in the user's language, what she is about to do (“Okay, I'll take the screenshots.”), then goes on in the same turn (`SAY_FIRST_NOTE`). A question that needs no tool is answered directly. [Agent connections](agent-connections.md#who-does-what) receive this rule and the one above, and no others.
 - A failed step is not the end of the turn: the agent tries another route itself and takes the next step instead of offering it. It still asks for what only the user has (a password, a choice between results that differ) and before anything that cannot be undone or goes beyond the request, and it does not work around a refused permission, a "look only" request, or Stop.
 - When a turn would end right on a run of browser or Computer Use steps that stopped short, the agent is reminded once to take another way or name what stops it (`context.unfinishedStepCheck`, on unless set to `false`). In a form trial the page answered "503, try again" and the agent reported that it could not send; with the reminder it sends again.
 - Computer Use preserves the helper's structured stop code: Stop, user takeover and access blocks do not trigger that reminder or a report telling the agent to try another route. Unconfirmed delivery, timeouts and incomplete helper replies require an observation before repeating an action; they never prove that it failed to apply.
@@ -96,7 +113,33 @@ The agent waits on events, not on a clock. A long command — a dev server, a wa
 
 The `terminal` tool (the shared terminal you see in the desktop's workbench) also returns as soon as its command ends — including in a shell whose hooks set the window title, as Oh My Zsh does, which used to make every call wait out its full timeout. It returns what the terminal shows as plain text, without color codes or title sequences. The desktop's Terminal pane opens once the conversation's runner is up — a pane shown while a new conversation still starts no longer stays on "Terminal unavailable: not connected to a runner" — and opens again after the runner restarts. A long or multi-line command (a script fed through a heredoc) is saved to a private temporary file and sourced, instead of typed into the shell, which can lose part of long typed input and then sit at `heredoc>`; what the script changes in the shell (`cd`, `export`) stays, as if it had been typed. A shell still waiting for the rest of a command when the timeout comes (`heredoc>`, `quote>`) gets Ctrl-C, so the next command runs, and the result says so. Commands the agent runs get a UTF-8 character type (`LC_CTYPE`) when the environment sets none, so `pbcopy` and other tools keep Polish letters instead of turning them into mojibake.
 
+### Skills
+
 Skills are Markdown playbooks that teach the agent repeatable procedures without adding runtime code. When no skill fits, the agent can author and register a new one. Plugins ship skills too (Computer Use's `computer-control`, OAuth, sub-agents), loaded with the plugin from its `package.json#moxxy.plugin.skills` folder. In any chat — the desktop, the terminal UI, a channel bot — `@skill-name` in a prompt calls that skill for the request (an `aliases:` entry works too, and `_` reads as `-`): `@computer_use` does the task in the app on your screen through Computer Use and keeps Moxxy's own Browser out of it, and `@moxxy_browser` does it in Moxxy's Browser and keeps Computer Use out. In the desktop, typing `@` opens a menu of these tools above the composer (Computer Use and Moxxy Browser first, then the other skills, narrowed as you type, in English or Polish: `@komputer`, `@przegladarka`); arrows move, Enter or Tab puts the pick in, Escape closes it. The skill is recorded on the prompt, so every surface and every replay sees the same request; a prompt a trigger wrote (a webhook, a schedule) calls no skill.
+
+A skill is one Markdown file, or a folder with a `SKILL.md` and the files it names. In `.claude/skills` and `.agents/skills` only such folders count. The file is UTF-8, with or without a byte order mark, and starts with its fields between two `---` lines:
+
+```yaml
+---
+name: release-notes
+description: >-
+  Write the release notes
+  from the merged changes.
+triggers: write the release notes, what shipped
+allowed-tools: Read Bash(git:*)
+---
+```
+
+- `name` (small letters, digits and hyphens, up to 120 characters) and `description` (up to 1,024) are required. A file without them is skipped.
+- `description` can be one line, a block (`>-`, `|`), or text that goes on over indented lines.
+- `triggers` and `tags` take a list or text with commas. `allowed-tools` takes a list or text with spaces or commas.
+- `version` can be a number. Fields Moxxy does not know, such as `metadata:` with fields of its own, are left alone.
+
+A skill can be a link to a file or a folder. In a project's skill folders (`.moxxy/skills`, `.claude/skills`, `.agents/skills`) a link counts when it leads inside that project: its git repository, or the working folder when there is none. In your own folders, such as `~/.moxxy/skills`, it can lead anywhere except to a whole disk. The home folder is yours, not a project.
+
+The same goes for the `AGENTS.override.md`, `AGENTS.md` and `CLAUDE.md` files Moxxy reads for the turns it runs itself: a project's file can be a link inside the project, and your own in `~/.moxxy` can lead anywhere.
+
+The skill folders and their order are in the [configuration reference](configuration.md#skill-folders). See also [Authoring a skill](../apps/docs/src/content/docs/guides/authoring-a-skill.md).
 
 ## Runtime capabilities
 

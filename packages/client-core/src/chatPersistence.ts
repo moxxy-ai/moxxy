@@ -6,6 +6,7 @@
  * runner's live log once connected. The old renderer-side mirror stays retired.
  */
 
+import { learnAutoApprove } from './autoApprove.js';
 import { api } from './transport.js';
 import type { MoxxyEvent } from '@moxxy/sdk';
 
@@ -33,7 +34,9 @@ export function createIpcPersistence(): ChatPersistence {
   return {
     async loadHistory(workspaceId, before, limit) {
       try {
-        return await api().invoke('chat.loadHistory', { workspaceId, before, limit });
+        const page = await api().invoke('chat.loadHistory', { workspaceId, before, limit });
+        if (page?.autoApprove !== undefined) learnAutoApprove(workspaceId, page.autoApprove);
+        return page;
       } catch {
         return null;
       }

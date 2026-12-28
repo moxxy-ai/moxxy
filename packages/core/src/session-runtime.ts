@@ -14,6 +14,7 @@ import type {
   ReasoningEffort,
   SessionId,
   SkillRegistry,
+  TurnActivity,
   TurnId,
 } from '@moxxy/sdk';
 
@@ -81,7 +82,8 @@ export interface SessionRuntime {
   readonly dispatcher: HookDispatcher;
   readonly pluginHost: PluginHostHandle;
   /**
-   * Model id resolved by the most recent `runTurn()` on this session.
+   * Model id resolved by the most recent `runTurn()` on this session, except
+   * for a trigger that named a model of its own.
    * Out-of-band spawns (workflow triggers, schedulers) read this so their
    * children inherit whatever the user is currently talking to instead of a
    * stale hardcoded default. Last-writer-wins under concurrent turns — it is
@@ -93,6 +95,14 @@ export interface SessionRuntime {
   lastResolvedProvider: string | null;
   /** The model each provider runs when a turn names none and the conversation has not run yet. */
   readonly defaultModels?: Readonly<Record<string, string>>;
+  /** The turns that run now, whoever drives them. One set for every view of the session. */
+  readonly runningTurns?: Set<TurnId>;
+  /** Settles once auto-approve says how the active agent runs, which may still be being read as a message comes. */
+  autoApproveSettled?: (signal: AbortSignal) => Promise<void>;
+  /** Reads the skill folders again; a turn does so first, so a skill saved while the chat was open counts. */
+  refreshSkills?: () => Promise<void>;
   startTurn(): { turnId: TurnId };
   appContext(): AppContext;
+  /** Broadcast ephemeral turn progress/heartbeat without writing to the event log. */
+  emitTurnActivity?(activity: TurnActivity): void;
 }

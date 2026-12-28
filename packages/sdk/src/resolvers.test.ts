@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { alwaysAllowRule, createAllowListResolver, createDeferredPermissionResolver, createSessionGrants, evaluateToolRule } from './resolvers.js';
 import type { PendingToolCall, PermissionRule } from './permission.js';
 
@@ -164,5 +164,26 @@ describe('session grants of a channel', () => {
 
     grants.remember(call('computer_click', { app: 'Notes' }), { mode: 'allow_session' }, { sessionId: 's' });
     expect(grants.covers(call('computer_click', { app: 'Mail' }))).toBe(true);
+  });
+
+  it('can outlive the resolver that asked, and are gone once the conversation is', async () => {
+    const grants = createSessionGrants();
+    const asks = vi.fn(async () => ({ mode: 'allow_session' as const }));
+    const ctx = { sessionId: 's' };
+    await createDeferredPermissionResolver({ prompt: asks, grants }).check(call('Write'), ctx);
+    await createDeferredPermissionResolver({ prompt: asks, grants }).check(call('Write'), ctx);
+    expect(asks).toHaveBeenCalledTimes(1);
+
+    grants.forget();
+    await createDeferredPermissionResolver({ prompt: asks, grants }).check(call('Write'), ctx);
+    expect(asks).toHaveBeenCalledTimes(2);
+  });
+
+  it('forget also what was allowed only for the same request', () => {
+    const grants = createSessionGrants();
+    const ctx = { sessionId: 's', toolPermission: { action: 'prompt', sessionScope: { inputKeys: ['app'] } } } as const;
+    grants.remember(call('grant_access', { app: 'Safari' }), { mode: 'allow_session' }, ctx);
+    grants.forget();
+    expect(grants.covers(call('grant_access', { app: 'Safari' }))).toBe(false);
   });
 });

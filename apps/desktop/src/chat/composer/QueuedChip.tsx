@@ -8,18 +8,23 @@ import { Icon } from '@moxxy/desktop-ui';
 export function QueuedChip({
   text,
   onRemove,
+  onEdit,
   onForceSend,
   compact = false,
+  sendsWhen = 'the current turn finishes',
 }: {
   readonly text: string;
   readonly onRemove: () => void;
+  readonly onEdit?: () => void;
   readonly onForceSend?: () => void;
   /** Dense, single-row treatment used by constrained surfaces such as Mini Chat. */
   readonly compact?: boolean;
+  /** What the message waits for, as its tooltip says it. */
+  readonly sendsWhen?: string;
 }): JSX.Element {
   return (
     <span
-      title={`Queued · sends when the current turn finishes\n${text}`}
+      title={`Queued · sends when ${sendsWhen}\n${text}`}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -56,6 +61,7 @@ export function QueuedChip({
           style={{
             width: 6,
             height: 6,
+            flexShrink: 0,
             borderRadius: '50%',
             background: 'var(--color-primary-strong)',
             animation: 'moxxy-thinking 1.1s ease-in-out infinite',
@@ -73,26 +79,20 @@ export function QueuedChip({
       >
         {text || '(attachment only)'}
       </span>
+      {onEdit && (
+        <ChipAction label="Edit queued message" hint="Change the message before it is sent" compact={compact} onClick={onEdit}>
+          Edit
+        </ChipAction>
+      )}
       {onForceSend && (
-        <button
-          type="button"
-          aria-label="Force send next turn"
-          title="Send as the model's next turn"
+        <ChipAction
+          label="Force send next turn"
+          hint="Send as the model's next turn"
+          compact={compact}
           onClick={onForceSend}
-          style={{
-            minHeight: compact ? 22 : 18,
-            borderRadius: 'var(--radius-chip)',
-            background: 'transparent',
-            color: 'var(--color-primary-strong)',
-            fontSize: 'var(--type-label)',
-            fontWeight: 700,
-            whiteSpace: 'nowrap',
-            flexShrink: 0,
-            padding: '0 4px',
-          }}
         >
           Next
-        </button>
+        </ChipAction>
       )}
       <button
         type="button"
@@ -116,5 +116,41 @@ export function QueuedChip({
         <Icon name="x" size={11} />
       </button>
     </span>
+  );
+}
+
+function ChipAction({
+  label,
+  hint,
+  compact,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly hint: string;
+  readonly compact: boolean;
+  readonly onClick: () => void;
+  readonly children: string;
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={hint}
+      onClick={onClick}
+      style={{
+        minHeight: compact ? 22 : 18,
+        borderRadius: 'var(--radius-chip)',
+        background: 'transparent',
+        color: 'var(--color-primary-strong)',
+        fontSize: 'var(--type-label)',
+        fontWeight: 700,
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
+        padding: '0 4px',
+      }}
+    >
+      {children}
+    </button>
   );
 }

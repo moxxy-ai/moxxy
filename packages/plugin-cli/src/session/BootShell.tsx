@@ -6,6 +6,7 @@ import { InputBox } from '../components/InputBox.js';
 import { FooterHints } from '../components/FooterHints.js';
 import { SessionView } from './SessionView.js';
 import { SystemNotice } from './OverlayOrNotice.js';
+import { useAutoApprove } from './use-auto-approve.js';
 import { useVoiceInput } from './use-voice-input.js';
 import { clearTerminalScreen } from './helpers.js';
 import type { SessionSwitchTarget } from './sessions-picker.js';
@@ -194,6 +195,7 @@ interface BootInputAreaProps {
 const BootInputArea: React.FC<BootInputAreaProps> = ({ session, ready, bootError, onSubmit }) => {
   const [systemNotice, setSystemNotice] = useState<string | null>(null);
   const voice = useVoiceInput({ session, setSystemNotice });
+  const [autoApproveOn] = useAutoApprove(session);
   const commandHotkeys: Record<string, () => void> = ready ? { r: voice.toggleVoiceInput } : {};
 
   return (
@@ -201,6 +203,7 @@ const BootInputArea: React.FC<BootInputAreaProps> = ({ session, ready, bootError
       <Box marginTop={1}>
         <InputBox
           disabled={!ready}
+          yolo={autoApproveOn}
           voicePhase={voice.phase}
           externalInsert={voice.externalInsert}
           commandHotkeys={commandHotkeys}

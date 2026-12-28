@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentCliReport } from '@moxxy/sdk';
 import type { ProviderEntry } from '@moxxy/desktop-ipc-contract';
-import { agentConnectionView, isProviderConnected, type AgentCliJob } from './agentConnection.js';
+import { agentConnectionView, isProviderChecking, isProviderConnected, type AgentCliJob } from './agentConnection.js';
 
 const report = (over: Partial<AgentCliReport> = {}): AgentCliReport => ({
   state: 'current',
@@ -107,6 +107,11 @@ describe('an agent connection row', () => {
     expect(view(entry(report({ state: 'update-available', installed: '0.155.1', path: inside, origin: 'app' })))).toMatchObject({ state: 'connected', action: null });
   });
 
+  it('does not offer an update for a launcher pointing into an app', () => {
+    const cli = report({ state: 'update-available', path: '/Users/me/bin/codex', origin: 'app', installed: '0.155.1' });
+    expect(view(entry(cli))).toMatchObject({ state: 'connected', action: null });
+  });
+
   it('offers an update the vendor published', () => {
     expect(view(entry(report({ state: 'update-available', installed: '0.155.1' })))).toMatchObject({
       state: 'update-available',
@@ -152,6 +157,15 @@ describe('an agent connection row', () => {
     });
   });
 
+  it('replaces a previous update result with the new instructions when the owner changes', () => {
+    const managed = entry(report({ state: 'update-required', installed: '0.150.0', origin: 'app', manualUpdate: 'Update ChatGPT.app' }));
+    const job: AgentCliJob = { action: 'update', retry: 'update', running: false, line: null, fraction: null, error: null, note: 'Still on the old version' };
+    expect(view(managed, job)).toMatchObject({ action: null, detail: expect.stringContaining('Update ChatGPT.app') });
+    expect(view(entry(report({ state: 'unknown', installed: null })), { ...job, error: 'Offline', note: null })).toMatchObject({
+      action: 'check', detail: expect.stringContaining('could not read its version'),
+    });
+  });
+
   it('keeps the update after a failed update, saying why it failed', () => {
     const outdated = entry(report({ state: 'update-available', installed: '0.155.1' }));
     expect(view(outdated, { action: 'update', running: false, line: null, fraction: null, error: 'Wait until the running turns end' })).toMatchObject({
@@ -178,6 +192,11 @@ describe('whether a provider can be picked', () => {
     expect(isProviderConnected(api())).toBe(true);
   });
 
+  it('takes an agent as soon as it says it is signed in, before its CLI is looked at', () => {
+    expect(isProviderConnected(entry())).toBe(true);
+    expect(isProviderConnected(entry(undefined, { ready: false }))).toBe(false);
+  });
+
   it('leaves out a provider with no key, and one turned off', () => {
     expect(isProviderConnected(api({ ready: false }))).toBe(false);
     expect(isProviderConnected(api({ enabled: false }))).toBe(false);
@@ -193,10 +212,26 @@ describe('whether a provider can be picked', () => {
     expect(isProviderConnected(entry(report({ state: 'update-available', latest: '0.163.0' })))).toBe(true);
   });
 
-  it('leaves out an agent that is missing, signed out, too old or not checked yet', () => {
+  it('leaves out an agent that is missing, signed out or too old', () => {
     expect(isProviderConnected(entry(report({ state: 'missing', installed: null, signedIn: undefined })))).toBe(false);
     expect(isProviderConnected(entry(report({ signedIn: false })))).toBe(false);
     expect(isProviderConnected(entry(report({ state: 'update-required', installed: '0.150.0' })))).toBe(false);
-    expect(isProviderConnected(entry())).toBe(false);
+  });
+});
+
+describe('a provider still being asked whether it is signed in', () => {
+  it('is an agent that has said nothing yet, neither about its sign-in nor about its CLI', () => {
+    expect(isProviderChecking(entry(undefined, { ready: false }))).toBe(true);
+  });
+
+  it('is no longer asked once it answered: signed in, signed out or missing', () => {
+    expect(isProviderChecking(entry())).toBe(false);
+    expect(isProviderChecking(entry(report({ signedIn: false }), { ready: false }))).toBe(false);
+    expect(isProviderChecking(entry(report({ state: 'missing', installed: null }), { ready: false }))).toBe(false);
+  });
+
+  it('is never one turned off, nor one that only needs a key, which is read at once', () => {
+    expect(isProviderChecking(entry(undefined, { ready: false, enabled: false }))).toBe(false);
+    expect(isProviderChecking({ ...entry(undefined, { ready: false }), name: 'openai', agentName: undefined })).toBe(false);
   });
 });

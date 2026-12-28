@@ -118,6 +118,29 @@ describe('AgentCliWatch', () => {
     expect(watch.report('opencode')).toMatchObject({ state: 'current' });
   });
 
+  it('says what an agent answered though another never does, and still checks it an hour later', async () => {
+    vi.useFakeTimers();
+    let installed = '0.155.1';
+    const hangs = vi.fn(() => new Promise<AgentCliReport>(() => undefined));
+    const watch = new AgentCliWatch(
+      () => [agent('claude-code', hangs), agent('codex-agent', async () => report('update-available', installed))],
+      silentLogger,
+    );
+    const heard: Array<string | null | undefined> = [];
+    watch.onChange(() => heard.push(watch.report('codex-agent')?.installed));
+
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard).toEqual(['0.155.1']);
+    installed = '0.162.1';
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+
+    expect(heard).toEqual(['0.155.1', '0.162.1']);
+    // Its first check still runs, so no second one is started beside it.
+    expect(hangs).toHaveBeenCalledTimes(1);
+    watch.stop();
+  });
+
   it('asks the registry again only when told to', async () => {
     const seen: Array<boolean | undefined> = [];
     const watch = new AgentCliWatch(
@@ -155,6 +178,18 @@ describe('AgentCliWatch', () => {
     watch.stop();
     await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
     expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not begin for a session that is already over', async () => {
+    vi.useFakeTimers();
+    const check = vi.fn(async () => report('current', '0.162.1'));
+    const watch = new AgentCliWatch(() => [agent('codex-agent', check)], silentLogger);
+
+    watch.stop();
+    watch.start();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+
+    expect(check).not.toHaveBeenCalled();
   });
 });
 
@@ -240,6 +275,31 @@ describe('AgentCliWatch — the models an agent offers', () => {
 });
 
 describe("the session's info", () => {
+  it('pushes changes to the launcher, owner and update instructions even at the same version', async () => {
+    const session = new Session({ cwd: process.cwd(), silent: true });
+    const name = 'codex-agent';
+    const original: AgentCliReport = { ...report('update-available', '0.155.1'), path: '/bin/codex', origin: 'installer' };
+    const moved = { ...original, path: '/tools/codex' };
+    const managed: AgentCliReport = { ...moved, origin: 'app' };
+    const explained = { ...managed, manualUpdate: 'it is part of ChatGPT.app, which updates it' };
+    let current = original;
+    session.providers.register(agent(name, async () => current));
+    const seen: AgentCliReport[] = [];
+    const unsubscribe = session.onInfoChanged((info) => {
+      const cli = info.providers.find((p) => p.name === name)?.agentCli;
+      if (cli) seen.push(cli);
+    });
+    try {
+      for (current of [original, moved, managed, explained, { ...explained, checkedAt: 2 }, moved]) {
+        await session.agentClis.check();
+      }
+      expect(seen).toEqual([original, moved, managed, explained, moved]);
+    } finally {
+      unsubscribe();
+      await session.close();
+    }
+  });
+
   it('drops account models on sign-out and shows only the next account’s offerings', async () => {
     const session = new Session({ cwd: '/tmp', silent: true });
     let account: string | null = 'gemini-pro';

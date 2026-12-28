@@ -1,5 +1,5 @@
-import OpenAI, { APIError } from 'openai';
 import { MoxxyError } from '@moxxy/sdk';
+import { loadOpenAI } from '../library.js';
 import type { GptLiveHistoryItem } from './gpt-live-history.js';
 
 /**
@@ -46,6 +46,7 @@ export class GptLiveSessionClient {
         context: { provider: 'openai' },
       });
     }
+    const { default: OpenAI, APIError } = await loadOpenAI();
     const client = new OpenAI({
       apiKey,
       maxRetries: 0,

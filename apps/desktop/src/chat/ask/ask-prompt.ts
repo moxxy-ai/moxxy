@@ -88,6 +88,7 @@ function permissionPrompt(ask: AskRequest): AskPrompt {
   const tool = ask.tool;
   const name = tool ? tool.name : null;
   const toolName = name ?? 'this tool';
+  const prose = tool && tool.description ? tool.description.trim() : '';
   const command = tool ? toolCallText(tool.input) : '';
   const decide = (mode: 'deny' | 'allow' | 'allow_session' | 'allow_always') => (): void =>
     askStore.respond(ask.requestId, { mode });
@@ -98,7 +99,7 @@ function permissionPrompt(ask: AskRequest): AskPrompt {
     title: `${name ?? 'A tool'} needs your approval`,
     label: `approval required · ${name ?? 'tool'}`,
     // A tool describes itself in markdown, like anything else the agent wrote.
-    ...(tool && tool.description ? { prose: tool.description } : {}),
+    ...(prose ? { prose } : {}),
     ...(command ? { command } : {}),
     // The narrow answer leads. Enter approves nothing: focus rests on Deny.
     // Labels stay short so all four fit the focus window's 468px toast without

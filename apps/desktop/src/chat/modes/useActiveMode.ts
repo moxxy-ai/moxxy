@@ -3,10 +3,10 @@ import { useState } from 'react';
 /**
  * The session's active mode, held steady.
  *
- * The session's info is fetched again at the start and end of every turn and
- * is unknown while it is. Reading the mode straight from it makes whatever
- * shows the mode blink on each turn, so the last known mode stands until the
- * info says otherwise or the conversation changes.
+ * The session's info is unknown while the chat's connection is lost and until
+ * it is read on the new one. Reading the mode straight from it makes whatever
+ * shows the mode blink then, so the last known mode stands until the info says
+ * otherwise or the conversation changes.
  */
 export function useActiveMode(
   workspaceId: string,

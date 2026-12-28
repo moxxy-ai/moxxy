@@ -25,6 +25,18 @@ function ruleFor(selector: string): string {
 }
 
 describe('styles.css — the conversation', () => {
+  it('keeps agent updates on the card palette and limits error colour to the title', () => {
+    expect(ruleFor('.agent-update')).toContain('background: var(--color-card-bg)');
+    expect(ruleFor('.agent-update__detail')).toContain('color: var(--color-text-muted)');
+    expect(rulesFor(".agent-update[data-failed='true'] .agent-update__detail")).toEqual([]);
+    expect(ruleFor(".agent-update[data-failed='true'] .toast__title")).toContain('color: var(--color-red-text)');
+  });
+
+  it('uses the desktop accent for update progress on a distinct track', () => {
+    expect(ruleFor('.agent-update__progress .setup-progress')).toContain('background: var(--color-card-border-strong)');
+    expect(ruleFor('.agent-update__progress .setup-progress__fill')).toContain('background: var(--color-accent)');
+  });
+
   it('has no timeline: no gutter, no glyphs', () => {
     expect(css).not.toMatch(/\.tr__(gutter|glyph)\b/);
   });

@@ -1,9 +1,11 @@
 /**
- * OpenCode's own HTTP API, which `opencode acp` serves beside ACP. ACP does
- * not report what a subagent does nor when a subagent working in the
- * background ends, and has no way to stop one; this API has both: its event
- * stream (`GET /event`) and `POST /session/{id}/abort`.
+ * OpenCode 1's own HTTP API, which `opencode acp` serves beside ACP. It has
+ * what ACP leaves out about subagents: what each one does and when it ends
+ * (`GET /event`), what it asks permission for (there and in `GET /permission`,
+ * answered with `POST /permission/{id}/reply`), and a way to stop one
+ * (`POST /session/{id}/abort`). `GET /agent` lists every agent with its rules.
  */
+import { rulesOfAgent, type AgentRules } from './rules.js';
 
 /** Where the API of one running `opencode acp` is, and the credentials Moxxy started it with. */
 export interface OpenCodeApi {
@@ -16,6 +18,18 @@ export interface OpenCodeApi {
 export interface OpenCodeEvent {
   readonly type: string;
   readonly properties: Record<string, unknown>;
+}
+
+/** A permission OpenCode asks for and waits: `permission.asked`, and an entry of `GET /permission`. */
+export interface OpenCodeAsk {
+  readonly id: string;
+  readonly sessionId: string;
+  /** Which permission: `bash`, `edit`, `external_directory`, … */
+  readonly permission: string;
+  /** The tool call it is about. */
+  readonly callId: string | undefined;
+  /** What it is about, as ACP gives it for the conversation's own asks. */
+  readonly metadata: Record<string, unknown>;
 }
 
 export interface OpenCodeEventWatch {
@@ -61,14 +75,49 @@ export function watchOpenCodeEvents(
 
 /** Stop what an OpenCode session runs (a subagent's session too). False when OpenCode could not be asked or refused. */
 export async function abortOpenCodeSession(api: OpenCodeApi, directory: string, sessionId: string): Promise<boolean> {
+  return (await call(api, directory, `/session/${encodeURIComponent(sessionId)}/abort`, {})) === true;
+}
+
+/** Every agent's rules, the subagents' too; none when OpenCode does not say. */
+export async function readOpenCodeAgentRules(api: OpenCodeApi, directory: string): Promise<AgentRules> {
+  const agents = await call(api, directory, '/agent');
+  return new Map(
+    (Array.isArray(agents) ? agents : []).flatMap((agent: { name?: unknown } | null) => {
+      const rules = rulesOfAgent(agent);
+      return typeof agent?.name === 'string' && rules ? [[agent.name, rules] as const] : [];
+    }),
+  );
+}
+
+/** What OpenCode asks and still waits for; `undefined` when it does not say. */
+export async function pendingOpenCodeAsks(api: OpenCodeApi, directory: string): Promise<OpenCodeAsk[] | undefined> {
+  const asks = await call(api, directory, '/permission');
+  return Array.isArray(asks) ? asks.flatMap((value) => openCodeAskOf(value) ?? []) : undefined;
+}
+
+/** Answer one ask, for this one time; a refusal carries its reason to who asked. */
+export async function answerOpenCodeAsk(api: OpenCodeApi, directory: string, id: string, answer: { readonly allow: boolean; readonly reason?: string }): Promise<void> {
+  const reply = answer.allow ? { reply: 'once' } : { reply: 'reject', ...(answer.reason ? { message: answer.reason } : {}) };
+  await call(api, directory, `/permission/${encodeURIComponent(id)}/reply`, reply);
+}
+
+export function openCodeAskOf(value: unknown): OpenCodeAsk | undefined {
+  const { id, sessionID, permission, metadata, tool } = (value ?? {}) as Record<string, unknown>;
+  if (typeof id !== 'string' || typeof sessionID !== 'string' || typeof permission !== 'string') return undefined;
+  const callId = (tool as { callID?: unknown } | null | undefined)?.callID;
+  return { id, sessionId: sessionID, permission, callId: typeof callId === 'string' ? callId : undefined, metadata: (metadata ?? {}) as Record<string, unknown> };
+}
+
+/** One request, a POST when it has a `body`; `undefined` when OpenCode could not be asked or refused. */
+async function call(api: OpenCodeApi, directory: string, path: string, body?: Record<string, unknown>): Promise<unknown> {
   try {
-    const response = await fetch(`${api.url}/session/${encodeURIComponent(sessionId)}/abort?directory=${encodeURIComponent(directory)}`, {
-      method: 'POST',
-      headers: { Authorization: api.authorization },
+    const response = await fetch(`${api.url}${path}?directory=${encodeURIComponent(directory)}`, {
+      headers: { Authorization: api.authorization, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
     });
-    return response.ok && (await response.json().catch(() => false)) === true;
+    return response.ok ? await response.json() : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 

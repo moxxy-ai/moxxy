@@ -9,7 +9,7 @@ import { act, renderHook } from '@testing-library/react';
 import { __setApiOverride, focusAgentWork } from '@moxxy/client-core';
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { useWorkbench } from './useWorkbench';
-import { takeBrowserRequests } from './surfaces/browser-link-requests';
+import { takeBrowserRequests } from './surfaces/browser-requests';
 
 // The IPC transport is the boundary: events main would push are captured so a test can play one.
 const listeners = new Map<string, (payload: unknown) => void>();
@@ -53,7 +53,7 @@ describe('useWorkbench', () => {
     const { result } = renderHook(() => useWorkbench('ws'));
     act(() => listeners.get('browser.showUrl')?.({ requestId: 'w1', url: 'https://github.com/moxxy-ai' }));
     expect(result.current.tab).toBe('browser');
-    expect(takeBrowserRequests()).toEqual(['https://github.com/moxxy-ai']);
+    expect(takeBrowserRequests()).toEqual([{ url: 'https://github.com/moxxy-ai' }]);
   });
 
   it('opens the browser in full view when nothing is open', () => {

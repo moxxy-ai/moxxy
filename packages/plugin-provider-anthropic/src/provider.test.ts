@@ -179,6 +179,32 @@ describe('AnthropicProvider.stream', () => {
     expect(events.filter((e) => e.type === 'reasoning_signature')).toHaveLength(1);
   });
 
+  it('emits ephemeral activity on thinking, redacted_thinking, empty thinking_delta, text, and server web_search starts', async () => {
+    const fake = fakeAnthropic([
+      { type: 'message_start', message: { usage: { input_tokens: 1, output_tokens: 0 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_start', index: 1, content_block: { type: 'redacted_thinking', data: 'ENC' } },
+      { type: 'content_block_stop', index: 1 },
+      { type: 'content_block_start', index: 2, content_block: { type: 'server_tool_use', id: 'ws1', name: 'web_search' } },
+      { type: 'content_block_stop', index: 2 },
+      { type: 'content_block_start', index: 3, content_block: { type: 'text' } },
+      { type: 'content_block_stop', index: 3 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+      { type: 'message_stop' },
+    ]);
+    const p = new AnthropicProvider({ client: fake as never });
+    const events = [];
+    for await (const e of p.stream({ model: 'm', messages: [] })) events.push(e);
+
+    const activities = events.filter((e) => e.type === 'activity');
+    expect(activities).toContainEqual({ type: 'activity', phase: 'connecting' });
+    expect(activities.filter((e) => 'phase' in e && e.phase === 'thinking').length).toBeGreaterThanOrEqual(3);
+    expect(activities).toContainEqual({ type: 'activity', phase: 'searching', toolName: 'web_search' });
+    expect(activities).toContainEqual({ type: 'activity', phase: 'writing' });
+  });
+
   it('passes through a redacted_thinking block as an encrypted reasoning_signature', async () => {
     const fake = fakeAnthropic([
       { type: 'message_start', message: { usage: { input_tokens: 1, output_tokens: 0 } } },

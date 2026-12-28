@@ -189,6 +189,7 @@ export async function collectProviderStream(
   const reasoningReplayItems: ReasoningReplayItem[] = [];
 
   let stream: AsyncIterable<ProviderEvent>;
+  ctx.reportActivity?.({ phase: 'connecting' });
   try {
     stream = ctx.provider.stream(transformed);
   } catch (err) {
@@ -209,6 +210,7 @@ export async function collectProviderStream(
       switch (event.type) {
         case 'text_delta': {
           text += event.delta;
+          ctx.reportActivity?.({ phase: 'writing' });
           await ctx.emit({
             type: 'assistant_chunk',
             sessionId: ctx.sessionId,
@@ -220,6 +222,12 @@ export async function collectProviderStream(
         }
         case 'tool_use_start': {
           toolUses.set(event.id, { name: event.name });
+          ctx.reportActivity?.({ phase: 'preparing_tool', toolName: event.name });
+          break;
+        }
+        case 'tool_use_delta': {
+          const toolName = toolUses.get(event.id)?.name;
+          ctx.reportActivity?.({ phase: 'preparing_tool', ...(toolName ? { toolName } : {}) });
           break;
         }
         case 'tool_use_end': {
@@ -242,6 +250,7 @@ export async function collectProviderStream(
         }
         case 'reasoning_delta': {
           reasoningText += event.delta;
+          ctx.reportActivity?.({ phase: 'thinking' });
           // Live preview only — parallels `assistant_chunk`; renderers
           // accumulate ephemerally and clear on the finalized reasoning_message.
           await ctx.emit({
@@ -260,8 +269,18 @@ export async function collectProviderStream(
           if (event.replayItem) reasoningReplayItems.push(event.replayItem);
           break;
         }
-        case 'message_start':
-        case 'tool_use_delta':
+        case 'activity': {
+          ctx.reportActivity?.({
+            ...(event.phase !== undefined ? { phase: event.phase } : {}),
+            ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
+            ...(event.detail !== undefined ? { detail: event.detail } : {}),
+          });
+          break;
+        }
+        case 'message_start': {
+          ctx.reportActivity?.({ phase: 'connecting' });
+          break;
+        }
         default:
           break;
       }

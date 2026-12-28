@@ -2370,11 +2370,13 @@ export class BrowserHost {
     // The agent's tab is gone (the pane was closed and opened again between
     // turns). What is open now may be the person's own page, with a form half
     // filled in, so the address gets a tab of its own rather than replacing it.
-    if (tabId !== undefined && !this.tabs.has(tabId)) {
+    // A browser with no tab yet gets its first one the same way.
+    const gone = tabId !== undefined && !this.tabs.has(tabId);
+    if (gone || this.tabs.size === 0) {
       try {
         const opened = await this.newTab(url);
         this.noteAgentTab(opened);
-        return ok({ url, tabId: opened, note: `tab ${tabId} is closed; opened the address in a new tab, ${opened}` });
+        return ok({ url, tabId: opened, ...(gone ? { note: `tab ${tabId} is closed; opened the address in a new tab, ${opened}` } : {}) });
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
       }

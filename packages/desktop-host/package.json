@@ -1,7 +1,7 @@
 {
   "name": "@moxxy/desktop-host",
   "private": true,
-  "version": "0.18.12",
+  "version": "0.18.15",
   "description": "The moxxy desktop main-process host: runner supervision + pool, the per-workspace session driver, IPC handlers, desk/prefs/skills/onboarding stores, the focus-window manager, the append-only chat log, and the security gates. Bundled into the Electron main bundle by the @moxxy/desktop app.",
   "type": "module",
   "main": "./dist/index.js",
@@ -48,8 +48,8 @@
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm": "^3.1.0",
     "micromark-extension-gfm": "^3.0.0",
-    "officeparser": "~8.4.1",
-    "pdfjs-dist": "6.4.299",
+    "officeparser": "~8.9.1",
+    "pdfjs-dist": "6.5.438",
     "yaml": "^2.9.1",
     "zod": "catalog:"
   },
@@ -60,8 +60,8 @@
     "@moxxy/tsconfig": "workspace:*",
     "@moxxy/vitest-preset": "workspace:*",
     "@types/node": "catalog:",
-    "electron": "^43.8.1",
-    "playwright": "^1.64.0",
+    "electron": "^43.10.1",
+    "playwright": "^1.66.1",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

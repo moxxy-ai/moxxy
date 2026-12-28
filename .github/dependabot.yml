@@ -66,6 +66,15 @@ updates:
       # ink >=6 needs React 19; waits for the React 19 migration.
       - dependency-name: 'ink'
         update-types: ['version-update:semver-major']
+      # Electron 44+ does not start on macOS 12, which the desktop app still
+      # supports (mac.minimumSystemVersion in apps/desktop/package.json).
+      # Revisit before 2027-01-05, when Electron 43 stops getting fixes.
+      - dependency-name: 'electron'
+        update-types: ['version-update:semver-major']
+      # Only @clerk/electron uses it, to keep the sign-in, and it supports 8.x
+      # alone (peer electron-store ^8.2.0, still so in 0.1.31).
+      - dependency-name: 'electron-store'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /
@@ -81,3 +90,10 @@ updates:
       codeql-action:
         patterns:
           - 'github/codeql-action*'
+    ignore:
+      # 2.x refuses Changesets CLI 2, which release.yml runs, and renames the
+      # inputs and outputs the release reads (`publish`, `hasChangesets`): it
+      # would publish nothing and cut no desktop release, with CI green. Moves
+      # together with Changesets CLI 3.
+      - dependency-name: 'changesets/action'
+        update-types: ['version-update:semver-major']

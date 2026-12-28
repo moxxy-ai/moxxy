@@ -169,10 +169,10 @@ export function buildBuiltinEntries(args: BuiltinEntriesArgs): BuiltinEntry[] {
       // doesn't drop builtin/plugin skills when invoked at runtime.
       plugin: buildSynthesizeSkillPlugin(session, {
         builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
-        rescanBeforeAgentTurns: true,
+        rescanBeforeTurns: true,
         sharedUserDirs: homeSharedSkillDirs(rawConfig.skills),
         sharedProjectDirs: defaultSharedProjectSkillsDirs(session.cwd),
-        ...(rawConfig.skills?.extraDirs ? { pluginDirs: rawConfig.skills.extraDirs } : {}),
+        ...(rawConfig.skills?.extraDirs ? { extraDirs: rawConfig.skills.extraDirs } : {}),
         ...(rawConfig.skills?.projectDir ? { projectDir: rawConfig.skills.projectDir } : {}),
         ...(rawConfig.skills?.userDir ? { userDir: rawConfig.skills.userDir } : {}),
       }),

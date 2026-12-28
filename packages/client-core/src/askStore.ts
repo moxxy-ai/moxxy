@@ -104,12 +104,21 @@ export const askStore = {
   },
 };
 
-/** Subscribe the store to incoming `ask.request` events. Call once at boot. */
+/**
+ * Subscribe the store to incoming `ask.request` events, then take what was
+ * asked before this window was there (it was reloaded, or opened later): the
+ * runner still waits for it. Call once at boot.
+ */
 export function wireAskBridge(): () => void {
   const offRequest = api().subscribe('ask.request', (req: AskRequest) => askStore.add(req));
   const offResolved = api().subscribe('ask.resolved', ({ requestId }) => {
     askStore.resolve(requestId);
   });
+  api()
+    .invoke('ask.pending')
+    .then((pending) => pending.forEach(askStore.add))
+    // Not told: only what is asked from now on shows, as before.
+    .catch(() => undefined);
   const offWorkflow = api().subscribe('runner.event', ({ workspaceId, event }) => {
     const ask = workflowAskFromEvent(workspaceId, event);
     if (ask) {

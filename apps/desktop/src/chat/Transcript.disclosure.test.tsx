@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { withTranscriptLayout } from './transcript-test-layout';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LiveTurnActivity } from '@moxxy/client-core';
 import { asEventId, asSessionId, asToolCallId, asTurnId, type MoxxyEvent } from '@moxxy/sdk';
 import { Transcript } from './Transcript';
 
@@ -104,7 +105,7 @@ describe('live turn commentary and activity', () => {
 
     rerender(transcript([...prompt, comment], true));
     expect(await screen.findByText(comment.content)).toBeVisible();
-    expect(within(header).getByRole('status')).toHaveTextContent('Working…');
+    expect(within(header).getByRole('status')).toHaveTextContent('Working out the next step…');
     expect(screen.queryByRole('status', { name: 'Moxxy is thinking' })).toBeNull();
     expect(within(activity).getByRole('button')).toBe(header);
     rerender(transcript([...prompt, comment, ...work.slice(1)], true));
@@ -196,6 +197,74 @@ describe('live turn commentary and activity', () => {
     expect(screen.getByText('The report is ready.')).toBeVisible();
     rerender(transcript(prompt, false));
     expect(screen.queryByText('I’m working on your request.')).toBeNull();
+  });
+});
+
+describe('an answer whose words stop coming', () => {
+  const t0 = 1_700_000_000_000;
+  const prompt: MoxxyEvent[] = [{ ...stamp(1), ts: t0, type: 'user_prompt', source: 'user', text: 'Write a story.' }];
+  const live = (over: Partial<LiveTurnActivity> = {}): LiveTurnActivity =>
+    ({ turnId: 'read-turn', phase: 'writing', toolName: null, detail: null, startedAtMs: t0, lastActivityAtMs: Date.now(), ...over });
+  const view = (text: string, liveActivity: LiveTurnActivity, events = prompt) =>
+    <Transcript events={events} sending extensions={[]} streamingText={text} liveActivity={liveActivity} />;
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+  const rowUnder = (text: string): HTMLElement => {
+    const row = screen.getByTestId('block-work-group');
+    expect(screen.getByText(text).compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    return row;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: t0 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gets the live row under it, then the silence notice, until words come again', () => {
+    const { rerender } = render(view('The council wanted', live()));
+    wait(3_000);
+    rerender(view('The council wanted the t', live()));
+    wait(4_000);
+    expect(screen.queryByTestId('block-work-group')).toBeNull();
+
+    wait(1_500);
+    expect(within(rowUnder('The council wanted the t')).getByRole('status')).toHaveTextContent('Waiting for model…');
+    expect(rowUnder('The council wanted the t')).toHaveTextContent('8s');
+    wait(60_000);
+    expect(rowUnder('The council wanted the t')).toHaveTextContent('No update for 1m');
+
+    rerender(view('The council wanted the tower gone.', live()));
+    expect(screen.getByText('The council wanted the tower gone.')).toBeVisible();
+    expect(screen.queryByTestId('block-work-group')).toBeNull();
+  });
+
+  it.each([
+    [{ phase: 'preparing_tool', toolName: 'Write' }, 'Drafting a file…'],
+    [{ phase: 'reconnecting' }, 'No connection to the model. Retrying…'],
+  ] as const)('says at once what the agent does instead: %j', (over, caption) => {
+    const { rerender } = render(view('I’ll write the file.', live()));
+    expect(screen.queryByTestId('block-work-group')).toBeNull();
+
+    rerender(view('I’ll write the file.', live(over)));
+
+    expect(within(rowUnder('I’ll write the file.')).getByRole('status')).toHaveTextContent(caption);
+  });
+
+  it('keeps one row after earlier steps, moved under the words', () => {
+    const { rerender } = render(view('Now the second file.', live(), work));
+    const header = within(screen.getByTestId('block-work-group')).getByRole('button');
+
+    rerender(view('Now the second file.', live({ phase: 'preparing_tool', toolName: 'Write' }), work));
+
+    expect(screen.getAllByTestId('block-work-group')).toHaveLength(1);
+    expect(within(rowUnder('Now the second file.')).getByRole('button')).toBe(header);
+    expect(within(header).getByRole('status')).toHaveTextContent('Drafting a file…');
+  });
+
+  it('shows no row for an answer still being written as a reloaded window opens', () => {
+    render(view('The council wanted', live({ phase: 'connecting' })));
+    expect(screen.queryByTestId('block-work-group')).toBeNull();
   });
 });
 

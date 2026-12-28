@@ -6,7 +6,8 @@
  * The left column lists the connected providers (with an active dot), the
  * OAuth-login agents apart from the API-key models as in Settings, each kind
  * under a heading with its name; clicking one "browses" it
- * without committing. The right column lists that
+ * without committing. An agent that has yet to say whether it is signed in
+ * waits in its place with a loader. The right column lists that
  * provider's models. Providers that advertise live discovery replace their
  * build-time fallback catalog with the current `/v1/models` result. Picking a
  * model commits via the parent's onPick.
@@ -19,7 +20,8 @@ import { useState } from 'react';
 import type { ProviderInfo } from './types';
 import { useLiveProviderModels } from './useLiveProviderModels';
 import { CustomModelForm } from './CustomModelForm';
-import { useConnectedProviders } from './useConnectedProviders';
+import { useConnectedProviders, type ProviderRow } from './useConnectedProviders';
+import type { AwaitedAnswer } from './useOwnAgentAnswer';
 import { PROVIDER_KINDS } from '../../settings/provider-kinds';
 
 export function ProviderModelGrid({
@@ -27,6 +29,7 @@ export function ProviderModelGrid({
   providers,
   activeProvider,
   activeModel,
+  activeAnswer = null,
   onPick,
 }: {
   /** Whose Settings say which providers are connected; without one every provider shows. */
@@ -34,6 +37,8 @@ export function ProviderModelGrid({
   readonly providers: ReadonlyArray<ProviderInfo>;
   readonly activeProvider: string | null;
   readonly activeModel: string | null;
+  /** Set while the active provider has not said whether it is signed in. */
+  readonly activeAnswer?: AwaitedAnswer | null;
   readonly onPick: (provider: string, model: string | null, contextWindow?: number) => void;
 }): JSX.Element {
   // The provider highlighted in the left column. Defaults to the
@@ -41,7 +46,8 @@ export function ProviderModelGrid({
   // model set. Decoupled from `activeProvider` because the user may
   // browse without committing.
   const groups = useConnectedProviders(workspaceId, providers, activeProvider);
-  const shown = [...groups.agents, ...groups.models];
+  const rows = [...groups.agents, ...groups.models];
+  const shown = rows.filter((p) => p.state === 'connected');
   const [browsed, setHoveredProvider] = useState<string>(
     activeProvider ?? providers[0]?.name ?? '',
   );
@@ -79,7 +85,7 @@ export function ProviderModelGrid({
           minHeight: 0,
         }}
       >
-        {shown.length === 0 && (
+        {rows.length === 0 && !groups.loading && (
           <li
             style={{
               padding: '8px 10px',
@@ -118,6 +124,7 @@ export function ProviderModelGrid({
                   <ProviderOption
                     key={p.name}
                     name={p.name}
+                    state={p.name === activeProvider ? (activeAnswer ?? p.state) : p.state}
                     active={p.name === activeProvider}
                     hovered={p.name === hoveredProvider}
                     onBrowse={() => setHoveredProvider(p.name)}
@@ -126,6 +133,15 @@ export function ProviderModelGrid({
               </ul>
             </li>
           ))}
+        {groups.loading && (
+          <li
+            className="appear-late"
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 8, fontSize: 'var(--type-row)', color: 'var(--color-text-dim)' }}
+          >
+            <span style={{ flex: 1 }}>Checking providers…</span>
+            <span className="wait-ring" aria-hidden />
+          </li>
+        )}
       </ul>
       <div
         style={{
@@ -312,21 +328,27 @@ export function ProviderModelGrid({
 
 function ProviderOption({
   name,
+  state,
   active,
   hovered,
   onBrowse,
 }: {
   readonly name: string;
+  readonly state: ProviderRow['state'];
   readonly active: boolean;
   readonly hovered: boolean;
   readonly onBrowse: () => void;
 }): JSX.Element {
+  // The provider the chat runs on can be browsed whatever it says.
+  const waiting = state !== 'connected' && !active;
   return (
     <li>
       <button
         type="button"
         role="option"
         aria-selected={hovered}
+        disabled={waiting}
+        title={waitingTitle(name, state, active)}
         onClick={onBrowse}
         style={{
           width: '100%',
@@ -334,16 +356,23 @@ function ProviderOption({
           padding: '6px 8px',
           fontSize: 'var(--type-row)',
           borderRadius: 'var(--radius-block)',
-          color: hovered ? 'var(--color-text)' : 'var(--color-text-muted)',
+          color: waiting ? 'var(--color-text-dim)' : hovered ? 'var(--color-text)' : 'var(--color-text-muted)',
           background: hovered ? 'var(--color-surface)' : 'transparent',
           fontWeight: hovered ? 600 : 500,
           display: 'flex',
           alignItems: 'center',
           gap: 6,
+          ...(waiting ? { cursor: 'default' } : {}),
         }}
       >
-        <span style={{ flex: 1 }}>{name}</span>
-        {active && (
+        <span style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</span>
+        {state === 'checking' && <span className="wait-ring appear-late" role="img" aria-label="Checking" />}
+        {state === 'silent' && (
+          <span className="anim-fade-in" style={{ fontSize: 'var(--type-label)', whiteSpace: 'nowrap' }}>
+            no answer
+          </span>
+        )}
+        {active && state === 'connected' && (
           <span
             title="Active provider"
             style={{
@@ -357,6 +386,14 @@ function ProviderOption({
       </button>
     </li>
   );
+}
+
+/** What a row waits for; nothing for one that answered. */
+function waitingTitle(name: string, state: ProviderRow['state'], active: boolean): string | undefined {
+  if (state === 'checking') return `Checking whether ${name} is signed in…`;
+  if (state !== 'silent') return undefined;
+  const silent = `${name} has not said yet whether it is signed in.`;
+  return active ? silent : `${silent} You can pick it as soon as it answers.`;
 }
 
 // ---- styles ----

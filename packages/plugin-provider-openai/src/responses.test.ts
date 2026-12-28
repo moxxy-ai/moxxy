@@ -153,4 +153,22 @@ describe('OpenAI Responses through the real SDK', () => {
     expect(events.at(-1)).toMatchObject({ type: 'error', retryable: true });
   });
 
+  it('emits ephemeral activity when reasoning, web search, or message output items are added', async () => {
+    const events = await run([
+      { type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning', id: 'rs_1', summary: [] } },
+      { type: 'response.reasoning_summary_text.delta', delta: '' },
+      { type: 'response.output_item.added', output_index: 1, item: { type: 'web_search_call', id: 'ws_1', status: 'in_progress' } },
+      { type: 'response.output_item.added', output_index: 2, item: { type: 'message', id: 'msg_1', role: 'assistant', content: [] } },
+      completed(),
+    ], { reasoning: true });
+
+    const activities = events.filter((e) => e.type === 'activity');
+    expect(activities).toEqual([
+      { type: 'activity', phase: 'thinking' },
+      { type: 'activity', phase: 'thinking' },
+      { type: 'activity', phase: 'searching', toolName: 'web_search' },
+      { type: 'activity', phase: 'writing' },
+    ]);
+  });
+
 });

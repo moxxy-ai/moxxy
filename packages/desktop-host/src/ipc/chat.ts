@@ -12,6 +12,7 @@ import { listChannelCatalog } from '../channel-catalog';
 import type { RunnerPool } from '../runner-pool';
 import { UNBOUND_ID } from '../runner-pool';
 import type { DeskStore } from '../desks';
+import { broadcastHostEvent } from '../event-bus';
 import { handle, resolveSupervisor } from './shared';
 
 type HistoryReader = (
@@ -44,6 +45,8 @@ export function registerChatHandlers(
       return null;
     }
   });
+
+  handle('chat.handOver', async (unsent) => broadcastHostEvent('chat.handedOver', unsent));
 
   handle('chat.readAttachment', async ({ workspaceId, seq, index, offset }) => {
     const session = resolveSupervisor(pool, workspaceId)?.remote();

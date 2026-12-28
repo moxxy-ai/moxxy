@@ -295,6 +295,7 @@ const COMMANDS: Record<string, () => Promise<CommandHandler>> = {
   resume: async () => (await import('./commands/resume.js')).runResumeCommand,
   service: async () => (await import('./commands/service.js')).runServiceCommand,
   serve: async () => (await import('./commands/serve.js')).runServeCommand,
+  standby: async () => (await import('./commands/standby.js')).runStandbyCommand,
   sessions: async () => (await import('./commands/sessions.js')).runSessionsCommand,
   runs: async () => (await import('./commands/sessions.js')).runSessionsCommand,
   security: async () => (await import('./commands/security.js')).runSecurityCommand,

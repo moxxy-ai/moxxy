@@ -52,6 +52,13 @@ export interface LifecycleHooks {
   onEvent?(event: MoxxyEvent, ctx: AppContext): void | Promise<void>;
   onTurnEnd?(ctx: TurnContext): void | Promise<void>;
   onShutdown?(ctx: AppContext): void | Promise<void>;
+  /**
+   * What of this plugin still needs the process it runs in, in a few words
+   * ("a command runs"), or nothing. Asked before a process nobody uses is
+   * ended, and acted on at once, so the answer must not wait for anything. A
+   * plugin with an `onShutdown` that does not declare this counts as in use.
+   */
+  onIdleCheck?(ctx: AppContext): string | undefined;
 }
 
 export interface HookDispatcher {

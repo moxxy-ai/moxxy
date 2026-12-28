@@ -121,6 +121,8 @@ export function Header({
               catalogWorkspaceId={agent.catalogWorkspaceId ?? workspaceId}
               info={agent.info}
               selectedModel={agent.selectedModel}
+              awaitedProvider={agent.awaitedProvider}
+              ownAgentAnswer={agent.ownAgentAnswer}
               disabled={agentDisabled}
               onPick={agent.onPickProviderModel}
             />

@@ -73,6 +73,12 @@ export class SpokenReply {
     this.add(this.segmenter.flush());
   }
 
+  /** The message broke off and is written again from its start: forget the
+   *  sentence it had not finished. */
+  restartMessage(): void {
+    this.segmenter.reset();
+  }
+
   /** A whole sentence of the call's own, said in turn with the reply. */
   interject(sentence: string): void {
     if (this.cancelled || this.ended) return;

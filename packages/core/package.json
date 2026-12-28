@@ -1,6 +1,6 @@
 {
   "name": "@moxxy/core",
-  "version": "0.53.0",
+  "version": "0.54.1",
   "description": "The moxxy runtime as a programmatic library: the agentic Session + runTurn loop, the event log, the plugin host, every block registry (providers, tools, modes, compactors, cache strategies, channels, …), session persistence, and the permission engine. Pair with @moxxy/sdk to build and embed moxxy agents in your own code.",
   "keywords": [
     "moxxy",
@@ -31,6 +31,10 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "module": "./dist/index.js",
+      "node": {
+        "import": "./dist/node/index.js"
+      },
       "import": "./dist/index.js"
     }
   },
@@ -39,7 +43,7 @@
     "src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node ../../scripts/bundle-for-node.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

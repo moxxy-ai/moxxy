@@ -1,4 +1,5 @@
 import { type Bot, InlineKeyboard } from 'grammy';
+import type { AutoApproveSwitch } from '@moxxy/channel-kit';
 import type { PendingToolCall, PermissionContext } from '@moxxy/sdk';
 import type { ClientSession as Session } from '@moxxy/sdk';
 import type { TelegramPermissionResolver } from '../permission.js';
@@ -9,9 +10,12 @@ export interface PermissionPromptDeps {
   readonly chatId: number | null;
   readonly session: Session | null;
   readonly resolver: TelegramPermissionResolver;
-  readonly yolo: boolean;
+  readonly autoApprove: Pick<AutoApproveSwitch, 'enabledLocally'>;
   readonly logger?: { warn(msg: string, meta?: Record<string, unknown>): void };
 }
+
+/** Telegram refuses a message over 4096 characters, and an agent's description can be a whole plan. */
+const DESCRIPTION_LIMIT = 3000;
 
 /** What a prompt says once its turn was cancelled before anyone answered it. */
 const CANCELLED_NOTE = '⏹ Cancelled — no longer waiting for an answer.';
@@ -27,10 +31,9 @@ export async function askForPermission(
   deps: PermissionPromptDeps,
 ): Promise<void> {
   if (!deps.bot || !deps.chatId || !deps.session) return;
-  void ctx;
-  // YOLO short-circuit: resolve immediately without rendering a prompt.
-  // Mirrors the TUI's `/yolo` flag — once set, every tool call passes.
-  if (deps.yolo) {
+  // Auto-approve on a runner without the shared switch (the session allows
+  // before asking when it has one): resolve without rendering a prompt.
+  if (deps.autoApprove.enabledLocally) {
     deps.resolver.resolvePending(call.callId, { mode: 'allow', reason: 'yolo mode' });
     return;
   }
@@ -39,11 +42,11 @@ export async function askForPermission(
     .text('Allow session', `perm:${call.callId}:allow_session`)
     .row()
     .text('Deny', `perm:${call.callId}:deny`);
-  const description = deps.session.tools.get(call.name)?.description ?? '';
+  const description = ctx.toolDescription?.trim();
   const summary =
     `🔐 Tool permission requested\n` +
     `Tool: ${call.name}\n` +
-    (description ? `Desc: ${description}\n` : '') +
+    (description ? `Desc: ${truncate(description, DESCRIPTION_LIMIT)}\n` : '') +
     `Input: ${truncate(JSON.stringify(call.input), 300)}`;
   try {
     const bot = deps.bot;

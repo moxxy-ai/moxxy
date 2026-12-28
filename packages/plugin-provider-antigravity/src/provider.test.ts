@@ -1,3 +1,4 @@
+import { assertDefined } from '@moxxy/sdk';
 import { expect, it } from 'vitest';
 import plugin, { antigravityProvider } from './index.js';
 import { discover, modelChoices } from './connection.js';
@@ -29,6 +30,20 @@ it('lends the real Moxxy tool catalog and skills without duplicating native tool
   expect(agent.catalog).toBe(true);
   for (const name of ['browser_open', 'computer_click', 'dispatch_agent', 'terminal', 'ask_user', 'recall']) expect(agent.ownTools.has(name)).toBe(false);
   for (const name of ['Bash', 'Write', 'Edit', 'Read']) expect(agent.ownTools.has(name)).toBe(true);
+});
+
+it("hears Moxxy's rules with the first message, since agy only files an MCP server's instructions away", async () => {
+  const { agent } = await import('./index.js');
+  expect(agent.rulesWithFirstMessage).toBe(true);
+});
+
+it('keeps its chat while agy runs, since agy does not list its background jobs', async () => {
+  const { agent } = await import('./index.js');
+  expect(agent.hidesBackgroundWork).toBe(true);
+  // No agy runs for this conversation: nothing needs its process.
+  const { onIdleCheck } = plugin.hooks ?? {};
+  assertDefined(onIdleCheck, 'the plugin says whether it is in use');
+  expect(onIdleCheck({ sessionId: 'conv-a' } as never)).toBeUndefined();
 });
 
 it('requires per-session approval of native writes and commands and never opts into extra credits', async () => {

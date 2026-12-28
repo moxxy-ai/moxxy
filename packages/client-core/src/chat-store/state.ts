@@ -15,16 +15,53 @@
  */
 
 import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
-import { createRuntime, type ChatRuntime, type Extension } from '../chatModel.js';
+import { createRuntime, type ChatRuntime, type Extension, type LiveTurnActivity } from '../chatModel.js';
 import { EMPTY_USAGE, type UsageSnapshot } from './usage.js';
 
-/** One queued turn — the user hit Enter while a previous turn was in
- *  flight. Drained automatically when the active turn completes. */
-export interface QueuedTurn {
-  readonly id: string;
+/** What a turn carries, whether it was queued or not. */
+export interface TurnContent {
   readonly prompt: string;
   readonly attachments?: ReadonlyArray<{ path: string; name: string }>;
   readonly inlineAttachments?: ReadonlyArray<UserPromptAttachment>;
+}
+
+/** One queued turn — the user hit Enter while a previous turn was in
+ *  flight. Drained automatically when the active turn completes. */
+export interface QueuedTurn extends TurnContent {
+  readonly id: string;
+}
+
+/** A queued turn open for editing, as written so far. The queue keeps the turn
+ *  as it was until the edit is saved. */
+export interface QueuedEdit extends QueuedTurn {
+  /** Its time to be sent came during the edit, so the queue waits for the edit to end. */
+  readonly due: boolean;
+}
+
+export function turnContent(
+  prompt: string,
+  attachments?: ReadonlyArray<{ path: string; name: string }>,
+  inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
+): TurnContent {
+  return {
+    prompt,
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
+    ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
+  };
+}
+
+/** Nothing to send: no words and no files. */
+export function isEmptyTurn(turn: TurnContent): boolean {
+  return !turn.prompt && !turn.attachments && !turn.inlineAttachments;
+}
+
+/** The queue with an edited turn in its place, or as it was when nothing is left of that turn. */
+export function withEdit(
+  queue: ReadonlyArray<QueuedTurn>,
+  { id, prompt, attachments, inlineAttachments }: QueuedEdit,
+): ReadonlyArray<QueuedTurn> {
+  const turn = turnContent(prompt.trim(), attachments, inlineAttachments);
+  return isEmptyTurn(turn) ? queue : queue.map((queued) => (queued.id === id ? { ...turn, id } : queued));
 }
 
 /** Immutable view handed to the renderer. `events` is reference-stable
@@ -38,6 +75,8 @@ export interface ChatSnapshot {
   readonly streamingCommentary?: boolean;
   /** Live reasoning/thinking preview for the active turn (empty when none). */
   readonly streamingReasoning: string;
+  /** Ephemeral live progress and heartbeat timestamps for the active turn. */
+  readonly liveActivity: LiveTurnActivity | null;
   readonly sending: boolean;
   readonly activeTurnId: string | null;
   readonly error: string | null;
@@ -59,11 +98,9 @@ export interface Slot {
   snap: ChatSnapshot | null;
   model: string | null;
   modelContextWindow: number | null;
-  /** Auto-approve ("yolo") on for this workspace — mirrors the runner-side
-   *  driver flag so the composer chip can show ON/OFF and re-apply on connect. */
-  autoApprove: boolean;
   lastSeenRev: number;
   queue: ReadonlyArray<QueuedTurn>;
+  edit: QueuedEdit | null;
   /** Monotonic per-slot counter for queued-turn ids. NOT derived from
    *  `queue.length`/`rev` (both can repeat after a shift), so ids never
    *  collide — `dropFromQueue` and React keys stay unambiguous. */
@@ -97,6 +134,7 @@ export const EMPTY_SNAPSHOT: ChatSnapshot = Object.freeze({
   extensions: EMPTY_EXTENSIONS,
   streamingText: '',
   streamingReasoning: '',
+  liveActivity: null,
   sending: false,
   activeTurnId: null,
   error: null,
@@ -120,9 +158,9 @@ export function createSlot(): Slot {
     snap: null,
     model: null,
     modelContextWindow: null,
-    autoApprove: false,
     lastSeenRev: 0,
     queue: EMPTY_QUEUE,
+    edit: null,
     queueSeq: 0,
     oldestCursor: null,
     hasOlder: false,
@@ -158,6 +196,7 @@ export function buildSnapshot(slot: Slot): ChatSnapshot {
     streamingText: rt.streamingText,
     streamingCommentary: rt.streamingCommentary,
     streamingReasoning: rt.streamingReasoning,
+    liveActivity: rt.liveActivity,
     sending: rt.sending,
     activeTurnId: rt.activeTurnId,
     error: rt.error,

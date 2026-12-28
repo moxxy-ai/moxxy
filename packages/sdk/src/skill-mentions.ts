@@ -2,6 +2,7 @@ import type { UserPromptAttachment } from './events.js';
 import type { ToolRegistry } from './mode.js';
 import type { SkillInfo } from './session-like.js';
 import type { Skill } from './skill.js';
+import { skillInstructions } from './skill-instructions.js';
 
 /** `@computer_use`, but not the `@` inside an e-mail address. */
 const MENTION = /(?<![\p{L}\p{N}_@.])@(\p{L}[\p{L}\p{N}_-]*)/gu;
@@ -31,7 +32,7 @@ export function skillAttachment(skill: Skill): UserPromptAttachment {
   return {
     kind: 'file',
     name: `${skill.frontmatter.name} skill`,
-    content: `The user called this skill with an @ mention: follow it for this request.${off}\n\n${skill.body}`,
+    content: `The user called this skill with an @ mention: follow it for this request.${off}\n\n${skillInstructions(skill)}`,
   };
 }
 

@@ -1,7 +1,7 @@
 import { defineProvider, definePlugin, type AgentStepEvent, type AgentStepRequest, type ProviderRequest } from '@moxxy/sdk';
 import { ANTIGRAVITY_CLI, agentMcpSources, checkAgentCli } from '@moxxy/agent-connection-kit';
 import { acpModel, acpSessions, AcpAgentProvider, type AcpAgentSpec } from '@moxxy/plugin-provider-acp';
-import { discover, startAgent } from './connection.js';
+import { discover, savedChatsRemoved, startAgent } from './connection.js';
 import { readLimit, turnLimit } from './usage.js';
 import { login, logout, status } from './auth.js';
 
@@ -12,6 +12,9 @@ export const agent: AcpAgentSpec = {
   loginCommand: 'agy acp --login',
   mcpServerName: 'moxxy',
   catalog: true,
+  hidesBackgroundWork: true,
+  // agy saves an MCP server's instructions to a file the model opens only when it looks up a tool.
+  rulesWithFirstMessage: true,
   interactiveMode: 'default',
   moxxyToolPrefix: 'mcp_moxxy_',
   ownTools: new Set(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'load_skill', 'load_tool', 'synthesize_skill', 'reload_skills']),
@@ -94,5 +97,10 @@ export default definePlugin({
   name: '@moxxy/plugin-provider-antigravity',
   version: '0.0.0',
   providers: [antigravityProvider],
-  hooks: { onShutdown: (ctx) => sessions().close(String(ctx.sessionId)) },
+  hooks: {
+    onShutdown: async (ctx) => {
+      await Promise.all([sessions().close(String(ctx.sessionId)), savedChatsRemoved()]);
+    },
+    onIdleCheck: (ctx) => sessions().inUse(String(ctx.sessionId)),
+  },
 });

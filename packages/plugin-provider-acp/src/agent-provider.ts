@@ -10,13 +10,15 @@ import {
   type ProviderRequest,
   type TokenUsage,
 } from '@moxxy/sdk';
-import { AgentSessionPool, Inbox, JsonRpcLineClient, oneOffPrompt, type AgentSessionLease } from '@moxxy/agent-connection-kit';
-import { AcpAgentSession, CLIENT_CAPABILITIES, type AcpConnection, type StartAcpAgent } from './acp-session.js';
+import { AgentSessionPool, Inbox, oneOffPrompt, type AgentSessionLease } from '@moxxy/agent-connection-kit';
+import { AcpAgentSession } from './acp-session.js';
 import { OPENCODE_AGENT, type AcpAgentSpec } from './agents.js';
 import { spawnOpenCodeAcp } from './executable.js';
 import { readOpenCodeMcpServers, readOpenCodeRules } from './login.js';
+import { readOpenCodeSkillNames, type ReadAgentSkillNames } from './opencode-skills.js';
 import type { ReadAgentMcpServers, ReadAgentRules } from './rules.js';
-import { ACP_PROTOCOL_VERSION, type AcpPromptResponse, type AcpSessionResponse } from './protocol.js';
+import type { AcpPromptResponse, AcpSessionResponse } from './protocol.js';
+import { startAcpAgent, type AcpConnection, type StartAcpAgent } from './start-agent.js';
 import { toTokenUsage } from './translate.js';
 
 const NON_TEXT_BLOCK_TOKENS = 256;
@@ -55,6 +57,8 @@ export interface AcpAgentProviderConfig {
   readonly readRules?: ReadAgentRules;
   /** The person's own MCP servers; reads `opencode debug config` by default. */
   readonly readMcpServers?: ReadAgentMcpServers;
+  /** The names of the person's own skills; read from OpenCode's skill folders by default. */
+  readonly readSkillNames?: ReadAgentSkillNames;
   /** The live agent sessions; shared across the process by default. */
   readonly sessions?: AgentSessionPool<AcpAgentSession>;
 }
@@ -87,6 +91,7 @@ export class AcpAgentProvider implements LLMProvider {
   private readonly start: StartAcpAgent;
   private readonly readRules: ReadAgentRules | undefined;
   private readonly readMcpServers: ReadAgentMcpServers | undefined;
+  private readonly readSkillNames: ReadAgentSkillNames | undefined;
 
   constructor(private readonly config: AcpAgentProviderConfig = {}) {
     this.agent = config.agent ?? OPENCODE_AGENT;
@@ -100,11 +105,13 @@ export class AcpAgentProvider implements LLMProvider {
       this.start = config.startAgent ?? spawnOpenCodeAcp(executable);
       this.readRules = config.readRules ?? readOpenCodeRules(executable);
       this.readMcpServers = config.readMcpServers ?? readOpenCodeMcpServers(executable);
+      this.readSkillNames = config.readSkillNames ?? readOpenCodeSkillNames();
     } else {
       if (!config.startAgent) throw new Error(`${this.agentName} requires an ACP launcher.`);
       this.start = config.startAgent;
       this.readRules = config.readRules;
       this.readMcpServers = config.readMcpServers;
+      this.readSkillNames = config.readSkillNames;
     }
   }
 
@@ -137,15 +144,20 @@ export class AcpAgentProvider implements LLMProvider {
     return this.sessions().onAgentTurn(listener);
   }
 
-  /** What OpenCode's background subagents do, recorded at once. */
+  /** What OpenCode's background work does, recorded at once. */
   onAgentActivity(listener: (activity: AgentActivity) => void): () => void {
     return this.sessions().onActivity(listener);
   }
 
-  /** Stop one subagent OpenCode runs in the background in the conversation. */
+  /** Stop one subagent or command OpenCode runs in the background in the conversation. */
   async stopBackgroundWork(sessionId: string, workId: string): Promise<boolean> {
     const live = this.sessions().running(sessionId);
     return live ? live.stopWork(workId) : false;
+  }
+
+  /** What a command OpenCode runs in the background in the conversation printed last. */
+  async readBackgroundOutput(sessionId: string, workId: string): Promise<string | null> {
+    return (await this.sessions().running(sessionId)?.readOutput(workId)) ?? null;
   }
 
   private sessions(): AgentSessionPool<AcpAgentSession> {
@@ -160,8 +172,9 @@ export class AcpAgentProvider implements LLMProvider {
     let usage: TokenUsage | undefined;
     let connection: AcpConnection | undefined;
     try {
-      connection = await this.start({ cwd });
-      const client = new JsonRpcLineClient({ readable: connection.readable, writable: connection.writable, jsonrpc: true });
+      const started = await startAcpAgent(this.start, { cwd });
+      connection = started.connection;
+      const { client } = started;
       const deltas = new Inbox<string | null>();
       client.onNotification((method, params) => {
         const update = (params as { update?: { sessionUpdate?: unknown; content?: { type?: unknown; text?: unknown } } } | undefined)?.update;
@@ -169,7 +182,6 @@ export class AcpAgentProvider implements LLMProvider {
           deltas.push(update.content.text);
         }
       });
-      await client.request('initialize', { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: CLIENT_CAPABILITIES });
       const session = await client.request<AcpSessionResponse>('session/new', { cwd, mcpServers: [] });
       const sessionId = session.sessionId;
       if (!sessionId) throw new Error(`${this.agent.label} started no session.`);
@@ -220,6 +232,7 @@ export class AcpAgentProvider implements LLMProvider {
       start: this.start,
       ...(this.readRules ? { readRules: this.readRules } : {}),
       ...(this.readMcpServers ? { readMcpServers: this.readMcpServers } : {}),
+      ...(this.readSkillNames ? { readSkillNames: this.readSkillNames } : {}),
       cwd: req.cwd,
       tools: req.allTools ?? req.tools,
       ...(req.skills ? { skills: req.skills } : {}),

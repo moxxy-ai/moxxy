@@ -1,5 +1,5 @@
-import { open } from 'node:fs/promises';
-import { AGENT_WORK_OUTPUT_LIMIT, type AgentBackgroundWork, type AgentStepEvent, type AgentWorkEnd } from '@moxxy/sdk';
+import { readOutputEnd } from '@moxxy/agent-connection-kit';
+import type { AgentBackgroundWork, AgentStepEvent, AgentWorkEnd } from '@moxxy/sdk';
 
 /** Claude's `task_type` of a helper agent; every other task runs a command (a shell, a monitor, a workflow). */
 const AGENT_TASK = 'local_agent';
@@ -92,6 +92,16 @@ export class ClaudeBackgroundWork {
     return taskId;
   }
 
+  /** Whether Claude runs anything in the background now, a helper not listed yet too. */
+  get running(): boolean {
+    return this.live.length > 0;
+  }
+
+  /** Every task Claude runs in the background now. */
+  get tasksRunning(): ReadonlyArray<string> {
+    return this.live;
+  }
+
   /** The Claude task running the work, if Claude runs it now. */
   taskOf(workId: string): string | undefined {
     return this.live.find((taskId) => this.workIdOf(taskId) === workId);
@@ -131,33 +141,4 @@ function endOf(status: unknown): AgentWorkEnd {
 
 function sameWork(a: ReadonlyArray<AgentBackgroundWork>, b: ReadonlyArray<AgentBackgroundWork>): boolean {
   return a.length === b.length && a.every((work, i) => work.id === b[i]?.id && work.kind === b[i]?.kind && work.label === b[i]?.label);
-}
-
-/** The end of a task's output file, its colour codes taken out: what a command printed last says how it went. */
-export async function readOutputEnd(file: string): Promise<string> {
-  const handle = await open(file, 'r');
-  try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, AGENT_WORK_OUTPUT_LIMIT);
-    const buffer = Buffer.alloc(length);
-    await handle.read(buffer, 0, length, size - length);
-    return withoutEscapes(buffer.toString('utf8'));
-  } finally {
-    await handle.close();
-  }
-}
-
-function withoutEscapes(text: string): string {
-  let out = '';
-  for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) !== 0x1b || text[i + 1] !== '[') {
-      out += text[i];
-      continue;
-    }
-    // A CSI sequence: ESC [ parameters, ending at the first character in @–~.
-    let j = i + 2;
-    while (j < text.length && !(text.charCodeAt(j) >= 0x40 && text.charCodeAt(j) <= 0x7e)) j += 1;
-    i = j;
-  }
-  return out;
 }

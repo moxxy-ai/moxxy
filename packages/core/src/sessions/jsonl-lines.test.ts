@@ -1,7 +1,7 @@
-import { promises as fs } from 'node:fs';
+import { fstatSync, promises as fs, readdirSync, statSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 import { readLineBytes, readLines } from './jsonl-lines.js';
 
@@ -106,4 +106,70 @@ describe('readLines', () => {
       expect(offsets).toEqual([0, 6, 21, 22, 30]);
     }
   });
+
+  // Reserving memory is slow in the desktop app on Windows, and a chunk per read
+  // (two reads or more a file) made up much of its launch with many chats.
+  describe('the memory it reserves', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /** Bytes asked for in blocks of their own, not cut from Node's shared pool. */
+    async function reservedWhile(read: () => Promise<unknown>): Promise<number> {
+      const own = [vi.spyOn(Buffer, 'allocUnsafeSlow'), vi.spyOn(Buffer, 'alloc')];
+      const pooledWhenSmall = vi.spyOn(Buffer, 'allocUnsafe');
+      await read();
+      const sizes = [
+        ...own.flatMap((spy) => spy.mock.calls.map(([size]) => size)),
+        ...pooledWhenSmall.mock.calls.map(([size]) => size).filter((size) => size >= Buffer.poolSize / 2),
+      ];
+      const bytes = sizes.reduce((sum, size) => sum + size, 0);
+      vi.restoreAllMocks();
+      return bytes;
+    }
+
+    it('follows the size of a small file', async () => {
+      const file = await fileWith(enc('{"a":1}\n{"b":2}\n'));
+
+      expect(await reservedWhile(() => collect(readLines(file)))).toBeLessThan(128 * 1024);
+    });
+
+    it('is one chunk for a file of many chunks', async () => {
+      const chunk = 64 * 1024;
+      const file = await fileWith(enc('{"a":1}\n'.repeat(chunk)));
+
+      expect(await reservedWhile(() => collect(readLines(file, chunk)))).toBeLessThan(2 * chunk);
+    });
+  });
+
+  it('keeps a line as it was while the next ones are read', async () => {
+    const file = await fileWith(enc('first\nsecond\nthird\nfourth'));
+    const lines: Buffer[] = [];
+    for await (const { bytes } of readLineBytes(file, 4)) lines.push(bytes);
+
+    expect(lines.map(String)).toEqual(['first', 'second', 'third', 'fourth']);
+  });
+
+  // Windows cannot delete or replace a file that is still open.
+  it.skipIf(process.platform === 'win32')('lets go of the file when the reader stops early', async () => {
+    const file = await fileWith(enc('first\nsecond\n'));
+    let openWhileReading = 0;
+    for await (const line of readLines(file)) {
+      openWhileReading = timesOpen(file);
+      if (line === 'first') break;
+    }
+
+    expect({ openWhileReading, openAfter: timesOpen(file) }).toEqual({ openWhileReading: 1, openAfter: 0 });
+  });
 });
+
+/** How many of this process's open files are `file`. */
+function timesOpen(file: string): number {
+  const { dev, ino } = statSync(file);
+  return readdirSync('/dev/fd').filter((fd) => {
+    try {
+      const open = fstatSync(Number(fd));
+      return open.dev === dev && open.ino === ino;
+    } catch {
+      return false;
+    }
+  }).length;
+}

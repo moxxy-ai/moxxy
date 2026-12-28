@@ -61,6 +61,7 @@ export async function runSkillsCommand(argv: ParsedArgv): Promise<number> {
   }
   if (sub === 'list') {
     const skills = await discoverSkills({
+      cwd: process.cwd(),
       projectDir: defaultProjectSkillsDir(process.cwd()),
       userDir: defaultUserSkillsDir(),
       builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,

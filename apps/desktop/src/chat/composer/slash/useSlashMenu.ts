@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { CommandInfo } from '../../command-palette/types';
 import type { MentionKey } from '../useComposerMentions';
-import { slashInvocation, slashOptions, slashQuery, type SlashOption, type SlashSource } from './slash-commands';
+import { slashInvocation, slashOptions, slashQuery, startingRow, type SlashOption, type SlashSource } from './slash-commands';
 import { useSlashWorkflows } from './useSlashWorkflows';
 
 /** What a composer knows of its session; the menu reads the workflows itself. */
@@ -36,15 +36,16 @@ export interface SlashMenu {
 }
 
 export function useSlashMenu(
-  session: SlashSession,
+  /** Null until the runner has told what it offers: the menu stays shut and no line is a command yet. */
+  session: SlashSession | null,
   draft: string,
   setDraft: (text: string) => void,
   handlers: SlashHandlers,
 ): SlashMenu {
   const query = slashQuery(draft);
-  const workflows = useSlashWorkflows(query !== null);
-  const source = useMemo((): SlashSource => ({ ...session, workflows }), [session, workflows]);
-  const options = useMemo(() => (query === null ? [] : slashOptions(source, query)), [source, query]);
+  const workflows = useSlashWorkflows(query !== null && session !== null);
+  const source = useMemo((): SlashSource | null => session && { ...session, workflows }, [session, workflows]);
+  const options = useMemo(() => (query === null || !source ? [] : slashOptions(source, query)), [source, query]);
   const [dismissed, setDismissed] = useState(false);
   const [highlight, setHighlight] = useState({ query: '', index: 0 });
   // Escape closes the menu for one slash word: once it is gone, a slash typed anew opens it again.
@@ -53,8 +54,8 @@ export function useSlashMenu(
   }, [query]);
 
   const open = query !== null && options.length > 0 && !dismissed;
-  // Typing more narrows the list, so the highlight goes back to its top.
-  const active = highlight.query === query ? Math.min(highlight.index, options.length - 1) : 0;
+  // Typing more narrows the list, so the highlight starts over.
+  const active = highlight.query === query ? Math.min(highlight.index, options.length - 1) : startingRow(options, query ?? '');
 
   /** What an option does, with the words typed after it (none when it was picked from the menu). */
   const run = (option: SlashOption, rest: string): void => {
@@ -107,7 +108,7 @@ export function useSlashMenu(
   };
 
   const submit = (): boolean => {
-    const typed = slashInvocation(draft, source);
+    const typed = source && slashInvocation(draft, source);
     if (!typed) return false;
     // A mode cannot change under a running turn: the line stays for when it can.
     if (!typed.option.disabled) run(typed.option, typed.rest);

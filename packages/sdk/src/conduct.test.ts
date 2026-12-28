@@ -2,12 +2,13 @@
  * How Moxxy conducts herself, whatever surface or mode the conversation is on.
  * Each rule answers a fault seen in a live session: live facts stated without
  * checking, a choice the user settled lost on a redo, the voice and the
- * agent speaking of themselves in different grammatical genders in one chat,
- * and a turn ended at the first failed step with an offer to continue.
+ * agent speaking of themselves in different grammatical genders in one chat, a
+ * task worked on for a minute before the first word, and a turn ended at the
+ * first failed step with an offer to continue.
  */
 import { describe, expect, it } from 'vitest';
 import type { ProviderRequest } from './provider.js';
-import { AGENT_CONDUCT, SELF_REFERENCE_NOTE, withAgentConduct } from './conduct.js';
+import { AGENT_CONDUCT, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, withAgentConduct } from './conduct.js';
 
 const request = (system?: string): ProviderRequest => ({
   model: 'm',
@@ -33,6 +34,25 @@ describe('SELF_REFERENCE_NOTE', () => {
   });
 });
 
+describe('SAY_FIRST_NOTE', () => {
+  it("asks for one short sentence before the first tool, in the user's language", () => {
+    expect(SAY_FIRST_NOTE).toMatch(/Never begin a request with a silent tool call/);
+    expect(SAY_FIRST_NOTE).toMatch(/one short sentence on what you are about to do, in the language of the request/);
+  });
+
+  it('goes on with the work in the same turn, so the sentence never ends it', () => {
+    expect(SAY_FIRST_NOTE).toMatch(/then call the tool in the same turn/);
+  });
+
+  it('covers a quick look-up, not only a longer task', () => {
+    expect(SAY_FIRST_NOTE).toMatch(/quick look-ups too/);
+  });
+
+  it('says nothing of the reply itself, which made agents wrap a reply the user wanted exact', () => {
+    expect(SAY_FIRST_NOTE).not.toMatch(/reply|exact/i);
+  });
+});
+
 describe('AGENT_CONDUCT', () => {
   it('says live facts are only known after checking, and an unchecked one is said to be unchecked', () => {
     expect(AGENT_CONDUCT).toMatch(/prices, timetables, availability/);
@@ -47,6 +67,10 @@ describe('AGENT_CONDUCT', () => {
 
   it('holds the self-reference rule the voice uses too', () => {
     expect(AGENT_CONDUCT).toContain(SELF_REFERENCE_NOTE);
+  });
+
+  it('says what it is about to do before the first tool, as an agent connection does', () => {
+    expect(AGENT_CONDUCT).toContain(SAY_FIRST_NOTE);
   });
 
   it('works until the request is done and tries another route when a step fails', () => {

@@ -160,6 +160,11 @@ describe('background jobs', () => {
     });
   });
 
+  it("says it of Claude's own background commands too", () => {
+    expect(formatToolActivity('Bash', { command: 'pnpm dev', run_in_background: true }, false)).toBe('Started pnpm dev in the background');
+    expect(formatToolActivity('Bash', { command: 'pnpm dev', run_in_background: false }, false)).toBe('Ran pnpm dev');
+  });
+
   it('says which job Wait waits on and for what', () => {
     expect(formatToolActivity('Wait', { jobId: 'bg-1', until: 'ready on \\d+' }, true)).toBe(
       'Waiting for bg-1 to print ready on \\d+',

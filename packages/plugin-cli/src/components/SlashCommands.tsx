@@ -17,7 +17,7 @@ export interface SlashCommand {
 /**
  * Channel-local commands that ONLY make sense in the Ink TUI — they
  * either open an overlay picker (model / loop / mcp / tools / skills /
- * agents) or mutate raw React state (yolo, queue controls). The TUI
+ * agents) or mutate raw React state (queue controls). The TUI
  * merges this list with `session.commands` so the autocomplete
  * dropdown lists everything together.
  *
@@ -73,7 +73,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
   },
   {
     name: 'auto-approve',
-    description: 'Allow every tool call for this run without asking',
+    description: 'Toggle auto-approve: tool calls run without asking',
     aliases: ['yolo'],
   },
   { name: 'queue', description: 'Show queued follow-ups' },

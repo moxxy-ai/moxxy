@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TurnTranslator } from './translate.js';
+import { shownCommand, TurnTranslator } from './translate.js';
 
 it('labels only deltas of the Codex item announced as commentary', () => {
   const translator = new TurnTranslator();
@@ -13,15 +13,28 @@ it('labels only deltas of the Codex item announced as commentary', () => {
 });
 
 describe("Codex's web searches", () => {
-  it('are shown once finished, with the query Codex only knows by then', () => {
+  it('signal searching on start and show the tool call once finished with the query', () => {
     const translator = new TurnTranslator();
     const started = { type: 'webSearch', id: 'ws1', query: '', action: null, results: null };
-    expect(translator.translate('item/started', { item: started })).toEqual([]);
+    expect(translator.translate('item/started', { item: started })).toEqual([{ type: 'activity', phase: 'searching' }]);
 
     const completed = { ...started, action: { type: 'search', query: 'frankfurter api v2' } };
     expect(translator.translate('item/completed', { item: completed })).toEqual([
       { type: 'tool_call', callId: 'ws1', name: 'web_search', input: { query: 'frankfurter api v2' } },
       { type: 'tool_result', callId: 'ws1', ok: true, output: '' },
+    ]);
+  });
+
+  it('signals ephemeral activity on reasoning start, empty reasoning delta, and agent message start', () => {
+    const translator = new TurnTranslator();
+    expect(translator.translate('item/started', { item: { type: 'reasoning', id: 'r1', summary: [], content: [] } })).toEqual([
+      { type: 'activity', phase: 'thinking' },
+    ]);
+    expect(translator.translate('item/reasoning/summaryTextDelta', { delta: '' })).toEqual([
+      { type: 'activity', phase: 'thinking' },
+    ]);
+    expect(translator.translate('item/started', { item: { type: 'agentMessage', id: 'm1', text: '' } })).toEqual([
+      { type: 'activity', phase: 'writing' },
     ]);
   });
 
@@ -51,6 +64,17 @@ describe("Codex's file changes", () => {
       callId: 'fc1',
       ok: true,
       output: { forModel: diff, display: { kind: 'file-diff', path: 'src/db.ts', mode: 'update', added: 1, removed: 1 } },
+    });
+  });
+
+  it('name the new place of a file that moves', () => {
+    const translator = new TurnTranslator('/repo');
+    const moved = change('/repo/a.ts', { type: 'update', move_path: '/repo/b.ts' }, '');
+    const [call] = translator.translate('item/completed', { item: completed('fc5', [moved, change('/repo/c.ts', { type: 'update', move_path: null }, '')]) });
+
+    expect(call).toMatchObject({
+      name: 'apply_patch',
+      input: { changes: [{ path: '/repo/a.ts', kind: 'update', move_path: '/repo/b.ts' }, { path: '/repo/c.ts', kind: 'update' }] },
     });
   });
 
@@ -167,5 +191,32 @@ describe("Codex's checklist", () => {
       },
     ]);
     expect(translator.translate('turn/plan/updated', { threadId: 't1', turnId: 'turn-1', explanation: null, plan })[0]).toMatchObject({ callId: 'plan-turn-1-2' });
+  });
+});
+
+describe("Codex's commands", () => {
+  // Codex sends the shell, its flag and the command as one line, every part quoted for a POSIX shell, also on Windows.
+  it.each([
+    ['zsh', `/bin/zsh -lc 'npm run dev'`, 'npm run dev'],
+    ['one word', '/bin/bash -lc ls', 'ls'],
+    ['an apostrophe', `/bin/zsh -lc "echo 'it works'"`, `echo 'it works'`],
+    ['an escaped apostrophe', String.raw`/bin/zsh -lc 'echo '\''hi'\'''`, `echo 'hi'`],
+    ['parts quoted in turn', `/bin/bash -lc "echo 'home is' "'$HOME'`, `echo 'home is' $HOME`],
+    ['several lines', `/bin/zsh -lc 'cd app\nnpm test'`, 'cd app\nnpm test'],
+    ['PowerShell', String.raw`"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "node -e \"console.log('hi')\""`, `node -e "console.log('hi')"`],
+    ['PowerShell without a profile', String.raw`"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command "Get-Content src\\app.ts"`, String.raw`Get-Content src\app.ts`],
+    ['cmd', String.raw`"C:\\Windows\\System32\\cmd.exe" /c 'dir /b'`, 'dir /b'],
+  ])('show without the shell that runs them: %s', (_, sent, shown) => {
+    expect(shownCommand(sent)).toBe(shown);
+  });
+
+  it.each([
+    ['no shell around it', 'npm test -- --run'],
+    ['a script given to a shell', 'bash deploy.sh -c production'],
+    ['words after the command', `/bin/zsh -lc 'echo "$1"' zsh hello`],
+    ['a quote left open', `/bin/zsh -lc 'echo hi`],
+    ['another program with -c', `python3 -c 'print(1)'`],
+  ])('stay as sent: %s', (_, sent) => {
+    expect(shownCommand(sent)).toBe(sent);
   });
 });

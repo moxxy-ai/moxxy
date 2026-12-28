@@ -31,6 +31,7 @@ import type {
   ToolsClientView,
   TranscribersClientView,
   SynthesizersClientView,
+  TurnActivity,
   TurnId,
 } from '@moxxy/sdk';
 import { sleepWithAbort } from '@moxxy/sdk';
@@ -72,11 +73,13 @@ import {
   type SessionLoadHistoryParams,
   type SessionLoadHistoryResult,
   type SessionReadAttachmentParams,
+  type SessionReadBackgroundOutputResult,
   type SessionRecordExchangeParams,
   type SessionRecordExchangeResult,
   type SessionStopBackgroundWorkResult,
   type SurfaceDataNotification,
   type SurfaceListResult,
+  type TurnActivityNotification,
   type TurnCompleteNotification,
 } from './protocol.js';
 
@@ -232,6 +235,8 @@ export class RemoteSession implements ClientSession {
   private readonly resetListeners = new Set<() => void>();
   /** Subscribers to `surface.data` frames (see {@link onSurfaceData}). */
   private readonly surfaceDataListeners = new Set<(data: SurfaceDataMessage) => void>();
+  /** Subscribers to `turn.activity` ephemeral frames (see {@link onTurnActivity}). */
+  private readonly activityListeners = new Set<(activity: TurnActivity) => void>();
   /**
    * The protocol version the SERVER reported at attach. Defaults to our own
    * version until the handshake resolves. Version-specific client methods (the
@@ -282,6 +287,16 @@ export class RemoteSession implements ClientSession {
       for (const fn of this.surfaceDataListeners) {
         try {
           fn(data);
+        } catch {
+          /* ignore */
+        }
+      }
+    });
+    this.peer.on(RunnerNotification.TurnActivity, (params) => {
+      const { activity } = params as TurnActivityNotification;
+      for (const fn of this.activityListeners) {
+        try {
+          fn(activity);
         } catch {
           /* ignore */
         }
@@ -483,6 +498,11 @@ export class RemoteSession implements ClientSession {
     });
   }
 
+  /** Switch the mode and wait until the runner has it, or return its real error (see {@link setActiveProvider}). */
+  async setActiveMode(name: string): Promise<void> {
+    await this.peer.request(RunnerMethod.ModeSetActive, { name });
+  }
+
   /**
    * Page the runner's AUTHORITATIVE event history (protocol v10). Backs the
    * desktop's dual-history retirement — the renderer reads transcript history
@@ -559,6 +579,13 @@ export class RemoteSession implements ClientSession {
     return result.stopped;
   }
 
+  /** What a command the agent runs in the background has printed (v40); `null` when it runs none such or does not say. */
+  async readBackgroundOutput(workId: string): Promise<string | null> {
+    this.requireServerProtocol(40, 'Live command output');
+    const result = await this.peer.request<SessionReadBackgroundOutputResult>(RunnerMethod.SessionReadBackgroundOutput, { workId });
+    return result.output;
+  }
+
   getInfo(): SessionInfo {
     return this.requireInfo();
   }
@@ -598,6 +625,12 @@ export class RemoteSession implements ClientSession {
   onSurfaceData(fn: (data: SurfaceDataMessage) => void): () => void {
     this.surfaceDataListeners.add(fn);
     return () => this.surfaceDataListeners.delete(fn);
+  }
+
+  /** Subscribe to ephemeral `turn.activity` progress and heartbeat frames (v39). */
+  onTurnActivity(fn: (activity: TurnActivity) => void): () => void {
+    this.activityListeners.add(fn);
+    return () => this.activityListeners.delete(fn);
   }
 
   /** Available surface kinds + availability. Empty when no surface plugin is

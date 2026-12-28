@@ -7,9 +7,11 @@ import type {
   PermissionDecision,
 } from '@moxxy/sdk';
 import { Colors } from '../theme.js';
+import { fileChangeOf, type FileChange } from './changed-files.js';
 import { Modal } from './Modal.js';
 import { redactSecrets } from './redact.js';
 import { terminalSafeText } from './terminal-text.js';
+import { displayPath, landsInside, leadsInside } from './workspace-place.js';
 
 /** Stringify tool input only for the optional details view. */
 export function previewToolInput(input: unknown): string {
@@ -29,6 +31,22 @@ export interface PermissionPresentation {
   readonly sessionLabel: string;
   readonly sessionScope: { readonly inputKeys: ReadonlyArray<string> };
 }
+
+interface Look {
+  /** The inputs that say where: an agent's own search names the folder `path`, Moxxy's `cwd`. */
+  readonly keys: ReadonlyArray<string>;
+  /** The input with a file pattern, which says where too when it is a full path. */
+  readonly pattern?: string;
+  readonly title: string;
+  readonly action: string;
+}
+
+/** The tools that only look. */
+const LOOKS: ReadonlyMap<string, Look> = new Map<string, Look>([
+  ['Read', { keys: ['file_path'], title: 'Read this file?', action: 'read this file' }],
+  ['Glob', { keys: ['path', 'cwd'], pattern: 'pattern', title: 'List files here?', action: 'list files here' }],
+  ['Grep', { keys: ['path', 'cwd'], title: 'Search files here?', action: 'search files here' }],
+]);
 
 /** Translate an internal tool request into the decision the user is making. */
 export function describePermissionRequest(
@@ -51,47 +69,65 @@ export function describePermissionRequest(
     };
   }
 
-  if (call.name === 'Write' || call.name === 'Edit') {
-    const file = stringInput(input, 'file_path', '(file not provided)');
-    return {
-      title: 'Change this file?',
-      action: call.name === 'Write' ? 'Moxxy wants to write a file.' : 'Moxxy wants to edit a file.',
-      targetLabel: 'File',
-      target: displayPath(file, workspace),
-      impact: 'This changes content on disk. You can review the result in git.',
-      sessionLabel: 'allow changes to this file for this run',
-      sessionScope: { inputKeys: ['file_path'] },
-    };
-  }
+  const change = fileChangeOf(call.name, input);
+  if (change) return describeChange(change, workspace, workspaceName);
 
-  if (call.name === 'Read' || call.name === 'Glob' || call.name === 'Grep') {
-    const key = call.name === 'Read' ? 'file_path' : 'cwd';
-    const target = stringInput(input, key, workspace);
-    const action =
-      call.name === 'Read'
-        ? 'read this file'
-        : call.name === 'Glob'
-          ? 'list files here'
-          : 'search files here';
+  const look = LOOKS.get(call.name);
+  if (look) {
+    const places = placesOf(look, input, workspace);
+    const beyond = places.find((place) => !leadsInside(place, workspace));
+    const location = beyond ?? places[0] ?? workspace;
+    // Moxxy's own look-only tools ask only about what lies outside, also where a
+    // link in the workspace leads; an agent may ask about any place.
+    const asksAnywhere = ctx.toolPermission !== undefined && ctx.toolPermission.workspace === undefined;
+    const outside = !asksAnywhere || beyond !== undefined;
     return {
-      title: 'Access outside this workspace?',
-      action: `Moxxy wants to ${action}.`,
+      title: outside ? 'Access outside this workspace?' : look.title,
+      action: `Moxxy wants to ${look.action}.`,
       targetLabel: 'Location',
-      target: displayPath(target, workspace),
-      impact: `This can reveal files that are not part of ${workspaceName}.`,
-      sessionLabel: 'allow this location for this run',
-      sessionScope: { inputKeys: [key] },
+      target: displayPath(location, workspace),
+      impact: outside
+        ? `This can reveal files that are not part of ${workspaceName}.`
+        : 'This only reads. Nothing on disk changes.',
+      sessionLabel: look.pattern ? 'allow this search for this run' : 'allow this location for this run',
+      sessionScope: { inputKeys: look.pattern ? [...look.keys, look.pattern] : look.keys },
     };
   }
 
   const inputKeys = Object.keys(input).sort();
   return {
     title: 'Allow this action?',
-    action: terminalSafeText(ctx.toolDescription ?? `Moxxy wants to use ${call.name}.`, 160),
+    action: terminalSafeText(ctx.toolDescription?.trim() || `Moxxy wants to use ${call.name}.`, 160),
     targetLabel: 'Action',
     target: terminalSafeText(call.name, 80),
     impact: 'This optional capability needs your approval before it can continue.',
     sessionLabel: 'allow the same action for this run',
+    sessionScope: { inputKeys },
+  };
+}
+
+/** How many files a card names before it counts the rest. */
+const NAMED_FILES = 5;
+
+function describeChange({ verb, files, inputKeys }: FileChange, workspace: string, workspaceName: string): PermissionPresentation {
+  const beyond = files.filter((file) => !landsInside(file, workspace));
+  const named = (beyond.length > 0 ? beyond : files).slice(0, NAMED_FILES);
+  const rest = files.length - named.length;
+  const several = files.length > 1;
+  return {
+    title:
+      beyond.length > 1 ? 'Change files outside this workspace?'
+      : beyond.length === 1 ? 'Change a file outside this workspace?'
+      : several ? 'Change these files?'
+      : 'Change this file?',
+    action: `Moxxy wants to ${verb} ${several ? 'files' : 'a file'}.`,
+    targetLabel: several ? 'Files' : 'File',
+    target: `${named.map((file) => displayPath(file, workspace)).join(', ')}${rest > 0 ? ` and ${rest} more` : ''}`,
+    impact:
+      beyond.length > 1 ? `This changes files that are not part of ${workspaceName}.`
+      : beyond.length === 1 ? `This changes a file that is not part of ${workspaceName}.`
+      : 'This changes content on disk. You can review the result in git.',
+    sessionLabel: verb === 'change' ? 'allow the same change for this run' : 'allow changes to this file for this run',
     sessionScope: { inputKeys },
   };
 }
@@ -174,13 +210,18 @@ function presentKeys(input: Record<string, unknown>, keys: ReadonlyArray<string>
   return keys.filter((key) => input[key] !== undefined);
 }
 
-function displayPath(candidate: string, workspace: string): string {
-  if (!path.isAbsolute(candidate)) return terminalSafeText(candidate, 240);
-  const fromWorkspace = path.relative(workspace, candidate);
-  if (fromWorkspace === '' || (!fromWorkspace.startsWith(`..${path.sep}`) && fromWorkspace !== '..')) {
-    return terminalSafeText(fromWorkspace || '.', 240);
-  }
-  return terminalSafeText(candidate, 240);
+/** Every place a call names to look in, the most exact one first. */
+function placesOf(look: Look, input: Record<string, unknown>, workspace: string): string[] {
+  const key = look.keys.find((candidate) => typeof input[candidate] === 'string');
+  const named = key === undefined ? workspace : stringInput(input, key, workspace);
+  const pattern = look.pattern ? stringInput(input, look.pattern, '') : '';
+  return path.isAbsolute(pattern) ? [patternFolder(pattern), named] : [named];
+}
+
+/** The folder a file pattern starts in, before its first wildcard: `/etc` for `/etc/*.conf`. */
+function patternFolder(pattern: string): string {
+  const [fixed = ''] = pattern.split(/[*?[{]/, 1);
+  return path.dirname(`${fixed}_`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

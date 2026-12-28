@@ -93,3 +93,56 @@ describe('parseInputChunk Ctrl+C', () => {
     expect(actions).toEqual([]);
   });
 });
+
+describe('parseInputChunk Ctrl+letter from a terminal that names the key', () => {
+  const named = (letter: string) => `\x1b[${letter.charCodeAt(0)};5u`;
+  const byte = (letter: string) => String.fromCharCode(letter.charCodeAt(0) - 96);
+
+  it('does what the control byte does', () => {
+    for (const letter of 'abcdefghijklmnopqrstuvwxyz') {
+      const doneBy = (chunk: string) => {
+        const calls: string[] = [];
+        const { ctx, actions } = makeCtx({
+          onInterrupt: () => calls.push('interrupt'),
+          onSubmit: () => calls.push('submit'),
+          onSlashAccept: () => calls.push('accept'),
+          slashOpen: true,
+          commandHotkeys: { t: () => calls.push('t'), a: () => calls.push('a') },
+        });
+        const rest = parseInputChunk(chunk, ctx);
+        return { calls, actions, rest };
+      };
+      expect(doneBy(named(letter)), `Ctrl+${letter}`).toEqual(doneBy(byte(letter)));
+    }
+  });
+});
+
+describe('parseInputChunk keys the session may take', () => {
+  const taken = (chunk: string, overrides: Partial<ParseCtx> = {}): string[] => {
+    const calls: string[] = [];
+    const { ctx } = makeCtx({
+      onUp: () => calls.push('up'),
+      onEscape: () => calls.push('escape'),
+      onCancel: () => calls.push('clear'),
+      onSlashUp: () => calls.push('slash up'),
+      ...overrides,
+    });
+    parseInputChunk(chunk, ctx);
+    return calls;
+  };
+
+  it('hands ↑ on when no command list is open', () => {
+    expect(taken('\x1b[A')).toEqual(['up']);
+    expect(taken('\x1b[A', { slashOpen: true })).toEqual(['slash up']);
+  });
+
+  it('hands Esc on, however the terminal sends it', () => {
+    expect(taken('\x1b[27u')).toEqual(['escape']);
+    expect(taken('\x1b\x1b')).toEqual(['escape']);
+  });
+
+  it('leaves the field alone when nobody takes Esc', () => {
+    expect(taken('\x1b[27u', { onEscape: undefined })).toEqual([]);
+    expect(taken('\x1b\x1b', { onEscape: undefined })).toEqual(['clear']);
+  });
+});

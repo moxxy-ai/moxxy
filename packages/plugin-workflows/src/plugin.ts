@@ -46,6 +46,8 @@ export interface BuildWorkflowsPluginOptions {
     readonly trigger?: string;
   }) => Promise<WorkflowRunResult>;
   readonly userDir?: string;
+  /** Why a run or a trigger, both wired by the host, needs this process right now. */
+  readonly inUse?: () => string | undefined;
   /** Called once after the store has loaded on init (CLI installs view + triggers here). */
   readonly onReady?: () => void | Promise<void>;
 }
@@ -91,6 +93,7 @@ export function buildWorkflowsPlugin(opts: BuildWorkflowsPluginOptions): {
         await opts.store.load();
         await opts.onReady?.();
       },
+      ...(opts.inUse ? { onIdleCheck: opts.inUse } : {}),
     },
   });
 

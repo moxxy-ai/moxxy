@@ -106,14 +106,21 @@ export class TurnTranslator {
         return [{ type: 'text_delta', delta: p.delta, ...(isComment && { commentary: true }) }];
       }
       case 'item/reasoning/summaryTextDelta':
-        return typeof p.delta === 'string' && p.delta ? [{ type: 'reasoning_delta', delta: p.delta }] : [];
+        if (typeof p.delta !== 'string') return [];
+        return p.delta ? [{ type: 'reasoning_delta', delta: p.delta }] : [{ type: 'activity', phase: 'thinking' }];
       case 'item/started': {
         this.noteItem(p.item);
         const other = otherItem(p.item);
         const item = knownItem(p.item);
-        if (item?.type === 'agentMessage' && item.phase === 'commentary') this.commentaryItems.add(item.id);
+        if (item?.type === 'agentMessage') {
+          if (item.phase === 'commentary') this.commentaryItems.add(item.id);
+          return [{ type: 'activity', phase: 'writing' }];
+        }
+        if (item?.type === 'reasoning') return [{ type: 'activity', phase: 'thinking' }];
+        if (item?.type === 'webSearch') return [{ type: 'activity', phase: 'searching' }];
+        if (item?.type === 'plan') return [{ type: 'activity', phase: 'writing' }];
         // A search is shown once it ends: Codex knows its query only then.
-        const call = other ? { name: other.type, input: other.fields } : item && item.type !== 'webSearch' ? toolCallOf(item) : undefined;
+        const call = other ? { name: other.type, input: other.fields } : item ? toolCallOf(item) : undefined;
         const id = other?.id ?? item?.id;
         if (!call || id === undefined) return [];
         this.running.set(id, call);
@@ -210,7 +217,7 @@ export function toolCallOf(item: CodexItem): CodexToolCall | undefined {
     case 'commandExecution':
       return { name: 'Bash', input: { command: shownCommand(item.command), cwd: item.cwd } };
     case 'fileChange':
-      return { name: 'apply_patch', input: { changes: item.changes.map((change) => ({ path: change.path, kind: change.kind.type })) } };
+      return { name: 'apply_patch', input: { changes: item.changes.map(({ path, kind }) => ({ path, kind: kind.type, ...(kind.move_path ? { move_path: kind.move_path } : {}) })) } };
     case 'mcpToolCall':
       return item.server === MOXXY_MCP_SERVER ? undefined : { name: `mcp__${item.server}__${item.tool}`, input: item.arguments };
     case 'webSearch':
@@ -296,10 +303,25 @@ function webSearchInput(query: string, action: CodexWebSearchAction | null | und
   return { query: query || searched || '' };
 }
 
-/** The command as the person would type it: Codex wraps it in `<shell> -lc '…'`. */
+const SHELL = /(?:^|[\\/])(?:(?:ba|z)?sh|powershell|pwsh|cmd)(?:\.exe)?$/i;
+const SHELL_OPTION = /^-no(?:profile|logo)$/i;
+const RUNS_NEXT_WORD = /^(?:-l?c|-command|\/c)$/i;
+
+/** The command as the person would type it: Codex sends it as a shell's call, `<shell> -lc '…'` or `<powershell> -Command "…"`. */
 export function shownCommand(command: string): string {
-  const wrapped = /^\S*\b(?:ba|z)?sh -l?c '((?:[^']|'\\'')*)'$/s.exec(command);
-  return wrapped?.[1] !== undefined ? wrapped[1].replace(/'\\''/g, "'") : command;
+  const [shell = '', ...rest] = shellWords(command);
+  const script = rest.pop();
+  const flag = rest.pop() ?? '';
+  return script !== undefined && SHELL.test(shell) && RUNS_NEXT_WORD.test(flag) && rest.every((word) => SHELL_OPTION.test(word)) ? script : command;
+}
+
+/** The words of a line quoted for a POSIX shell, as Codex quotes one on every system; none when a quote is left open. */
+function shellWords(line: string): string[] {
+  const quoted = /(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/gs;
+  if (line.replace(quoted, '').trim()) return [];
+  return (line.match(quoted) ?? []).map((word) =>
+    word.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/gs, (_, single?: string, double?: string, escaped?: string) => single ?? double?.replace(/\\([$`"\\])/g, '$1') ?? escaped ?? ''),
+  );
 }
 
 /** Codex counts cached prompt tokens inside `inputTokens`; Moxxy keeps them apart. */

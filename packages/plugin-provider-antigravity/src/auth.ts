@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline';
 import type { ProviderAuthContext } from '@moxxy/sdk';
-import { discover, outsideWorkspace, SignInRequired, startCli } from './connection.js';
+import { discover, outsideWorkspace, runCli, SignInRequired, startCli } from './connection.js';
 import { authorizationUrl, loginCode } from './login.js';
 
 export async function status() {
@@ -47,17 +47,6 @@ export async function login(ctx: ProviderAuthContext) {
 }
 
 export async function logout() {
-  return outsideWorkspace(async (cwd) => {
-    const child = startCli(['logout'], cwd);
-    child.writable.end();
-    child.readable.resume();
-    child.stderr.resume();
-    const timer = setTimeout(child.close, 15000);
-    try {
-      if (!(await child.closed)) throw new Error('Antigravity could not sign out. Try agy logout in a terminal.');
-      return true;
-    } finally {
-      clearTimeout(timer);
-    }
-  });
+  if (!(await runCli(['logout']))) throw new Error('Antigravity could not sign out. Try agy logout in a terminal.');
+  return true;
 }

@@ -18,17 +18,27 @@ class ConnectionStore {
   private active: string | null = null;
   private hasEverConnected = false;
   private readonly listeners = createListenerSet();
+  private readonly connectedListeners = new Set<(workspaceId: string, again: boolean) => void>();
 
   subscribe = this.listeners.subscribe;
+
+  /** Hear every report that a chat's process is there; `again` when the report before said so too. */
+  onConnected(listener: (workspaceId: string, again: boolean) => void): () => void {
+    this.connectedListeners.add(listener);
+    return () => this.connectedListeners.delete(listener);
+  }
 
   private emit(): void {
     this.listeners.emit();
   }
 
   setSnapshot(workspaceId: string, snapshot: ConnectionSnapshot): void {
+    const again = this.snapshots.get(workspaceId)?.phase.phase === 'connected';
     this.snapshots.set(workspaceId, snapshot);
-    if (snapshot.phase.phase === 'connected') this.hasEverConnected = true;
+    const connected = snapshot.phase.phase === 'connected';
+    if (connected) this.hasEverConnected = true;
     this.emit();
+    if (connected) for (const listener of this.connectedListeners) listener(workspaceId, again);
   }
 
   setActive(workspaceId: string | null): void {
@@ -81,7 +91,8 @@ export function ConnectionBridge(): null {
       workspaceId: string,
       phase: ConnectionPhase,
     ): void => {
-      const prev = connectionStore.get(workspaceId);
+      // The next start of a chat that gave its process back is a first one, not a repair.
+      const prev = phase.phase === 'idle' ? null : connectionStore.get(workspaceId);
       connectionStore.setSnapshot(workspaceId, {
         phase,
         // Prefer values carried by the fresh phase over the previous

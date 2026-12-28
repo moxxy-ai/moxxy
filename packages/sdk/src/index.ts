@@ -285,6 +285,15 @@ export type {
   AgentApprovalRequest,
   AgentApprovalDecision,
 } from './provider.js';
+export {
+  ACTIVITY_HEARTBEAT_INTERVAL_MS,
+  createActivityReporter,
+  type ActivityReporter,
+  type ActivityReporterOptions,
+  type TurnActivity,
+  type TurnActivityPhase,
+  type TurnActivitySignal,
+} from './turn-activity.js';
 export { startingModel } from './starting-model.js';
 export {
   ACCOUNT_LIMIT_NEAR_PERCENT,
@@ -421,6 +430,7 @@ export {
   estimateTextTokens,
   type StopReason,
 } from './provider-utils.js';
+export { loadOnce } from './load-once.js';
 export {
   resolveProviderTools,
   type ResolvedProviderTools,
@@ -439,7 +449,7 @@ export type {
 export type { ChannelRunStatus } from './channel-status.js';
 export type { CrossProcessFireLock, CrossProcessFireLockOptions } from './cross-process-lock.js';
 export { createMutex, type Mutex } from './mutex.js';
-export { waitFor, wakeAfter, type WaitForOptions, type WaitOutcome, type WakeSource } from './wait-for.js';
+export { waitFor, waitUpTo, wakeAfter, type WaitForOptions, type WaitOutcome, type WakeSource } from './wait-for.js';
 export {
   createJsonFileStore,
   type JsonFileStore,
@@ -582,7 +592,7 @@ export {
   type Progress,
 } from './progress.js';
 export { openShortfall, shortfallNudge, shortfallOf, unfinishedStepCheckpoint, type Shortfall } from './shortfall.js';
-export { AGENT_CONDUCT, SELF_REFERENCE_NOTE, withAgentConduct } from './conduct.js';
+export { AGENT_CONDUCT, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, withAgentConduct } from './conduct.js';
 export {
   applyLazyTools,
   buildToolIndex,
@@ -616,6 +626,7 @@ export {
   type MentionOption,
   type MentionQuery,
 } from './skill-mentions.js';
+export { skillFolder, skillInstructions } from './skill-instructions.js';
 export { toolsForMode } from './tool-modes.js';
 
 export type {

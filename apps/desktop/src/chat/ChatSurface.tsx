@@ -41,6 +41,8 @@ interface ChatSurfaceProps {
   readonly phase: ConnectionPhase;
   readonly workspaceId: string;
   readonly sessionLoading: boolean;
+  /** The chat is starting for the first time: its messages can be written ahead. */
+  readonly warmingUp?: boolean;
   /** The bar's crumbs for a chat that is not a desk session (a channel bot's
    *  conversation); desk sessions name themselves from the desk registry. */
   readonly title?: { readonly context: string; readonly subject: string };
@@ -110,6 +112,7 @@ export function ChatSurface({
   phase,
   workspaceId,
   sessionLoading,
+  warmingUp = false,
   title,
   notice,
   modelOwner,
@@ -228,8 +231,15 @@ export function ChatSurface({
   // A session the registry knows is empty (just made with New session) has no
   // history to wait for: it keeps the surface — composer and empty state — while
   // its runner starts, instead of swapping it for a loader and back.
-  const knownEmpty = activeDesk?.sessions.find((sn) => sn.id === workspaceId)?.eventCount === 0;
+  // The same once the log of one was read where nobody wrote and only a setting
+  // was saved, as auto-approve is for an agent that has it on by itself.
+  const session = activeDesk?.sessions.find((sn) => sn.id === workspaceId);
+  const knownEmpty = session?.eventCount === 0 || (session?.firstPrompt === null && !chat.loading);
   const showBlockingLoading = (sessionLoading || chat.loading) && chat.isEmpty && !knownEmpty;
+
+  // Written ahead only under a conversation the person can see, and only in the
+  // app's own chats: a bot's chat runs in the bot's process.
+  const writeAhead = warmingUp && !ready && !modelOwner && (!chat.loading || knownEmpty);
 
   if (showBlockingLoading) {
     return (
@@ -301,6 +311,9 @@ export function ChatSurface({
             streamingText={searchQuery ? '' : chat.streamingText}
             streamingCommentary={chat.streamingCommentary}
             streamingReasoning={searchQuery ? '' : chat.streamingReasoning}
+            liveActivity={searchQuery ? null : chat.liveActivity}
+            waitingForApproval={waitingOnPerson}
+            connectionPhase={phase.phase}
             sending={chat.sending}
             workspaceId={workspaceId}
             hasOlder={!searchQuery && chat.hasOlder}
@@ -350,13 +363,14 @@ export function ChatSurface({
           agent={agent}
           voiceModeActive={voiceCall.active}
           ready={ready}
+          warmingUp={writeAhead}
           sending={chat.sending}
           compacting={chat.compacting}
           activeTurnId={chat.activeTurnId}
           turnSteps={turnSteps}
           workspaceId={workspaceId}
           onOpenVoiceCall={voiceCall.open}
-          onSend={(p, atts) => void chat.send(p, atts)}
+          onSend={(p, atts) => (writeAhead ? chat.sendWhenReady(p, atts) : void chat.send(p, atts))}
           onAbort={() => void chat.abort()}
           onPreviewImage={imagePreview.open}
         />

@@ -168,6 +168,46 @@ describe('resolveActiveSessionShell', () => {
   });
 });
 
+/** While a chat starts for the first time, messages can be written ahead of its runner. */
+describe('resolveActiveSessionShell, warming up', () => {
+  const warmingUp = (
+    snapshot_: ConnectionSnapshot | null,
+    over: Partial<Parameters<typeof resolveActiveSessionShell>[0]> = {},
+  ): boolean =>
+    resolveActiveSessionShell({ activeWorkspaceId: 'a', snapshot: snapshot_, lastConnected: null, ...over }).warmingUp;
+
+  it('holds from the click until the chat is connected and has told about itself', () => {
+    expect(warmingUp(null)).toBe(true);
+    expect(warmingUp(snapshot({ phase: 'spawning' } as ConnectionPhase))).toBe(true);
+    expect(warmingUp(snapshot({ phase: 'attaching', socket: '/tmp/a.sock' }))).toBe(true);
+    expect(warmingUp(snapshot(connectedPhase('a')), { sessionInfoReady: false })).toBe(true);
+    expect(warmingUp(snapshot(connectedPhase('a')), { sessionInfoReady: true })).toBe(false);
+  });
+
+  it('holds for another chat opened after the first', () => {
+    expect(warmingUp(null, { lastConnected: { workspaceId: 'b', phase: connectedPhase('b') } })).toBe(true);
+  });
+
+  it('holds for one that gave its process back, which opens like one not opened since the app started', () => {
+    const look = (snapshot_: ConnectionSnapshot | null): unknown => {
+      const { phase: _phase, ...rest } = resolveActiveSessionShell({ activeWorkspaceId: 'a', snapshot: snapshot_, lastConnected: null });
+      return rest;
+    };
+    expect(look(snapshot({ phase: 'idle' }))).toEqual(look(null));
+  });
+
+  it('is over for a chat that failed to start or lost its runner, and stays over', () => {
+    const lost = (phase: ConnectionPhase): ConnectionSnapshot => ({ ...snapshot(phase), attempts: 1 });
+    expect(warmingUp(lost({ phase: 'reconnecting', reason: 'runner disconnected', attempt: 1 }))).toBe(false);
+    expect(warmingUp(lost({ phase: 'attaching', socket: '/tmp/a.sock' }))).toBe(false);
+    expect(warmingUp(snapshot({ phase: 'failed', error: 'runner crashed' }))).toBe(false);
+  });
+
+  it('means nothing without a chat', () => {
+    expect(warmingUp(null, { activeWorkspaceId: null })).toBe(false);
+  });
+});
+
 describe('describeConnectionPhase', () => {
   it('says the runtime is starting — not reconnecting — before the first runner snapshot', () => {
     const state = resolveActiveSessionShell({

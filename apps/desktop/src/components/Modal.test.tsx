@@ -32,4 +32,16 @@ describe('Modal layout', () => {
     fireEvent.mouseDown(backdrop);
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it('never takes more room than a window narrower than itself has', () => {
+    render(
+      <Modal title="Wide" onClose={() => {}} width={560}>
+        <p>Body</p>
+      </Modal>,
+    );
+    const dialog = screen.getByRole('dialog');
+    // The dialog's max-width is a share of its column, so the column must not grow with it.
+    expect(dialog.style.maxWidth).toBe('100%');
+    expect(dialog.parentElement!.style.gridTemplateColumns).toBe('minmax(0px, 1fr)');
+  });
 });

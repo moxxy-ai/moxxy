@@ -18,6 +18,7 @@ import type {
   SurfaceInputMessage,
   SurfaceSize,
   TranscriptionResult,
+  TurnActivity,
   UserPromptAttachment,
 } from '@moxxy/sdk';
 
@@ -218,7 +219,17 @@ import type {
  * a line as one without a picture. This bump sends every older desktop through
  * the installer, so the app it falls back to reads those files too.
  */
-export const RUNNER_PROTOCOL_VERSION = 38;
+/**
+ * v39: `turn.activity` broadcasts ephemeral live turn phase and heartbeat
+ * updates (`connecting` | `thinking` | `preparing_tool` | `searching` |
+ * `writing` | `waiting_approval` | `reconnecting` | `retrying`) without
+ * writing them to the session event log (additive).
+ */
+/**
+ * v40: `session.readBackgroundOutput` reads what a command the agent runs in
+ * the background has printed (additive).
+ */
+export const RUNNER_PROTOCOL_VERSION = 40;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -281,6 +292,8 @@ export const RunnerMethod = {
    * the list without it arrives as an `info.changed`.
    */
   SessionStopBackgroundWork: 'session.stopBackgroundWork',
+  /** client->server: what a command the agent runs in the background has printed (v40). */
+  SessionReadBackgroundOutput: 'session.readBackgroundOutput',
   /** client->server: declare which resolvers this client will answer. */
   SetResolver: 'setResolver',
   /** client->server: answer an open Question the session recorded (v27). */
@@ -399,6 +412,11 @@ export const RunnerNotification = {
    * every turn of the session, so a client replaces what it showed (v23).
    */
   ComputerChanged: 'computer.changed',
+  /**
+   * Ephemeral live progress or liveness heartbeat for an in-flight turn (v39).
+   * Never persisted to the session event log.
+   */
+  TurnActivity: 'turn.activity',
 } as const;
 export type RunnerNotification = (typeof RunnerNotification)[keyof typeof RunnerNotification];
 
@@ -561,6 +579,16 @@ export interface SessionStopBackgroundWorkResult {
   readonly stopped: boolean;
 }
 
+/** Params for `session.readBackgroundOutput` (v40). */
+export interface SessionReadBackgroundOutputParams {
+  readonly workId: string;
+}
+
+/** Result of `session.readBackgroundOutput`: `null` when the agent runs no such command or does not say what it prints. */
+export interface SessionReadBackgroundOutputResult {
+  readonly output: string | null;
+}
+
 export interface ProviderSetActiveParams {
   readonly name: string;
   readonly config?: Record<string, unknown>;
@@ -695,6 +723,9 @@ export interface InfoChangedNotification {
 export interface ComputerChangedNotification {
   readonly turns: ReadonlyArray<ComputerControlSnapshot>;
 }
+export interface TurnActivityNotification {
+  readonly activity: TurnActivity;
+}
 export interface ReplayStartNotification {
   /** First seq this connection replays/streams; the mirror rebases to it. */
   readonly fromSeq: number;
@@ -815,6 +846,7 @@ export const sessionRecordExchangeParamsSchema = z
 
 export const sessionSetAutoApproveParamsSchema = z.object({ enabled: z.boolean() }).strict();
 export const sessionStopBackgroundWorkParamsSchema = z.object({ workId: z.string().min(1) }).strict();
+export const sessionReadBackgroundOutputParamsSchema = z.object({ workId: z.string().min(1) }).strict();
 
 export const providerSetActiveParamsSchema = z.object({
   name: z.string(),

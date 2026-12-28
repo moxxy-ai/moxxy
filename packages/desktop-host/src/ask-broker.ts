@@ -17,7 +17,7 @@ import type { AskRequest, AskResponse } from '@moxxy/desktop-ipc-contract';
 
 interface Pending {
   cleanup(): void;
-  readonly workspaceId: string;
+  readonly request: AskRequest;
   readonly send: (channel: 'ask.resolved', payload: { workspaceId: string; requestId: string }) => void;
   resolve(response: AskResponse): void;
 }
@@ -44,17 +44,23 @@ export function openAsk(
 ): Promise<AskResponse> {
   if (signal?.aborted) return Promise.resolve(CANCELLED);
   const requestId = `ask-${++counter}`;
+  const request: AskRequest = { ...req, requestId };
   return new Promise<AskResponse>((resolve) => {
     const abort = () => answerAsk(requestId, CANCELLED);
     pending.set(requestId, {
       cleanup: () => signal?.removeEventListener('abort', abort),
-      workspaceId: req.workspaceId,
+      request,
       send: (channel, payload) => send(channel, payload),
       resolve,
     });
     signal?.addEventListener('abort', abort, { once: true });
-    send('ask.request', { ...req, requestId });
+    send('ask.request', request);
   });
+}
+
+/** What still waits for an answer, oldest first, for a window that was not there when it was asked. */
+export function pendingAsks(): ReadonlyArray<AskRequest> {
+  return [...pending.values()].map((p) => p.request);
 }
 
 /** Resolve a parked ask with the renderer's response. No-op if unknown/stale. */
@@ -63,7 +69,7 @@ export function answerAsk(requestId: string, response: AskResponse): void {
   if (!p) return;
   pending.delete(requestId);
   p.cleanup();
-  p.send('ask.resolved', { workspaceId: p.workspaceId, requestId });
+  p.send('ask.resolved', { workspaceId: p.request.workspaceId, requestId });
   p.resolve(response);
 }
 
@@ -71,10 +77,10 @@ export function answerAsk(requestId: string, response: AskResponse): void {
  *  teardown so a half-shown prompt doesn't hang the runner. */
 export function cancelAsksFor(workspaceId: string): void {
   for (const [id, p] of pending) {
-    if (p.workspaceId === workspaceId) {
+    if (p.request.workspaceId === workspaceId) {
       pending.delete(id);
       p.cleanup();
-      p.send('ask.resolved', { workspaceId: p.workspaceId, requestId: id });
+      p.send('ask.resolved', { workspaceId, requestId: id });
       p.resolve(CANCELLED);
     }
   }

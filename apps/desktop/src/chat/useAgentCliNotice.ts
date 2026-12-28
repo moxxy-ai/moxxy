@@ -1,5 +1,5 @@
 import { agentCliFile, agentCliNotices, type AgentCliNotice, type AgentConnectionLike } from '@moxxy/chat-model';
-import { useAgentClis, usePrefs, type AgentCliJob } from '@moxxy/client-core';
+import { currentAgentCliJob, useAgentClis, usePrefs, type AgentCliJob } from '@moxxy/client-core';
 import type { AgentCliAction } from '@moxxy/desktop-ipc-contract';
 import type { AgentCliReport } from '@moxxy/sdk';
 import { pushToast } from '../notices/toast-store';
@@ -63,6 +63,24 @@ const AGENT_READY_VISIBLE_MS = 15_000;
 
 const verbOf = (action: AgentCliAction | null): string => (action === 'install' ? 'Install' : 'Update');
 
+/** A completed job can outlive its original offer. Keep the active connection first. */
+export function agentCliCards(info: AgentCliNoticeInfo, jobs: Readonly<Record<string, AgentCliJob>>) {
+  const notices = agentCliNotices(info.providers, info.activeProvider);
+  const results = info.providers.flatMap((p): AgentCliNotice[] => {
+    const job = currentAgentCliJob(p, jobs[p.name]);
+    if (!job || !p.agentCli || notices.some((n) => n.provider === p.name)) return [];
+    const text = job.error ?? job.note ?? '';
+    return [{ provider: p.name, command: p.agentCli.command, severity: 'available', action: job.retry, text }];
+  });
+  return [...notices, ...results].flatMap((notice) => {
+    const entry = info.providers.find((p) => p.name === notice.provider);
+    const report = entry?.agentCli;
+    if (!entry || !report) return [];
+    const job = currentAgentCliJob(entry, jobs[notice.provider]);
+    return [{ entry, report, notice, job }];
+  });
+}
+
 /** What the toast corner says about the agents' CLIs: the fix and, for an optional update, closing it for that version. */
 export function useAgentCliNotices(info: AgentCliNoticeInfo | null | undefined): ReadonlyArray<AgentCliNoticeView> {
   const { jobs, run, check, close } = useAgentClis();
@@ -70,19 +88,7 @@ export function useAgentCliNotices(info: AgentCliNoticeInfo | null | undefined):
   if (!info || !prefs) return [];
   const dismissed = prefs.dismissedAgentUpdates;
   const views: AgentCliNoticeView[] = [];
-  const notices = agentCliNotices(info.providers, info.activeProvider);
-  // A job and how it ended must outlast its offer, which the update itself can end.
-  const results = info.providers.flatMap((p): AgentCliNotice[] => {
-    const job = jobs[p.name];
-    if (!job || !p.agentCli || notices.some((n) => n.provider === p.name)) return [];
-    const text = job.error ?? job.note ?? '';
-    return [{ provider: p.name, command: p.agentCli.command, severity: 'available', action: job.retry, text }];
-  });
-  for (const notice of [...notices, ...results]) {
-    const entry = info.providers.find((p) => p.name === notice.provider);
-    const report = entry?.agentCli;
-    if (!entry || !report) continue;
-    const job = jobs[notice.provider];
+  for (const { entry, report, notice, job } of agentCliCards(info, jobs)) {
     const ended = job && (job.error ?? job.note) ? job : null;
     // What closing it is for: the version offered, or the one with a known problem.
     const latest = (notice.severity === 'issue' ? report.knownIssue?.version : report.latest) ?? null;

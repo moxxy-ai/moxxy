@@ -1,4 +1,5 @@
-import OpenAI from 'openai';
+import type OpenAI from 'openai';
+import type { ClientOptions } from 'openai';
 import type {
   LLMProvider,
   ModelDescriptor,
@@ -6,7 +7,8 @@ import type {
   ProviderRequest,
   StopReason,
 } from '@moxxy/sdk';
-import { assertDefined, estimateTextTokens, toFriendlyError } from '@moxxy/sdk';
+import { assertDefined, estimateTextTokens, loadOnce, toFriendlyError } from '@moxxy/sdk';
+import { loadOpenAI } from './library.js';
 import { toOpenAIMessages, toOpenAITools } from './translate.js';
 import { isResponsesRouteMissing, openResponses, readResponses, responsesError } from './responses.js';
 
@@ -113,10 +115,26 @@ function isOpenAIAddress(baseURL: string | undefined): boolean {
   }
 }
 
+/**
+ * One client for a provider's whole life, built once the library is in. The
+ * library starts loading here, when a model is picked, so it is usually ready
+ * by the first message; a message sent sooner waits for the same load.
+ */
+function openAIConnection(options: ClientOptions): () => Promise<OpenAI> {
+  if (!options.apiKey) throw new Error('No OpenAI API key is set.');
+  const connect = loadOnce(async () => {
+    const { default: Client } = await loadOpenAI();
+    return new Client(options);
+  });
+  // Nobody is waiting yet: the message that needs it reports a failure.
+  connect().catch(() => undefined);
+  return connect;
+}
+
 export class OpenAIProvider implements LLMProvider {
   readonly name: string;
   readonly models: ReadonlyArray<ModelDescriptor>;
-  private readonly client: OpenAI;
+  private readonly connect: () => Promise<OpenAI>;
   private readonly defaultModel: string;
   /** `auto` tries Responses once and settles on whichever route works. */
   private api: 'responses' | 'chat-completions' | 'auto';
@@ -125,25 +143,34 @@ export class OpenAIProvider implements LLMProvider {
     this.name = config.name ?? 'openai';
     this.api = config.api ?? (this.name === 'openai' && isOpenAIAddress(config.baseURL) ? 'responses' : 'auto');
     this.models = config.models ?? openAIModels;
-    this.client =
-      config.client ??
-      new OpenAI({
-        apiKey: config.apiKey ?? process.env.OPENAI_API_KEY,
-        ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-        // Bound the worst case of a connection that opens but never streams.
-        timeout: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}),
-      });
+    const own = config.client;
+    this.connect = own
+      ? async () => own
+      : openAIConnection({
+          apiKey: config.apiKey ?? process.env.OPENAI_API_KEY,
+          ...(config.baseURL ? { baseURL: config.baseURL } : {}),
+          // Bound the worst case of a connection that opens but never streams.
+          timeout: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}),
+        });
     this.defaultModel = config.defaultModel ?? 'gpt-5.6-luna';
   }
 
   async *stream(req: ProviderRequest): AsyncIterable<ProviderEvent> {
+    let client: OpenAI;
+    try {
+      client = await this.connect();
+    } catch (error) {
+      yield { type: 'message_start', model: req.model || this.defaultModel };
+      yield { type: 'error', ...toFriendlyError(error, { provider: this.name }) };
+      return;
+    }
     if (this.api !== 'chat-completions') {
       const model = req.model || this.defaultModel;
       let stream: Awaited<ReturnType<typeof openResponses>> | undefined;
       let failure: unknown;
       try {
-        stream = await openResponses(this.client, req, model, this.name);
+        stream = await openResponses(client, req, model, this.name);
       } catch (error) {
         failure = error;
       }
@@ -153,7 +180,7 @@ export class OpenAIProvider implements LLMProvider {
         yield* readResponses(stream, req, this.name);
         return;
       }
-      if (this.api === 'auto' && !req.signal?.aborted && isResponsesRouteMissing(failure)) {
+      if (this.api === 'auto' && !req.signal?.aborted && (await isResponsesRouteMissing(failure))) {
         // This server has no Responses route: answer the same request over
         // Chat Completions below, and go there directly from now on.
         this.api = 'chat-completions';
@@ -240,7 +267,7 @@ export class OpenAIProvider implements LLMProvider {
 
     let stream: AsyncIterable<unknown>;
     try {
-      stream = (await this.client.chat.completions.create(
+      stream = (await client.chat.completions.create(
         params,
         // Pass the AbortSignal into the SDK request options so cancelling
         // mid-stream tears down the underlying HTTP request instead of just

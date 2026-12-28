@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { promises as fs, type BigIntStats } from 'node:fs';
 import * as path from 'node:path';
 import { compareSemver, z } from '@moxxy/sdk';
 import { writeFileAtomic } from '@moxxy/sdk/server';
 import { readBoundedFile } from './bounded-read.js';
+import { FileDigests } from './file-digests.js';
 import { applyComputerLedgers, computerLedgerSchema, prepareComputerLedgers, type ComputerLedger } from './computer-update-ledger.js';
 
 const pluginName = '@moxxy/plugin-computer-control';
@@ -74,11 +75,20 @@ async function exists(file: string): Promise<boolean> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
 
-/** How many files are read at once while hashing a tree. An update hashes
- *  the same few thousand files several times over; one read at a time made
- *  that the longest part of installing it. */
+/** How many files are read at once while hashing a tree. */
 const HASH_READS = 8;
 const TREE_BYTES_LIMIT = 512_000_000;
+
+/** An update hashes the same few thousand files several times over, before and
+ *  after each step. Every pass walks the whole tree and looks at every file,
+ *  but reads only the ones that changed since they were last read, as an
+ *  antivirus may go through every read. */
+const digests = new FileDigests();
+
+/** Once an update is over, nothing asks about its files again. */
+export function forgetTreeHashes(): void {
+  digests.clear();
+}
 
 /** Regular files only: never follow user-scope symlinks into unrelated data.
  *  The records are in the walk's order, so the hash does not depend on which
@@ -86,23 +96,27 @@ const TREE_BYTES_LIMIT = 512_000_000;
 export async function computerTreeHash(directory: string): Promise<string | null> {
   if (!await exists(directory)) return null;
   const records: Array<[string,string]> = [];
-  const unread: Array<{ readonly record: [string,string]; readonly file: string }> = [];
+  const unread: Array<{ readonly record: [string,string]; readonly file: string; readonly stat: BigIntStats }> = [];
+  let files = 0, bytes = 0;
   async function walk(file: string, relative: string): Promise<void> {
-    const stat = await fs.lstat(file);
+    const stat = await fs.lstat(file,{bigint:true});
     if (stat.isSymbolicLink()) throw new Error('Computer Use update refuses symbolic links');
     if (stat.isDirectory()) {
       records.push([relative+'/', 'directory']);
       const names = (await fs.readdir(file)).sort();
       for (const name of names) await walk(path.join(file,name), relative ? relative+'/'+name : name);
     } else {
-      if (!stat.isFile() || unread.length >= 20000) throw new Error('Computer Use package exceeds update limits');
-      const record: [string,string] = [relative,''];
+      if (!stat.isFile() || ++files > 20000) throw new Error('Computer Use package exceeds update limits');
+      const known = digests.get(stat);
+      const record: [string,string] = [relative,known ?? ''];
       records.push(record);
-      unread.push({record,file});
+      if (known === undefined) unread.push({record,file,stat});
+      else bytes += Number(stat.size);
     }
   }
   await walk(directory,'');
-  let bytes = 0, next = 0, failed = false;
+  if (bytes > TREE_BYTES_LIMIT) throw new Error('Computer Use package exceeds update limits');
+  let next = 0, failed = false;
   async function read(): Promise<void> {
     while (!failed) {
       const entry = unread[next++];
@@ -113,6 +127,7 @@ export async function computerTreeHash(directory: string): Promise<string | null
         bytes += content.length;
         if (bytes > TREE_BYTES_LIMIT) throw new Error('Computer Use package exceeds update limits');
         entry.record[1]=createHash('sha256').update(content).digest('hex');
+        digests.set(entry.stat,entry.record[1]);
       } catch (error) { failed = true; throw error; }
     }
   }

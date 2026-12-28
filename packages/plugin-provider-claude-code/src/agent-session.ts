@@ -4,12 +4,14 @@ import type { AgentScheduledWakeup, AgentStepEvent, AgentStepHost, AgentStepRequ
 import {
   Inbox,
   agentModeFor,
+  commandOutput,
   earlierConversationNote,
   idleToolsHandler,
   moxxyToolsHandler,
   resumeAgentSession,
   sameToolNames,
   skillsForAgent,
+  skillsLeftToAgent,
   startMoxxyMcpServer,
   type AgentMode,
   type LiveSession,
@@ -26,7 +28,7 @@ import {
   type AgentMcpServer,
 } from '@moxxy/agent-connection-kit';
 import { claudeHiddenRules, claudeMcpServers, claudeServerRule, loadClaudeSpellings, rememberClaudeServers } from './claude-mcp-sources.js';
-import { isContextWindowSize } from '@moxxy/sdk';
+import { isContextWindowSize, waitUpTo } from '@moxxy/sdk';
 import { fromClaudeQuestions, toClaudeAnswers } from './questions.js';
 import type {
   ClaudeAgentSdk,
@@ -108,6 +110,14 @@ export function runsWithoutAsking(mode: ClaudePermissionMode | undefined): boole
   return mode === 'bypassPermissions' || mode === 'auto';
 }
 
+/** Older Claude models (4.5 and earlier) reject adaptive thinking options. */
+const NO_ADAPTIVE_THINKING = /^claude-(?:3\b|(?:opus|sonnet|haiku)-4(?:-[0-5])?(?:-\d{8})?(?:$|\[))/i;
+
+/** Whether `model` supports adaptive thinking with summarized display in Claude Agent SDK. */
+export function supportsAdaptiveThinking(model: string): boolean {
+  return !NO_ADAPTIVE_THINKING.test(model.trim());
+}
+
 /**
  * The permission mode a new Claude starts in; `undefined` keeps the mode from
  * the person's Claude settings. `ownMode` is that mode when the conversation
@@ -144,6 +154,8 @@ type Item =
   | { readonly kind: 'moxxy-tool'; readonly call: AgentToolCall; readonly resolve: (outcome: AgentToolOutcome) => void };
 
 const NOT_IN_A_TURN = 'Nobody is in the Moxxy conversation right now to answer this.';
+/** Claude's tools that set it to come back to the session (`/loop` uses them too). */
+const COMES_BACK_TOOLS: ReadonlySet<string> = new Set(['ScheduleWakeup', 'CronCreate']);
 const NO_RULES_YET = 'Moxxy could not check this call against its rules: no turn has run in this conversation yet.';
 /** Moxxy's record of the conversation goes first, on its own (and `/goal` must start the person's message). */
 /** Claude Code reads `.claude/skills` itself (project and home), never `.agents/skills`. */
@@ -151,6 +163,10 @@ const CLAUDE_SKILL_FOLDERS = ['claude'] as const;
 const READ_ONLY_REPLY = 'Reply with OK only: the person\'s message follows next.';
 class SessionGone extends Error {}
 const MAX_STDERR = 2048;
+/** How long Claude gets to answer that it ends the commands it runs, as its conversation closes. */
+const ANSWERS_STOP_WITHIN_MS = 500;
+/** How long it gets after that to have ended them, and itself. */
+const ENDS_WITHIN_MS = 1_000;
 /** Where Claude's plan mode keeps the plan it writes: `~/.claude/plans/<name>.md`. */
 const PLAN_FILE = /[\\/]\.claude[\\/]plans[\\/][^\\/]+\.md$/;
 
@@ -177,17 +193,25 @@ export class ClaudeAgentSession implements LiveSession {
   private readonly input = new Inbox<ClaudeUserMessage | null>();
   private readonly inbox = new Inbox<Item>();
   private readonly query: ClaudeQuery;
+  /** Claude is gone. */
+  private readonly ended: Promise<void>;
   private alive = true;
   private closed = false;
   private inTurn = false;
+  /** The running turn's Stop. */
+  private stop: AbortSignal | undefined;
   /** This turn handed Claude's plan to the plan card through ExitPlanMode. */
   private planHandedOver = false;
   /** A turn ended before Claude's `result` (its reader stopped early); the next turn waits it out. */
   private owesResult = false;
+  /** Claude was told to stop something since the person's last message: it may still be ending a command. */
+  private endsCommands = false;
   /** Claude took up a turn by itself and no Moxxy turn has read it yet. */
   private agentTurnPending = false;
   /** When Claude set itself to come back, as its last `Stop` said. */
   private wakeups: AgentScheduledWakeup[] = [];
+  /** Claude set itself a time to come back and no `Stop` has said when (it was stopped, or is too old to say). */
+  private wakeupUnsaid = false;
   /** Claude's tasks by id, named as they started, to say which one finished. */
   private readonly taskNames = new Map<string, string>();
   /** The task whose end Claude takes up next, once it finished in the background. */
@@ -255,6 +279,7 @@ export class ClaudeAgentSession implements LiveSession {
         cwd: settings.cwd,
         model: settings.model,
         ...(settings.effort ? { effort: settings.effort } : {}),
+        ...(supportsAdaptiveThinking(settings.model) ? { thinking: { type: 'adaptive', display: 'summarized' } } : {}),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         ...(settings.executable ? { pathToClaudeCodeExecutable: settings.executable } : {}),
         ...(settings.permissionMode ? { permissionMode: settings.permissionMode } : {}),
@@ -276,7 +301,7 @@ export class ClaudeAgentSession implements LiveSession {
         },
       },
     });
-    void this.pump();
+    this.ended = this.pump();
   }
 
   get isAlive(): boolean {
@@ -284,11 +309,12 @@ export class ClaudeAgentSession implements LiveSession {
   }
 
   /** Whether this Claude was started with what the turn needs (settings a running Claude cannot change). */
-  fits(settings: Pick<ClaudeSessionSettings, 'effort' | 'executable' | 'cwd'>): boolean {
+  fits(settings: Pick<ClaudeSessionSettings, 'effort' | 'executable' | 'cwd'> & { readonly model?: string }): boolean {
     return (
       settings.effort === this.settings.effort &&
       settings.executable === this.settings.executable &&
-      settings.cwd === this.settings.cwd
+      settings.cwd === this.settings.cwd &&
+      (settings.model === undefined || supportsAdaptiveThinking(settings.model) === supportsAdaptiveThinking(this.settings.model))
     );
   }
 
@@ -300,7 +326,8 @@ export class ClaudeAgentSession implements LiveSession {
     this.inTurn = true;
     this.lastHost = req.host;
     this.switchedOn = req.autoApprove;
-    const interrupt = () => void this.query.interrupt().catch(() => undefined);
+    this.stop = req.signal;
+    const interrupt = () => this.interrupt();
     req.signal.addEventListener('abort', interrupt, { once: true });
     const all = await this.lentTools(toolsLentToClaude(req.allTools ?? req.tools));
     if (!sameToolNames(all, this.listed)) this.listed = all;
@@ -311,7 +338,7 @@ export class ClaudeAgentSession implements LiveSession {
           this.listed,
           { runTool: (call) => new Promise((resolve) => this.inbox.push({ kind: 'moxxy-tool', call, resolve })) },
           this.offered,
-          LENT_AS,
+          { ...LENT_AS, leftToAgent: skillsLeftToAgent(req.skills ?? [], toolNames(this.listed), this.offered) },
         ),
       );
       // The conversation gained or lost a tool or a skill since Claude read the list: it reads it again on this notice.
@@ -335,6 +362,7 @@ export class ClaudeAgentSession implements LiveSession {
       let planFile: string | undefined;
       for (;;) {
         const item = await this.inbox.next();
+        this.interruptIfStopped(item);
         if (item.kind === 'ended') {
           yield* translator.finish();
           yield this.endedError(item.error);
@@ -379,6 +407,9 @@ export class ClaudeAgentSession implements LiveSession {
             }
             yield event;
           }
+          // Whatever Claude sends says it is there, also what shows nothing in the chat (a command's progress, a helper's
+          // thoughts). Said last: nothing may come between a mode loosened elsewhere and setting it back.
+          yield { type: 'activity' };
           continue;
         }
         yield* this.handle(item, req, translator, mode);
@@ -395,6 +426,7 @@ export class ClaudeAgentSession implements LiveSession {
       }
     } finally {
       req.signal.removeEventListener('abort', interrupt);
+      this.stop = undefined;
       this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, LENT_AS));
       this.inTurn = false;
       this.dismissQueued();
@@ -405,20 +437,51 @@ export class ClaudeAgentSession implements LiveSession {
   async stopWork(workId: string): Promise<boolean> {
     const task = this.background.taskOf(workId);
     if (task === undefined || !this.alive) return false;
+    this.endsCommands = true;
     await this.query.stopTask(task);
     return true;
   }
 
+  /** What a command Claude runs in the background has printed; `null` when Claude runs none such or refuses to say. */
+  async readOutput(workId: string): Promise<string | null> {
+    const task = this.background.taskOf(workId);
+    if (task === undefined || !this.alive) return null;
+    const printed = await this.query.getTaskOutput?.(task).catch(() => undefined);
+    return printed ? commandOutput(printed.output, printed.truncated) : null;
+  }
+
+  /** What Claude still does, or set itself to do, with no Moxxy turn running. */
+  inUse(): string | undefined {
+    if (!this.alive) return undefined;
+    if (this.owesResult || this.agentTurnPending) return 'its agent is in a turn';
+    if (this.background.running) return 'its agent works in the background';
+    return this.wakeupUnsaid || this.wakeups.length > 0 ? 'its agent set itself to come back' : undefined;
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
-    this.closed = true;
-    this.alive = false;
+    const commandsEnded = this.alive ? this.endCommands() : undefined;
     // Claude's background work ends with it.
     this.report(this.background.stopped());
+    this.closed = true;
+    this.alive = false;
+    await commandsEnded;
     this.input.push(null);
     this.query.close();
     this.dismissQueued();
     await this.mcp.close();
+    // Claude says that it ends a command before the command is gone. Windows ends Claude with the process that
+    // started it, and the command would go on; elsewhere Claude goes on until it has ended the command.
+    if (this.endsCommands && process.platform === 'win32') await waitUpTo(ENDS_WITHIN_MS, this.ended);
+  }
+
+  /** Have Claude end the commands it runs, in its turn and in the background, as Stop does. */
+  private async endCommands(): Promise<void> {
+    const working = this.owesResult || this.agentTurnPending;
+    const asked = [...(working ? [this.query.interrupt()] : []), ...this.background.tasksRunning.map((task) => this.query.stopTask(task))];
+    if (asked.length === 0) return;
+    this.endsCommands = true;
+    await waitUpTo(ANSWERS_STOP_WITHIN_MS, Promise.allSettled(asked));
   }
 
   /** What Claude asked of Moxxy, answered in order with the turn's host. */
@@ -562,6 +625,7 @@ export class ClaudeAgentSession implements LiveSession {
     this.send(text);
     for (;;) {
       const item = await this.inbox.next();
+      this.interruptIfStopped(item);
       if (item.kind === 'ended') return;
       if (item.kind !== 'message') {
         refuse(item);
@@ -573,6 +637,21 @@ export class ClaudeAgentSession implements LiveSession {
       }
       onMessage?.(item.message);
     }
+  }
+
+  /**
+   * Stop interrupts what Claude is doing at that moment: pressed before the person's message went out (Claude still
+   * starting, or reading the record of what it missed), it left that message to run with nothing to end it. So Claude
+   * is interrupted as it takes a message up after Stop. The message is still sent: as after any Stop, Claude knows
+   * what the person had asked. Not a wait of its own, so nothing comes between a mode loosened elsewhere and setting it back.
+   */
+  private interruptIfStopped(item: Item): void {
+    if (this.stop?.aborted && item.kind === 'message' && isInit(item.message)) this.interrupt();
+  }
+
+  private interrupt(): void {
+    this.endsCommands = true;
+    void this.query.interrupt().catch(() => undefined);
   }
 
   /** Wait out the result of a turn whose reader stopped early, so it does not leak into this one. */
@@ -591,6 +670,7 @@ export class ClaudeAgentSession implements LiveSession {
 
   private send(content: ClaudeUserContent): void {
     this.owesResult = true;
+    this.endsCommands = false;
     this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' } });
   }
 
@@ -645,7 +725,10 @@ export class ClaudeAgentSession implements LiveSession {
   /** Claude ended a turn: what it set itself to come back for is said again, whenever it changed. */
   private async onStop(input: ClaudeStopInput): Promise<Record<string, never>> {
     // An older Claude does not say; nothing is listed rather than a guess.
-    if (input.session_crons) this.setWakeups(wakeupsOf(input.session_crons, Date.now()));
+    if (input.session_crons) {
+      this.wakeupUnsaid = false;
+      this.setWakeups(wakeupsOf(input.session_crons, Date.now()));
+    }
     return {};
   }
 
@@ -657,6 +740,7 @@ export class ClaudeAgentSession implements LiveSession {
 
   private onPreToolUse(name: string, input: unknown, callId: string, inSubagent: boolean): Promise<ClaudePreToolUseOutput> {
     if (name.startsWith(MOXXY_TOOL_PREFIX)) return Promise.resolve({});
+    if (COMES_BACK_TOOLS.has(name)) this.wakeupUnsaid = true;
     if (!this.inTurn) return this.checkRulesBetweenTurns(name, input, callId);
     return new Promise((resolve) => this.inbox.push({ kind: 'hook', callId, name, input, inSubagent, resolve }));
   }
@@ -698,7 +782,7 @@ export class ClaudeAgentSession implements LiveSession {
   }
 
   private report(events: ReadonlyArray<AgentStepEvent>): void {
-    if (events.length > 0) this.settings.onActivity?.(events);
+    if (events.length > 0 && !this.closed) this.settings.onActivity?.(events);
   }
 
   /**

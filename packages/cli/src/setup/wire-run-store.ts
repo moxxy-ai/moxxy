@@ -192,6 +192,8 @@ function globBaseDir(glob: string, cwd: string): string {
 export interface WorkflowTriggerWiring {
   /** (Re)sync schedule triggers + rebuild fs watchers. Idempotent. */
   syncSchedules: (deletedName?: string) => Promise<void>;
+  /** Why this process is needed for a workflow right now, if it is. */
+  inUse: () => string | undefined;
   /** Tear down the afterWorkflow subscription + all fs watchers. */
   stop: () => void;
 }
@@ -232,6 +234,8 @@ export function wireWorkflowTriggers(args: {
   const { session, store, scheduleStore, runner, fireLock, thisRunnerSessionId, logger } = args;
 
   const watchers: FSWatcher[] = [];
+  // Another folder's process may claim such a schedule, but only one of this folder can run it.
+  let folderSchedule = false;
   // Workflows whose afterWorkflow auto-refire is statically disabled because
   // they sit on a trigger cycle (recomputed on every syncSchedules).
   const cyclicTriggers = new Set<string>();
@@ -360,6 +364,9 @@ export function wireWorkflowTriggers(args: {
       warned: warnedCycles,
       ...(logger ? { logger } : {}),
     });
+    folderSchedule = all.some(
+      ({ scope, workflow }) => scope === 'project' && workflow.enabled && workflow.on?.schedule !== undefined,
+    );
     for (const { workflow } of all) {
       // One malformed schedule must not abort the sync of every other
       // workflow: the schema accepts `runAt` as an arbitrary string and `cron`
@@ -483,6 +490,11 @@ export function wireWorkflowTriggers(args: {
 
   return {
     syncSchedules,
+    inUse: () => {
+      if (runner.busy) return 'a workflow runs';
+      if (watchers.length > 0) return 'a workflow waits for a file to change';
+      return folderSchedule ? 'a workflow of this folder has a schedule' : undefined;
+    },
     stop: () => {
       unsubscribe();
       for (const w of watchers.splice(0)) w.close();

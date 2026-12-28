@@ -30,7 +30,7 @@ import {
   type Skill,
 } from '@moxxy/sdk';
 import { collectTurn, type Session } from '@moxxy/core';
-import { FakeAgentProvider, createFakeSession } from '@moxxy/testing';
+import { FakeAgentProvider, FakeProvider, createFakeSession } from '@moxxy/testing';
 import { defaultModePlugin } from './index.js';
 
 function sessionWith(provider: FakeAgentProvider): Session {
@@ -86,6 +86,54 @@ describe('an agent connection turn', () => {
       }),
     );
     expect(events).toContainEqual(expect.objectContaining({ type: 'provider_response', inputTokens: 10, outputTokens: 5 }));
+  });
+
+  it('opens a new request where the agent writes its answer again after a failed one', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'activity', phase: 'retrying' };
+      yield { type: 'text_delta', delta: 'The old ' };
+      yield { type: 'activity', phase: 'reconnecting' };
+      yield { type: 'activity', phase: 'reconnecting' };
+      yield { type: 'text_delta', delta: 'The new ' };
+      yield { type: 'text_delta', delta: 'answer.' };
+      yield { type: 'message', text: 'The new answer.', stopReason: 'tool_use' };
+      yield { type: 'activity', phase: 'retrying' };
+      yield { type: 'text_delta', delta: 'Done.' };
+      yield { type: 'message', text: 'Done.' };
+    });
+    const session = sessionWith(provider);
+
+    const events = await collectTurn(session, 'Tell me');
+
+    // Only where words were thrown away: a retry before any words, or after a finished message, writes nothing again.
+    expect(types(events).filter((type) => ['provider_request', 'assistant_chunk', 'assistant_message'].includes(type))).toEqual([
+      'provider_request',
+      'assistant_chunk',
+      'provider_request',
+      'assistant_chunk',
+      'assistant_chunk',
+      'assistant_message',
+      'assistant_chunk',
+      'assistant_message',
+    ]);
+    await session.close();
+  });
+
+  it('sets the words of a failed request aside also when the agent goes on with a tool instead', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'text_delta', delta: 'The old ' };
+      yield { type: 'activity', phase: 'retrying' };
+      yield { type: 'tool_call', callId: 'c1', name: 'Read', input: { file_path: 'a.ts' } };
+      yield { type: 'tool_result', callId: 'c1', ok: true, output: 'ok' };
+      yield { type: 'message', text: 'Done.' };
+    });
+    const session = sessionWith(provider);
+
+    const events = types(await collectTurn(session, 'Tell me'));
+
+    expect(events.lastIndexOf('provider_request')).toBeGreaterThan(events.indexOf('assistant_chunk'));
+    expect(events.lastIndexOf('provider_request')).toBeLessThan(events.indexOf('tool_call_requested'));
+    await session.close();
   });
 
   it('hands fast mode to the agent, which runs it on its own faster tier', async () => {
@@ -233,6 +281,72 @@ describe('an agent connection turn', () => {
     expect(events).toContainEqual(
       expect.objectContaining({ type: 'tool_call_denied', callId: 'toolu_9', decidedBy: 'resolver' }),
     );
+  });
+
+  it("asks about the agent's own tool in the agent's words, never in those of a Moxxy tool with the same name", async () => {
+    const run = { name: 'Bash', input: { command: 'pnpm test' } };
+    const provider = new FakeAgentProvider(async function* (req) {
+      await req.host.approve({ callId: 'own_1', ...run });
+      await req.host.approve({ callId: 'own_2', ...run, description: 'Run the tests' });
+      await req.host.runTool({ callId: 'mcp_1', ...run });
+      yield { type: 'message', text: 'ok' };
+    });
+    const session = sessionWith(provider);
+    session.tools.register(
+      defineTool({
+        name: 'Bash',
+        description: 'Moxxy runs a command',
+        inputSchema: z.object({ command: z.string() }),
+        handler: async () => 'ran',
+      }),
+    );
+    const described: Array<string | undefined> = [];
+    session.setPermissionResolver({
+      name: 'remember-descriptions',
+      check: async (_call, ctx) => {
+        described.push(ctx.toolDescription);
+        return { mode: 'allow' };
+      },
+    });
+
+    await collectTurn(session, 'run the tests');
+
+    expect(described).toEqual([undefined, 'Run the tests', 'Moxxy runs a command']);
+    await session.close();
+  });
+
+  it("asks about the agent's own tool also where a Moxxy tool of that name may run without asking", async () => {
+    const provider = new FakeAgentProvider(async function* (req) {
+      await req.host.approve({ callId: 'own_1', name: 'Grep', input: { pattern: 'root', path: '/etc' } });
+      await req.host.approve({ callId: 'own_2', name: 'Read', input: { file_path: '.' } });
+      await req.host.runTool({ callId: 'mcp_1', name: 'Grep', input: { pattern: 'root' } });
+      yield { type: 'message', text: 'ok' };
+    });
+    const session = sessionWith(provider);
+    for (const [name, key] of [['Grep', 'cwd'], ['Read', 'file_path']] as const) {
+      session.tools.register(
+        defineTool({
+          name,
+          description: 'Moxxy reads inside the workspace',
+          inputSchema: z.object({}).passthrough(),
+          permission: { action: 'allow', workspace: { pathInputs: [{ key, defaultToWorkspace: true }] } },
+          handler: async () => 'read',
+        }),
+      );
+    }
+    const asked: string[] = [];
+    session.setPermissionResolver({
+      name: 'remember-calls',
+      check: async (call) => {
+        asked.push(String(call.callId));
+        return { mode: 'allow' };
+      },
+    });
+
+    await collectTurn(session, 'look around');
+
+    expect(asked).toEqual(['own_1', 'own_2']);
+    await session.close();
   });
 
   it('only consults hooks and standing rules when the agent asks for a policy check', async () => {
@@ -839,6 +953,17 @@ describe("the agent's work in the background", () => {
     expect(await session.stopBackgroundWork('b1')).toBe(true);
     expect(await session.stopBackgroundWork('b1')).toBe(false);
     expect(provider.stopped).toEqual([{ sessionId: String(session.id), workId: 'b1' }, { sessionId: String(session.id), workId: 'b1' }]);
+  });
+
+  it('says what a command prints as the agent that runs it says, and nothing without such an agent', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'message', text: 'ok' };
+    });
+    provider.printed.set('b1', 'ready\n');
+
+    expect(await sessionWith(provider).readBackgroundOutput('b1')).toBe('ready\n');
+    expect(await sessionWith(provider).readBackgroundOutput('gone')).toBeNull();
+    expect(await createFakeSession({ provider: new FakeProvider({ script: [] }) }).readBackgroundOutput('b1')).toBeNull();
   });
 });
 

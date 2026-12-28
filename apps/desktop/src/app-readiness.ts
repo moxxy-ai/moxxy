@@ -11,6 +11,9 @@ export interface ActiveSessionShell {
   readonly phase: ConnectionPhase;
   readonly connected: boolean;
   readonly sessionLoading: boolean;
+  /** The chat's first start is under way. Over for good once a start failed
+   *  or a running chat lost its runner: that is a repair, not a start. */
+  readonly warmingUp: boolean;
 }
 
 // Both stand in for a runner snapshot that has not arrived yet. `attempt: 0`
@@ -78,20 +81,23 @@ export function resolveActiveSessionShell({
       phase: { phase: 'idle' },
       connected: false,
       sessionLoading: false,
+      warmingUp: false,
     };
   }
 
   if (snapshot) {
     const connected = snapshot.phase.phase === 'connected';
+    const sessionLoading = isSessionFeatureLoading({
+      workspaceId: activeWorkspaceId,
+      phase: snapshot.phase,
+      sessionInfoReady,
+    });
     return {
       needsInitialSplash: false,
       phase: snapshot.phase,
       connected,
-      sessionLoading: isSessionFeatureLoading({
-        workspaceId: activeWorkspaceId,
-        phase: snapshot.phase,
-        sessionInfoReady,
-      }),
+      sessionLoading,
+      warmingUp: sessionLoading && snapshot.attempts === 0,
     };
   }
 
@@ -101,6 +107,7 @@ export function resolveActiveSessionShell({
       phase: lastConnected.phase,
       connected: true,
       sessionLoading: false,
+      warmingUp: false,
     };
   }
 
@@ -110,6 +117,7 @@ export function resolveActiveSessionShell({
       phase: SELECTED_SESSION_LOADING_PHASE,
       connected: false,
       sessionLoading: true,
+      warmingUp: true,
     };
   }
 
@@ -121,6 +129,7 @@ export function resolveActiveSessionShell({
     phase: FIRST_RUNNER_STARTING_PHASE,
     connected: false,
     sessionLoading: true,
+    warmingUp: true,
   };
 }
 

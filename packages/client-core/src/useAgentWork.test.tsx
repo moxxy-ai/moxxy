@@ -26,14 +26,14 @@ function pluginEvent(pluginId: string, subtype: string, payload: Record<string, 
 const listed = (...work: AgentBackgroundWork[]) => pluginEvent('@moxxy/agent-connection', 'background_work', { provider: 'claude-code', work });
 const server: AgentBackgroundWork = { id: 'b1', kind: 'command', label: 'npm run dev' };
 
-function host(running: ReadonlyArray<AgentBackgroundWork>) {
+function host(running: ReadonlyArray<AgentBackgroundWork>, stop: () => Promise<boolean> = async () => true) {
   const calls: Array<[string, unknown]> = [];
   const state = { running, infoChanged: null as ((p: { workspaceId: string }) => void) | null };
   const api = {
     invoke: async (cmd: string, args: unknown) => {
       calls.push([cmd, args]);
       if (cmd === 'session.info') return { backgroundWork: state.running };
-      if (cmd === 'session.stopBackgroundWork') return true;
+      if (cmd === 'session.stopBackgroundWork') return stop();
       return undefined;
     },
     subscribe: (event: string, fn: (p: { workspaceId: string }) => void) => {
@@ -101,8 +101,56 @@ describe('useAgentWork', () => {
 
     expect(h.calls).toContainEqual(['session.stopBackgroundWork', { workspaceId: id, workId: 'b1' }]);
     expect(result.current.stopping.has('b1')).toBe(true);
+    expect(result.current.stopFailed).toEqual(new Set());
     act(() => h.change(id, []));
     await waitFor(() => expect(result.current.stopping.has('b1')).toBe(false));
+  });
+
+  it.each<[string, () => Promise<boolean>]>([
+    ['says it could not', async () => false],
+    ['cannot be asked', async () => Promise.reject(new Error('no runner'))],
+  ])('marks a work as not stopped when the host %s, until Stop is pressed again or the work ends', async (_how, refuse) => {
+    const id = ws();
+    let stop = refuse;
+    const h = host([server], () => stop());
+    chatStore.dispatch(id, { type: 'event', event: listed(server) });
+    const { result } = renderHook(() => useAgentWork(id));
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+
+    await act(async () => {
+      expect(await result.current.stop('b1')).toBe(false);
+    });
+    expect(result.current.stopFailed).toEqual(new Set(['b1']));
+    expect(result.current.stopping).toEqual(new Set());
+
+    let answer: (stopped: boolean) => void = () => undefined;
+    stop = () => new Promise((resolve) => (answer = resolve));
+    act(() => void result.current.stop('b1'));
+    expect(result.current.stopFailed).toEqual(new Set());
+    expect(result.current.stopping).toEqual(new Set(['b1']));
+    await act(async () => answer(false));
+    expect(result.current.stopFailed).toEqual(new Set(['b1']));
+
+    act(() => h.change(id, []));
+    await waitFor(() => expect(result.current.stopFailed).toEqual(new Set()));
+  });
+
+  it('keeps a failed Stop to its own work and conversation, also when the answer comes after a switch', async () => {
+    const [here, there] = [ws(), ws()];
+    let answer: (stopped: boolean) => void = () => undefined;
+    host([server, { ...server, id: 'b2' }], () => new Promise((resolve) => (answer = resolve)));
+    const { result, rerender } = renderHook(({ id }) => useAgentWork(id), { initialProps: { id: here } });
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+
+    act(() => void result.current.stop('b1'));
+    rerender({ id: there });
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    expect(result.current.stopping).toEqual(new Set());
+    await act(async () => answer(false));
+    expect(result.current.stopFailed).toEqual(new Set());
+
+    rerender({ id: here });
+    await waitFor(() => expect(result.current.stopFailed).toEqual(new Set(['b1'])));
   });
 
   it('picks the work another part of the window asks to show, and tells the window to open the panel', async () => {

@@ -115,6 +115,10 @@ export class TurnRenderer {
       case 'assistant_chunk':
         this.chunks.push(event.delta);
         break;
+      case 'provider_request':
+        // A new request writes its reply from the start: words still unfinished are those of one that failed.
+        this.chunks = [];
+        break;
       case 'assistant_message':
         this.finalAssistant = event.content;
         this.chunks = [];

@@ -122,8 +122,12 @@ export class FakeQuery implements ClaudeQuery {
   readonly modelChanges: string[] = [];
   interrupts = 0;
   closed = false;
+  /** What Claude still does once it is closed (ending a command); it ends after that. */
+  lastWork: Promise<void> = Promise.resolve();
   /** The tasks `stopTask` was asked to stop, in order. */
   readonly stoppedTasks: string[] = [];
+  /** What each task has printed, as `getTaskOutput` answers it: the last 8 KB, colour codes included. */
+  readonly taskOutputs = new Map<string, { readonly output: string; readonly truncated: boolean }>();
   permissionMode: ClaudePermissionMode;
   /** Moxxy's tools as Claude read them: once as it starts, and again on a list-changed notice. */
   moxxyTools: ReadonlyArray<string> = [];
@@ -202,6 +206,7 @@ export class FakeQuery implements ClaudeQuery {
       }
     } finally {
       await this.mcp?.close();
+      await this.lastWork;
     }
   }
 
@@ -250,13 +255,21 @@ export class FakeQuery implements ClaudeQuery {
   }
 
   async interrupt(): Promise<unknown> {
+    if (this.closed) throw new Error('Query closed before response received');
     this.interrupts += 1;
     this.stop.abort();
     return undefined;
   }
 
   async stopTask(taskId: string): Promise<void> {
+    if (this.closed) throw new Error('Query closed before response received');
     this.stoppedTasks.push(taskId);
+  }
+
+  async getTaskOutput(taskId: string): Promise<{ output: string; truncated: boolean }> {
+    const printed = this.taskOutputs.get(taskId);
+    if (!printed) throw new Error(`No task found with ID: ${taskId}`);
+    return printed;
   }
 
   async setPermissionMode(mode: ClaudePermissionMode): Promise<void> {

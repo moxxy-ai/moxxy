@@ -134,7 +134,9 @@ export function useEventStream(session: Session): EventStreamHandle {
           ? next.slice(next.length - MAX_RENDERED_EVENTS)
           : next;
       });
-      if (event.type === 'assistant_message' || event.type === 'reasoning_message') {
+      // A new request writes its reply from the start: words still unfinished are those of one that failed.
+      const restarts = event.type === 'provider_request' && streamingBufferRef.current !== '';
+      if (event.type === 'assistant_message' || event.type === 'reasoning_message' || restarts) {
         // Cancel any pending flush — the message is in `events` now,
         // so leaving the streaming delta visible would double-render.
         // The finalized reasoning_message (persisted) supersedes the
@@ -144,7 +146,7 @@ export function useEventStream(session: Session): EventStreamHandle {
         reasoningBufferRef.current = '';
         setReasoningDelta('');
       }
-      if (event.type === 'assistant_message') {
+      if (event.type === 'assistant_message' || restarts) {
         streamingBufferRef.current = '';
         setStreamingDelta('');
       }

@@ -4,7 +4,7 @@ import type {
   McpSourcesView,
   ComputerControlCommand,
   ComputerControlSnapshot,
-  MoxxyEvent,
+  HistoryPage,
   SessionInfo,
   OpenSurfaceResult,
   QuestionAnswers,
@@ -13,7 +13,7 @@ import type {
   SurfaceSize,
 } from '@moxxy/sdk';
 
-import type { AskResponse } from './ask.js';
+import type { AskRequest, AskResponse } from './ask.js';
 import type { ConnectionSnapshot } from './connection.js';
 import type { OnboardingStatus, NodeProbe } from './onboarding.js';
 import type { DesktopPrefs } from './prefs.js';
@@ -50,6 +50,8 @@ import type {
   PromptAttachment,
   RunTurnArgs,
   RunTurnResult,
+  UnsentMessages,
+  WindowChats,
 } from './chat.js';
 import type { ChatMediaImageChunk, ChatMediaImageData, ChatMediaLibrary } from './chat-media.js';
 import type {
@@ -81,6 +83,9 @@ export interface ImageAttachmentPreview {
  * renderer is a type error rather than a silent runtime failure.
  */
 export interface IpcCommands {
+  /** The asks that still wait for an answer, oldest first. A window reads them
+   *  when it starts: `ask.request` only reaches the windows open at the time. */
+  'ask.pending': () => Promise<ReadonlyArray<AskRequest>>;
   /** Reply to an `ask.request` (permission/approval bottom sheet). */
   'ask.respond': (args: { requestId: string; response: AskResponse }) => Promise<void>;
   /** Snapshot every supervised workspace (active + background). Used
@@ -330,6 +335,9 @@ export interface IpcCommands {
    *  background (`SessionInfo.backgroundWork`); `false` when it runs no such
    *  work. Every client sees the list without it through `session.info.changed`. */
   'session.stopBackgroundWork': (args: { workspaceId?: string; workId: string }) => Promise<boolean>;
+  /** What a command that agent runs in the background has printed, its last
+   *  lines; `null` when it runs no such command or does not say. */
+  'session.readBackgroundOutput': (args: { workspaceId?: string; workId: string }) => Promise<string | null>;
   /** Answer an open Question of the workspace's conversation. Questions are
    *  read from the conversation log, so every client of it shows the same one
    *  and the first answer closes it everywhere; a later answer rejects. */
@@ -606,13 +614,14 @@ export interface IpcCommands {
    *  its live log; during startup the desktop host reads the same validated
    *  JSONL directly. `before` is a `seq` cursor; the page is RAW events
    *  (including non-rendered events such as `assistant_chunk`), so the client
-   *  projects rendered rows. Returns `null` only for an unknown/unreadable
-   *  session. */
+   *  projects rendered rows. A page read from the file also says the
+   *  auto-approve the conversation recorded last (`autoApprove`, absent when it
+   *  recorded none). Returns `null` only for an unknown/unreadable session. */
   'chat.loadHistory': (args: {
     workspaceId: string;
     before: number | null;
     limit: number;
-  }) => Promise<{ events: ReadonlyArray<MoxxyEvent>; prevCursor: number | null } | null>;
+  }) => Promise<HistoryPage | null>;
   /** One slice of an attachment whose bytes a history page left out
    *  (`omittedBytes`): attachment `index` of event `seq`, from `offset`
    *  characters. Repeat with `offset += data.length` until `total`. Served by
@@ -654,6 +663,11 @@ export interface IpcCommands {
    *  play), or show it in the file manager. An attached copy is written out
    *  under the host's cache first. */
   'chat.openMediaFile': (args: { workspaceId: string; id: string }) => Promise<{ opened: 'app' | 'folder' }>;
+
+  /** The Mini Chat closes and says what was not sent in it. The host passes it
+   *  on to the main window (`chat.handedOver`), so it is not lost with the
+   *  window it was written in. */
+  'chat.handOver': (args: UnsentMessages) => Promise<void>;
 
   // Workflows
   'workflows.list': () => Promise<ReadonlyArray<WorkflowSummary>>;
@@ -810,6 +824,10 @@ export interface IpcCommands {
    *  chat being read from one that needs a chime or a banner. Local desktop
    *  IPC only. */
   'window.presence': () => Promise<AppPresence>;
+  /** A window says what it does with chats, each time that changes. The host takes
+   *  no process from a chat a window needs, and starts one again for a chat that gave
+   *  its own back. */
+  'window.chats': (args: WindowChats) => Promise<void>;
   'focus.close': () => Promise<void>;
   'focus.restoreMain': () => Promise<void>;
   /** Resize the focus window. Keeps the nearer screen edge pinned so the

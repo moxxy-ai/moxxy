@@ -49,6 +49,24 @@ describe('ProviderRegistry enable/disable', () => {
   });
 });
 
+describe('ProviderRegistry.isActiveClient', () => {
+  it('is true for the client the active provider runs on, until it is replaced or another provider is active', () => {
+    const reg = new ProviderRegistry();
+    reg.register(def('a'));
+    reg.register(def('b'));
+    const first = reg.setActive('a');
+    expect(reg.isActiveClient(first)).toBe(true);
+
+    reg.replace(def('a'));
+    expect(reg.isActiveClient(first)).toBe(false);
+    const second = reg.setActive('a');
+    expect(reg.isActiveClient(second)).toBe(true);
+
+    reg.setActive('b');
+    expect(reg.isActiveClient(second)).toBe(false);
+  });
+});
+
 describe('ProviderRegistry turns an agent starts by itself', () => {
   function agentDef(name: string): { def: ProviderDef; start: (sessionId: string, name: string) => void } {
     const listeners = new Set<(start: AgentTurnStart) => void>();

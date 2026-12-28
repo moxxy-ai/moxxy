@@ -2270,6 +2270,11 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   to   { opacity: 1; }
 }
 
+@keyframes moxxy-trail-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+
 @keyframes moxxy-pop-in {
   from { opacity: 0; transform: scale(0.96); }
   to   { opacity: 1; transform: scale(1); }
@@ -2663,6 +2668,7 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   /* The model name is the first thing to go: it is also in the model picker,
      one click away, and it is the widest cell. */
   .tele__cell[data-cell='agent'] { display: none; }
+  .tele__cell[data-cell='wait'] .tele__v { display: none; }
 }
 
 @container instrument (max-width: 500px) {
@@ -2746,6 +2752,30 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
 /* The live mark is 28px tall. Keep the caption at that height when it
  * settles, so the answer below it stays on the same baseline. */
 .work-group > .activity-row { max-width: min(100%, 640px); min-height: var(--frame-control); }
+/* What was just done leads down to the working mark: each check sits in the
+ * mark's column, each line starts where the caption does. */
+.work-trail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 0 var(--space-4);
+  max-width: min(100%, 640px);
+  list-style: none;
+}
+.work-trail__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  color: var(--color-text-dim);
+  font-size: var(--type-label);
+}
+.work-trail__mark { flex: 0 0 var(--frame-control); display: grid; place-items: center; }
+.work-trail__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-group__live-meta { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.work-group__live-meta[data-silent='true'] { color: var(--color-text-muted); }
+.work-group__live-meta[data-disconnected='true'] { color: var(--color-amber-text); }
 .work-group__steps {
   display: flex;
   flex-direction: column;
@@ -2930,6 +2960,7 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
     animation: moxxy-fade-in 140ms linear reverse both;
   }
   .work-caption__next { animation: moxxy-fade-in 140ms linear both; }
+  .work-trail__line { animation: moxxy-trail-in var(--motion-shift) var(--ease-out); }
 }
 
 /* --- Attachments on a sent message ------------------------------- */
@@ -3592,6 +3623,45 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   padding: var(--space-8) var(--space-12) 0;
 }
 
+/* A queued message opened from its chip: the whole text, as tall as it needs. */
+.queued-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+.queued-edit__text {
+  field-sizing: content;
+  width: 100%;
+  min-height: 112px;
+  max-height: 46dvh;
+  box-sizing: border-box;
+  padding: var(--space-8) var(--space-12);
+  overflow-y: auto;
+  resize: none;
+  font-family: var(--font-prose);
+  font-size: var(--type-prose);
+  line-height: 22px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-block);
+}
+.queued-edit__text:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+.queued-edit__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+.queued-edit__hint {
+  margin: 0;
+  font-size: var(--type-row);
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
 .cmdbar__notice {
   display: flex;
   align-items: center;
@@ -3700,6 +3770,26 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   border-top-color: var(--color-primary);
   border-radius: 50%;
   animation: moxxy-spin 0.8s linear infinite;
+}
+
+/* One name or value that waits for an answer: a small accent arc whose tail fades
+ * into its own track. It sits where the answer will, in the row that waits. */
+.wait-ring {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--color-primary-soft) 20%, var(--color-primary));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: moxxy-spin 0.8s linear infinite;
+}
+/* What only shows when a wait takes a moment, so an answer that comes at once never flashes it. */
+.appear-late { animation: moxxy-fade-in var(--motion-shift) var(--ease-out) 200ms backwards; }
+.wait-ring.appear-late {
+  animation:
+    moxxy-spin 0.8s linear infinite,
+    moxxy-fade-in var(--motion-shift) var(--ease-out) 200ms backwards;
 }
 
 /* The row: add, the growing field, the trailing actions. Aligned to the END so
@@ -4826,6 +4916,8 @@ button.toast__open { cursor: pointer; }
  * an action and progress. A failure may run long; it opens in place. */
 .agent-update {
   position: relative;
+  background: var(--color-card-bg);
+  backdrop-filter: none;
   align-items: center;
   gap: var(--space-12);
   padding: var(--space-12) var(--space-32) var(--space-12) var(--space-16);
@@ -4860,7 +4952,7 @@ button.toast__open { cursor: pointer; }
   color: var(--color-text-muted);
 }
 .agent-update__detail[data-expanded='true'] { display: block; }
-.agent-update[data-failed='true'] .agent-update__detail { color: var(--color-red-text); }
+.agent-update[data-failed='true'] .toast__title { color: var(--color-red-text); }
 .agent-update__more {
   align-self: flex-start;
   padding: 0;
@@ -4876,19 +4968,11 @@ button.toast__open { cursor: pointer; }
 .agent-update__fix {
   flex-shrink: 0;
   padding: var(--space-6) var(--space-12);
-  border: 1px solid color-mix(in srgb, var(--color-text) 12%, transparent);
   border-radius: var(--radius-block);
-  background: transparent;
-  color: var(--color-text);
   font: inherit;
   font-size: var(--type-meta);
   font-weight: 600;
   cursor: pointer;
-  transition: transform 120ms var(--ease-out), background-color 120ms ease;
-}
-.agent-update__fix:active { transform: scale(0.97); }
-@media (hover: hover) and (pointer: fine) {
-  .agent-update__fix:hover { background: color-mix(in srgb, var(--color-text) 8%, transparent); }
 }
 .agent-update__close { position: absolute; top: var(--space-6); right: var(--space-6); }
 .agent-update__progress {
@@ -4897,7 +4981,11 @@ button.toast__open { cursor: pointer; }
   gap: var(--space-8);
   margin-top: var(--space-6);
 }
-.agent-update__progress .setup-progress { flex: 1; }
+.agent-update__progress .setup-progress {
+  flex: 1;
+  background: var(--color-card-border-strong);
+}
+.agent-update__progress .setup-progress__fill { background: var(--color-accent); }
 .agent-update__percent {
   font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;

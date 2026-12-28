@@ -22,7 +22,10 @@ Completion rule:
 
 export const PLAN_COMPLETION_NUDGE =
   `Return the final plan through the \`${PLAN_COMPLETE_TOOL}\` tool now. ` +
-  'Do not answer with another prose draft.';
+  'If you have not opened the files it is about yet, read them first. Do not answer with another prose draft.';
+
+/** How many times a turn asks for a plan that was written as a message. */
+export const PLAN_COMPLETION_REMINDERS = 2;
 
 /** For an agent with its own plan mode that wrote its plan as a message instead of handing it over. */
 export const AGENT_PLAN_HAND_OFF_NUDGE =

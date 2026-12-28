@@ -91,6 +91,8 @@ export async function createMcpPlugin(opts: CreateMcpPluginOptions): Promise<Plu
       onShutdown: async () => {
         await Promise.allSettled(clients.map((c) => c.close()));
       },
+      // A connected server only waits for calls.
+      onIdleCheck: () => undefined,
     },
   });
 }

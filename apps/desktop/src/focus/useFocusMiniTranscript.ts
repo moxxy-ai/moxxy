@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
-import { useActionCatalog, type UseChat } from '@moxxy/client-core';
+import { useActionCatalog, useConnection, useQuestion, type LiveTurnActivity, type UseChat } from '@moxxy/client-core';
+import type { ConnectionPhase } from '@moxxy/desktop-ipc-contract';
 import type { CompactToolMap } from '@moxxy/chat-model';
 import { usePlanNext, type AnswerPlan } from '@/chat/modes/plan-next';
 
@@ -9,6 +10,9 @@ export interface FocusMiniTranscriptModel {
   readonly streamingText: string;
   readonly streamingCommentary?: boolean;
   readonly streamingReasoning: string;
+  readonly liveActivity: LiveTurnActivity | null;
+  readonly waitingForApproval: boolean;
+  readonly connectionPhase?: ConnectionPhase['phase'];
   readonly sending: boolean;
   readonly isEmpty: boolean;
   readonly hasOlder: boolean;
@@ -26,6 +30,8 @@ export function useFocusMiniTranscript(
   chat: UseChat,
 ): FocusMiniTranscriptModel {
   const actionCatalog = useActionCatalog(workspaceId ?? undefined);
+  const connection = useConnection(workspaceId);
+  const question = useQuestion(workspaceId);
   const compactTools = useMemo<CompactToolMap>(() => {
     const compact = new Map<string, NonNullable<(typeof actionCatalog.tools)[number]['compact']>>();
     for (const tool of actionCatalog.tools) {
@@ -48,6 +54,9 @@ export function useFocusMiniTranscript(
     streamingText: chat.streamingText,
     streamingCommentary: chat.streamingCommentary,
     streamingReasoning: chat.streamingReasoning,
+    liveActivity: chat.liveActivity,
+    waitingForApproval: question.question !== null,
+    connectionPhase: connection.snapshot?.phase.phase,
     sending: chat.sending,
     isEmpty: chat.isEmpty,
     hasOlder: chat.hasOlder,

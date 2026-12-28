@@ -52,6 +52,14 @@ function toEntryDraft(skill: Skill): Omit<ScheduleEntry, 'id' | 'createdAt'> | n
   };
 }
 
+/** Whether a skill only processes of this folder know has a schedule: another folder's process would never fire it. */
+export function hasFolderSchedule(registry: SkillRegistry): boolean {
+  return registry.list().some((skill) => {
+    const draft = skill.scope === 'project' ? toEntryDraft(skill) : null;
+    return draft !== null && draft.enabled;
+  });
+}
+
 /**
  * Compute the desired set of skill-driven schedules from the registry
  * and reconcile against the store. Idempotent — repeat calls are
