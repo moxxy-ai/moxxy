@@ -20,12 +20,11 @@ work here — @changesets/cli isn't a workspace dep; it's `pnpm dlx
 '@moxxy/cli': patch
 ---
 
-What the user gains and how it works now, in one line.
+What the user gains and how it works now, in one or two sentences.
 ```
 
 The text is the public changelog entry, so keep it short:
-- One line is the norm. A large PR gets one file per topic, each with a line and
-  a few bullets.
+- One or two sentences, without a list. A large PR gets one file per topic.
 - New SDK exports, hooks and renames get a last paragraph that starts with
   `For plugin authors:`.
 - When behaviour changes, update `docs/` in the same PR; the details go there.
