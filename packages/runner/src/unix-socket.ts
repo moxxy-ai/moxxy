@@ -20,7 +20,7 @@ const stderrLogger: SocketLogger = {
 /**
  * Largest a single un-terminated frame may grow to before the peer is treated
  * as hostile/buggy and dropped. A peer that streams bytes WITHOUT a newline
- * would otherwise grow `this.buffer` without bound until the runner OOMs — and
+ * would otherwise grow `this.pending` without bound until the runner OOMs — and
  * the runner explicitly accepts multi-client attach over the same-user socket.
  * Mirrors the WebSocket transport's `maxPayload` (64 MB) cap, which comfortably
  * clears the largest legitimate frame (base64 attachment / audio payloads).
@@ -51,7 +51,9 @@ const DEFAULT_OUTBOUND_STALL_GRACE_MS = 10_000;
  * make the writer buffer the whole event stream in memory.
  */
 class NdjsonTransport implements Transport {
-  private buffer = '';
+  /** The pieces of a frame whose end has not come yet. */
+  private pending: string[] = [];
+  private pendingLength = 0;
   private frameHandler: ((frame: unknown) => void) | undefined;
   private closeHandler: ((err?: Error) => void) | undefined;
   private closedEmitted = false;
@@ -77,15 +79,15 @@ class NdjsonTransport implements Transport {
   }
 
   private onData(chunk: string): void {
-    this.buffer += chunk;
-    // Walk frame boundaries with a cursor and slice the unconsumed remainder
-    // exactly once at the end. Re-slicing the buffer per frame is O(k·L) when a
-    // single chunk carries k frames (each slice copies the whole remainder); a
-    // cursor keeps the per-chunk cost O(L).
+    // Only the piece that came is searched for the end of a frame, and the
+    // pieces are joined once it is there: a page with a large picture comes in
+    // hundreds of them, and each is looked at once.
     let start = 0;
-    let newline = this.buffer.indexOf('\n', start);
+    let newline = chunk.indexOf('\n');
     while (newline >= 0) {
-      const line = this.buffer.slice(start, newline);
+      this.pending.push(chunk.slice(start, newline));
+      const line = this.pending.join('');
+      this.dropPending();
       start = newline + 1;
       if (line.trim().length > 0) {
         let parsed: unknown;
@@ -97,20 +99,28 @@ class NdjsonTransport implements Transport {
         }
         if (parsed !== undefined) this.frameHandler?.(parsed);
       }
-      newline = this.buffer.indexOf('\n', start);
+      newline = chunk.indexOf('\n', start);
     }
-    this.buffer = start > 0 ? this.buffer.slice(start) : this.buffer;
-    // A peer that keeps streaming bytes with NO newline grows `this.buffer`
+    if (start < chunk.length) {
+      this.pending.push(chunk.slice(start));
+      this.pendingLength += chunk.length - start;
+    }
+    // A peer that keeps streaming bytes with NO newline grows `this.pending`
     // unbounded. Once the unterminated remainder exceeds the cap, treat it as a
     // protocol violation and tear the link down — bounding the inbound memory.
-    if (this.buffer.length > this.maxInboundFrameBytes) {
-      this.buffer = '';
+    if (this.pendingLength > this.maxInboundFrameBytes) {
+      this.dropPending();
       const err = new Error(
         `inbound frame exceeds max size (${this.maxInboundFrameBytes} bytes) with no newline`,
       );
       this.socket.destroy(err);
       this.emitClose(err);
     }
+  }
+
+  private dropPending(): void {
+    this.pending = [];
+    this.pendingLength = 0;
   }
 
   private emitClose(err?: Error): void {
