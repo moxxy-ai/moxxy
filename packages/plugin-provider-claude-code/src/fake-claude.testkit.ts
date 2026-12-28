@@ -122,6 +122,8 @@ export class FakeQuery implements ClaudeQuery {
   readonly modelChanges: string[] = [];
   interrupts = 0;
   closed = false;
+  /** What Claude still does once it is closed (ending a command); it ends after that. */
+  lastWork: Promise<void> = Promise.resolve();
   /** The tasks `stopTask` was asked to stop, in order. */
   readonly stoppedTasks: string[] = [];
   /** What each task has printed, as `getTaskOutput` answers it: the last 8 KB, colour codes included. */
@@ -204,6 +206,7 @@ export class FakeQuery implements ClaudeQuery {
       }
     } finally {
       await this.mcp?.close();
+      await this.lastWork;
     }
   }
 

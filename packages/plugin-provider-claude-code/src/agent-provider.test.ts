@@ -966,6 +966,87 @@ describe("Claude's work in the background", () => {
     expect(last.closed).toBe(true);
     expect(last.interrupts).toBe(0);
   });
+
+  describe('closed on Windows, which ends Claude with the process that started it', () => {
+    const { platform } = process;
+    const on = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value, configurable: true });
+    afterEach(() => on(platform));
+
+    /** Close the conversation's Claude while it still ends a command; `ended` says that the command is gone. */
+    const closing = (claude: FakeClaude, session: Session, pool: AgentSessionPool<ClaudeAgentSession>) => {
+      let ended = () => {};
+      claude.last.lastWork = new Promise((resolve) => (ended = resolve));
+      const closed = vi.fn();
+      const done = pool.close(String(session.id)).then(closed);
+      return { closed, done, ended: () => ended() };
+    };
+    const longBuild: ClaudeScene = async function* () {
+      yield assistantToolUse('toolu_long', 'Bash', { command: 'npm run build' });
+      await new Promise(() => {});
+    };
+    const aMoment = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+    it('waits until Claude is gone, since it says that it ends a command before the command is gone', async () => {
+      const { claude, session, pool } = connect(startServer);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'start the dev server');
+      await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+      on('win32');
+
+      const { closed, done, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(claude.last.closed).toBe(true));
+      await aMoment();
+      expect(closed).not.toHaveBeenCalled();
+      ended();
+      await done;
+    });
+
+    it('waits for the command of a turn that was stopped a moment before too', async () => {
+      const stop = new AbortController();
+      const { claude, session, pool } = connect(longBuild);
+      session.setPermissionResolver(allowAll);
+      const turn = collectTurn(session, 'build it', { signal: stop.signal });
+      await vi.waitFor(() => expect(session.log.ofType('tool_call_requested')).toHaveLength(1));
+      stop.abort();
+      await turn;
+      on('win32');
+
+      const { closed, done, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(claude.last.closed).toBe(true));
+      await aMoment();
+      expect(closed).not.toHaveBeenCalled();
+      ended();
+      await done;
+    });
+
+    it('waits for no longer than a second when Claude does not go', async () => {
+      const { claude, session, pool } = connect(startServer);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'start the dev server');
+      await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+      on('win32');
+
+      const { done, ended } = closing(claude, session, pool);
+      await done;
+      ended();
+    });
+
+    it.each([
+      ['a Claude that ran nothing', 'win32', async function* () {
+        yield assistantText('done');
+      }],
+      ['one that goes on by itself, as on the other systems', 'linux', startServer],
+    ] as const)('does not wait for %s', async (_what, system, scene) => {
+      const { claude, session, pool } = connect(scene);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'go');
+      on(system);
+
+      const { closed, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(closed).toHaveBeenCalled(), { timeout: 500 });
+      ended();
+    });
+  });
 });
 
 describe('stopping and failing', () => {

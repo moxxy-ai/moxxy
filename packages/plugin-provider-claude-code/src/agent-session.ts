@@ -163,8 +163,10 @@ const CLAUDE_SKILL_FOLDERS = ['claude'] as const;
 const READ_ONLY_REPLY = 'Reply with OK only: the person\'s message follows next.';
 class SessionGone extends Error {}
 const MAX_STDERR = 2048;
-/** How long Claude gets to end the commands it runs as its conversation closes. */
-const END_COMMANDS_WITHIN_MS = 1_000;
+/** How long Claude gets to answer that it ends the commands it runs, as its conversation closes. */
+const ANSWERS_STOP_WITHIN_MS = 500;
+/** How long it gets after that to have ended them, and itself. */
+const ENDS_WITHIN_MS = 1_000;
 /** Where Claude's plan mode keeps the plan it writes: `~/.claude/plans/<name>.md`. */
 const PLAN_FILE = /[\\/]\.claude[\\/]plans[\\/][^\\/]+\.md$/;
 
@@ -191,6 +193,8 @@ export class ClaudeAgentSession implements LiveSession {
   private readonly input = new Inbox<ClaudeUserMessage | null>();
   private readonly inbox = new Inbox<Item>();
   private readonly query: ClaudeQuery;
+  /** Claude is gone. */
+  private readonly ended: Promise<void>;
   private alive = true;
   private closed = false;
   private inTurn = false;
@@ -200,6 +204,8 @@ export class ClaudeAgentSession implements LiveSession {
   private planHandedOver = false;
   /** A turn ended before Claude's `result` (its reader stopped early); the next turn waits it out. */
   private owesResult = false;
+  /** Claude was told to stop something since the person's last message: it may still be ending a command. */
+  private endsCommands = false;
   /** Claude took up a turn by itself and no Moxxy turn has read it yet. */
   private agentTurnPending = false;
   /** When Claude set itself to come back, as its last `Stop` said. */
@@ -295,7 +301,7 @@ export class ClaudeAgentSession implements LiveSession {
         },
       },
     });
-    void this.pump();
+    this.ended = this.pump();
   }
 
   get isAlive(): boolean {
@@ -431,6 +437,7 @@ export class ClaudeAgentSession implements LiveSession {
   async stopWork(workId: string): Promise<boolean> {
     const task = this.background.taskOf(workId);
     if (task === undefined || !this.alive) return false;
+    this.endsCommands = true;
     await this.query.stopTask(task);
     return true;
   }
@@ -463,16 +470,18 @@ export class ClaudeAgentSession implements LiveSession {
     this.query.close();
     this.dismissQueued();
     await this.mcp.close();
+    // Claude says that it ends a command before the command is gone. Windows ends Claude with the process that
+    // started it, and the command would go on; elsewhere Claude goes on until it has ended the command.
+    if (this.endsCommands && process.platform === 'win32') await waitUpTo(ENDS_WITHIN_MS, this.ended);
   }
 
-  /**
-   * Have Claude end the commands it runs, in its turn and in the background, as
-   * Stop does: on Windows they would go on once Claude is gone.
-   */
+  /** Have Claude end the commands it runs, in its turn and in the background, as Stop does. */
   private async endCommands(): Promise<void> {
     const working = this.owesResult || this.agentTurnPending;
     const asked = [...(working ? [this.query.interrupt()] : []), ...this.background.tasksRunning.map((task) => this.query.stopTask(task))];
-    if (asked.length > 0) await waitUpTo(END_COMMANDS_WITHIN_MS, Promise.allSettled(asked));
+    if (asked.length === 0) return;
+    this.endsCommands = true;
+    await waitUpTo(ANSWERS_STOP_WITHIN_MS, Promise.allSettled(asked));
   }
 
   /** What Claude asked of Moxxy, answered in order with the turn's host. */
@@ -641,6 +650,7 @@ export class ClaudeAgentSession implements LiveSession {
   }
 
   private interrupt(): void {
+    this.endsCommands = true;
     void this.query.interrupt().catch(() => undefined);
   }
 
@@ -660,6 +670,7 @@ export class ClaudeAgentSession implements LiveSession {
 
   private send(content: ClaudeUserContent): void {
     this.owesResult = true;
+    this.endsCommands = false;
     this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' } });
   }
 
