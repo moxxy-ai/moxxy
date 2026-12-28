@@ -21,7 +21,7 @@ import {
   OPENCODE_SERVER_PASSWORD_ENV,
   OPENCODE_SERVER_USERNAME_ENV,
 } from './constants.js';
-import type { AcpConnection, StartAcpAgent } from './acp-session.js';
+import type { AcpConnection, StartAcpAgent } from './start-agent.js';
 import type { OpenCodeApi } from './opencode-api.js';
 import { openCodeFeed } from './opencode-feed.js';
 import { withOpenCodePlugin, type OpenCodePlugin } from './opencode-plugin.js';

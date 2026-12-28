@@ -630,6 +630,29 @@ describe('auto-approve shows how OpenCode really runs', () => {
     expect(said(events)).toEqual(['general true, reviewer false']);
   });
 
+  it('refuses at once what the OpenCode being replaced still asks', async () => {
+    const asked: string[] = [];
+    let asksLate: () => Promise<{ readonly allowed: boolean }> = async () => ({ allowed: true });
+    const { opencode, session } = connect(
+      async (turn) => {
+        if (opencode.promptCount === 1) asksLate = () => turn.tool('bash', 'execute', { command: 'ls /etc' }, 'hosts', { outside: '/etc' });
+        turn.say('ok');
+      },
+      { rules: { build: OPENCODE_DEFAULT_RULES } },
+    );
+    session.setPermissionResolver({ name: 'person', check: async (call) => (asked.push(call.name), { mode: 'allow' }) });
+    await collectTurn(session, 'hi');
+    await session.setAutoApprove(false);
+    const answers: boolean[] = [];
+    opencode.whileStarting = async () => answers.push((await asksLate()).allowed);
+
+    const events = await collectTurn(session, 'go on');
+
+    expect(answers).toEqual([false]);
+    expect(asked).toEqual([]);
+    expect(said(events)).toEqual(['ok']);
+  });
+
   it('puts to the person what a helper asks once the turn is over, in a turn of its own', async () => {
     const asked: unknown[] = [];
     const ran: boolean[] = [];
@@ -1413,6 +1436,56 @@ describe('plan and goal mode', () => {
   });
 });
 
+describe('OpenCode ending as it starts', () => {
+  it('is started again, so the first message of a conversation is answered', async () => {
+    const { opencode, session } = connect(async (turn) => turn.say(`You said: ${turn.text}`));
+    opencode.startsThatEnd.add(1);
+
+    const events = await collectTurn(session, 'hello');
+
+    expect(events.filter((e) => e.type === 'error')).toEqual([]);
+    expect(said(events)).toEqual(['You said: hello']);
+    expect(opencode.servers).toHaveLength(2);
+  });
+
+  it('is started again to ask before changes too, on the conversation it has', async () => {
+    const { opencode, session } = connect(
+      async (turn) => {
+        await turn.tool('bash', 'execute', { command: 'npm publish' }, 'published');
+        turn.say('done');
+      },
+      { rules: { build: OPENCODE_DEFAULT_RULES } },
+    );
+    await session.setAutoApprove(false);
+    const asked: string[] = [];
+    session.setPermissionResolver({
+      name: 'person',
+      check: async (call) => {
+        asked.push(call.name);
+        return { mode: 'allow' };
+      },
+    });
+    opencode.startsThatEnd.add(2);
+
+    const events = await collectTurn(session, 'publish');
+
+    expect(asked).toEqual(['Bash']);
+    expect(said(events)).toEqual(['done']);
+    expect(opencode.servers.map((server) => server.closed)).toEqual([true, true, false]);
+    expect(opencode.last.sent('session/load')).toEqual([expect.objectContaining({ sessionId: 'ses_1' })]);
+  });
+
+  it('is said when it keeps ending', async () => {
+    const { opencode, session } = connect(async (turn) => turn.say('never'));
+    for (const start of [1, 2, 3, 4]) opencode.startsThatEnd.add(start);
+
+    const events = await collectTurn(session, 'hello');
+
+    expect(events.filter((e) => e.type === 'error').map((e) => e.message)).toEqual([expect.stringContaining('stopped')]);
+    expect(opencode.servers).toHaveLength(3);
+  });
+});
+
 describe('stopping and failing', () => {
   it('cancels the OpenCode prompt on Stop, and the next message works as usual', async () => {
     const controller = new AbortController();
@@ -1531,6 +1604,18 @@ describe('one-off text calls', () => {
     }
 
     expect(out.join('')).toBe('asked: Plan search queries.\n\nFind the release date.');
+  });
+
+  it('are written also when OpenCode ended as it started', async () => {
+    const { opencode, provider } = connect(async (turn) => turn.say('A summary.'));
+    opencode.startsThatEnd.add(1);
+
+    const out: string[] = [];
+    for await (const event of provider.stream({ model: 'opencode/big-pickle', messages: [{ role: 'user', content: [{ type: 'text', text: 'Summarize.' }] }] })) {
+      if (event.type === 'text_delta') out.push(event.delta);
+    }
+
+    expect(out.join('')).toBe('A summary.');
   });
 });
 

@@ -1,12 +1,10 @@
-import { createRequire } from 'node:module';
-import type { Readable, Writable } from 'node:stream';
 import { isContextWindowSize, waitFor, type AgentApprovalDecision, type AgentBackgroundWork, type AgentStepEvent, type AgentStepRequest, type AgentToolCall, type AgentToolOutcome, type McpEntrySource, type Skill, type ToolDef } from '@moxxy/sdk';
 import {
   AGENT_RULES_NOTE,
   Inbox,
   JsonRpcError,
   LentWorkingPictures,
-  JsonRpcLineClient,
+  type JsonRpcLineClient,
   agentModeFor,
   earlierConversationNote,
   idleToolsHandler,
@@ -33,10 +31,8 @@ import { withHiddenMcpServers } from './opencode-mcp-sources.js';
 import type { AcpAgentSpec } from './agents.js';
 import { OPENCODE_CONFIG_CONTENT_ENV } from './constants.js';
 import {
-  ACP_PROTOCOL_VERSION,
   type AcpConfigOption,
   type AcpContentBlock,
-  type AcpInitializeResponse,
   type AcpPermissionOutcome,
   type AcpPermissionRequest,
   type AcpPromptResponse,
@@ -56,24 +52,10 @@ import {
   type OpenCodeEvent,
   type OpenCodeEventWatch,
 } from './opencode-api.js';
-import type { OpenCodeFeed } from './opencode-feed.js';
 import { OpenCodeHelpers, type FinishedWork, type HelperAsk, type HelperNews, type OpenCodeWork } from './opencode-helpers.js';
 import { OpenCode2Work } from './opencode2-work.js';
 import { askingConfig, asksOutsideProject, runsWithoutAsking, type AgentRules, type ReadAgentMcpServers, type ReadAgentRules } from './rules.js';
-
-/** A running ACP agent (`opencode acp`): its stdout, stdin and stderr. */
-export interface AcpConnection {
-  readonly readable: Readable;
-  readonly writable: Writable;
-  readonly stderr?: Readable;
-  /** OpenCode 1's HTTP API, where it reports its subagents and what they ask. */
-  readonly api?: OpenCodeApi;
-  /** What OpenCode 2 runs in the background, told by Moxxy's plugin in it. Without this or `api` Moxxy sees no background work. */
-  readonly feed?: OpenCodeFeed;
-  close(): void;
-}
-
-export type StartAcpAgent = (opts: { readonly cwd: string; readonly env?: Readonly<Record<string, string>> }) => Promise<AcpConnection>;
+import { startAcpAgent, type AcpConnection, type StartAcpAgent, type StartedAcpAgent } from './start-agent.js';
 
 export interface AcpSessionSettings {
   readonly agent: AcpAgentSpec;
@@ -152,9 +134,6 @@ const SETTLE_MS = 300;
 const MAX_HELD_STEPS = 64;
 /** ACP updates that show the agent at work: one outside any turn means it started one by itself. */
 const WORK_UPDATES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
-const CLIENT_VERSION = (createRequire(import.meta.url)('../package.json') as { version: string }).version;
-
-export const CLIENT_CAPABILITIES = { fs: { readTextFile: false, writeTextFile: false }, terminal: false } as const;
 
 /** Moxxy tools the agent lacks, lent over MCP for this turn. */
 export function toolsLentTo(agent: AcpAgentSpec, tools: ReadonlyArray<ToolDef>): ToolDef[] {
@@ -174,7 +153,7 @@ export class AcpAgentSession implements LiveSession {
   private readonly lentPictures = new LentWorkingPictures();
   private client: JsonRpcLineClient;
   private connection: AcpConnection;
-  /** A replacement agent is loading the session: what it replays is history. */
+  /** Another agent takes over: what the replaced one still says or asks ends with it, and what the new one replays is history. */
   private loading = false;
   private alive = true;
   private closed = false;
@@ -211,7 +190,7 @@ export class AcpAgentSession implements LiveSession {
   /** Auto-approve is on because Moxxy turned it on, not because the person chose it. */
   private adopted = false;
   /** The agent can list its sessions, which tells a gone session from a failed load. */
-  private canList = false;
+  private readonly canList: boolean;
   /** A replacement agent could not load the session: the next turn starts the agent again. */
   private broken = false;
   /** OpenCode's events, read while its HTTP API is up or its plugin tells them. */
@@ -252,7 +231,7 @@ export class AcpAgentSession implements LiveSession {
     const mcp = await startMoxxyMcpServer({ name: settings.agent.mcpServerName });
     let session: AcpAgentSession | undefined;
     try {
-      session = new AcpAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd, ...(env ? { env } : {}) }), ownRules, own, hidden, ownSkills);
+      session = new AcpAgentSession(settings, mcp, await startAcpAgent(settings.start, { cwd: settings.cwd, ...(env ? { env } : {}) }), ownRules, own, hidden, ownSkills);
       await session.open();
       return session;
     } catch (err) {
@@ -265,7 +244,7 @@ export class AcpAgentSession implements LiveSession {
   private constructor(
     readonly settings: AcpSessionSettings,
     private readonly mcp: MoxxyMcpServer,
-    connection: AcpConnection,
+    started: StartedAcpAgent,
     /** The rules of the agent's own agents, as far as they were read. */
     private ownRules: Promise<AgentRules>,
     /** The agent's own MCP servers that are on, as read before it started. */
@@ -275,17 +254,18 @@ export class AcpAgentSession implements LiveSession {
     /** The agent's own skills by their folders, until it announces them. */
     ownSkills: ReadonlyArray<string> = [],
   ) {
-    this.connection = connection;
+    this.connection = started.connection;
+    this.client = started.client;
+    this.canList = started.init.agentCapabilities?.sessionCapabilities?.list !== undefined;
     this.ownCommands = ownSkills;
     this.listed = toolsLentTo(settings.agent, settings.tools ?? []);
     this.offered = this.skillsFor(settings.skills);
     this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, this.lentAs));
-    this.client = this.listen(connection);
+    this.listen(started);
   }
 
-  /** The client for a running agent, its notifications and asks queued for the turn. */
-  private listen(connection: AcpConnection): JsonRpcLineClient {
-    const client = new JsonRpcLineClient({ readable: connection.readable, writable: connection.writable, jsonrpc: true });
+  /** Queue the notifications and asks of a running agent for the turn. */
+  private listen({ connection, client }: StartedAcpAgent): void {
     connection.stderr?.on('data', (data: Buffer | string) => {
       this.stderr = (this.stderr + String(data)).slice(-MAX_STDERR);
     });
@@ -313,13 +293,13 @@ export class AcpAgentSession implements LiveSession {
       if (this.settleTimer) this.settleSoon();
     });
     client.onRequest((method, params) => {
+      if (this.loading) return refusal(method);
       if (!this.inTurn && !this.agentTurnPending) {
         if (method !== PERMISSION_ASK || !this.asksAfterTurn()) return refusal(method);
         this.askForAnswerTurn();
       }
       return new Promise((resolve, reject) => this.inbox.push({ kind: 'request', method, params, resolve, reject }));
     });
-    return client;
   }
 
   /**
@@ -580,32 +560,27 @@ export class AcpAgentSession implements LiveSession {
   /** Start the agent again with another inline config, for this process only, nothing written to its own, and load the same session. */
   private async startAgain(asking: typeof this.asking, inline: string | undefined): Promise<void> {
     const replaced = { connection: this.connection, client: this.client };
-    const next = await this.settings.start({ cwd: this.settings.cwd, ...(inline ? { env: { [OPENCODE_CONFIG_CONTENT_ENV]: inline } } : {}) });
-    // The subagents of the OpenCode replaced end with it.
-    this.unwatch();
-    this.connection = next;
-    this.client = this.listen(next);
-    replaced.client.close();
-    replaced.connection.close();
-    this.asking = asking;
     this.loading = true;
     try {
-      await this.open(this.sessionId);
-    } catch (err) {
-      this.broken = true;
-      throw err;
+      const next = await startAcpAgent(this.settings.start, { cwd: this.settings.cwd, ...(inline ? { env: { [OPENCODE_CONFIG_CONTENT_ENV]: inline } } : {}) });
+      // The subagents of the OpenCode replaced end with it.
+      this.unwatch();
+      this.connection = next.connection;
+      this.client = next.client;
+      this.listen(next);
+      replaced.client.close();
+      replaced.connection.close();
+      this.asking = asking;
+      await this.open(this.sessionId).catch((err: unknown) => {
+        this.broken = true;
+        throw err;
+      });
     } finally {
       this.loading = false;
     }
   }
 
   private async open(resume = this.settings.resume): Promise<void> {
-    const init = await this.client.request<AcpInitializeResponse>('initialize', {
-      protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: CLIENT_CAPABILITIES,
-      clientInfo: { name: 'moxxy', title: 'Moxxy', version: CLIENT_VERSION },
-    });
-    this.canList = init.agentCapabilities?.sessionCapabilities?.list !== undefined;
     // OpenCode serves its HTTP API once it answered `initialize`.
     this.watchEvents();
     const { cwd } = this.settings;

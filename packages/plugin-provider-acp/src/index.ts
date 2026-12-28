@@ -79,7 +79,7 @@ function providerConfigFrom(config: Readonly<Record<string, unknown>>): AcpAgent
 export { OPENCODE_PROVIDER_ID, OPENCODE_SERVICE_NAME, OPENCODE_EXECUTABLE_ENV, OPENCODE_DEFAULT_MODEL, OPENCODE_FREE_MODELS } from './constants.js';
 export { OPENCODE_AGENT, type AcpAgentSpec } from './agents.js';
 export { AcpAgentProvider, acpModel, acpSessions, createAcpAgentClient, type AcpAgentProviderConfig } from './agent-provider.js';
-export type { AcpConnection, StartAcpAgent } from './acp-session.js';
+export type { AcpConnection, StartAcpAgent } from './start-agent.js';
 export { opencodeTarget, spawnOpenCodeAcp } from './executable.js';
 export {
   __setOpenCodeCommandRunner,

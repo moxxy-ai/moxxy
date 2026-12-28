@@ -10,14 +10,15 @@ import {
   type ProviderRequest,
   type TokenUsage,
 } from '@moxxy/sdk';
-import { AgentSessionPool, Inbox, JsonRpcLineClient, oneOffPrompt, type AgentSessionLease } from '@moxxy/agent-connection-kit';
-import { AcpAgentSession, CLIENT_CAPABILITIES, type AcpConnection, type StartAcpAgent } from './acp-session.js';
+import { AgentSessionPool, Inbox, oneOffPrompt, type AgentSessionLease } from '@moxxy/agent-connection-kit';
+import { AcpAgentSession } from './acp-session.js';
 import { OPENCODE_AGENT, type AcpAgentSpec } from './agents.js';
 import { spawnOpenCodeAcp } from './executable.js';
 import { readOpenCodeMcpServers, readOpenCodeRules } from './login.js';
 import { readOpenCodeSkillNames, type ReadAgentSkillNames } from './opencode-skills.js';
 import type { ReadAgentMcpServers, ReadAgentRules } from './rules.js';
-import { ACP_PROTOCOL_VERSION, type AcpPromptResponse, type AcpSessionResponse } from './protocol.js';
+import type { AcpPromptResponse, AcpSessionResponse } from './protocol.js';
+import { startAcpAgent, type AcpConnection, type StartAcpAgent } from './start-agent.js';
 import { toTokenUsage } from './translate.js';
 
 const NON_TEXT_BLOCK_TOKENS = 256;
@@ -171,8 +172,9 @@ export class AcpAgentProvider implements LLMProvider {
     let usage: TokenUsage | undefined;
     let connection: AcpConnection | undefined;
     try {
-      connection = await this.start({ cwd });
-      const client = new JsonRpcLineClient({ readable: connection.readable, writable: connection.writable, jsonrpc: true });
+      const started = await startAcpAgent(this.start, { cwd });
+      connection = started.connection;
+      const { client } = started;
       const deltas = new Inbox<string | null>();
       client.onNotification((method, params) => {
         const update = (params as { update?: { sessionUpdate?: unknown; content?: { type?: unknown; text?: unknown } } } | undefined)?.update;
@@ -180,7 +182,6 @@ export class AcpAgentProvider implements LLMProvider {
           deltas.push(update.content.text);
         }
       });
-      await client.request('initialize', { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: CLIENT_CAPABILITIES });
       const session = await client.request<AcpSessionResponse>('session/new', { cwd, mcpServers: [] });
       const sessionId = session.sessionId;
       if (!sessionId) throw new Error(`${this.agent.label} started no session.`);

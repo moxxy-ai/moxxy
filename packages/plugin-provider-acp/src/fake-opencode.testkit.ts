@@ -19,7 +19,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { ResourceListChangedNotificationSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { readLines } from '@moxxy/agent-connection-kit';
 import { z } from 'zod/v3';
-import type { AcpConnection } from './acp-session.js';
+import type { AcpConnection } from './start-agent.js';
 import { openCodeFeed } from './opencode-feed.js';
 import type { OpenCodePlugin } from './opencode-plugin.js';
 import type { AcpContentBlock, AcpPermissionOutcome, AcpToolKind, AcpUsage } from './protocol.js';
@@ -218,6 +218,10 @@ export class FakeOpenCode {
   promptCount = 0;
   /** How many of the next `session/load` calls fail, as an OpenCode briefly unable to read its sessions. */
   loadFailures = 0;
+  /** Which starts, counted from 1, end before OpenCode answers anything: its own server could not open the database. */
+  readonly startsThatEnd = new Set<number>();
+  /** What happens elsewhere while the next OpenCode starts. */
+  whileStarting: (() => Promise<unknown>) | undefined;
 
   constructor(
     readonly scene: OpenCodeScene,
@@ -232,6 +236,11 @@ export class FakeOpenCode {
   readonly start = async (opts: { readonly cwd: string; readonly env?: Readonly<Record<string, string>> }): Promise<AcpConnection> => {
     const server = new FakeOpenCodeServer(this, opts.cwd, opts.env ?? {});
     this.servers.push(server);
+    await this.whileStarting?.();
+    if (this.startsThatEnd.has(this.servers.length)) {
+      server.connection.close();
+      return server.connection;
+    }
     if (this.defaults.pluginHome) return server.withPlugin(this.defaults.pluginHome);
     return this.defaults.api ? server.serve() : server.connection;
   };
