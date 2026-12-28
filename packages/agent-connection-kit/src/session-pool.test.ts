@@ -193,6 +193,28 @@ describe('the live agent sessions', () => {
     expect(sessions.running("conv-a")).toBeUndefined();
   });
 
+  it("says what a conversation's agent is needed for: its turn, else what the agent itself says", async () => {
+    const agent: { work?: string } = {};
+    const sessions = new AgentSessionPool({ limit: 2, create: async () => ({ close: () => undefined, inUse: () => agent.work }) });
+    expect(sessions.inUse('conv-a')).toBeUndefined();
+
+    const lease = await sessions.acquire('conv-a');
+    expect(sessions.inUse('conv-a')).toBe('its agent is in a turn');
+    expect(sessions.inUse('conv-b')).toBeUndefined();
+
+    lease.release();
+    expect(sessions.inUse('conv-a')).toBeUndefined();
+    agent.work = 'its agent works in the background';
+    expect(sessions.inUse('conv-a')).toBe('its agent works in the background');
+  });
+
+  it('counts a resting agent that cannot say whether it works as needed', async () => {
+    const { sessions } = pool();
+    (await sessions.acquire('conv-a')).release();
+
+    expect(sessions.inUse('conv-a')).toBe('its agent does not say whether it works');
+  });
+
   it('ends every live agent for a sign-out, and starts a fresh one on the next turn', async () => {
     const { sessions, started } = pool(3);
     (await sessions.acquire('conv-a')).release();

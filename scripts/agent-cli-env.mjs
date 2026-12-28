@@ -80,6 +80,16 @@ export function runCommand(command, args, options = {}) {
   return collect(spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], ...options }));
 }
 
+/** Whether `check` came true within the limit. */
+export async function until(check, limitMs, everyMs = 500) {
+  const deadline = Date.now() + limitMs;
+  for (;;) {
+    if (await check()) return true;
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, everyMs));
+  }
+}
+
 /** The commit a report is about, and whether the working tree differs from it. */
 export async function gitState(cwd) {
   const head = await runCommand('git', ['rev-parse', '--short', 'HEAD'], { cwd });

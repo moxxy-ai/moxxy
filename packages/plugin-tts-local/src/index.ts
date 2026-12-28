@@ -65,8 +65,12 @@ export function buildLocalTtsPlugin(opts: BuildLocalTtsPluginOptions = {}): Plug
     name: '@moxxy/plugin-tts-local',
     version: '0.0.0',
     synthesizers: [define(LOCAL_SUPERTONIC_SYNTHESIZER_NAME), define(LEGACY_PIPER_SYNTHESIZER_NAME)],
-    // Kill every spawned sidecar when the session/runner shuts down.
-    hooks: { onShutdown: () => shutdownLocalTts() },
+    hooks: {
+      // Kill every spawned sidecar when the session/runner shuts down.
+      onShutdown: () => shutdownLocalTts(),
+      // A loaded voice only waits for the next text.
+      onIdleCheck: () => undefined,
+    },
   });
 }
 

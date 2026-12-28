@@ -10,6 +10,7 @@ import {
   PLAN_COMPLETE_TOOL,
   AGENT_PLAN_HAND_OFF_NUDGE,
   PLAN_COMPLETION_NUDGE,
+  PLAN_COMPLETION_REMINDERS,
   PLAN_MODE_NAME,
   PLAN_PLUGIN_ID,
   PLAN_SYSTEM_PROMPT,
@@ -39,13 +40,26 @@ export async function* runPlanMode(ctx: ModeContext): AsyncIterable<MoxxyEvent> 
     tools: readOnlyTools(ctx.tools),
   };
 
+  // A plan written as a message is asked for through `plan_complete`. The reminders are counted over the
+  // whole turn; after the last one the plan as written is the plan, and an answer that is no plan stands.
+  let reminders = 0;
+  let writtenPlan: string | undefined;
   const requireStructuredPlan: TurnCheckpoint = {
     name: 'plan-complete',
     gateOn: 'idle',
     // An agent with its own plan mode hands its plan back itself (`onAgentPlan`).
     agentConnections: true,
     applies: (loopCtx) => loopCtx.provider.agentOwns?.plan !== true,
-    run: async () => ({ action: 'inject', volatile: true, text: PLAN_COMPLETION_NUDGE }),
+    run: async (check, loopCtx) => {
+      if (check.stopReason === 'end_turn' && looksLikePlan(check.candidateText)) writtenPlan = check.candidateText;
+      if (reminders < PLAN_COMPLETION_REMINDERS) {
+        reminders += 1;
+        return { action: 'inject', volatile: true, text: PLAN_COMPLETION_NUDGE };
+      }
+      if (writtenPlan === undefined) return { action: 'pass' };
+      await showMarkdownPlan(loopCtx, writtenPlan);
+      return { action: 'stop' };
+    },
   };
 
   // An agent with its own plan mode may still write its plan as a message, which leaves no card to
@@ -66,7 +80,7 @@ export async function* runPlanMode(ctx: ModeContext): AsyncIterable<MoxxyEvent> 
   yield* runReactLoop(planCtx, {
     strategyName: PLAN_MODE_NAME,
     checkpoints: [requireStructuredPlan, handOverAgentPlan],
-    maxInjections: 2,
+    maxInjections: PLAN_COMPLETION_REMINDERS + 1,
     onToolBatchEnd: async (loopCtx, { toolUses }) => {
       if (!toolUses.some((tool) => tool.name === PLAN_COMPLETE_TOOL)) return undefined;
       const plan = detectCompletedPlan(loopCtx.log.slice(), toolUses);
@@ -99,25 +113,30 @@ export async function* runPlanMode(ctx: ModeContext): AsyncIterable<MoxxyEvent> 
     // An agent connection plans in its own plan mode and hands back Markdown:
     // the same card, without the step count or mode the structured plan has.
     onAgentPlan: async (loopCtx, plan) => {
-      await loopCtx.emit({
-        type: 'plugin_event',
-        sessionId: loopCtx.sessionId,
-        turnId: loopCtx.turnId,
-        source: 'plugin',
-        pluginId: PLAN_PLUGIN_ID,
-        subtype: 'plan_completed',
-        payload: { title: agentPlanTitle(plan), questions: 0 },
-      });
-      await loopCtx.emit({
-        type: 'assistant_message',
-        sessionId: loopCtx.sessionId,
-        turnId: loopCtx.turnId,
-        source: 'system',
-        content: plan,
-        stopReason: 'end_turn',
-      });
+      await showMarkdownPlan(loopCtx, plan);
       return { action: 'stop' };
     },
+  });
+}
+
+/** The plan card for a plan that is Markdown. */
+async function showMarkdownPlan(ctx: ModeContext, plan: string): Promise<void> {
+  await ctx.emit({
+    type: 'plugin_event',
+    sessionId: ctx.sessionId,
+    turnId: ctx.turnId,
+    source: 'plugin',
+    pluginId: PLAN_PLUGIN_ID,
+    subtype: 'plan_completed',
+    payload: { title: agentPlanTitle(plan), questions: 0 },
+  });
+  await ctx.emit({
+    type: 'assistant_message',
+    sessionId: ctx.sessionId,
+    turnId: ctx.turnId,
+    source: 'system',
+    content: plan,
+    stopReason: 'end_turn',
   });
 }
 

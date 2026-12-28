@@ -1,15 +1,15 @@
 /**
  * Skill file CRUD against the user skills directory
  * (`~/.moxxy/skills/*.md` and `~/.moxxy/skills/<name>/SKILL.md`), and the
- * read-only listing of the other folders the runner's loader reads. The runner picks up changes the next time
- * skills are scanned; for now we don't try to hot-reload.
+ * read-only listing of the other folders the runner's loader reads. The runner
+ * reads the folders again before each turn, so a change counts from the next message.
  */
 
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { readFile, readdir, rm, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { moxxyHome, writeFileAtomic } from '@moxxy/sdk/server';
+import { leadsInto, moxxyHome, projectFolder, writeFileAtomic } from '@moxxy/sdk/server';
 import { parseFrontmatterFile, skillFrontmatterSchema } from '@moxxy/sdk';
 import type { SkillFile, SkillSource } from '@moxxy/desktop-ipc-contract';
 
@@ -18,8 +18,12 @@ const FOLDER_SKILL_FILE = 'SKILL.md';
 /** Read what the gallery shows for one skill file: its `description`, and —
  *  when the runner's loader would drop the file — the reason, so a skill that
  *  cannot load is listed with its problem instead of silently missing. Also the
- *  name the skill gives itself, which the loader keeps one copy of. */
-async function inspectSkill(file: string): Promise<Pick<SkillFile, 'description' | 'problem'> & { ownName?: string }> {
+ *  name the skill gives itself, which the loader keeps one copy of. A skill of
+ *  `project` is one only while it lies in that project. */
+async function inspectSkill(file: string, project?: string): Promise<Pick<SkillFile, 'description' | 'problem'> & { ownName?: string }> {
+  if (project && !(await leadsInto(project, file))) {
+    return { problem: 'This is a link to a place outside the workspace, so Moxxy does not load it.' };
+  }
   let raw: string;
   try {
     raw = await readFile(file, 'utf8');
@@ -72,17 +76,18 @@ interface ListedSkill {
  *  folders is listed once: the copy the loader keeps. */
 export async function listSkills({ workspaceCwd, includeHomeFolders = false }: SkillListOptions = {}): Promise<SkillFile[]> {
   ensureDir();
+  const project = workspaceCwd ? await projectFolder(workspaceCwd) : undefined;
   // Listed workspace first, then global; `rank` is the loader's order, where a
   // later copy of a name replaces an earlier one.
   const folders = await Promise.all([
     ...(workspaceCwd
       ? [
-          { rank: 5, skills: listDir(skillsDirAt({ workspaceCwd }), { editable: false, scope: 'workspace' }, true) },
-          { rank: 3, skills: listDir(skillsDirAt({ source: 'claude', workspaceCwd }), { editable: false, scope: 'workspace', source: 'claude' }) },
-          { rank: 4, skills: listDir(skillsDirAt({ source: 'agents', workspaceCwd }), { editable: false, scope: 'workspace', source: 'agents' }) },
+          { rank: 5, skills: listDir(skillsDirAt({ workspaceCwd }), { editable: false, scope: 'workspace' }, { flatFiles: true, project }) },
+          { rank: 3, skills: listDir(skillsDirAt({ source: 'claude', workspaceCwd }), { editable: false, scope: 'workspace', source: 'claude' }, { project }) },
+          { rank: 4, skills: listDir(skillsDirAt({ source: 'agents', workspaceCwd }), { editable: false, scope: 'workspace', source: 'agents' }, { project }) },
         ]
       : []),
-    { rank: 2, skills: listDir(skillsDir(), { editable: true }, true) },
+    { rank: 2, skills: listDir(skillsDir(), { editable: true }, { flatFiles: true }) },
     ...(includeHomeFolders
       ? [
           { rank: 0, skills: listDir(skillsDirAt({ source: 'claude' }), { editable: false, source: 'claude' }) },
@@ -107,8 +112,16 @@ function skillsDirAt({ source, workspaceCwd }: SkillLocation): string {
   return path.join(workspaceCwd ?? os.homedir(), source === 'claude' ? '.claude' : '.agents', 'skills');
 }
 
+/** A file, or a link to one: the runner's loader follows links too. */
+const isFile = (entry: import('node:fs').Dirent, dir: string): boolean =>
+  entry.isFile() || (entry.isSymbolicLink() && (statSync(path.join(dir, entry.name), { throwIfNoEntry: false })?.isFile() ?? false));
+
 /** One folder's skills; flat `.md` files only where Moxxy's own loader reads them (`.moxxy/skills`). */
-async function listDir(dir: string, meta: Omit<SkillFile, 'name'>, flatFiles = false): Promise<ListedSkill[]> {
+async function listDir(
+  dir: string,
+  meta: Omit<SkillFile, 'name'>,
+  { flatFiles = false, project }: { readonly flatFiles?: boolean; readonly project?: string | undefined } = {},
+): Promise<ListedSkill[]> {
   let entries: import('node:fs').Dirent[];
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -118,7 +131,7 @@ async function listDir(dir: string, meta: Omit<SkillFile, 'name'>, flatFiles = f
   const names: string[] = [];
   for (const entry of entries) {
     // Skip AppleDouble metadata just as the runner does.
-    if (flatFiles && entry.isFile() && !entry.name.startsWith('._') && entry.name.endsWith('.md')) {
+    if (flatFiles && !entry.name.startsWith('._') && entry.name.endsWith('.md') && isFile(entry, dir)) {
       names.push(entry.name);
     } else if ((entry.isDirectory() || entry.isSymbolicLink()) && existsSync(path.join(dir, entry.name, FOLDER_SKILL_FILE))) {
       names.push(`${entry.name}/${FOLDER_SKILL_FILE}`);
@@ -126,7 +139,7 @@ async function listDir(dir: string, meta: Omit<SkillFile, 'name'>, flatFiles = f
   }
   names.sort();
   return Promise.all(names.map(async (name) => {
-    const { ownName, ...seen } = await inspectSkill(path.join(dir, name));
+    const { ownName, ...seen } = await inspectSkill(path.join(dir, name), project);
     return { file: { name, ...meta, ...seen }, key: ownName ?? (skillFolder(name) ?? name.replace(/\.md$/, '')) };
   }));
 }

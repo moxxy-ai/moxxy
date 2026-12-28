@@ -24,12 +24,22 @@ export * from './voice-operations.js';
 // Chat model + stores.
 export * from './chatModel.js';
 export * from './chatStore.js';
+export {
+  keepAutoApprove,
+  learnAutoApprove,
+  reportAutoApprove,
+  settleAutoApprove,
+  switchAutoApprove,
+  useAutoApprove,
+} from './autoApprove.js';
 export * from './chatPersistence.js';
 export * from './askStore.js';
 export * from './composerDraftStore.js';
 
 // Hooks.
 export * from './useChat.js';
+export * from './heldMessages.js';
+export { dropQueuedMessage, endQueuedEdit, giveBackWaiting } from './turnQueue.js';
 export * from './useConnection.js';
 export * from './useWorkflowApprovals.js';
 export * from './useQuestion.js';
@@ -39,6 +49,7 @@ export * from './usePrefs.js';
 export * from './useSettings.js';
 export * from './useAgentClis.js';
 export * from './useAgentWork.js';
+export * from './useWorkOutput.js';
 export * from './agentConnection.js';
 export * from './useDesks.js';
 export * from './useSessions.js';

@@ -529,8 +529,8 @@ describe('PluginHost skill directories', () => {
     host.registerStatic(definePlugin({ name: 'bundled', skillsDir: path.join(os.tmpdir(), 'bundled-skills') }));
 
     expect(host.skillDirs()).toEqual([
-      path.join(os.tmpdir(), 'computer', 'skills'),
-      path.join(os.tmpdir(), 'bundled-skills'),
+      { dir: path.join(os.tmpdir(), 'computer', 'skills'), plugin: '@moxxy/plugin-computer-control' },
+      { dir: path.join(os.tmpdir(), 'bundled-skills'), plugin: 'bundled' },
     ]);
   });
 

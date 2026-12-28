@@ -18,19 +18,23 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Socket } from 'node:net';
 
-import { deleteSession } from '@moxxy/core';
-import { sleepWithAbort } from '@moxxy/sdk';
+import { clearSession } from '@moxxy/core';
+import { createSessionGrants, sleepWithAbort, type SessionGrants, type SessionInfo } from '@moxxy/sdk';
 import {
+  askToEnd,
   connectRemoteSession,
   isNamedPipe,
   isProtocolMismatchError,
   runnerSocketPath,
   RUNNER_PROTOCOL_VERSION,
+  STANDBY_OUTDATED_EXIT_CODE,
+  tellToEnd,
+  type ReleaseAnswer,
   type RemoteSession,
 } from '@moxxy/runner';
 
@@ -38,22 +42,42 @@ import type {
   ConnectionPhase,
   ConnectionSnapshot,
 } from '@moxxy/desktop-ipc-contract';
-import { augmentedPaths, resolveMoxxyCli, spawnCli, type CliInvocation } from './cli-resolver';
+import { isRunning, terminateChild } from './child-process';
+import { augmentedPaths, resolveMoxxyCli, type CliInvocation } from './cli-resolver';
+import { spawnRunner, type RunnerIdentity } from './runner-process';
 import { redactSecrets } from './security';
-import { runnerExtraEnv } from './runner-env';
+import { waitForSessionState } from './session-state';
+import type { SpareRunner } from './spare-runner';
 
 const PROBE_TIMEOUT_MS = 250;
 const SOCKET_WAIT_MS = 45_000;
-const SOCKET_POLL_MS = 200;
+const SOCKET_POLL_MS = 50;
 const SOCKET_POLL_MAX_MS = 500;
 const RECONNECT_BACKOFF_MS = 2_000;
+/** What a prepared process gets from its hand-over to the first attach. Long, as
+ *  a slow computer must not lose one that is fine. */
+const SPARE_HANDOVER_MS = 60_000;
 /** A connection that lasted this long counts as working; a shorter one as a failed attempt. */
 const STABLE_CONNECTION_MS = 30_000;
 /** Failed attempts in a row after which the loop stops and says so, instead of
  *  spinning "Reconnecting…" forever. Retry starts it again. */
 const MAX_UNSTABLE_ATTEMPTS = 5;
+/** What a process that agreed to end gets for it. More than `moxxy serve` gives itself. */
+const RELEASED_GRACE_MS = 6_000;
 const WAITING_FOR_EXTERNAL_RUNNER = 'waiting for the channel bot to start';
 const LOG_RING_SIZE = 200;
+
+/** What a chat that gave its process back starts its next one with. */
+export interface ReleasedChat {
+  readonly cwd: string | null;
+  /** The mode it worked in, as a new process starts in the default one. */
+  readonly mode: string | null;
+  /** The connection picked for it; its file knows only one that was used. */
+  readonly provider: string | null;
+  readonly grants: SessionGrants;
+  /** Settles once the old process is gone: one chat never has two. */
+  readonly gone: Promise<void>;
+}
 
 export class RunnerSupervisor extends EventEmitter {
   private currentPhase: ConnectionPhase = { phase: 'idle' };
@@ -78,6 +102,14 @@ export class RunnerSupervisor extends EventEmitter {
    * any successful connect.
    */
   private mismatchRecoveries = 0;
+  /** The mode the chat works in, as its runner said last; null in a new conversation. */
+  private mode: string | null;
+  /** What the person allowed for the rest of the conversation. */
+  readonly grants: SessionGrants;
+  /** The mode a process started for this chat has yet to be put in. */
+  private modeToRestore: string | null = null;
+  /** The connection the first process of a returning chat has yet to be put on. */
+  private providerToRestore: string | null;
   /**
    * Currently active desk's cwd. The supervisor passes this as the
    * spawned moxxy serve's cwd so moxxy's config loader picks up the
@@ -102,10 +134,22 @@ export class RunnerSupervisor extends EventEmitter {
      * `attachOnly`: the runner belongs to someone else — a channel bot's own
      * runner (`channelRunnerSocket`). Never spawn one, never kill it, never
      * delete its log: attach while it is up, wait while it is down.
+     * `spare`: where a process prepared ahead may be waiting for this chat;
+     * `spareHandoverMs`: how long that one has to take the chat over.
+     * `returning`: what the chat left behind when it gave its process back.
      */
-    private readonly options: { readonly attachOnly?: boolean; readonly transient?: boolean } = {},
+    private readonly options: {
+      readonly attachOnly?: boolean;
+      readonly transient?: boolean;
+      readonly spare?: Pick<SpareRunner, 'take'>;
+      readonly spareHandoverMs?: number;
+      readonly returning?: ReleasedChat;
+    } = {},
   ) {
     super();
+    this.mode = options.returning?.mode ?? null;
+    this.providerToRestore = options.returning?.provider ?? null;
+    this.grants = options.returning?.grants ?? createSessionGrants();
   }
 
   /**
@@ -115,26 +159,14 @@ export class RunnerSupervisor extends EventEmitter {
    */
   async setCwd(cwd: string | null): Promise<void> {
     if (this.cwd === cwd) return;
+    const moves = !isSameFolder(this.cwd, cwd);
     this.cwd = cwd;
+    if (!moves) return;
     // A runner left alive between attempts would otherwise be re-attached in
     // the OLD directory, so stop it even when no link is up.
     if (this.session || this.child) {
-      // Close the session — the run loop will then attempt to spawn
-      // a fresh runner in the new directory.
-      const session = this.session;
-      this.session = null;
-      try {
-        await session?.close();
-      } catch {
-        /* ignore */
-      }
-      if (this.child) {
-        // Graceful SIGTERM→SIGKILL: a bare kill() returns before the child has
-        // released its socket, so the run loop's immediate respawn would race
-        // it and hit EADDRINUSE. terminateChild waits for the child to go.
-        await terminateChild(this.child);
-        this.child = null;
-      }
+      // The run loop then spawns a fresh runner in the new directory.
+      await this.endRunner();
       this.forceRetry();
     }
   }
@@ -142,12 +174,12 @@ export class RunnerSupervisor extends EventEmitter {
   /**
    * Start a fresh conversation for this workspace (the `/new` command). With
    * sticky sessions the runner resumes `~/.moxxy/sessions/<sessionId>.jsonl`
-   * every launch, so "new" must (1) tear the runner down, (2) delete that
+   * every launch, so "new" must (1) tear the runner down, (2) empty that
    * persisted log, and (3) respawn — the run loop comes back up and
-   * sticky-resume finds no file, yielding an empty session under the same id.
-   * Wiping the file (not just the in-memory log) is what makes the reset
-   * durable across the next app restart. The renderer clears its own transcript
-   * separately.
+   * sticky-resume finds an empty session under the same id. Wiping the file
+   * (not just the in-memory log) is what makes the reset durable across the
+   * next app restart. The chat itself is there all along, with its name and in
+   * its workspace. The renderer clears its own transcript separately.
    */
   async resetSession(): Promise<void> {
     if (this.options.attachOnly) {
@@ -156,26 +188,16 @@ export class RunnerSupervisor extends EventEmitter {
       await this.session?.reset();
       return;
     }
-    const session = this.session;
-    this.session = null;
-    if (session) {
-      try {
-        await session.close();
-      } catch {
-        /* ignore */
-      }
-    }
-    if (this.child) {
-      // Wait for the child to release its socket before deleting + respawning,
-      // mirroring setCwd — a bare kill races the respawn into EADDRINUSE.
-      await terminateChild(this.child);
-      this.child = null;
-    }
+    // The connection the chat is on. A switch nobody used yet is not in its file.
+    const provider = this.session?.getInfo().activeProvider;
+    await this.endRunner();
+    this.mode = null;
+    this.grants.forget();
     if (this.sessionId) {
       try {
-        await deleteSession(this.sessionId);
+        await clearSession(this.sessionId, provider ? { provider } : {});
       } catch {
-        // Best-effort: a missing file just means there was nothing to clear.
+        // Best-effort: the chat comes back either way.
       }
     }
     this.forceRetry();
@@ -230,14 +252,7 @@ export class RunnerSupervisor extends EventEmitter {
   refreshConnectedInfo(): void {
     if (!this.session || this.currentPhase.phase !== 'connected') return;
     try {
-      const info = this.session.getInfo();
-      this.setPhase({
-        phase: 'connected',
-        socket: this.socketPath,
-        sessionId: String(info.sessionId ?? '(unknown)'),
-        activeProvider: info.activeProvider ?? null,
-        activeMode: info.activeMode ?? null,
-      });
+      this.setPhase(this.connectedPhase(this.session));
     } catch {
       /* session torn down mid-refresh — the run loop re-derives the phase */
     }
@@ -258,23 +273,7 @@ export class RunnerSupervisor extends EventEmitter {
    *  the CLI + respawn — used after the CLI is updated so the new
    *  binary is picked up immediately, without a relaunch. */
   async restart(): Promise<void> {
-    if (this.session) {
-      const s = this.session;
-      this.session = null;
-      try {
-        await s.close();
-      } catch {
-        /* ignore */
-      }
-    }
-    if (this.child) {
-      // Same graceful SIGTERM→SIGKILL wait as setCwd/resetSession/stop: a bare
-      // kill() returns before the child has released its socket, so the run
-      // loop's immediate respawn would race the dying process and hit
-      // EADDRINUSE — the exact race every other teardown path guards against.
-      await terminateChild(this.child);
-      this.child = null;
-    }
+    await this.endRunner();
     this.forceRetry();
   }
 
@@ -307,7 +306,7 @@ export class RunnerSupervisor extends EventEmitter {
         if (isTerminalPhase(this.currentPhase.phase)) break;
         if (this.stopped) break;
         if (this.giveUpAfterRepeatedFailures()) {
-          await this.stopOwnRunner();
+          await this.endRunner();
           break;
         }
         await this.waitForRetry();
@@ -337,27 +336,63 @@ export class RunnerSupervisor extends EventEmitter {
     return true;
   }
 
-  private async stopOwnRunner(): Promise<void> {
-    if (!this.child) return;
-    await terminateChild(this.child);
-    this.child = null;
+  /**
+   * Let go of the connection and end the process, when it is one of ours. It is
+   * told to end itself, as only that ends what it started on every system, and
+   * is ended from outside when it does not hear it or takes too long. Waits for
+   * it to go: it holds the socket the next one needs.
+   */
+  private async endRunner(): Promise<void> {
+    const { session, child } = this;
+    this.session = null;
+    const endsItself = session !== null && child !== null && (await tellToEnd(session));
+    await session?.close().catch(() => undefined);
+    if (!child) return;
+    await terminateChild(child, { endsItself });
+    if (this.child === child) this.child = null;
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
     this.retryNotify();
-    if (this.session) {
-      try {
-        await this.session.close();
-      } catch {
-        /* ignore */
-      }
-      this.session = null;
+    await this.endRunner();
+    await this.options.returning?.gone;
+  }
+
+  /**
+   * Ask the process of a chat nobody uses to end itself. Only it knows what still
+   * runs in it, so a no, or no answer, changes nothing. After a yes this supervisor
+   * is done, and says nothing more about the connection: it was not lost.
+   */
+  async release(): Promise<
+    { readonly kind: 'ending'; readonly chat: ReleasedChat } | Extract<ReleaseAnswer, { kind: 'stays' }>
+  > {
+    const { session, child } = this;
+    if (!session || !child) return { kind: 'stays', why: 'it has no process of its own' };
+    const answer = await askToEnd(session);
+    if (answer.kind === 'stays') return answer;
+    // A restart, a reset or the end of the app was faster, and takes care of the process.
+    if (this.stopped || this.session !== session) return { kind: 'stays', why: 'its process was ended meanwhile' };
+    const { cwd, mode, grants } = this;
+    const provider = session.getInfo().activeProvider;
+    this.stopped = true;
+    this.session = null;
+    void session.close().catch(() => undefined);
+    return { kind: 'ending', chat: { cwd, mode, provider, grants, gone: this.endedByItself(child) } };
+  }
+
+  private async endedByItself(child: ChildProcess): Promise<void> {
+    if (isRunning(child)) {
+      await new Promise<void>((resolve) => {
+        const tooLong = setTimeout(resolve, RELEASED_GRACE_MS);
+        child.once('exit', () => {
+          clearTimeout(tooLong);
+          resolve();
+        });
+      });
     }
-    if (this.child) {
-      await terminateChild(this.child);
-      this.child = null;
-    }
+    await terminateChild(child);
+    this.child = null;
   }
 
   // ------- internals -------
@@ -376,6 +411,8 @@ export class RunnerSupervisor extends EventEmitter {
       throw new Error('cli missing');
     }
     this.cliPath = displayPath(cli);
+    await this.options.returning?.gone;
+    if (this.stopped) return;
 
     // If a workspace is bound, we MUST own the runner so its cwd is
     // the workspace directory — adopting whatever serve is already on
@@ -411,31 +448,83 @@ export class RunnerSupervisor extends EventEmitter {
         );
       }
       if (this.stopped) return;
-      this.ensureSocketDir();
-      this.cleanupStaleSocket();
-      const child = this.spawnServe(cli);
-      this.child = child;
-      const pid = child.pid;
-      this.setPhase({
-        phase: 'spawning',
-        cliPath: this.cliPath,
-        socket: this.socketPath,
-        ...(typeof pid === 'number' ? { pid } : {}),
-      });
-      child.on('exit', (code, signal) => {
-        this.pushLog('stderr', `child exited code=${code} signal=${signal}`);
-      });
+      const onSpare = await this.attachToSpare(cli);
+      if (onSpare) return this.hold(onSpare);
+      await this.startOwnRunner(cli);
     } else {
       this.setPhase({
         phase: 'adopting',
         socket: this.socketPath,
       });
+      await this.waitForSocket(this.child);
     }
-
-    // Pass the spawned child (null when adopting) so a serve that dies
-    // before binding fails fast instead of waiting out the 20 s poll.
-    await this.waitForSocket(this.child);
     await this.attachAndHold({ recoverMismatch: true });
+  }
+
+  /**
+   * Start this chat in the prepared process, when there is one. One that does not
+   * have the chat by its first attach has failed, whatever the reason: it is
+   * ended, and null tells the caller to start the normal way at once.
+   */
+  private async attachToSpare(cli: CliInvocation): Promise<RemoteSession | null> {
+    this.ensureSocketDir();
+    this.cleanupStaleSocket();
+    const spare = this.takeSpare(cli);
+    if (!spare) return null;
+    this.superviseChild(spare, cli);
+    const limitMs = this.options.spareHandoverMs ?? SPARE_HANDOVER_MS;
+    // Both waits below end with the process, so ending it is all this has to do.
+    const limit = setTimeout(() => {
+      this.pushLog('stderr', `the prepared process does not have the chat after ${limitMs} ms; ending it`);
+      void terminateChild(spare);
+    }, limitMs);
+    try {
+      await this.waitForSocket(spare, limitMs);
+      // It has just answered: a connection refused now means that it is gone.
+      const session = await this.attach({ connectRetries: 0 });
+      // The answer may have crossed with the signal that ends it.
+      if (spare.killed) throw new Error('ended before it had the chat');
+      return session;
+    } catch (err) {
+      await terminateChild(spare);
+      // A restart, a reset or a new folder may be ending it too, and lets go of it
+      // (`this.child`) once it is gone. That one wins, so it gets its turn first.
+      await sleepWithAbort(0);
+      if (this.stopped || this.child !== spare) throw err;
+      const why = spare.exitCode === STANDBY_OUTDATED_EXIT_CODE ? 'had loaded older code' : `failed (${String(err)})`;
+      this.pushLog('stderr', `the prepared process ${why}; starting a new one`);
+      return null;
+    } finally {
+      clearTimeout(limit);
+    }
+  }
+
+  /** Start this chat's process and wait until its socket answers. */
+  private async startOwnRunner(cli: CliInvocation): Promise<void> {
+    this.ensureSocketDir();
+    this.cleanupStaleSocket();
+    const child = spawnRunner(cli, this.identity(), { transient: this.options.transient });
+    this.superviseChild(child, cli);
+    // Pass the spawned child so a serve that dies before binding fails fast
+    // instead of waiting out the whole poll.
+    await this.waitForSocket(child);
+  }
+
+  /** Only a first start takes the spare: after a failure or a restart a process
+   *  that carries nothing over is the safer choice. */
+  private takeSpare(cli: CliInvocation): ChildProcess | null {
+    return this.attempts === 0 ? (this.options.spare?.take(cli, this.identity()) ?? null) : null;
+  }
+
+  private identity(): RunnerIdentity {
+    return {
+      cwd: this.cwd,
+      env: {
+        MOXXY_RUNNER_SOCKET: this.socketPath,
+        // Resume this workspace's conversation across restarts (see ctor).
+        ...(this.sessionId ? { MOXXY_SESSION_ID: this.sessionId } : {}),
+      },
+    };
   }
 
   /** Attach to an external runner if it is up; otherwise report the wait and
@@ -452,26 +541,31 @@ export class RunnerSupervisor extends EventEmitter {
     await this.attachAndHold({ recoverMismatch: false });
   }
 
-  /** Attach a RemoteSession and hold it until the runner link drops. */
-  private async attachAndHold({ recoverMismatch }: { readonly recoverMismatch: boolean }): Promise<void> {
+  private attach(options: { readonly connectRetries?: number } = {}): Promise<RemoteSession> {
     this.setPhase({
       phase: 'attaching',
       socket: this.socketPath,
     });
+    return connectRemoteSession({
+      role: 'desktop',
+      socketPath: this.socketPath,
+      // Skip the full-history replay (protocol v6): the renderer pages its
+      // transcript from the runner's authoritative log (chat.loadHistory),
+      // never from this mirror, so replaying thousands of events (mostly
+      // assistant_chunk) on every app start / desk switch / reconnect only
+      // delayed the composer-ready gate. Live events still stream in. An
+      // older bundled CLI ignores the option and replays in full: correct,
+      // just slower.
+      replay: 'none',
+      ...options,
+    });
+  }
+
+  /** Attach a RemoteSession and hold it until the runner link drops. */
+  private async attachAndHold({ recoverMismatch }: { readonly recoverMismatch: boolean }): Promise<void> {
     let session: RemoteSession;
     try {
-      session = await connectRemoteSession({
-        role: 'desktop',
-        socketPath: this.socketPath,
-        // Skip the full-history replay (protocol v6): the renderer pages its
-        // transcript from the runner's authoritative log (chat.loadHistory),
-        // never from this mirror, so replaying thousands of events (mostly
-        // assistant_chunk) on every app start / desk switch / reconnect only
-        // delayed the composer-ready gate. Live events still stream in. An
-        // older bundled CLI ignores the option and replays in full — correct,
-        // just slower.
-        replay: 'none',
-      });
+      session = await this.attach();
     } catch (err) {
       // Only a GENUINELY-INCOMPATIBLE client (below the server's compatibility
       // floor) throws a protocol mismatch now — additive skew is tolerated by
@@ -499,6 +593,11 @@ export class RunnerSupervisor extends EventEmitter {
       }
       throw err;
     }
+    await this.hold(session);
+  }
+
+  /** Report the attached session and wait until the runner link drops. */
+  private async hold(session: RemoteSession): Promise<void> {
     if (this.stopped) {
       await session.close();
       return;
@@ -508,14 +607,10 @@ export class RunnerSupervisor extends EventEmitter {
     // daemon still gets its one recovery attempt.
     this.mismatchRecoveries = 0;
 
-    const info = session.getInfo();
-    this.setPhase({
-      phase: 'connected',
-      socket: this.socketPath,
-      sessionId: String(info.sessionId ?? '(unknown)'),
-      activeProvider: info.activeProvider ?? null,
-      activeMode: info.activeMode ?? null,
-    });
+    await this.keepProvider(session);
+    await this.keepMode(session);
+    // A restart or a reset took the session back meanwhile, and closed it.
+    if (this.session === session) this.setPhase(this.connectedPhase(session));
     const connectedAt = Date.now();
 
     // Block here until the session drops. `onClose` fires exactly once
@@ -523,6 +618,7 @@ export class RunnerSupervisor extends EventEmitter {
     await new Promise<void>((resolve) => {
       session.onClose(() => resolve());
     });
+    if (this.stopped) return;
 
     this.attemptWasStable = Date.now() - connectedAt >= STABLE_CONNECTION_MS;
     this.attempts += 1;
@@ -534,6 +630,52 @@ export class RunnerSupervisor extends EventEmitter {
     this.session = null;
     // The child is deliberately left running: if it is still alive, the next
     // attempt re-attaches to it; if it died, the next attempt respawns.
+  }
+
+  private connectedPhase(session: RemoteSession): ConnectionPhase {
+    const info = session.getInfo();
+    return {
+      phase: 'connected',
+      socket: this.socketPath,
+      sessionId: String(info.sessionId ?? '(unknown)'),
+      activeProvider: info.activeProvider ?? null,
+      activeMode: info.activeMode ?? null,
+    };
+  }
+
+  /**
+   * A new process starts in the default mode, so it is put in the one the chat
+   * worked in before anyone hears that the chat is there: a message that waited
+   * for it must not run in another mode, such as one that edits files instead of
+   * planning. The runner takes requests in order, so that holds also when it is
+   * slow to confirm.
+   */
+  private async keepMode(session: RemoteSession): Promise<void> {
+    const mode = this.modeToRestore;
+    this.modeToRestore = null;
+    if (mode !== null && session.getInfo().activeMode !== mode && session.getInfo().modes.includes(mode)) {
+      session.modes.setActive(mode);
+      await waitForSessionState(session, (info) => info.activeMode === mode);
+    }
+    const note = (info: SessionInfo): void => {
+      // A mode like a goal runs without asking until it is done, and it ends with its process.
+      if (info.activeMode && info.activeModeBadge?.tone !== 'attention') this.mode = info.activeMode;
+    };
+    note(session.getInfo());
+    session.onInfoChanged(note);
+  }
+
+  private async keepProvider(session: RemoteSession): Promise<void> {
+    const provider = this.providerToRestore;
+    this.providerToRestore = null;
+    const { activeProvider, providers } = session.getInfo();
+    if (provider === null || provider === activeProvider || !providers.some(({ name }) => name === provider)) return;
+    try {
+      await session.setActiveProvider(provider);
+      await waitForSessionState(session, (info) => info.activeProvider === provider);
+    } catch {
+      // It cannot be used any more; the chat shows the one it is on.
+    }
   }
 
   private probeSocket(): Promise<boolean> {
@@ -582,42 +724,24 @@ export class RunnerSupervisor extends EventEmitter {
     }
   }
 
-  private spawnServe(cli: CliInvocation): ChildProcess {
-    const proc = spawnCli(cli, ['serve'], {
-      env: {
-        MOXXY_RUNNER_SOCKET: this.socketPath,
-        // Anything the host wants every runner to inherit — today the browser
-        // bridge address, so the agent's browser tools drive the page the user
-        // is watching instead of launching a second one. Spread first so a
-        // named var below always wins.
-        ...runnerExtraEnv(),
-        // Desktop owns the UI; we don't need the co-attached web
-        // surface, and binding its fixed port (4040) breaks the moment
-        // a second workspace runner spawns.
-        MOXXY_NO_WEB_SURFACE: '1',
-        // Hide the Tier-2 self_update_core_* tools: patching @moxxy/core
-        // (git clone + build + dist overlay + restart) can't work inside a
-        // read-only packaged .app. Tier-1 (author/swap plugins + skills under
-        // ~/.moxxy) stays fully available — that's how the desktop "patches"
-        // itself.
-        MOXXY_NO_CORE_UPDATE: '1',
-        // Stamp the session's single metadata file with its originating channel
-        // so the workspace list (derived from those files on every surface) keeps
-        // showing this desktop session even before it has a first prompt.
-        MOXXY_SESSION_SOURCE: 'desktop',
-        // Resume this workspace's conversation across restarts (see ctor).
-        ...(this.sessionId ? { MOXXY_SESSION_ID: this.sessionId } : {}),
-        ...(this.options.transient ? { MOXXY_TRANSIENT_RUNNER: '1' } : {}),
-      },
-      ...(this.cwd ? { cwd: this.cwd } : {}),
-    });
-    proc.stdout?.on('data', (chunk) => this.consumeLog('stdout', chunk));
-    proc.stderr?.on('data', (chunk) => this.consumeLog('stderr', chunk));
+  private superviseChild(child: ChildProcess, cli: CliInvocation): void {
+    this.child = child;
+    this.modeToRestore = this.mode;
+    child.stdout?.on('data', (chunk) => this.consumeLog('stdout', chunk));
+    child.stderr?.on('data', (chunk) => this.consumeLog('stderr', chunk));
     // A start that fails (no `node`, a missing folder) is reported as an
     // 'error' event, and one nobody listens to crashes the whole app. The wait
     // for the socket listens only while it waits, which can end first.
-    proc.on('error', (err) => this.pushLog('stderr', `child spawn error: ${err.message}`));
-    return proc;
+    child.on('error', (err) => this.pushLog('stderr', `child spawn error: ${err.message}`));
+    child.on('exit', (code, signal) => {
+      this.pushLog('stderr', `child exited code=${code} signal=${signal}`);
+    });
+    this.setPhase({
+      phase: 'spawning',
+      cliPath: displayPath(cli),
+      socket: this.socketPath,
+      ...(typeof child.pid === 'number' ? { pid: child.pid } : {}),
+    });
   }
 
   /** Find and SIGTERM whatever process is bound to our socket, then
@@ -664,7 +788,7 @@ export class RunnerSupervisor extends EventEmitter {
     }
   }
 
-  private async waitForSocket(child: ChildProcess | null = null): Promise<void> {
+  private async waitForSocket(child: ChildProcess | null = null, waitMs = SOCKET_WAIT_MS): Promise<void> {
     // Detect a child that dies before binding via its 'exit' EVENT rather than
     // by polling child.exitCode: the event fires the moment Node observes the
     // exit, closing the race where the process is already gone but exitCode
@@ -684,8 +808,8 @@ export class RunnerSupervisor extends EventEmitter {
     child?.once('exit', onExit);
     child?.once('error', onError);
     try {
-      const deadline = Date.now() + SOCKET_WAIT_MS;
-      // Back off the poll interval (200ms → 500ms) so a reachable-but-slow-to-
+      const deadline = Date.now() + waitMs;
+      // Back off the poll interval (50ms → 500ms) so a reachable-but-slow-to-
       // bind serve — especially the adopt path, where there's no child 'exit'
       // fast-fail — doesn't churn through ~100 connect/destroy cycles.
       let pollMs = SOCKET_POLL_MS;
@@ -701,10 +825,10 @@ export class RunnerSupervisor extends EventEmitter {
           );
         }
         await sleepWithAbort(pollMs);
-        pollMs = Math.min(pollMs + 100, SOCKET_POLL_MAX_MS);
+        pollMs = Math.min(pollMs + SOCKET_POLL_MS, SOCKET_POLL_MAX_MS);
       }
       throw new Error(
-        `moxxy serve did not bind ${this.socketPath} within ${SOCKET_WAIT_MS} ms`,
+        `moxxy serve did not bind ${this.socketPath} within ${waitMs} ms`,
       );
     } finally {
       child?.removeListener('exit', onExit);
@@ -789,41 +913,12 @@ function protocolIncompatiblePhase(msg: string): ConnectionPhase {
   };
 }
 
-const SIGKILL_GRACE_MS = 2_000;
-
-function isRunning(child: ChildProcess): boolean {
-  return child.exitCode === null && child.signalCode === null;
-}
-
-/**
- * SIGTERM the child, then SIGKILL if it hasn't exited within the grace
- * window — so a wedged `moxxy serve` can't survive as a zombie holding
- * the socket after the desktop quits. Resolves once the child is gone or
- * the grace elapses.
- */
-function terminateChild(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  // A child whose start failed has no pid and no process to stop. Signalling it
-  // anyway reached kill(0, SIGTERM) on Node 22: the app's whole process group.
-  if (child.pid === undefined) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(() => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      } catch {
-        /* already dead */
-      }
-      resolve();
-    }, SIGKILL_GRACE_MS);
-    child.once('exit', () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      clearTimeout(timer);
-      resolve();
-    }
-  });
+/** Whether two paths lead to one folder: a chat records the real path of a project that was opened through a link. */
+function isSameFolder(one: string | null, other: string | null): boolean {
+  if (one === null || other === null) return false;
+  try {
+    return realpathSync.native(one) === realpathSync.native(other);
+  } catch {
+    return false;
+  }
 }

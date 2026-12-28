@@ -3,12 +3,14 @@ export {
   MCP_PROTOCOL_VERSIONS,
   type McpCallResult,
   type McpContent,
+  type McpSkill,
+  type McpSkillSource,
   type McpTool,
   type McpToolHandler,
   type MoxxyMcpServer,
   type MoxxyMcpServerOptions,
 } from './mcp-server.js';
-export { LOAD_SKILL, readSkill, sameSkills, skillsForAgent, skillTool } from './agent-skills.js';
+export { LOAD_SKILL, readSkill, sameSkills, skillsForAgent, skillsLeftToAgent, skillTool } from './agent-skills.js';
 export { agentMcpSources, loadMcpSourceChoices, mcpSourceChoices, routeMcpServers, setMcpSourceChoice, type AgentMcpServer, type McpRoute, type McpSourcesChat } from './mcp-sources.js';
 export { AGENT_RULES_NOTE, toolServerKey, mcpServerKey, idleToolsHandler, mcpToolsFrom, moxxyToolsHandler, sameToolNames, toMcpResult, withoutOwnMcpServers, type MoxxyToolsOptions } from './moxxy-tools.js';
 export { LentWorkingPictures } from './lent-pictures.js';
@@ -20,6 +22,7 @@ export {
   type RequestHandler,
 } from './json-rpc.js';
 export { readLines } from './lines.js';
+export { OutputTail, commandOutput, readOutputEnd } from './command-output.js';
 export {
   AgentSessionPool,
   type AcquireOptions,

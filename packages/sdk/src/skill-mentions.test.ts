@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { asSkillId } from './ids.js';
 import type { ToolRegistry } from './mode.js';
@@ -44,6 +45,15 @@ describe('skillAttachment', () => {
     expect(attachment.content).toContain('The user called this skill with an @ mention');
     expect(attachment.content).toContain('browser_*');
     expect(attachment.content.endsWith('Do it on the desktop.')).toBe(true);
+  });
+
+  it("says where a folder skill's own files are, so the agent need not search for them", () => {
+    const folder = path.join(path.sep, 'skills', 'charts');
+    const charts: Skill = { ...skill({ name: 'charts' }, 'Read `references/colors.md` first.'), path: path.join(folder, 'SKILL.md') };
+
+    expect(skillAttachment(charts).content).toContain(folder);
+    // A flat file sits beside other skills: its folder holds nothing of its own.
+    expect(skillAttachment(computer).content).not.toContain(path.dirname(computer.path));
   });
 });
 

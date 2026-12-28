@@ -13,7 +13,7 @@ import {
   defaultSharedProjectSkillsDirs,
   defaultUserSkillsDir,
   denyByDefaultResolver,
-  discoverSkills,
+  startSkillDiscovery,
   silentLogger,
 } from '@moxxy/core';
 import type { Plugin } from '@moxxy/sdk';
@@ -219,6 +219,20 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
     },
   };
 
+  // Read beside the plugins: right after a computer starts, a virus scanner
+  // checks every file, and over a hundred skills would add seconds at the end.
+  const skillsWithPlugins = startSkillDiscovery({
+    cwd: opts.cwd,
+    projectDir: config.skills?.projectDir ?? defaultProjectSkillsDir(opts.cwd),
+    userDir: config.skills?.userDir ?? defaultUserSkillsDir(),
+    builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
+    ...(config.skills?.extraDirs ? { extraDirs: config.skills.extraDirs } : {}),
+    // The Agent Skills folders Claude Code, Codex and OpenCode read too.
+    sharedUserDirs: homeSharedSkillDirs(config.skills),
+    sharedProjectDirs: defaultSharedProjectSkillsDirs(opts.cwd),
+    logger,
+  });
+
   let pluginRegistration = await registerPlugins(session, config, builtins, opts.cwd, logger);
 
   // Re-resolve `${vault:…}` now that plugins have registered, this time through
@@ -318,6 +332,7 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
     skipKeyPrompt,
     skipProviderActivation: opts.skipProviderActivation,
     tolerateNoProvider: opts.tolerateNoProvider,
+    deferReadiness: opts.deferProviderReadiness,
     onProgress: opts.onProgress,
     progress,
     logger,
@@ -354,20 +369,13 @@ export async function setupSessionWithConfig(opts: SetupOptions): Promise<SetupR
   // manifest default, already applied by activateProvider + applyPluginsTree
   // above. Only the per-session header (resumed session's own provider/model)
   // still overlays here.
-  await applySessionHeaderPreferences(session, opts.sessionId, credentialResolver, logger);
+  await applySessionHeaderPreferences(session, opts.sessionId, credentialResolver, logger, {
+    openSoon: opts.deferProviderReadiness === true,
+  });
   progress({ kind: 'prefs-applied' });
 
-  const discovered = await discoverSkills({
-    projectDir: config.skills?.projectDir ?? defaultProjectSkillsDir(opts.cwd),
-    userDir: config.skills?.userDir ?? defaultUserSkillsDir(),
-    // Plugins ship skills too (Computer Use, the browser, OAuth, sub-agents).
-    pluginDirs: [...session.pluginHost.skillDirs(), ...(config.skills?.extraDirs ?? [])],
-    builtinDir: BUILTIN_SKILLS_DIR_RESOLVED,
-    // The Agent Skills folders Claude Code, Codex and OpenCode read too.
-    sharedUserDirs: homeSharedSkillDirs(config.skills),
-    sharedProjectDirs: defaultSharedProjectSkillsDirs(opts.cwd),
-    logger,
-  });
+  // Plugins ship skills too (Computer Use, the browser, OAuth, sub-agents).
+  const discovered = await skillsWithPlugins(session.pluginHost.skillDirs());
   for (const skill of discovered) session.skills.register(skill);
   progress({ kind: 'skills-loaded', count: discovered.length });
 

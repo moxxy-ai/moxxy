@@ -166,7 +166,7 @@
       ],
       "category": "Utility",
       "maintainer": "MoxxyAI <noreply@moxxy.ai>",
-      "icon": "public/logo.png",
+      "icon": "build/icons",
       "executableName": "moxxy-desktop",
       "artifactName": "moxxy-desktop-${version}-${arch}.${ext}"
     },

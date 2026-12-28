@@ -51,6 +51,24 @@ describe('the OpenCode plugin', () => {
     await expect(resolve({ providerConfig: {}, host: resolveHost } as never)).rejects.toThrow(/Install OpenCode/);
   });
 
+  it('says what the conversation OpenCode is needed for, before the chat gives its process back', async () => {
+    const { onIdleCheck } = acpAgentPlugin.hooks ?? {};
+    assertDefined(onIdleCheck, 'the plugin says whether it is in use');
+    let asked: string | undefined;
+    const opencode = new FakeOpenCode(async (turn) => {
+      asked = onIdleCheck(session.appContext());
+      turn.say('hi');
+    });
+    const session = createFakeSession({ provider: new AcpAgentProvider({ startAgent: opencode.start }), plugins: [defaultModePlugin] });
+
+    await collectTurn(session, 'hello');
+
+    expect(asked).toBe('its agent is in a turn');
+    expect(onIdleCheck(session.appContext())).toBeUndefined();
+    await acpSessions().close(String(session.id));
+    await session.close();
+  });
+
   it('closes the conversation OpenCode when the conversation shuts down', async () => {
     const opencode = new FakeOpenCode(async (turn) => turn.say('hi'));
     const provider = new AcpAgentProvider({ startAgent: opencode.start });

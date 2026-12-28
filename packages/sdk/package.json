@@ -43,66 +43,130 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "module": "./dist/index.js",
+      "node": {
+        "import": "./dist/node/index.js"
+      },
       "import": "./dist/index.js"
     },
     "./server": {
       "types": "./dist/server.d.ts",
+      "module": "./dist/server.js",
+      "node": {
+        "import": "./dist/node/server.js"
+      },
       "import": "./dist/server.js"
     },
     "./tool-display": {
       "types": "./dist/tool-display.d.ts",
+      "module": "./dist/tool-display.js",
+      "node": {
+        "import": "./dist/node/tool-display.js"
+      },
       "import": "./dist/tool-display.js"
     },
     "./redact": {
       "types": "./dist/redact.d.ts",
+      "module": "./dist/redact.js",
+      "node": {
+        "import": "./dist/node/redact.js"
+      },
       "import": "./dist/redact.js"
     },
     "./agent-account-limit": {
       "types": "./dist/agent-account-limit.d.ts",
+      "module": "./dist/agent-account-limit.js",
+      "node": {
+        "import": "./dist/node/agent-account-limit.js"
+      },
       "import": "./dist/agent-account-limit.js"
     },
     "./agent-no-reply": {
       "types": "./dist/agent-no-reply.d.ts",
+      "module": "./dist/agent-no-reply.js",
+      "node": {
+        "import": "./dist/node/agent-no-reply.js"
+      },
       "import": "./dist/agent-no-reply.js"
     },
     "./starting-model": {
       "types": "./dist/starting-model.d.ts",
+      "module": "./dist/starting-model.js",
+      "node": {
+        "import": "./dist/node/starting-model.js"
+      },
       "import": "./dist/starting-model.js"
     },
     "./agent-step": {
       "types": "./dist/agent-step.d.ts",
+      "module": "./dist/agent-step.js",
+      "node": {
+        "import": "./dist/node/agent-step.js"
+      },
       "import": "./dist/agent-step.js"
     },
     "./agent-work": {
       "types": "./dist/agent-work.d.ts",
+      "module": "./dist/agent-work.js",
+      "node": {
+        "import": "./dist/node/agent-work.js"
+      },
       "import": "./dist/agent-work.js"
     },
     "./cron": {
       "types": "./dist/cron.d.ts",
+      "module": "./dist/cron.js",
+      "node": {
+        "import": "./dist/node/cron.js"
+      },
       "import": "./dist/cron.js"
     },
     "./agent-computer-use": {
       "types": "./dist/agent-computer-use.d.ts",
+      "module": "./dist/agent-computer-use.js",
+      "node": {
+        "import": "./dist/node/agent-computer-use.js"
+      },
       "import": "./dist/agent-computer-use.js"
     },
     "./attachment-payload": {
       "types": "./dist/attachment-payload.d.ts",
+      "module": "./dist/attachment-payload.js",
+      "node": {
+        "import": "./dist/node/attachment-payload.js"
+      },
       "import": "./dist/attachment-payload.js"
     },
     "./workflow-approval": {
       "types": "./dist/workflow-approval.d.ts",
+      "module": "./dist/workflow-approval.js",
+      "node": {
+        "import": "./dist/node/workflow-approval.js"
+      },
       "import": "./dist/workflow-approval.js"
     },
     "./skill-mentions": {
       "types": "./dist/skill-mentions.d.ts",
+      "module": "./dist/skill-mentions.js",
+      "node": {
+        "import": "./dist/node/skill-mentions.js"
+      },
       "import": "./dist/skill-mentions.js"
     },
     "./transcriber": {
       "types": "./dist/transcriber.d.ts",
+      "module": "./dist/transcriber.js",
+      "node": {
+        "import": "./dist/node/transcriber.js"
+      },
       "import": "./dist/transcriber.js"
     },
     "./questions": {
       "types": "./dist/questions.d.ts",
+      "module": "./dist/questions.js",
+      "node": {
+        "import": "./dist/node/questions.js"
+      },
       "import": "./dist/questions.js"
     }
   },
@@ -115,7 +179,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node ../../scripts/bundle-for-node.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

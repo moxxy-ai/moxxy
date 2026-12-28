@@ -199,7 +199,7 @@ describe('chatStore unread tracking', () => {
 });
 
 describe('chatStore setters bump rev only on change', () => {
-  it('setModel/setAutoApprove/setCompacting are no-ops when unchanged', () => {
+  it('setModel/setCompacting are no-ops when unchanged', () => {
     const id = ws();
     let ticks = 0;
     const unsub = chatStore.subscribe(() => {
@@ -212,16 +212,10 @@ describe('chatStore setters bump rev only on change', () => {
       expect(ticks).toBe(1);
       expect(chatStore.getModel(id)).toBe('gpt');
 
-      chatStore.setAutoApprove(id, true);
-      expect(ticks).toBe(2);
-      chatStore.setAutoApprove(id, true);
-      expect(ticks).toBe(2);
-      expect(chatStore.getAutoApprove(id)).toBe(true);
-
       chatStore.setCompacting(id, true);
-      expect(ticks).toBe(3);
+      expect(ticks).toBe(2);
       chatStore.setCompacting(id, true);
-      expect(ticks).toBe(3);
+      expect(ticks).toBe(2);
     } finally {
       unsub();
     }

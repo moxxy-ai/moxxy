@@ -84,6 +84,19 @@ describe('desktop brand assets', () => {
     }
   });
 
+  it('gives Linux the app icon in every size its menus and docks look for', () => {
+    // The hicolor theme's index stops at 512: a 1024px file alone is never found, and the app shows a stock icon.
+    const { build } = JSON.parse(readFileSync(path.join(desktop, 'package.json'), 'utf8')) as {
+      build: { linux: { icon: string } };
+    };
+    const icons = path.join(desktop, build.linux.icon);
+    for (const size of [16, 32, 48, 64, 128, 256, 512]) {
+      const icon = path.join(icons, `${size}x${size}.png`);
+      expect(pngHeader(icon)).toMatchObject({ width: size, height: size, colourType: RGBA });
+      expect(readFileSync(icon).equals(readFileSync(path.join(brandPng, `moxxy-icon-${size}.png`)))).toBe(true);
+    }
+  });
+
   it('ships the eyes the blinking mark draws where the brand build found them', () => {
     const shipped = readFileSync(path.join(desktop, 'src', 'components', 'moxxy-mark-eyes.json'));
     expect(shipped.equals(readFileSync(path.join(brandPng, 'moxxy-mark-eyes.json')))).toBe(true);

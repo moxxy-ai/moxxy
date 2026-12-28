@@ -94,8 +94,12 @@ export function buildLocalSttPlugin(opts: BuildLocalSttPluginOptions = {}): Plug
           createLocalParakeetTranscriber({ ...defaults, ...configToOptions(config) }),
       }),
     ],
-    // Kill every spawned sidecar when the session/runner shuts down.
-    hooks: { onShutdown: () => shutdownLocalStt() },
+    hooks: {
+      // Kill every spawned sidecar when the session/runner shuts down.
+      onShutdown: () => shutdownLocalStt(),
+      // A loaded model only waits for the next recording.
+      onIdleCheck: () => undefined,
+    },
   });
 }
 

@@ -1,4 +1,4 @@
-/** OpenCode's permission rules as `opencode debug agent <name>` reports them, read and turned into asks. */
+/** OpenCode's permission rules as its `debug` commands report them, read and turned into asks. */
 import { describe, expect, it } from 'vitest';
 import { askingConfig, askingRules, asksOutsideProject, openCodeOwnAutoApprove, runsWithoutAsking, type OpenCodeRule } from './rules.js';
 
@@ -60,13 +60,25 @@ describe('the rules that make OpenCode ask', () => {
   });
 
   it('hands them to the agent the person runs, for this OpenCode only', () => {
-    expect(JSON.parse(askingConfig('build', DEFAULTS))).toEqual({ agent: { build: { permission: askingRules(DEFAULTS) } } });
+    expect(JSON.parse(askingConfig(new Map([['build', DEFAULTS]])))).toEqual({ agent: { build: { permission: askingRules(DEFAULTS) } } });
+  });
+
+  it('hands every agent its own rules, so a helper asks too and a plan still changes no file', () => {
+    const plan = [...DEFAULTS, rule('edit', '*', 'deny')];
+
+    expect(JSON.parse(askingConfig(new Map([['build', DEFAULTS], ['plan', plan], ['general', DEFAULTS]])))).toEqual({
+      agent: {
+        build: { permission: askingRules(DEFAULTS) },
+        plan: { permission: expect.objectContaining({ edit: { '*': 'deny' }, bash: { '*': 'ask' } }) },
+        general: { permission: askingRules(DEFAULTS) },
+      },
+    });
   });
 
   it('keeps the inline config the person already passes OpenCode', () => {
     const inline = JSON.stringify({ model: 'openai/gpt-6-luna', agent: { build: { temperature: 0.2, permission: { bash: 'allow' } }, review: { mode: 'subagent' } } });
 
-    expect(JSON.parse(askingConfig('build', DEFAULTS, inline))).toEqual({
+    expect(JSON.parse(askingConfig(new Map([['build', DEFAULTS]]), inline))).toEqual({
       model: 'openai/gpt-6-luna',
       agent: { build: { temperature: 0.2, permission: askingRules(DEFAULTS) }, review: { mode: 'subagent' } },
     });
@@ -88,17 +100,17 @@ describe('asks about work outside the project', () => {
 
 describe("the auto-approve of the person's own OpenCode", () => {
   it("is read from the build agent's rules in the conversation folder: on when they ask for nothing", async () => {
-    const read: Array<{ cwd: string; agent: string }> = [];
+    const read: Array<{ cwd: string; agents: ReadonlyArray<string> }> = [];
     const own = (rules: OpenCodeRule[] | undefined) =>
       openCodeOwnAutoApprove('/work/app', async (opts) => {
         read.push(opts);
-        return rules;
+        return new Map(rules ? [['build', rules]] : []);
       });
 
     expect(await own(DEFAULTS)).toBe(true);
     expect(await own([...DEFAULTS, rule('edit', '*', 'ask')])).toBe(false);
     expect(await own(undefined)).toBeUndefined();
-    expect(read[0]).toEqual({ cwd: '/work/app', agent: 'build' });
+    expect(read[0]).toEqual({ cwd: '/work/app', agents: ['build'] });
   });
 
   it('is unknown when OpenCode cannot be asked', async () => {

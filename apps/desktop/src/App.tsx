@@ -24,6 +24,9 @@ import { useAppHotkeys } from './hotkeys/useAppHotkeys';
 import { ConnectionScreen, type UpdateCliResult } from './connection/ConnectionScreen';
 import { Onboarding } from './onboarding/Onboarding';
 import { ChatSurface } from './chat/ChatSurface';
+import { HeldMessages } from './chat/held-messages/HeldMessages';
+import { useTakeOver } from './chat/held-messages/hand-over';
+import { useReportChats } from './chat/held-messages/report-chats';
 import { WorkspaceSidebar } from './shell/WorkspaceSidebar';
 import { ShellNavProvider } from './shell/navigation/ShellNav';
 import { useShellNavigation } from './shell/navigation/useShellNavigation';
@@ -80,11 +83,14 @@ export function App(): JSX.Element {
   const [justFinishedOnboarding, setJustFinishedOnboarding] = useState(false);
   const finishOnboarding = useCallback(() => setJustFinishedOnboarding(true), []);
   const { snapshot } = useConnection(useActiveWorkspaceId());
+  // Nothing is written into a chat the installer screen covers.
+  const [covered, setCovered] = useState(false);
   return (
     <>
       <AppWindow
         prefs={prefs}
         prefsLoading={prefsLoading}
+        covered={covered}
         justFinishedOnboarding={justFinishedOnboarding}
         onFinishedOnboarding={finishOnboarding}
       />
@@ -94,6 +100,7 @@ export function App(): JSX.Element {
       <UpdateFlow
         runner={runnerState(snapshot?.phase)}
         onboarded={prefs?.onboardingComplete === true || justFinishedOnboarding}
+        onCover={setCovered}
       />
     </>
   );
@@ -102,11 +109,13 @@ export function App(): JSX.Element {
 interface AppWindowProps {
   readonly prefs: DesktopPrefs | null;
   readonly prefsLoading: boolean;
+  /** The installer screen lies over the window. */
+  readonly covered: boolean;
   readonly justFinishedOnboarding: boolean;
   readonly onFinishedOnboarding: () => void;
 }
 
-function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnboarding }: AppWindowProps): JSX.Element {
+function AppWindow({ prefs, prefsLoading, covered, justFinishedOnboarding, onFinishedOnboarding }: AppWindowProps): JSX.Element {
   // Theme controller — applies the persisted light/dark/system pref to
   // <html data-theme> and tracks OS scheme changes. Mounted exactly once.
   useTheme();
@@ -264,6 +273,8 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
   // composer draft and pulses a request to show the chat view — switch to it so
   // the user lands on the prefilled composer.
   useComposerChatViewRequest(() => go('chat'));
+  useTakeOver();
+  useReportChats('main');
 
   // One window-level dispatcher for the whole keymap; the bindings themselves
   // live in `useAppHotkeys`, which is also what the help sheet renders from.
@@ -376,6 +387,7 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
 
   const connected = shell.connected;
   const shellPhase = shell.phase;
+  const warmingUp = shell.warmingUp && !covered;
   // (mode + provider were previously surfaced as a chip in the chat
   // header; that's been dropped in favour of the workspace path.
   // Keep this comment so the variable's absence is intentional.)
@@ -385,6 +397,7 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
     <div className="app-shell">
       <ConnectionBridge />
       <ChatStoreBridge />
+      <HeldMessages />
       <UpdateBanner />
       {/* One sidebar; its list changes with the view, and a view with no list
           of its own keeps the runs. Its account row is the way to every other
@@ -417,6 +430,7 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
           phase={shellPhase}
           workspaceId={activeWorkspaceId}
           sessionLoading={shell.sessionLoading}
+          warmingUp={warmingUp}
           docked={bench.full}
           workPanel={{ open: bench.open, onToggle: bench.toggle }}
         />
@@ -451,7 +465,10 @@ function AppWindow({ prefs, prefsLoading, justFinishedOnboarding, onFinishedOnbo
       {paletteOpen && (
         <ShellPalette workspaceId={activeWorkspaceId} onClose={() => setPaletteOpen(false)} />
       )}
-      {!connected && <ReconnectBanner label={describeConnectionPhase(shellPhase)} />}
+      {/* A starting chat says so itself; the banner would lie over the field being written in. */}
+      {!connected && !(view === 'chat' && warmingUp) && (
+        <ReconnectBanner label={describeConnectionPhase(shellPhase)} />
+      )}
       {/* The runner BLOCKS on permission/approval asks. ChatSurface renders
           them in the chat view and AgentTaskModal claims the surface while a
           background-agent modal is open — this fallback catches every other

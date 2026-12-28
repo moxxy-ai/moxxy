@@ -697,6 +697,28 @@ describe('turns Claude takes up by itself', () => {
     await vi.waitFor(() => expect(session.getInfo().scheduledWakeups).toEqual([]));
   });
 
+  it('counts as in use while it is to come back, also when it set that and its turn ended without saying when', async () => {
+    const { claude, session, pool } = connect(async function* (turn) {
+      if (turn.text === 'check CI later') await turn.preToolUse('ScheduleWakeup', { delaySeconds: 60 }, 'toolu_wake');
+      yield assistantText('ok');
+    });
+    session.setPermissionResolver(allowAll);
+    const agent = () => pool.inUse(String(session.id));
+    await collectTurn(session, 'hi');
+    expect(agent()).toBeUndefined();
+
+    claude.last.crons = undefined;
+    await collectTurn(session, 'check CI later');
+    expect(agent()).toBe('its agent set itself to come back');
+
+    claude.last.crons = [{ id: 'c1', schedule: '0 9 * * *', recurring: true, prompt: 'check CI' }];
+    await collectTurn(session, 'every day, please');
+    expect(agent()).toBe('its agent set itself to come back');
+    claude.last.crons = [];
+    await collectTurn(session, 'stop checking');
+    expect(agent()).toBeUndefined();
+  });
+
   it('lists nothing from a Claude too old to report what it set itself to come back for', async () => {
     const { session } = connect(async function* (turn) {
       turn.query.crons = undefined;
@@ -809,6 +831,23 @@ describe("Claude's work in the background", () => {
     removeDirSync(dir);
   });
 
+  it('reads what a command prints while Claude runs it, and nothing for work Claude does not run', async () => {
+    const { claude, session } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+
+    claude.last.taskOutputs.set('t2', { output: '\u001b[2mcompiling\u001b[0m\n', truncated: false });
+    expect(await session.readBackgroundOutput('t2')).toBe('compiling\n');
+    claude.last.taskOutputs.set('t2', { output: 'piling\nready on http://localhost:5173\n', truncated: true });
+    expect(await session.readBackgroundOutput('t2')).toBe('ready on http://localhost:5173\n');
+    expect(await session.readBackgroundOutput('nothing-like-it')).toBeNull();
+
+    // Claude refuses, as it does for a task that ended a moment ago.
+    claude.last.taskOutputs.delete('t2');
+    expect(await session.readBackgroundOutput('t2')).toBeNull();
+  });
+
   it("shows a background helper's steps and words as they happen, not at Claude's next turn, and each once", async () => {
     const { claude, session } = connect(launchHelper);
     session.setPermissionResolver(allowAll);
@@ -859,6 +898,21 @@ describe("Claude's work in the background", () => {
     expect(ended?.payload).toMatchObject({ childSessionId: 'toolu_agent', stopReason: 'stopped' });
   });
 
+  it('counts as in use while it runs something in the background, a helper it has not named yet too, and rests once that ended', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    const agent = () => pool.inUse(String(session.id));
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(agent()).toBe('its agent works in the background'));
+
+    claude.last.sendBetweenTurns([system({ subtype: 'task_notification', task_id: 't2', tool_use_id: 'toolu_bg', status: 'completed', output_file: '', summary: '' }), tasks()]);
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
+
+    claude.last.sendBetweenTurns([tasks({ task_id: 't9', task_type: 'local_agent', description: 'Not named yet' })]);
+    await vi.waitFor(() => expect(agent()).toBe('its agent works in the background'));
+    expect(session.getInfo().backgroundWork).toEqual([]);
+  });
+
   it("lists nothing running once the conversation's Claude is closed, as its work ends with it", async () => {
     const { session, pool } = connect(startServer);
     session.setPermissionResolver(allowAll);
@@ -868,6 +922,130 @@ describe("Claude's work in the background", () => {
     await pool.close(String(session.id));
 
     await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
+  });
+
+  it('has Claude end what it runs in the background before it closes, as on Windows that would go on without it', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+
+    await pool.close(String(session.id));
+
+    expect(claude.last.stoppedTasks).toEqual(['t2']);
+    expect(claude.last.interrupts).toBe(0);
+    expect(claude.last.closed).toBe(true);
+  });
+
+  it('has Claude end the command of a turn it is closed in', async () => {
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantToolUse('toolu_long', 'Bash', { command: 'npm run build' });
+      await new Promise(() => {});
+    });
+    session.setPermissionResolver(allowAll);
+    const turn = collectTurn(session, 'build it');
+    await vi.waitFor(() => expect(session.log.ofType('tool_call_requested')).toHaveLength(1));
+
+    await pool.close(String(session.id));
+    await turn;
+
+    expect(claude.last.interrupts).toBe(1);
+    expect(claude.last.closed).toBe(true);
+  });
+
+  it('closes a Claude that does not answer all the same, without asking one that does nothing', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+    const { last } = claude;
+    last.stopTask = () => new Promise(() => {});
+
+    await pool.close(String(session.id));
+
+    expect(last.closed).toBe(true);
+    expect(last.interrupts).toBe(0);
+  });
+
+  describe('closed on Windows, which ends Claude with the process that started it', () => {
+    const { platform } = process;
+    const on = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value, configurable: true });
+    afterEach(() => on(platform));
+
+    /** Close the conversation's Claude while it still ends a command; `ended` says that the command is gone. */
+    const closing = (claude: FakeClaude, session: Session, pool: AgentSessionPool<ClaudeAgentSession>) => {
+      let ended = () => {};
+      claude.last.lastWork = new Promise((resolve) => (ended = resolve));
+      const closed = vi.fn();
+      const done = pool.close(String(session.id)).then(closed);
+      return { closed, done, ended: () => ended() };
+    };
+    const longBuild: ClaudeScene = async function* () {
+      yield assistantToolUse('toolu_long', 'Bash', { command: 'npm run build' });
+      await new Promise(() => {});
+    };
+    const aMoment = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+    it('waits until Claude is gone, since it says that it ends a command before the command is gone', async () => {
+      const { claude, session, pool } = connect(startServer);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'start the dev server');
+      await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+      on('win32');
+
+      const { closed, done, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(claude.last.closed).toBe(true));
+      await aMoment();
+      expect(closed).not.toHaveBeenCalled();
+      ended();
+      await done;
+    });
+
+    it('waits for the command of a turn that was stopped a moment before too', async () => {
+      const stop = new AbortController();
+      const { claude, session, pool } = connect(longBuild);
+      session.setPermissionResolver(allowAll);
+      const turn = collectTurn(session, 'build it', { signal: stop.signal });
+      await vi.waitFor(() => expect(session.log.ofType('tool_call_requested')).toHaveLength(1));
+      stop.abort();
+      await turn;
+      on('win32');
+
+      const { closed, done, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(claude.last.closed).toBe(true));
+      await aMoment();
+      expect(closed).not.toHaveBeenCalled();
+      ended();
+      await done;
+    });
+
+    it('waits for no longer than a second when Claude does not go', async () => {
+      const { claude, session, pool } = connect(startServer);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'start the dev server');
+      await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+      on('win32');
+
+      const { done, ended } = closing(claude, session, pool);
+      await done;
+      ended();
+    });
+
+    it.each([
+      ['a Claude that ran nothing', 'win32', async function* () {
+        yield assistantText('done');
+      }],
+      ['one that goes on by itself, as on the other systems', 'linux', startServer],
+    ] as const)('does not wait for %s', async (_what, system, scene) => {
+      const { claude, session, pool } = connect(scene);
+      session.setPermissionResolver(allowAll);
+      await collectTurn(session, 'go');
+      on(system);
+
+      const { closed, ended } = closing(claude, session, pool);
+      await vi.waitFor(() => expect(closed).toHaveBeenCalled(), { timeout: 500 });
+      ended();
+    });
   });
 });
 
@@ -1141,10 +1319,12 @@ describe("the person's Moxxy skills on Claude", () => {
   it("lists them in one tool Claude reads a skill with, leaving one Claude has itself to Claude's", async () => {
     let listed: string | undefined;
     let read: { content: unknown; isError?: boolean } | undefined;
+    let misplaced: { content: unknown; isError?: boolean } | undefined;
     const { session } = withSkills(async function* (turn) {
       const { tools } = await (await turn.query.moxxyClient()).listTools();
       listed = tools.find((tool) => tool.name === 'load_skill')?.description;
       read = await turn.callMoxxyTool('load_skill', { name: 'monthly-invoices' });
+      misplaced = await turn.callMoxxyTool('load_skill', { name: 'deploy-staging' });
       yield assistantText('ok');
     }, ['deploy-staging']);
     session.skills.register(skill('monthly-invoices'));
@@ -1155,6 +1335,8 @@ describe("the person's Moxxy skills on Claude", () => {
     expect(listed).toContain('- monthly-invoices: About monthly-invoices');
     expect(listed).not.toContain('deploy-staging');
     expect(read).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for monthly-invoices.') }] });
+    // Not listed, yet handed over when Claude looks for it in the wrong place.
+    expect(misplaced).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for deploy-staging.') }] });
     expect(events).toContainEqual(expect.objectContaining({ type: 'skill_invoked', name: 'monthly-invoices' }));
   });
 
@@ -1183,7 +1365,7 @@ describe("the person's Moxxy skills on Claude", () => {
         yield assistantText('ok');
       });
       connected.session.pluginHost.registerStatic(
-        buildSynthesizeSkillPlugin(connected.session, { userDir: join(root, 'user-skills'), projectDir, rescanBeforeAgentTurns: true }),
+        buildSynthesizeSkillPlugin(connected.session, { userDir: join(root, 'user-skills'), projectDir, rescanBeforeTurns: true }),
       );
       connected.session.setPermissionResolver(allowAll);
       await collectTurn(connected.session, 'hello');

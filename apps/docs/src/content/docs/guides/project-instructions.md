@@ -15,6 +15,10 @@ them again on those connections.
    working folder. In each folder the first non-empty one of `AGENTS.override.md`, `AGENTS.md`,
    `CLAUDE.md` is used. Outside a repository only the working folder is read.
 
+A project's file can be a link to another file of that project, for example `CLAUDE.md` leading to
+`AGENTS.md`. A link that leads out of the project is passed over and the next name in the list is tried.
+Your own file in `~/.moxxy` can be a link to anywhere, so one file can serve all your projects.
+
 Files are joined in that order, so a file nearer the working folder comes later and wins. This is the
 order Codex uses.
 

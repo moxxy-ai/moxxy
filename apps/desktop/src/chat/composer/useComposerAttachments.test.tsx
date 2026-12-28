@@ -20,9 +20,13 @@ vi.mock('@/shell/WorkspaceFiles', () => ({
   FILE_INSERT_EVENT: 'moxxy:file-insert',
 }));
 
+import { setSessionFiles } from './sessionDrafts';
 import { fileToBase64, useComposerAttachments } from './useComposerAttachments';
 
+const CHAT = 'w-attachments';
+
 beforeEach(() => {
+  setSessionFiles(CHAT, []);
   invoke.mockReset();
   // The boundary always answers with a promise; with nothing to say it resolves to nothing.
   invoke.mockResolvedValue(undefined);
@@ -41,7 +45,7 @@ describe('fileToBase64', () => {
 
 describe('useComposerAttachments', () => {
   it('de-duplicates by path on add', () => {
-    const { result } = renderHook(() => useComposerAttachments(() => undefined));
+    const { result } = renderHook(() => useComposerAttachments(CHAT, () => undefined));
     act(() => result.current.addAttachment({ path: '/a.txt', name: 'a.txt' }));
     act(() => result.current.addAttachment({ path: '/a.txt', name: 'a.txt' }));
     act(() => result.current.addAttachment({ path: '/b.txt', name: 'b.txt' }));
@@ -49,7 +53,7 @@ describe('useComposerAttachments', () => {
   });
 
   it('removes by path and clears all', () => {
-    const { result } = renderHook(() => useComposerAttachments(() => undefined));
+    const { result } = renderHook(() => useComposerAttachments(CHAT, () => undefined));
     act(() => {
       result.current.addAttachment({ path: '/a.txt', name: 'a.txt' });
       result.current.addAttachment({ path: '/b.txt', name: 'b.txt' });
@@ -61,7 +65,7 @@ describe('useComposerAttachments', () => {
   });
 
   it('stages a file from the rail file-insert event', async () => {
-    const { result } = renderHook(() => useComposerAttachments(() => undefined));
+    const { result } = renderHook(() => useComposerAttachments(CHAT, () => undefined));
     act(() => {
       window.dispatchEvent(
         new CustomEvent('moxxy:file-insert', { detail: { absPath: '/x/y.md', name: 'y.md' } }),
@@ -71,7 +75,7 @@ describe('useComposerAttachments', () => {
   });
 
   it('ignores a file-insert event with no absPath', () => {
-    const { result } = renderHook(() => useComposerAttachments(() => undefined));
+    const { result } = renderHook(() => useComposerAttachments(CHAT, () => undefined));
     act(() => {
       window.dispatchEvent(new CustomEvent('moxxy:file-insert', { detail: { name: 'y.md' } }));
     });
@@ -81,7 +85,7 @@ describe('useComposerAttachments', () => {
   it('pastes image files through the save-image IPC and leaves text paste untouched', async () => {
     invoke.mockResolvedValue({ path: '/tmp/pasted.png', name: 'pasted.png' });
     const focusInput = vi.fn();
-    const { result } = renderHook(() => useComposerAttachments(focusInput));
+    const { result } = renderHook(() => useComposerAttachments(CHAT, focusInput));
     const image = new File(['png bytes'], 'pasted.png', { type: 'image/png' });
     const imageEvent = {
       preventDefault: vi.fn(),

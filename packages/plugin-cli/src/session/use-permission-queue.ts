@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type React from 'react';
+import type { AutoApproveSwitch } from '@moxxy/channel-kit';
 import type {
   ApprovalDecision,
   ApprovalRequest,
@@ -16,12 +17,6 @@ export interface PermissionQueueHandle {
   pendingPermission: PendingPermission | null;
   pendingApproval: PendingApproval | null;
   setPendingApproval: React.Dispatch<React.SetStateAction<PendingApproval | null>>;
-  /**
-   * Mirror of the yolo flag used inside the resolver closure (which is
-   * registered once on mount); flip `current` to update without
-   * re-registering.
-   */
-  yoloRef: React.MutableRefObject<boolean>;
 }
 
 /**
@@ -35,16 +30,16 @@ export function usePermissionQueue(
   registerInteractiveResolver: (
     prompt: (call: PendingToolCall, ctx: PermissionContext) => Promise<PermissionDecision>,
   ) => void,
+  autoApprove: Pick<AutoApproveSwitch, 'enabledLocally'>,
 ): PermissionQueueHandle {
   const [pendingPermissions, setPendingPermissions] = useState<ReadonlyArray<PendingPermission>>([]);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
-  const yoloRef = useRef(false);
 
   useEffect(() => {
     registerInteractiveResolver(async (call, ctx) => {
-      // YOLO mode: auto-allow every tool call without asking. Toggled via
-      // `/yolo`. Useful for trusted workflows; the status bar shows it on.
-      if (yoloRef.current) {
+      // Only on an older runner does this window allow calls itself. Else the
+      // session has done so, and what still gets here is for the person.
+      if (autoApprove.enabledLocally) {
         return { mode: 'allow', reason: 'yolo mode' };
       }
       return new Promise<PermissionDecision>((resolve) => {
@@ -67,7 +62,7 @@ export function usePermissionQueue(
     return () => {
       session.setApprovalResolver(null);
     };
-  }, [session, registerInteractiveResolver]);
+  }, [session, registerInteractiveResolver, autoApprove]);
 
   return {
     pendingPermissions,
@@ -75,6 +70,5 @@ export function usePermissionQueue(
     pendingPermission: pendingPermissions[0] ?? null,
     pendingApproval,
     setPendingApproval,
-    yoloRef,
   };
 }

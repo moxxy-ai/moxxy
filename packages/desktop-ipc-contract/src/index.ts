@@ -132,6 +132,9 @@ export type {
   RunTurnResult,
   RunTurnVisibility,
   ActiveTurnSnapshot,
+  UnsentMessage,
+  UnsentMessages,
+  WindowChats,
 } from './chat.js';
 export type {
   ChatMediaFile,

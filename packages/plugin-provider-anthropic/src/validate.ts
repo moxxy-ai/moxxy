@@ -18,9 +18,8 @@ export async function validateKey(key: string, deps: ValidateKeyDeps = {}): Prom
   if (!key || key.trim().length < 8) {
     return { ok: false, message: 'key looks too short' };
   }
-  const make = deps.client ?? defaultMaker;
   try {
-    const client = make(key);
+    const client = deps.client ? deps.client(key) : await defaultClient(key);
     await client.messages.create({
       model: deps.model ?? 'claude-haiku-4-5',
       max_tokens: 1,
@@ -51,8 +50,10 @@ function friendlyValidationError(err: unknown, key: string): string {
   return scrubbed.length > 200 ? `${scrubbed.slice(0, 200)}…` : scrubbed;
 }
 
-function defaultMaker(apiKey: string): { messages: { create: (args: Record<string, unknown>) => Promise<unknown> } } {
-  return createAnthropicClient({ apiKey }) as unknown as {
+async function defaultClient(
+  apiKey: string,
+): Promise<{ messages: { create: (args: Record<string, unknown>) => Promise<unknown> } }> {
+  return (await createAnthropicClient({ apiKey })) as unknown as {
     messages: { create: (args: Record<string, unknown>) => Promise<unknown> };
   };
 }

@@ -8,16 +8,22 @@
  * Moxxy's tools are called over Moxxy's MCP server with the real MCP client.
  * What OpenCode does in a turn is a scene the test writes.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { EventEmitter, on } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ResourceListChangedNotificationSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { readLines } from '@moxxy/agent-connection-kit';
-import type { AcpConnection } from './acp-session.js';
+import { z } from 'zod/v3';
+import type { AcpConnection } from './start-agent.js';
+import { openCodeFeed } from './opencode-feed.js';
+import type { OpenCodePlugin } from './opencode-plugin.js';
 import type { AcpContentBlock, AcpPermissionOutcome, AcpToolKind, AcpUsage } from './protocol.js';
-import type { OpenCodeRule } from './rules.js';
+import type { AgentRules, OpenCodeRule } from './rules.js';
 
 export interface FakeModel {
   readonly id: string;
@@ -29,20 +35,31 @@ export interface FakeOpenCodeDefaults {
   readonly mode?: string;
   readonly models?: ReadonlyArray<FakeModel>;
   /**
-   * The rules `opencode debug agent <name>` reports, per agent; `null` when
-   * OpenCode cannot say. By default the person set OpenCode to ask before
-   * edits and commands.
+   * The rules OpenCode reports, per agent; `null` when it cannot say. By
+   * default the person set OpenCode to ask before edits and commands.
    */
   readonly rules?: Readonly<Record<string, ReadonlyArray<OpenCodeRule>>> | null;
+  /** Every agent's rules are read at once, as OpenCode 2 reports them; else only those of the agents asked for. */
+  readonly listsAgents?: boolean;
   /** Names of the person's own OpenCode skills, announced with its commands as a session opens. */
   readonly ownSkills?: ReadonlyArray<string>;
+  /** The person's home folder, whose skill folders OpenCode reads itself; none by default. */
+  readonly home?: string;
   /** The person's own MCP servers that are on, as `opencode debug config` reports them. */
   readonly mcpServers?: ReadonlyArray<string>;
   /**
    * Serve OpenCode's HTTP API beside ACP, as `opencode acp --port` does with
-   * background subagents on: its event stream and session abort, behind a password.
+   * background subagents on, behind a password: its event stream, session
+   * abort, its agents' rules, and what its subagents ask.
    */
   readonly api?: boolean;
+  /**
+   * Run Moxxy's plugin, as an OpenCode 2 Moxxy starts does: the folder the
+   * plugin is put in. The server's `plugins` gives it what happens there.
+   */
+  readonly pluginHome?: string;
+  /** Take the skills of an MCP server among its own, as OpenCode 2 does (opencode.ai/docs/skills). */
+  readonly takesSkills?: boolean;
 }
 
 /** OpenCode 1.18's answer to `session/load` that fails, whether or not the session exists. */
@@ -51,6 +68,11 @@ const SERVICE_FAILURE = { code: -32603, message: 'Internal error: OpenCode servi
 const MODEL_LATENCY_MS = 30;
 /** How many sessions one `session/list` page holds here, so Moxxy has to page. */
 const LIST_PAGE = 2;
+
+/** What an agent that takes skills from an MCP server asks it for (skills.extensions.modelcontextprotocol.io). */
+const SKILL_LIST = z.object({
+  skills: z.array(z.object({ frontmatter: z.object({ name: z.string() }).passthrough(), resources: z.array(z.object({ uri: z.string(), digest: z.string() })) })),
+});
 
 /** OpenCode 1.18's own rules for the build agent, abridged: everything allowed. */
 export const OPENCODE_DEFAULT_RULES: ReadonlyArray<OpenCodeRule> = [
@@ -77,7 +99,13 @@ export interface FakeSession {
    * only when Moxxy says the list changed. The model can call nothing else.
    */
   moxxyTools: ReadonlyArray<string>;
-  /** The read of the Moxxy tools in flight, if any. */
+  /** What Moxxy's MCP server says of itself, which OpenCode puts in its prompt. */
+  moxxyInstructions?: string;
+  /** The Moxxy skills OpenCode has among its own, by name; read again when Moxxy says they changed. */
+  moxxySkills: ReadonlyMap<string, { readonly uri: string; readonly digest: string }>;
+  /** The texts of the skills it opened, by digest: it opens one it has read from here. */
+  readonly openedSkills: Map<string, string>;
+  /** The read of the Moxxy tools or skills in flight, if any. */
   reading?: Promise<void>;
   /** What a later `session/load` replays: the updates this session sent. */
   readonly history: Array<Record<string, unknown>>;
@@ -113,6 +141,8 @@ export interface FakeTurn {
    */
   tool(name: string, kind: AcpToolKind, input: Record<string, unknown>, output: string, opts?: ToolOptions): Promise<{ readonly allowed: boolean; readonly answer?: AcpPermissionOutcome }>;
   callMoxxyTool(name: string, args: Record<string, unknown>): Promise<{ content: unknown; isError?: boolean }>;
+  /** OpenCode 2's own skill tool with a skill of Moxxy's. Resolves with the text the model reads. */
+  openMoxxySkill(name: string): Promise<string>;
   usage(usage: AcpUsage): void;
   /**
    * OpenCode's `task` tool with `background: true` (1.19): the subagent works
@@ -123,6 +153,12 @@ export interface FakeTurn {
   background(task: FakeBackgroundTask): Promise<string>;
   /** OpenCode's `task` tool as it runs by default: the turn waits for the subagent, whose steps only the HTTP API reports. */
   subagent(task: FakeSubagentTask): Promise<void>;
+  /**
+   * What an OpenCode 2 subagent does, which works on after the turn: by the
+   * rules of its own agent OpenCode may ask about it, as the conversation's
+   * session, and it reports nothing else. Resolves with whether it ran.
+   */
+  helperTool(agent: string, name: string, kind: AcpToolKind, input: Record<string, unknown>): Promise<boolean>;
 }
 
 export interface FakeSubagentTask {
@@ -144,7 +180,19 @@ export interface FakeChild {
   /** Aborted when its session is aborted (`POST /session/{id}/abort`, or the conversation's session cancelled). */
   readonly signal: AbortSignal;
   tool(name: string, input: Record<string, unknown>, output: string): void;
+  /**
+   * A tool the rules of the subagent's own agent decide about. OpenCode 1 asks
+   * on the HTTP API only and waits for the answer there; refused with words,
+   * the subagent reads them (`feedback`).
+   */
+  ruledTool(name: string, input: Record<string, unknown>, opts?: { readonly outside?: string }): Promise<{ readonly allowed: boolean; readonly feedback?: string }>;
   say(text: string): void;
+}
+
+/** What a subagent of OpenCode 1 asks, as `permission.asked` and `GET /permission` give it. */
+interface FakeAsk {
+  readonly info: { readonly id: string; readonly sessionID: string; readonly permission: string; readonly patterns: ReadonlyArray<string>; readonly metadata: Record<string, unknown>; readonly always: ReadonlyArray<string>; readonly tool: { readonly messageID: string; readonly callID: string } };
+  readonly settle: (answer: { readonly allowed: boolean; readonly feedback?: string }) => void;
 }
 
 /** A turn OpenCode starts by itself: its ACP updates arrive outside any `session/prompt`. */
@@ -153,7 +201,8 @@ export interface FakeOwnTurn {
   think(text: string): void;
 }
 
-export type OpenCodeScene = (turn: FakeTurn) => Promise<void | { readonly error: { readonly code: number; readonly message: string } }>;
+/** How a turn ends other than well: with an error, or, as OpenCode 2 ends one whose ask was refused, as cancelled. */
+export type OpenCodeScene = (turn: FakeTurn) => Promise<void | { readonly error: { readonly code: number; readonly message: string } } | { readonly stopReason: 'cancelled' }>;
 
 const DEFAULT_MODELS: ReadonlyArray<FakeModel> = [
   { id: 'opencode/big-pickle' },
@@ -169,6 +218,10 @@ export class FakeOpenCode {
   promptCount = 0;
   /** How many of the next `session/load` calls fail, as an OpenCode briefly unable to read its sessions. */
   loadFailures = 0;
+  /** Which starts, counted from 1, end before OpenCode answers anything: its own server could not open the database. */
+  readonly startsThatEnd = new Set<number>();
+  /** What happens elsewhere while the next OpenCode starts. */
+  whileStarting: (() => Promise<unknown>) | undefined;
 
   constructor(
     readonly scene: OpenCodeScene,
@@ -183,15 +236,22 @@ export class FakeOpenCode {
   readonly start = async (opts: { readonly cwd: string; readonly env?: Readonly<Record<string, string>> }): Promise<AcpConnection> => {
     const server = new FakeOpenCodeServer(this, opts.cwd, opts.env ?? {});
     this.servers.push(server);
+    await this.whileStarting?.();
+    if (this.startsThatEnd.has(this.servers.length)) {
+      server.connection.close();
+      return server.connection;
+    }
+    if (this.defaults.pluginHome) return server.withPlugin(this.defaults.pluginHome);
     return this.defaults.api ? server.serve() : server.connection;
   };
 
   /** What Moxxy reads to learn how OpenCode runs. */
-  readonly readRules = async (opts: { readonly cwd: string; readonly agent: string }): Promise<ReadonlyArray<OpenCodeRule> | undefined> => {
-    this.rulesRead.push(opts.agent);
-    const { rules } = this.defaults;
-    if (rules === null) return undefined;
-    return rules ? rules[opts.agent] : ASKING_RULES;
+  readonly readRules = async ({ agents }: { readonly cwd: string; readonly agents: ReadonlyArray<string> }): Promise<AgentRules> => {
+    this.rulesRead.push(...agents);
+    const { rules, listsAgents = false } = this.defaults;
+    if (rules === null) return new Map();
+    if (!rules) return new Map(agents.map((agent) => [agent, ASKING_RULES]));
+    return new Map(Object.entries(rules).filter(([agent]) => listsAgents || agents.includes(agent)));
   };
 
   readonly rulesRead: string[] = [];
@@ -209,9 +269,13 @@ export class FakeOpenCodeServer {
   readonly requests: Array<{ readonly method: string; readonly params: Record<string, unknown> }> = [];
   readonly sessions = new Map<string, FakeSession>();
   readonly connection: AcpConnection;
+  /** The agents whose rules Moxxy had asked for when it started this one. */
+  readonly rulesReadBefore: ReadonlyArray<string>;
   /** How Moxxy answered each permission ask, in order. */
   readonly permissionAnswers: AcpPermissionOutcome[] = [];
   closed = false;
+  /** What runs its plugins, given one with `pluginHome`. */
+  readonly plugins = new FakePluginHost();
   private readonly toMoxxy = new PassThrough();
   private readonly fromMoxxy = new PassThrough();
   private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
@@ -226,6 +290,11 @@ export class FakeOpenCodeServer {
   /** Subagent sessions still working, by id: aborting one stops it. */
   private readonly children = new Map<string, { readonly parent: string; readonly stop: AbortController }>();
   private childCount = 0;
+  /** What subagents ask on the HTTP API and wait for, by the ask's id. */
+  private readonly asks = new Map<string, FakeAsk>();
+  private askCount = 0;
+  /** How Moxxy answered them, in order. */
+  readonly askReplies: Array<Record<string, unknown>> = [];
   /** Every HTTP request Moxxy made, as `METHOD /path`, and how many were refused for a wrong password. */
   readonly httpRequests: string[] = [];
   refusedHttp = 0;
@@ -237,6 +306,7 @@ export class FakeOpenCodeServer {
     readonly cwd: string,
     readonly env: Readonly<Record<string, string>>,
   ) {
+    this.rulesReadBefore = [...opencode.rulesRead];
     readLines(this.fromMoxxy, (line) => void this.receive(line));
     this.connection = {
       readable: this.toMoxxy,
@@ -266,9 +336,31 @@ export class FakeOpenCodeServer {
     return { ...this.connection, api: { url: `http://127.0.0.1:${port}`, authorization } };
   }
 
+  /** Run Moxxy's plugin, which reports to the feed the connection carries. */
+  async withPlugin(home: string): Promise<AcpConnection> {
+    const { feed, plugin, close } = await openCodeFeed({ pluginHome: home });
+    await this.plugins.load(plugin);
+    const { connection } = this;
+    return {
+      ...connection,
+      feed,
+      close: () => {
+        connection.close();
+        this.plugins.unload();
+        close();
+      },
+    };
+  }
+
   /** How many event streams are open now. */
   get eventStreams(): number {
     return this.streams.size;
+  }
+
+  /** The event streams break off; Moxxy has to connect again. */
+  dropEventStreams(): void {
+    for (const stream of this.streams) stream.end();
+    this.streams.clear();
   }
 
   /** One event on every open stream, shaped as OpenCode 1.19 sends it. */
@@ -298,7 +390,51 @@ export class FakeOpenCodeServer {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end('true');
       return;
     }
+    if (req.method === 'GET' && url.pathname === '/agent') {
+      const { rules } = this.opencode.defaults;
+      if (rules === null) return void res.writeHead(500).end();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(Object.entries(rules ?? {}).map(([name, permission]) => ({ name, mode: 'all', permission }))));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/permission') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify([...this.asks.values()].map(({ info }) => info)));
+      return;
+    }
+    const reply = /^\/permission\/([^/]+)\/reply$/.exec(url.pathname);
+    if (req.method === 'POST' && reply) {
+      let body = '';
+      req.on('data', (chunk: Buffer) => (body += String(chunk)));
+      req.on('end', () => {
+        const known = this.replyToAsk(decodeURIComponent(reply[1] ?? ''), JSON.parse(body) as { reply: string; message?: string });
+        res.writeHead(known ? 200 : 404, { 'Content-Type': 'application/json' }).end(String(known));
+      });
+      return;
+    }
     res.writeHead(404).end();
+  }
+
+  /** OpenCode 1.19 takes one refusal as the answer to everything else that subagent asks; only the refused call gets the words. */
+  private replyToAsk(id: string, answer: { readonly reply: string; readonly message?: string }): boolean {
+    const ask = this.asks.get(id);
+    if (!ask) return false;
+    this.askReplies.push({ ...answer });
+    const settle = (settled: FakeAsk, result: { readonly allowed: boolean; readonly feedback?: string }) => {
+      this.asks.delete(settled.info.id);
+      this.emit('permission.replied', { sessionID: settled.info.sessionID, requestID: settled.info.id, reply: answer.reply });
+      settled.settle(result);
+    };
+    settle(ask, { allowed: answer.reply !== 'reject', ...(answer.message ? { feedback: answer.message } : {}) });
+    if (answer.reply === 'reject') for (const other of [...this.asks.values()]) if (other.info.sessionID === ask.info.sessionID) settle(other, { allowed: false });
+    return true;
+  }
+
+  /** A subagent asks and waits: on the event stream, and in the list of what waits. */
+  private askFromChild(sessionID: string, callID: string, permission: string, metadata: Record<string, unknown>): Promise<{ readonly allowed: boolean; readonly feedback?: string }> {
+    return new Promise((settle) => {
+      const info = { id: `per_${++this.askCount}`, sessionID, permission, patterns: ['*'], metadata, always: ['*'], tool: { messageID: `msg_${callID}`, callID } };
+      this.asks.set(info.id, { info, settle });
+      this.emit('permission.asked', info);
+    });
   }
 
   /** OpenCode 1.19 cancels the background subagents of a session it is told to cancel. */
@@ -406,6 +542,8 @@ export class FakeOpenCodeServer {
           effort: undefined,
           mcp: mcpOf(params.mcpServers),
           moxxyTools: [],
+          moxxySkills: new Map(),
+          openedSkills: new Map(),
           history: [],
         };
         await this.connectMoxxy(session);
@@ -420,7 +558,7 @@ export class FakeOpenCodeServer {
           this.opencode.loadFailures = Math.max(0, this.opencode.loadFailures - 1);
           throw Object.assign(new Error(SERVICE_FAILURE.message), SERVICE_FAILURE);
         }
-        const session: FakeSession = { ...saved, mcp: mcpOf(params.mcpServers), moxxyTools: [], history: saved.history };
+        const session: FakeSession = { ...saved, mcp: mcpOf(params.mcpServers), moxxyTools: [], moxxySkills: new Map(), history: saved.history };
         await this.connectMoxxy(session);
         this.sessions.set(session.id, session);
         // OpenCode replays the whole conversation before it answers.
@@ -487,14 +625,16 @@ export class FakeOpenCodeServer {
     // OpenCode settles its tools long after a prompt arrives (it saves the
     // message and builds the system prompt first); a re-read in flight lands.
     await session.reading;
+    let stopReason = 'end_turn';
     try {
       const outcome = await Promise.race([this.opencode.scene(this.turn(session, prompt, text, stop.signal, (u) => (usage = u))), stopped]);
       if (outcome && outcome !== 'stopped' && 'error' in outcome) throw Object.assign(new Error(outcome.error.message), { code: outcome.error.code });
+      if (outcome && outcome !== 'stopped' && 'stopReason' in outcome) ({ stopReason } = outcome);
     } finally {
       this.active = undefined;
     }
     if (stop.signal.aborted) return { stopReason: 'cancelled', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, _meta: {} };
-    return { stopReason: 'end_turn', usage, _meta: {} };
+    return { stopReason, usage, _meta: {} };
   }
 
   private turn(session: FakeSession, prompt: ReadonlyArray<AcpContentBlock>, text: string, signal: AbortSignal, setUsage: (usage: AcpUsage) => void): FakeTurn {
@@ -521,7 +661,7 @@ export class FakeOpenCodeServer {
         const announced = kind === 'execute' ? { cwd: session.cwd } : {};
         this.update(session, { sessionUpdate: 'tool_call', toolCallId, title: name, kind, status: 'pending', locations: [], rawInput: announced });
         let answer: AcpPermissionOutcome | undefined;
-        const ruled = this.ruleFor(session, name, input);
+        const ruled = this.ruleFor(session.mode, name, input);
         const asks = opts.ask === true || ruled === 'ask';
         // OpenCode 1.18 asks about a change while the call is pending, and about anything else once it runs.
         const running = () => this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress', kind, title, locations: [], rawInput: input });
@@ -538,17 +678,8 @@ export class FakeOpenCodeServer {
           return { allowed: false };
         }
         if (asks) {
-          answer = (await this.request('session/request_permission', {
-            sessionId: session.id,
-            // OpenCode 1.18 asks about a change with the file and its diff, not the tool's own input.
-            toolCall: { toolCallId, title, kind, status: 'pending', locations: [], rawInput: kind === 'edit' ? changeAsked(input) : input },
-            options: [
-              { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
-              { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
-              { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
-            ],
-          })) as AcpPermissionOutcome;
-          this.permissionAnswers.push(answer);
+          // OpenCode 1.18 asks about a change with the file and its diff, not the tool's own input.
+          answer = await this.askPermission(session, { toolCallId, title, kind, status: 'pending', locations: [], rawInput: kind === 'edit' ? changeAsked(input) : input });
           const chosen = answer.outcome.outcome === 'selected' ? answer.outcome.optionId : 'reject';
           if (chosen === 'reject') {
             const rejected = 'The user rejected permission to use this specific tool call.';
@@ -564,6 +695,12 @@ export class FakeOpenCodeServer {
         this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', title, content: [{ type: 'content', content: { type: 'text', text: output } }], rawOutput: { output, metadata: { truncated: false } } });
         return { allowed: true, ...(answer ? { answer } : {}) };
       },
+      helperTool: async (agent, name, kind, input) => {
+        const ruled = this.ruleFor(agent, name, input);
+        if (ruled !== 'ask') return ruled !== 'deny';
+        // OpenCode 2 names the tool of a subagent's call apart from the title it gives it.
+        return allows(await this.askPermission(session, { toolCallId: `call_helper_${++calls}`, name, title: `helps: ${String(input.command ?? input.path)}`, kind, status: 'pending', locations: [], rawInput: input }));
+      },
       callMoxxyTool: async (name, args) => {
         const toolCallId = `call_${session.id}_${++calls}`;
         this.update(session, { sessionUpdate: 'tool_call', toolCallId, title: `moxxy_${name}`, kind: 'other', status: 'pending', locations: [], rawInput: {} });
@@ -574,6 +711,19 @@ export class FakeOpenCodeServer {
         const text = (result.content as Array<{ type: string; text?: string }>).flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n');
         this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: result.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text } }] });
         return { content: result.content, ...(result.isError ? { isError: true } : {}) };
+      },
+      openMoxxySkill: async (name) => {
+        const toolCallId = `call_${session.id}_${++calls}`;
+        this.update(session, { sessionUpdate: 'tool_call', toolCallId, title: 'skill', kind: 'other', status: 'pending', locations: [], rawInput: {} });
+        // OpenCode 2.6.7 says a skill is opened only once it has read it.
+        const read = await this.readMoxxySkill(session, name).then(
+          (text) => ({ status: 'completed', text }),
+          (error: Error) => ({ status: 'failed', text: `Unable to load skill moxxy:${name}: ${error.message}` }),
+        );
+        const call = { toolCallId, kind: 'other', title: 'skill', locations: [], rawInput: { id: `moxxy:${name}` } };
+        this.update(session, { sessionUpdate: 'tool_call_update', status: 'in_progress', ...call });
+        this.update(session, { sessionUpdate: 'tool_call_update', status: read.status, ...call, content: [{ type: 'content', content: { type: 'text', text: read.text } }] });
+        return read.text;
       },
       usage: (usage) => setUsage(usage),
       background: async (task) => {
@@ -626,6 +776,21 @@ export class FakeOpenCodeServer {
         emit({ status: 'pending', input: {}, raw: '' });
         emit({ status: 'running', input: toolInput, time: { start: 1 } });
         emit({ status: 'completed', input: toolInput, output, metadata: {}, title: name, time: { start: 1, end: 2 } });
+      },
+      ruledTool: async (name, toolInput, opts = {}) => {
+        const callID = `call_${id}_${parts + 1}`;
+        const partId = `prt_${id}_${++parts}`;
+        const emit = (state: Record<string, unknown>) => this.emit('message.part.updated', { sessionID: id, part: { type: 'tool', tool: name, callID, sessionID: id, id: partId, state } });
+        emit({ status: 'pending', input: {}, raw: '' });
+        emit({ status: 'running', input: toolInput, time: { start: 1 } });
+        const ruled = this.ruleFor(input.subagent_type, name, toolInput);
+        const change = name === 'write' || name === 'edit';
+        let answer: { readonly allowed: boolean; readonly feedback?: string } = { allowed: ruled !== 'deny' };
+        if (answer.allowed && opts.outside !== undefined) answer = await this.askFromChild(id, callID, 'external_directory', outsideAsked(name === 'bash', toolInput, opts.outside));
+        if (answer.allowed && ruled === 'ask') answer = await this.askFromChild(id, callID, change ? 'edit' : name, change ? changeAsked(toolInput) : toolInput);
+        if (answer.allowed) emit({ status: 'completed', input: toolInput, output: 'done', metadata: {}, title: name, time: { start: 1, end: 2 } });
+        else emit({ status: 'error', input: toolInput, error: 'The user rejected permission to use this specific tool call.', time: { start: 1, end: 2 } });
+        return answer;
       },
       say: (text) => part({ type: 'text', text, time: { start: 1, end: 2 } }),
     };
@@ -680,20 +845,17 @@ export class FakeOpenCodeServer {
     this.emit('session.idle', { sessionID: session.id });
   }
 
-  /**
-   * What the rules Moxxy handed this OpenCode (`OPENCODE_CONFIG_CONTENT`, the
-   * agent's own permissions, last matching pattern wins) say about a call.
-   */
-  /** OpenCode 1.18's `external_directory` ask, as its ACP agent sends it: a command names its folders, a file its parent. */
+  /** OpenCode 1.18's `external_directory` ask, as its ACP agent sends it. */
   private async askOutside(session: FakeSession, toolCallId: string, kind: AcpToolKind, input: Record<string, unknown>, outside: string): Promise<boolean> {
-    const parentDir = kind === 'execute' ? outside : outside.slice(0, outside.lastIndexOf('/'));
-    const rawInput =
-      kind === 'execute'
-        ? { command: input.command, directories: [outside], patterns: [`${outside}/*`] }
-        : { filepath: outside, parentDir };
+    const rawInput = outsideAsked(kind === 'execute', input, outside);
+    const title = kind === 'execute' ? input.command : rawInput.parentDir;
+    return allows(await this.askPermission(session, { toolCallId, title, kind: 'other', status: 'pending', locations: [{ path: outside }], rawInput }));
+  }
+
+  private async askPermission(session: FakeSession, toolCall: Record<string, unknown>): Promise<AcpPermissionOutcome> {
     const answer = (await this.request('session/request_permission', {
       sessionId: session.id,
-      toolCall: { toolCallId, title: kind === 'execute' ? input.command : parentDir, kind: 'other', status: 'pending', locations: [{ path: outside }], rawInput },
+      toolCall,
       options: [
         { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
         { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
@@ -701,13 +863,17 @@ export class FakeOpenCodeServer {
       ],
     })) as AcpPermissionOutcome;
     this.permissionAnswers.push(answer);
-    return answer.outcome.outcome === 'selected' && answer.outcome.optionId !== 'reject';
+    return answer;
   }
 
-  private ruleFor(session: FakeSession, tool: string, input: Record<string, unknown>): string | undefined {
+  /**
+   * What the rules Moxxy handed this OpenCode (`OPENCODE_CONFIG_CONTENT`, the
+   * agent's own permissions, last matching pattern wins) say about a call.
+   */
+  private ruleFor(agent: string, tool: string, input: Record<string, unknown>): string | undefined {
     const content = this.env.OPENCODE_CONFIG_CONTENT;
     if (!content) return undefined;
-    const permissions = (JSON.parse(content) as { agent?: Record<string, { permission?: Record<string, unknown> }> }).agent?.[session.mode]?.permission;
+    const permissions = (JSON.parse(content) as { agent?: Record<string, { permission?: Record<string, unknown> }> }).agent?.[agent]?.permission;
     if (!permissions) return undefined;
     const key = tool === 'write' || tool === 'edit' || tool === 'patch' ? 'edit' : tool;
     const rule = permissions[key];
@@ -722,16 +888,39 @@ export class FakeOpenCodeServer {
    */
   private async connectMoxxy(session: FakeSession): Promise<void> {
     if (!session.mcp) return;
-    const client = new Client({ name: 'opencode', version: '1.18.35' });
+    const { takesSkills = false } = this.opencode.defaults;
+    const client = new Client({ name: 'opencode', version: '1.18.35' }, { capabilities: takesSkills ? { extensions: { 'io.modelcontextprotocol/skills': {} } } : {} });
     await client.connect(new StreamableHTTPClientTransport(new URL(session.mcp.url), { requestInit: { headers: session.mcp.headers } }));
     this.mcpClients.push(client);
     this.moxxyClients.set(session.id, client);
+    session.moxxyInstructions = client.getInstructions();
     const read = () =>
       (session.reading = client.listTools().then(({ tools }) => {
         session.moxxyTools = tools.map((tool) => tool.name);
       }));
     client.setNotificationHandler(ToolListChangedNotificationSchema, read);
+    const readSkills = () =>
+      (session.reading = client.request({ method: 'skills/list' }, SKILL_LIST).then(({ skills }) => {
+        session.moxxySkills = new Map(skills.flatMap(({ frontmatter, resources: [file] }) => (file ? [[frontmatter.name, file] as const] : [])));
+      }));
+    if (takesSkills) client.setNotificationHandler(ResourceListChangedNotificationSchema, readSkills);
     await read();
+    if (takesSkills) await readSkills();
+  }
+
+  /** One of Moxxy's skills: from Moxxy the first time, checked against the list, then from what OpenCode keeps. */
+  private async readMoxxySkill(session: FakeSession, name: string): Promise<string> {
+    const skill = session.moxxySkills.get(name);
+    if (!skill) throw new Error('not found');
+    const kept = session.openedSkills.get(skill.digest);
+    if (kept !== undefined) return kept;
+    const client = this.moxxyClients.get(session.id);
+    if (!client) throw new Error('not connected');
+    const { contents } = await client.readResource({ uri: skill.uri });
+    const text = contents.map((content) => ('text' in content ? content.text : '')).join('');
+    if (`sha256:${createHash('sha256').update(text).digest('hex')}` !== skill.digest) throw new Error('digest mismatch');
+    session.openedSkills.set(skill.digest, text);
+    return text;
   }
 }
 
@@ -739,6 +928,17 @@ function changeAsked(input: Record<string, unknown>): Record<string, unknown> {
   const file = String(input.filePath);
   const after = String(input.content ?? input.newString ?? '');
   return { filepath: file, diff: `Index: ${file}\n--- ${file}\n+++ ${file}\n@@ -0,0 +1 @@\n+${after}\n` };
+}
+
+/** What OpenCode says of work outside the project: a command names its folders, a file its parent. */
+function outsideAsked(command: boolean, input: Record<string, unknown>, outside: string): Record<string, unknown> {
+  return command
+    ? { command: input.command, directories: [outside], patterns: [`${outside}/*`] }
+    : { filepath: outside, parentDir: outside.slice(0, outside.lastIndexOf('/')) };
+}
+
+function allows(answer: AcpPermissionOutcome): boolean {
+  return answer.outcome.outcome === 'selected' && answer.outcome.optionId !== 'reject';
 }
 
 function wildcard(pattern: string): RegExp {
@@ -752,4 +952,74 @@ function mcpOf(servers: unknown): FakeSession['mcp'] {
   );
   if (!moxxy || moxxy.type !== 'http' || typeof moxxy.url !== 'string') return undefined;
   return { url: moxxy.url, headers: Object.fromEntries((moxxy.headers ?? []).map((h) => [h.name, h.value])) };
+}
+
+/**
+ * OpenCode 2's plugin API (opencode.ai/docs/build/plugins) as far as Moxxy's
+ * plugin uses it: it loads the plugin from its folder and gives it the events
+ * of its server, shaped as OpenCode 2.6.7 sends them.
+ */
+export class FakePluginHost {
+  private readonly events = new EventEmitter();
+  private cleanup: (() => void) | undefined;
+  /** How many times a plugin listened to the events. */
+  subscriptions = 0;
+  /** Sessions at work, which an interrupt stops. */
+  readonly working = new Set<string>();
+  readonly interrupted: string[] = [];
+  /** What an interrupt ends besides the session's turn. */
+  onInterrupt: (sessionID: string) => void = () => undefined;
+  private beforeCommand: ((invocation: Record<string, unknown>) => Promise<void> | void) | undefined;
+
+  /** `app`: what runs the plugin (`acp`, `cli`). */
+  constructor(
+    private readonly app: string = 'acp',
+    private readonly version: string = '2.6.7',
+  ) {}
+
+  async load(plugin: OpenCodePlugin): Promise<void> {
+    const loaded = (await import(/* @vite-ignore */ pathToFileURL(join(plugin.package, 'index.js')).href)) as {
+      readonly default: { setup(ctx: Record<string, unknown>): (() => void) | undefined };
+    };
+    this.cleanup = loaded.default.setup({
+      app: { name: this.app, version: this.version },
+      options: plugin.options,
+      event: { subscribe: ({ signal }: { readonly signal: AbortSignal }) => this.subscribe(signal) },
+      session: {
+        interrupt: async ({ sessionID }: { readonly sessionID: string }) => {
+          this.interrupted.push(sessionID);
+          this.onInterrupt(sessionID);
+          return { interrupted: this.working.delete(sessionID) };
+        },
+      },
+      shell: {
+        hook: async (_name: 'create.before', before: (invocation: Record<string, unknown>) => Promise<void> | void) => {
+          this.beforeCommand = before;
+        },
+      },
+    });
+  }
+
+  /** Starts a command as OpenCode does: once the plugin let it, and told of when it runs. */
+  async command<T extends { readonly info: Record<string, unknown> }>(start: () => T): Promise<T> {
+    await this.beforeCommand?.({ command: 'npm run dev' });
+    const started = start();
+    this.emit('shell.created', { info: started.info });
+    return started;
+  }
+
+  emit(type: string, data: Record<string, unknown>): void {
+    this.events.emit('event', { id: `evt_${randomBytes(4).toString('hex')}`, created: Date.now(), type, data });
+  }
+
+  /** OpenCode closes, or loads its plugins again. */
+  unload(): void {
+    this.cleanup?.();
+    this.cleanup = undefined;
+  }
+
+  private async *subscribe(signal: AbortSignal): AsyncGenerator<unknown> {
+    this.subscriptions += 1;
+    for await (const [event] of on(this.events, 'event', { signal })) yield event;
+  }
 }

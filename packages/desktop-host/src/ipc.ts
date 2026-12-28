@@ -29,6 +29,7 @@ import type { RunnerSupervisor } from './runner-supervisor';
 import type { RunnerPool } from './runner-pool';
 import { SessionDriver } from './session-driver';
 import type { DeskStore } from './desks';
+import type { IdleChats } from './idle-chats/idle-chats';
 import { sendEvent } from './send-event';
 import { desktopEventBus } from './event-bus';
 import type { CommandBus } from '@moxxy/desktop-ipc-contract/bus';
@@ -75,6 +76,7 @@ import { registerChannelsHandlers } from './ipc/channels';
 import { electronFiles, registerFilesHandlers } from './ipc/files';
 import { registerBrowserLinkHandlers } from './ipc/browser-link';
 import { registerVoiceHandlers, type VoiceHandlerDependencies } from './ipc/voice';
+import { registerWindowChatsHandlers } from './ipc/window-chats';
 
 let stopBotModelWatch: (() => void) | null = null;
 
@@ -121,6 +123,8 @@ export function registerIpcHandlers(
     /** Open `url` in the main window's browser pane (`browser.showUrl`); false
      *  when that window is closed. Omitted ⇒ the command says the browser is unavailable. */
     readonly showInMoxxyBrowser?: (url: string) => boolean;
+    /** Told of every command, as one for a chat is a use of it. */
+    readonly idleChats?: IdleChats;
   } = {},
 ): void {
   followBotModels(pool);
@@ -129,7 +133,8 @@ export function registerIpcHandlers(
   // registrars are oblivious to which transport they're wiring. Pass the
   // Electron bus exactly once (a second `ipcMain.handle` for a channel throws).
   for (const bus of buses) {
-    setActiveBus(bus);
+    setActiveBus(opts.idleChats ? opts.idleChats.watch(bus) : bus);
+    if (opts.idleChats) registerWindowChatsHandlers(opts.idleChats);
     registerAskHandlers();
     registerAppHandlers(pool, opts.update?.componentsVersion);
     // Self-update handlers. The baked signing key is supplied by the app's main
@@ -189,9 +194,10 @@ export function registerIpcHandlers(
 export function bindWindow(
   pool: RunnerPool,
   window: BrowserWindow,
-  opts: { readonly claimGlobal?: boolean } = {},
+  opts: { readonly claimGlobal?: boolean; readonly idleChats?: IdleChats } = {},
 ): () => void {
   const claimGlobal = opts.claimGlobal ?? true;
+  const closedForIdleChats = opts.idleChats?.windowOpened(claimGlobal ? 'main' : 'focus');
   const unbindDesktopEvents = desktopEventBus.addSink({
     broadcast: (channel, payload) => {
       sendEvent(window, channel, payload);
@@ -226,7 +232,7 @@ export function bindWindow(
       if (existing && session && existing.wraps(session)) return;
       if (existing) existing.dispose();
       if (session) {
-        const driver = new SessionDriver(session, window, id);
+        const driver = new SessionDriver(session, window, id, sup.grants);
         localDrivers.set(id, driver);
         // publishDriver (not drivers.set) so any secondary window that bound
         // while we were already connected — and is parked on whenDriverReady —
@@ -263,22 +269,18 @@ export function bindWindow(
 
   const onPoolChange = (id: string): void => {
     const sup = pool.get(id);
-    if (!sup) return;
-    const phase = sup.snapshot().phase;
-    if (phase.phase === 'connected') ensureDriverFor(id, sup);
-    else {
-      // Primary tears down its own driver on disconnect; secondary
-      // just drops its attachment.
-      if (claimGlobal) {
-        const existing = localDrivers.get(id);
-        if (existing) {
-          existing.dispose();
-          localDrivers.delete(id);
-          unpublishDriver(id);
-        }
-      } else {
-        attachUnsubs.get(id)?.();
-        attachUnsubs.delete(id);
+    // A chat that gave its process back is in the state of one not opened yet.
+    const phase: ConnectionPhase = sup ? sup.snapshot().phase : { phase: 'idle' };
+    if (sup && phase.phase === 'connected') ensureDriverFor(id, sup);
+    else if (claimGlobal) {
+      // Primary tears down its own driver on disconnect. A secondary stays
+      // attached to it: the driver still tells every window that the turns it
+      // ran have ended, and a new one takes its place on the next connect.
+      const existing = localDrivers.get(id);
+      if (existing) {
+        existing.dispose();
+        localDrivers.delete(id);
+        unpublishDriver(id);
       }
     }
     send('connection.changed', { workspaceId: id, phase });
@@ -295,6 +297,7 @@ export function bindWindow(
   }
 
   return () => {
+    closedForIdleChats?.();
     unbindDesktopEvents();
     pool.off('change', onPoolChange);
     for (const driver of localDrivers.values()) driver.dispose();

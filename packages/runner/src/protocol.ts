@@ -225,7 +225,11 @@ import type {
  * `writing` | `waiting_approval` | `reconnecting` | `retrying`) without
  * writing them to the session event log (additive).
  */
-export const RUNNER_PROTOCOL_VERSION = 39;
+/**
+ * v40: `session.readBackgroundOutput` reads what a command the agent runs in
+ * the background has printed (additive).
+ */
+export const RUNNER_PROTOCOL_VERSION = 40;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -288,6 +292,8 @@ export const RunnerMethod = {
    * the list without it arrives as an `info.changed`.
    */
   SessionStopBackgroundWork: 'session.stopBackgroundWork',
+  /** client->server: what a command the agent runs in the background has printed (v40). */
+  SessionReadBackgroundOutput: 'session.readBackgroundOutput',
   /** client->server: declare which resolvers this client will answer. */
   SetResolver: 'setResolver',
   /** client->server: answer an open Question the session recorded (v27). */
@@ -573,6 +579,16 @@ export interface SessionStopBackgroundWorkResult {
   readonly stopped: boolean;
 }
 
+/** Params for `session.readBackgroundOutput` (v40). */
+export interface SessionReadBackgroundOutputParams {
+  readonly workId: string;
+}
+
+/** Result of `session.readBackgroundOutput`: `null` when the agent runs no such command or does not say what it prints. */
+export interface SessionReadBackgroundOutputResult {
+  readonly output: string | null;
+}
+
 export interface ProviderSetActiveParams {
   readonly name: string;
   readonly config?: Record<string, unknown>;
@@ -830,6 +846,7 @@ export const sessionRecordExchangeParamsSchema = z
 
 export const sessionSetAutoApproveParamsSchema = z.object({ enabled: z.boolean() }).strict();
 export const sessionStopBackgroundWorkParamsSchema = z.object({ workId: z.string().min(1) }).strict();
+export const sessionReadBackgroundOutputParamsSchema = z.object({ workId: z.string().min(1) }).strict();
 
 export const providerSetActiveParamsSchema = z.object({
   name: z.string(),

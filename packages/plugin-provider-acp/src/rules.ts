@@ -1,6 +1,6 @@
 /**
- * OpenCode's permission rules, as `opencode debug agent <name>` reports them:
- * an ordered list in which the last rule matching a permission and input wins.
+ * OpenCode's permission rules, in the words of OpenCode 1: an ordered list in
+ * which the last rule matching a permission and input wins.
  */
 export interface OpenCodeRule {
   readonly permission: string;
@@ -10,11 +10,48 @@ export interface OpenCodeRule {
 
 type Action = OpenCodeRule['action'];
 
-/** Reads the rules of one of the person's OpenCode agents; `undefined` when OpenCode cannot say. */
-export type ReadAgentRules = (opts: { readonly cwd: string; readonly agent: string }) => Promise<ReadonlyArray<OpenCodeRule> | undefined>;
+/** The rules of the person's OpenCode agents (`build`, `plan`, `general`), by the agent's name. */
+export type AgentRules = ReadonlyMap<string, ReadonlyArray<OpenCodeRule>>;
+
+/** Reads the rules of the `agents` named, and those of every other agent when OpenCode lists them all at once; an agent it cannot say them of is left out. */
+export type ReadAgentRules = (opts: { readonly cwd: string; readonly agents: ReadonlyArray<string> }) => Promise<AgentRules>;
 
 /** Reads the names of the person's own MCP servers that are on; `undefined` when the agent cannot say. */
 export type ReadAgentMcpServers = (opts: { readonly cwd: string }) => Promise<ReadonlyArray<string> | undefined>;
+
+/** What OpenCode 1 calls a permission OpenCode 2 has another name for. */
+const OPENCODE_1_NAME: Readonly<Record<string, string>> = { shell: 'bash' };
+
+/** The rules `opencode debug agent <name>` prints for one agent (OpenCode 1); `undefined` when it prints something else. */
+export function rulesOfAgent(printed: unknown): ReadonlyArray<OpenCodeRule> | undefined {
+  const { permission } = asRecord(printed);
+  return Array.isArray(permission) ? permission.filter(isRule) : undefined;
+}
+
+/** The rules `opencode debug agents` prints for every agent (OpenCode 2). */
+export function rulesOfAgents(printed: unknown): AgentRules {
+  const rules = new Map<string, ReadonlyArray<OpenCodeRule>>();
+  for (const { id, permissions } of Array.isArray(printed) ? printed.map(asRecord) : []) {
+    if (typeof id !== 'string' || !Array.isArray(permissions)) continue;
+    rules.set(
+      id,
+      permissions
+        .map(asRecord)
+        .map(({ action, resource, effect }) => ({ permission: OPENCODE_1_NAME[String(action)] ?? action, pattern: resource, action: effect }))
+        .filter(isRule),
+    );
+  }
+  return rules;
+}
+
+function isRule(value: unknown): value is OpenCodeRule {
+  const { permission, pattern, action } = asRecord(value);
+  return typeof permission === 'string' && typeof pattern === 'string' && (action === 'allow' || action === 'ask' || action === 'deny');
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
 
 /** Permissions whose rules take an input pattern (a command, a path). */
 const PATTERNED = ['edit', 'bash'] as const;
@@ -31,7 +68,8 @@ export function runsWithoutAsking(rules: ReadonlyArray<OpenCodeRule>): boolean {
  * default `build` agent's rules; `undefined` when OpenCode cannot be asked.
  */
 export async function openCodeOwnAutoApprove(cwd: string, readRules: ReadAgentRules): Promise<boolean | undefined> {
-  const rules = await readRules({ cwd, agent: 'build' }).catch(() => undefined);
+  const read = await readRules({ cwd, agents: ['build'] }).catch(() => undefined);
+  const rules = read?.get('build');
   return rules ? runsWithoutAsking(rules) : undefined;
 }
 
@@ -59,11 +97,12 @@ export function askingRules(rules: ReadonlyArray<OpenCodeRule>): Record<string, 
 }
 
 /**
- * `OPENCODE_CONFIG_CONTENT` for an OpenCode that asks: the agent's permissions,
- * nothing written to disk. Inline config the person already passes is kept;
- * its rules are already among those read, so this agent's permissions replace them.
+ * `OPENCODE_CONFIG_CONTENT` for an OpenCode that asks: the permissions of each
+ * agent, nothing written to disk. Inline config the person already passes is
+ * kept; its rules are already among those read, so these permissions replace
+ * them. OpenCode 2 reads this form too, as its own older one.
  */
-export function askingConfig(agent: string, rules: ReadonlyArray<OpenCodeRule>, inline?: string): string {
+export function askingConfig(rules: AgentRules, inline?: string): string {
   let config: { agent?: Record<string, Record<string, unknown>> } & Record<string, unknown> = {};
   try {
     const parsed: unknown = inline ? JSON.parse(inline) : {};
@@ -71,8 +110,9 @@ export function askingConfig(agent: string, rules: ReadonlyArray<OpenCodeRule>, 
   } catch {
     // OpenCode skips inline config it cannot read; so does Moxxy.
   }
-  const agents = config.agent ?? {};
-  return JSON.stringify({ ...config, agent: { ...agents, [agent]: { ...agents[agent], permission: askingRules(rules) } } });
+  const agents = { ...config.agent };
+  for (const [agent, own] of rules) agents[agent] = { ...agents[agent], permission: askingRules(own) };
+  return JSON.stringify({ ...config, agent: agents });
 }
 
 /**
@@ -81,9 +121,8 @@ export function askingConfig(agent: string, rules: ReadonlyArray<OpenCodeRule>, 
  * (`parentDir`), about a command the folders (`directories`).
  */
 export function asksOutsideProject(rawInput: unknown): boolean {
-  if (typeof rawInput !== 'object' || rawInput === null) return false;
-  const input = rawInput as Record<string, unknown>;
-  return typeof input.parentDir === 'string' || Array.isArray(input.directories);
+  const { parentDir, directories } = asRecord(rawInput);
+  return typeof parentDir === 'string' || Array.isArray(directories);
 }
 
 /** The action for an input no narrower rule names. */

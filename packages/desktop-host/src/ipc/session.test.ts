@@ -150,29 +150,55 @@ describe('session.setModel handler', () => {
   });
 });
 
-describe('session.setProvider handler', () => {
-  it('awaits runner activation and surfaces the exact activation failure', async () => {
-    const failure = new Error('Provider not registered: codex-agent');
-    const setActiveProvider = vi.fn().mockRejectedValue(failure);
-    const supervisor = {
-      remote: () => ({ setActiveProvider }),
-      refreshConnectedInfo: vi.fn(),
-    } as unknown as RunnerSupervisor;
+describe('session.newSession handler', () => {
+  /** Another window may hold messages written for the conversation that ends. */
+  it('tells every window that the conversation ends, before the chat starts anew', async () => {
+    const order: string[] = [];
+    const off = desktopEventBus.addSink({
+      broadcast: (channel, payload) => void order.push(`${channel} ${JSON.stringify(payload)}`),
+    });
+    const supervisor = { resetSession: async () => void order.push('reset') } as unknown as RunnerSupervisor;
     const pool = {
-      activeWorkspaceId: () => 'ws-provider',
-      get: (id: string) => (id === 'ws-provider' ? supervisor : null),
+      activeWorkspaceId: () => 'ws-new',
+      get: (id: string) => (id === 'ws-new' ? supervisor : null),
     } as unknown as RunnerPool;
     const { bus, handlers } = fakeBus();
     setActiveBus(bus);
     registerSessionHandlers(pool);
 
-    const setProviderHandler = handlers.get('session.setProvider');
-    assertDefined(setProviderHandler, 'session.setProvider handler');
+    const newSession = handlers.get('session.newSession');
+    assertDefined(newSession, 'session.newSession handler');
+    await newSession({ workspaceId: 'ws-new' });
+    off();
 
-    await expect(
-      setProviderHandler({ workspaceId: 'ws-provider', provider: 'codex-agent' }),
-    ).rejects.toBe(failure);
-    expect(setActiveProvider).toHaveBeenCalledWith('codex-agent');
+    expect(order).toEqual(['chat.cleared {"workspaceId":"ws-new"}', 'reset']);
+  });
+});
+
+describe.each([
+  { channel: 'session.setProvider', command: 'setActiveProvider', args: { provider: 'codex-agent' }, name: 'codex-agent' },
+  { channel: 'session.setMode', command: 'setActiveMode', args: { mode: 'plan' }, name: 'plan' },
+])('$channel handler', ({ channel, command, args, name }) => {
+  it('awaits the runner and surfaces its exact refusal', async () => {
+    const failure = new Error(`not registered: ${name}`);
+    const activate = vi.fn().mockRejectedValue(failure);
+    const supervisor = {
+      remote: () => ({ [command]: activate }),
+      refreshConnectedInfo: vi.fn(),
+    } as unknown as RunnerSupervisor;
+    const pool = {
+      activeWorkspaceId: () => 'ws-switch',
+      get: (id: string) => (id === 'ws-switch' ? supervisor : null),
+    } as unknown as RunnerPool;
+    const { bus, handlers } = fakeBus();
+    setActiveBus(bus);
+    registerSessionHandlers(pool);
+
+    const handler = handlers.get(channel);
+    assertDefined(handler, `${channel} handler`);
+
+    await expect(handler({ workspaceId: 'ws-switch', ...args })).rejects.toBe(failure);
+    expect(activate).toHaveBeenCalledWith(name);
     expect(supervisor.refreshConnectedInfo).not.toHaveBeenCalled();
   });
 });
@@ -213,6 +239,27 @@ describe('session.stopBackgroundWork handler', () => {
       await expect(handler({ workspaceId: 'ws-w', workId: 'b1' })).resolves.toBe(true);
 
       expect(stopBackgroundWork).toHaveBeenCalledWith('b1');
+    } finally {
+      drivers.delete('ws-w');
+    }
+  });
+});
+
+describe('session.readBackgroundOutput handler', () => {
+  it('reads the output through the driver of the named workspace', async () => {
+    const readBackgroundOutput = vi.fn(async () => 'ready\n');
+    drivers.set('ws-w', { readBackgroundOutput } as unknown as SessionDriver);
+    const pool = { activeWorkspaceId: () => 'ws-other', get: () => null } as unknown as RunnerPool;
+    const { bus, handlers } = fakeBus();
+    setActiveBus(bus);
+    registerSessionHandlers(pool);
+
+    try {
+      const handler = handlers.get('session.readBackgroundOutput');
+      assertDefined(handler, 'session.readBackgroundOutput handler');
+      await expect(handler({ workspaceId: 'ws-w', workId: 'b1' })).resolves.toBe('ready\n');
+
+      expect(readBackgroundOutput).toHaveBeenCalledWith('b1');
     } finally {
       drivers.delete('ws-w');
     }

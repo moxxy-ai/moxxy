@@ -36,14 +36,16 @@ interface FakeOpenCode {
  * its private server fails as OpenCode's does when its plugins take longer
  * than the 5 seconds it allows them (a busy computer). Its shared server's
  * first `sharedTimeouts` answers time out the same way, as a shared server
- * still starting those plugins does.
+ * still starting those plugins does. Its first `privateExits` private servers
+ * end at once, as one of two does while both create OpenCode's database.
  */
-function fakeOpenCode(version: string, service: string | null, standaloneTimesOut = false, sharedTimeouts = 0): FakeOpenCode {
+function fakeOpenCode(version: string, service: string | null, standaloneTimesOut = false, sharedTimeouts = 0, privateExits = 0): FakeOpenCode {
   const root = mkdtempSync(path.join(tmpdir(), 'moxxy-opencode-cli-'));
   roots.push(root);
   const log = path.join(root, 'runs.ndjson');
   const env = path.join(root, 'env.json');
   const shared = path.join(root, 'shared-runs');
+  const alone = path.join(root, 'private-runs');
   const file = path.join(root, 'opencode');
   const script = `
     const fs = require('node:fs');
@@ -53,6 +55,10 @@ function fakeOpenCode(version: string, service: string | null, standaloneTimesOu
     const said = args.filter((arg) => arg !== '--standalone').join(' ');
     const timedOut = () => { console.error('Location plugins did not finish activating'); process.exit(1); };
     if (${JSON.stringify(standaloneTimesOut)} && args.includes('--standalone')) timedOut();
+    if (args.includes('--standalone')) {
+      fs.appendFileSync(${JSON.stringify(alone)}, 'x');
+      if (fs.readFileSync(${JSON.stringify(alone)}, 'utf8').length <= ${privateExits}) { console.error('Error: Standalone server exited before reporting readiness'); process.exit(1); }
+    }
     if (!args.includes('--standalone') && said !== '--version' && said !== 'service status') {
       fs.appendFileSync(${JSON.stringify(shared)}, 'x');
       if (fs.readFileSync(${JSON.stringify(shared)}, 'utf8').length <= ${sharedTimeouts}) timedOut();
@@ -61,7 +67,7 @@ function fakeOpenCode(version: string, service: string | null, standaloneTimesOu
     else if (said === 'service status') { const out = ${JSON.stringify(service)}; if (out === null) process.exit(1); console.log(out); }
     else if (said === 'models') console.log('opencode/big-pickle');
     else if (said === 'debug config') console.log('{"mcp":{}}');
-    else if (said.startsWith('debug agent')) console.log('{"permission":[]}');
+    else if (said.startsWith('debug agents')) console.log('[]');
     else console.log('0 credentials');
   `;
   writeFileSync(file, `#!${process.execPath}\n${script}`);
@@ -98,14 +104,19 @@ describe.skipIf(process.platform === 'win32')('the OpenCode commands Moxxy runs 
     await checkOpenCode(fake.file);
     await listOpenCodeModels(fake.file);
     await readOpenCodeMcpServers(fake.file)({ cwd: tmpdir() });
-    await readOpenCodeRules(fake.file)({ cwd: tmpdir(), agent: 'build' });
+    await readOpenCodeRules(fake.file)({ cwd: tmpdir(), agents: ['build'] });
 
-    expect(work(fake)).toEqual([
+    expect(work(fake).slice(0, 3)).toEqual([
       ['auth', 'list', '--standalone'],
       ['models', '--standalone'],
       ['debug', 'config', '--standalone'],
-      ['debug', 'agent', 'build', '--standalone'],
     ]);
+    expect(work(fake).slice(3)).toEqual(
+      expect.arrayContaining([
+        ['debug', 'agents', '--standalone'],
+        ['debug', 'agent', 'build', '--standalone'],
+      ]),
+    );
   });
 
   it('use the shared server when it already runs, since it answers at once and was not started by Moxxy', async () => {
@@ -153,6 +164,24 @@ describe.skipIf(process.platform === 'win32')('the OpenCode commands Moxxy runs 
 
     expect(status.state).toBe('signed-in');
     expect(work(fake)).toEqual([['auth', 'list'], ['auth', 'list']]);
+  });
+
+  it("ask a private server again when it ended at once, as one can while two of them create OpenCode's database on a new computer", async () => {
+    const fake = fakeOpenCode('2.6.7', 'stopped', false, 0, 1);
+
+    const status = await checkOpenCode(fake.file);
+
+    expect(status.state).toBe('signed-in');
+    expect(work(fake)).toEqual([['auth', 'list', '--standalone'], ['auth', 'list', '--standalone']]);
+  });
+
+  it('ask a private server that ends at once only twice, and never start the shared one for it', async () => {
+    const fake = fakeOpenCode('2.6.7', 'stopped', false, 0, 99);
+
+    const status = await checkOpenCode(fake.file);
+
+    expect(status).toMatchObject({ state: 'error', message: 'Could not run OpenCode: Error: Standalone server exited before reporting readiness' });
+    expect(work(fake)).toEqual([['auth', 'list', '--standalone'], ['auth', 'list', '--standalone']]);
   });
 
   it('run as they are on OpenCode 1, which has no shared server and no --standalone', async () => {

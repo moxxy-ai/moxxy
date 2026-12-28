@@ -136,6 +136,8 @@ export interface SchedulerPollerOptions {
    * owner-less schedules fall back to the per-process guard only.
    */
   readonly fireLock?: CrossProcessFireLock;
+  /** Aborted when this process ends: from then on every due schedule is left to another process. */
+  readonly signal?: AbortSignal;
   /** Optional logger; `undefined` => silent. */
   readonly logger?: {
     info?(msg: string, meta?: Record<string, unknown>): void;
@@ -156,6 +158,7 @@ export interface SchedulerPollerOptions {
  */
 export class SchedulerPoller {
   private readonly activeWorkflows = new Map<string, Promise<void>>();
+  private ticking = 0;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private tickPromise: Promise<void> = Promise.resolve();
@@ -174,6 +177,11 @@ export class SchedulerPoller {
 
   constructor(private readonly opts: SchedulerPollerOptions) {
     this.intervalMs = Math.max(5_000, opts.intervalMs ?? 30_000);
+  }
+
+  /** Whether a due schedule is being started or run. */
+  get busy(): boolean {
+    return this.ticking > 0 || this.activeWorkflows.size > 0;
   }
 
   start(): void {
@@ -232,6 +240,17 @@ export class SchedulerPoller {
   }
 
   private async tickWith(onFired: SchedulerPollerOptions['onFired']): Promise<number> {
+    // A fire claimed by an ending process would be lost for every other one.
+    if (this.opts.signal?.aborted) return 0;
+    this.ticking += 1;
+    try {
+      return await this.fireDue(onFired);
+    } finally {
+      this.ticking -= 1;
+    }
+  }
+
+  private async fireDue(onFired: SchedulerPollerOptions['onFired']): Promise<number> {
     const now = Date.now();
     // Reconcile skill-driven schedules first so edits/deletes to skill
     // frontmatter propagate every tick (not only on skill_created / boot).

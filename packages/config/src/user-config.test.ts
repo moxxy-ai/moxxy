@@ -223,7 +223,7 @@ describe('model defaults', () => {
     await expect(loadModelDefaults({ configPath })).resolves.toEqual({ provider: null, model: null, effort: 'off', fast: false });
   });
 
-  it('lets the TUI and desktop use the Google account model for existing default entries', async () => {
+  it('leaves the model to the Google account for existing default entries', async () => {
     const provider = 'antigravity';
     await setModelDefaults({ model: { provider, model: 'default' } }, { configPath });
     await expect(loadActiveModel({ configPath })).resolves.toBeUndefined();

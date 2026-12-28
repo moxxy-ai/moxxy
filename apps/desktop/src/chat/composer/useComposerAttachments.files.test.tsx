@@ -4,12 +4,15 @@ import { __setApiOverride } from '@moxxy/client-core';
 import { ATTACHMENT_LIMITS } from '@moxxy/desktop-ipc-contract';
 import { FILE_INSERT_EVENT } from '@/shell/WorkspaceFiles';
 import { emitDroppedFiles } from './dropped-files';
+import { setSessionFiles } from './sessionDrafts';
 import { useComposerAttachments } from './useComposerAttachments';
 
 /**
  * Every way a file reaches the composer either stages it or says why not,
  * where the person can see it, before the prompt is sent.
  */
+
+const CHAT = 'w-files';
 
 /** Every call across the IPC boundary, the one thing replaced: there is no Electron main here. */
 let calls: Array<[string, unknown]>;
@@ -18,6 +21,7 @@ let refused: Record<string, string>;
 let saveFails: string | null;
 
 beforeEach(() => {
+  setSessionFiles(CHAT, []);
   calls = [];
   refused = {};
   saveFails = null;
@@ -47,7 +51,7 @@ function sized(name: string, type: string, size: number): File {
   return big;
 }
 const drop = (files: File[], folders: string[] = []) => act(() => emitDroppedFiles({ files, folders }));
-const mount = () => renderHook(() => useComposerAttachments(() => undefined)).result;
+const mount = () => renderHook(() => useComposerAttachments(CHAT, () => undefined)).result;
 
 describe('files dropped on the chat', () => {
   it('stages a dropped file of any kind, sent to the host as its bytes and its name', async () => {
@@ -113,6 +117,21 @@ describe('files dropped on the chat', () => {
     drop([file('shot.png', 'image/png')]);
     await waitFor(() => expect(hook.current.attachments).toHaveLength(1));
     expect(hook.current.attachError).toBeNull();
+  });
+});
+
+describe('files of a chat the person has left', () => {
+  it('are still there when they come back, also one that was being saved meanwhile, and in no other chat', async () => {
+    const left = renderHook(() => useComposerAttachments(CHAT, () => undefined));
+    drop([file('figures.csv', 'text/csv')]);
+    left.unmount();
+    const other = renderHook(() => useComposerAttachments('w-other', () => undefined));
+
+    await waitFor(() => expect(sent('session.saveAttachment')).toHaveLength(1));
+    const back = mount();
+
+    await waitFor(() => expect(back.current.attachments.map((a) => a.name)).toEqual(['figures.csv']));
+    expect(other.result.current.attachments).toEqual([]);
   });
 });
 

@@ -43,9 +43,9 @@ describe('openaiEmbedderDef.createClient config validation', () => {
     expect(() => openaiEmbedderDef.createClient({ maxRetries: -1 })).toThrow(/maxRetries/);
   });
 
-  it('threads a valid timeoutMs through to the constructed client', () => {
+  it('threads a valid timeoutMs through to the constructed client', async () => {
     const e = openaiEmbedderDef.createClient({ apiKey: 'sk-test', timeoutMs: 7_500 });
-    const client = (e as unknown as { client: { timeout: number } }).client;
+    const client = await (e as unknown as { connect: () => Promise<{ timeout: number }> }).connect();
     expect(client.timeout).toBe(7_500);
   });
 });

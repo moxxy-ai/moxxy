@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __setApiOverride, chatStore } from '@moxxy/client-core';
+import { __setApiOverride, chatStore, reportAutoApprove } from '@moxxy/client-core';
 import { Composer } from './Composer';
 import type { AgentSession } from './agent-picker/useAgentSession';
 import type { SessionInfo } from './agent-picker/types';
@@ -31,13 +31,16 @@ const WORKFLOWS = [
 
 /** Every call across the IPC boundary, the one thing replaced: there is no Electron main here. */
 let calls: Array<[string, unknown]>;
+let refuseMode: string | null;
 
 beforeEach(() => {
   calls = [];
+  refuseMode = null;
   __setApiOverride({
     invoke: async (name: string, args: unknown) => {
       calls.push([name, args]);
       if (name === 'workflows.list') return WORKFLOWS;
+      if (name === 'session.setMode' && refuseMode) throw new Error(refuseMode);
       return name === 'session.runCommand' ? { kind: 'noop' } : undefined;
     },
     subscribe: () => () => {},
@@ -46,15 +49,16 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  act(() => chatStore.setAutoApprove(WORKSPACE, false));
+  act(() => reportAutoApprove(WORKSPACE, false));
+  chatStore.drop(WORKSPACE);
   __setApiOverride(null);
 });
 
-function renderComposer(props: Partial<Parameters<typeof Composer>[0]> = {}) {
+function renderComposer(props: Partial<Parameters<typeof Composer>[0]> = {}, session: Partial<SessionInfo> = {}) {
   const onMode = vi.fn();
   const onSend = vi.fn();
   const agent: AgentSession = {
-    info,
+    info: { ...info, ...session },
     selectedModel: null,
     modes: ['default', 'plan', 'goal', 'research'],
     onMode,
@@ -137,6 +141,18 @@ describe('Composer slash menu', () => {
     expect(input.value).toBe('');
   });
 
+  it('runs the action the word names in full, whatever skill starts with that word', async () => {
+    const skills = [{ id: 'user/compact-notes', name: 'compact-notes', description: 'Shorten my notes' }];
+    const { input } = renderComposer({}, { skills });
+
+    type(input, '/compact');
+    expect(screen.getByRole('option', { selected: true }).textContent).toContain('/compact');
+    enter(input);
+
+    await waitFor(() => expect(sent('session.runCommand')).toEqual([{ workspaceId: WORKSPACE, name: 'compact', args: '' }]));
+    expect(input.value).toBe('');
+  });
+
   it('asks for what an action needs in its form, never in the prompt field', () => {
     const { input } = renderComposer();
 
@@ -203,6 +219,23 @@ describe('Composer slash line typed in full', () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('ship the redesign', undefined));
     expect(sent('session.setMode')).toEqual([{ workspaceId: WORKSPACE, mode: 'goal' }]);
   });
+
+  /** Its process went away: the next one starts in another mode, which could edit where a plan was asked for. */
+  it.each(['/plan move the list to SQLite', '/goal ship the redesign'])(
+    'keeps "%s" in the field when the chat does not take the mode',
+    async (line) => {
+      refuseMode = 'not connected to a runner';
+      const { input, onSend } = renderComposer();
+
+      type(input, line);
+      enter(input);
+
+      await waitFor(() => expect(sent('session.setMode')).toHaveLength(1));
+      await waitFor(() => expect(input.value).toBe(line));
+      expect(onSend).not.toHaveBeenCalled();
+      expect(chatStore.getChat(WORKSPACE).error).toBe('not connected to a runner');
+    },
+  );
 
   it('hands an action its words', async () => {
     const { input, onSend } = renderComposer();

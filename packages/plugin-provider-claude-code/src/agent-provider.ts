@@ -117,6 +117,11 @@ export class ClaudeAgentProvider implements LLMProvider {
     return live ? live.stopWork(workId) : false;
   }
 
+  /** What a command Claude runs in the background in the conversation has printed. */
+  async readBackgroundOutput(sessionId: string, workId: string): Promise<string | null> {
+    return (await this.sessions().running(sessionId)?.readOutput(workId)) ?? null;
+  }
+
   private sessions(): AgentSessionPool<ClaudeAgentSession> {
     return this.config.sessions ?? claudeSessions();
   }

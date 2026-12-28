@@ -4,7 +4,7 @@ import { isValidCron, isValidTimeZone, nextFireTime, parseCron } from '@moxxy/sd
 import { FiringLock } from './firing-lock.js';
 import { SchedulerPoller, isDue } from './poller.js';
 import { defaultInboxDir, runSchedule, type InboxOptions, type SchedulePromptResult, type SchedulePromptRunner } from './runner.js';
-import { syncSkillSchedules } from './skill-sync.js';
+import { hasFolderSchedule, syncSkillSchedules } from './skill-sync.js';
 import {
   defaultSchedulesFile,
   ScheduleStore,
@@ -92,6 +92,8 @@ export interface BuildSchedulerPluginOptions {
    * Inject a test-scoped instance (or `null` to disable) in tests.
    */
   readonly fireLock?: CrossProcessFireLock | null;
+  /** Aborted when this process ends: from then on every due schedule is left to another process. */
+  readonly signal?: AbortSignal;
   readonly logger?: {
     info?(msg: string, meta?: Record<string, unknown>): void;
     warn?(msg: string, meta?: Record<string, unknown>): void;
@@ -136,6 +138,7 @@ export function buildSchedulerPlugin(opts: BuildSchedulerPluginOptions): {
     ...(opts.inbox ? { inbox: opts.inbox } : {}),
     ...(opts.ownerSessionId !== undefined ? { ownerSessionId: opts.ownerSessionId } : {}),
     ...(fireLock ? { fireLock } : {}),
+    ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.logger ? { logger: opts.logger } : {}),
     ...(opts.onFired ? { onFired: opts.onFired } : {}),
   });
@@ -170,6 +173,10 @@ export function buildSchedulerPlugin(opts: BuildSchedulerPluginOptions): {
       },
       onShutdown: async () => {
         await poller.stop();
+      },
+      onIdleCheck: () => {
+        if (poller.busy) return 'a schedule runs';
+        return opts.skills && hasFolderSchedule(opts.skills) ? 'a skill of this folder has a schedule' : undefined;
       },
       // Re-sync skill-driven schedules whenever a skill_created event
       // lands — covers the "the model just synthesized a new skill

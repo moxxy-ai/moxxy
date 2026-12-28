@@ -68,6 +68,8 @@ export async function installClaudeAgentSdk(opts: SdkInstallOptions = {}): Promi
     await rename(partial, dir);
   } catch (err) {
     await rm(partial, { recursive: true, force: true, maxRetries: 3 });
+    // Another chat that started at the same moment put this version in place first: its copy serves both.
+    if (existsSync(dir)) return;
     throw err;
   }
 }

@@ -10,6 +10,10 @@ export interface ParseCtx {
   dispatch: (a: Action) => void;
   onSubmit: () => void;
   onCancel: () => void;
+  /** Esc on its own. */
+  onEscape?: () => void;
+  /** ↑ while no command list is open. No-op when unset. */
+  onUp?: () => void;
   onSlashUp: () => void;
   onSlashDown: () => void;
   onSlashAccept: () => void;
@@ -177,9 +181,12 @@ export function parseInputChunk(chunk: string, ctx: ParseCtx): string {
       }
       const { action, len } = matched;
       if (action === 'esc-clear') {
-        ctx.onCancel();
+        (ctx.onEscape ?? ctx.onCancel)();
+      } else if (action === 'escape') {
+        ctx.onEscape?.();
       } else if (action === 'up') {
         if (ctx.slashOpen) ctx.onSlashUp();
+        else ctx.onUp?.();
       } else if (action === 'down') {
         if (ctx.slashOpen) ctx.onSlashDown();
       } else if (action === 'left') {
@@ -203,7 +210,8 @@ export function parseInputChunk(chunk: string, ctx: ParseCtx): string {
       } else if (action === 'shift-tab') {
         ctx.onShiftTab?.();
       } else if (action === 'command-hotkey' && matched.letter) {
-        ctx.commandHotkeys?.[matched.letter]?.();
+        // The terminal named the key: do what its control byte does.
+        parseInputChunk(String.fromCharCode(matched.letter.charCodeAt(0) - 96), ctx);
       }
       // action === 'noop' falls through here: consume `len` bytes (below)
       // and dispatch nothing — used for unrecognized terminal sequences so

@@ -3,16 +3,21 @@
  * temp installer and profile. Only npm's registry is a stand-in (the network).
  */
 
+import { promises as fs } from 'node:fs';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PackageRegistry } from '../component-update.js';
+import { computerTreeHash } from '../computer-update.js';
 import { fixtureProviderCode, providerFixture, removeProviderFixtures } from '../provider-update.fixture.js';
 import { prepareInstalledApp, type PrepareInstalledAppOptions } from './prepare.js';
 import { StartupSetup } from './setup.js';
 import { readSetupStamp } from './stamp.js';
 
-afterEach(removeProviderFixtures);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await removeProviderFixtures();
+});
 
 const unpublished: PackageRegistry = { latestVersion: async () => null, hasVersion: async () => false };
 const published: PackageRegistry = { latestVersion: async () => null, hasVersion: async () => true };
@@ -148,6 +153,21 @@ describe('prepareInstalledApp', () => {
 
     expect(state.steps.map((step) => `${step.id}:${step.status}`)).toEqual(['extensions:done', 'connections:done', 'components:done']);
     expect(asked).toEqual([]);
+  });
+
+  it('forgets what it read about the files once it is over', async () => {
+    const { fixture, launch } = await installed();
+    // What was written a moment ago is never remembered, so let a minute pass.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    await launch();
+    const open = vi.spyOn(fs, 'open');
+
+    await computerTreeHash(fixture.target);
+    expect(open).toHaveBeenCalledTimes(2);
+
+    // Outside the setup the same two files are remembered.
+    await computerTreeHash(fixture.target);
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it('does nothing in a build that carries no extensions', async () => {

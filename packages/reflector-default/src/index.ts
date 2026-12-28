@@ -406,6 +406,8 @@ export function buildReflectorPlugin(): BuildReflectorPluginResult {
     onShutdown(ctx) {
       cleanup(ctx.sessionId);
     },
+    // Reflection is best effort; a restart drops what it suggests as well.
+    onIdleCheck: () => undefined,
   };
 
   const plugin = definePlugin({

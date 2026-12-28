@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { createMutex, isTurnSettled, workingScreenshotFates, type Mutex, type MoxxyEvent, type SessionId } from '@moxxy/sdk';
+import { autoApproveSwitch, createMutex, isTurnSettled, workingScreenshotFates, type Mutex, type MoxxyEvent, type SessionId } from '@moxxy/sdk';
 import type { EventLogLike, EventPage, SessionMeta, SessionSource } from '@moxxy/sdk';
 import {
   ensurePrivateDir,
@@ -29,6 +29,7 @@ import {
   writeFileAtomic,
 } from '@moxxy/sdk/server';
 import { createLogger, type Logger } from '../logger.js';
+import { mapWithConcurrency } from '../util/map-with-concurrency.js';
 import { isMoxxyEventShape } from './event-shape.js';
 import { readLineBytes, readLines } from './jsonl-lines.js';
 import { diskForm, eventFromLogLine, mediaDirOf, storedFilesOf, storePictures } from './stored-images.js';
@@ -96,29 +97,6 @@ function assertSafeSessionId(sessionId: string): void {
 /** Max concurrent fs operations in `readIndex` — bounds open file handles so a
  *  user with thousands of sessions can't hit EMFILE on the list/resume path. */
 const READ_INDEX_CONCURRENCY = 32;
-
-/**
- * Map `fn` over `items` with at most `limit` calls in flight at once, preserving
- * input order in the returned array. A small dependency-free concurrency limiter
- * (the framework avoids extra deps for this).
- */
-async function mapWithConcurrency<T, R>(
-  items: ReadonlyArray<T>,
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
-    for (;;) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      results[index] = await fn(items[index]!);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
 
 /**
  * Attaches a listener that streams every appended event to disk and
@@ -415,12 +393,7 @@ export class SessionPersistence {
    * fresh (empty) file — ordering matches the in-memory log exactly.
    */
   private enqueueTruncate(): void {
-    this.meta = {
-      ...this.meta,
-      eventCount: 0,
-      firstPrompt: null,
-      lastActivity: new Date().toISOString(),
-    };
+    this.meta = { ...this.meta, ...emptied() };
     this.scheduleIndexWrite();
     void this.writeQueue
       .run(() =>
@@ -577,8 +550,44 @@ export async function readSessionMeta(
   return hydrateMetaFirstPrompt(meta, dir);
 }
 
+/**
+ * Whether any conversation was ever held here. The small metadata files say so
+ * for all but the oldest builds' sessions, one after another until the first
+ * that does; the logs, gigabytes on a well used computer, are opened only when
+ * none of them counted a message. Records without a log or without messages do
+ * not count.
+ */
+export async function hasConversations(dir = defaultSessionsDir()): Promise<boolean> {
+  const names = await fs.readdir(dir).catch((): string[] => []);
+  const uncounted: string[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.jsonl')) continue;
+    const id = name.slice(0, -'.jsonl'.length);
+    const meta = await readMetaSidecar(dir, id);
+    if (!meta) continue;
+    if (meta.eventCount > 0) return true;
+    uncounted.push(id);
+  }
+  for (const id of uncounted) {
+    if (await logHasEvents(id, path.join(dir, `${id}.jsonl`))) return true;
+  }
+  return false;
+}
+
+async function logHasEvents(sessionId: string, logPath: string): Promise<boolean> {
+  try {
+    for await (const line of readLines(logPath)) {
+      const parsed = parseEventLine(line);
+      if (isMoxxyEventShape(parsed) && eventBelongsToSession(parsed, sessionId)) return true;
+    }
+  } catch {
+    // Not readable now: nothing to go by.
+  }
+  return false;
+}
+
 async function hydrateMetaFirstPrompt(meta: SessionMeta, dir: string): Promise<SessionMeta> {
-  const stats = await matchingSessionStatsFromLog(meta.id, path.join(dir, `${meta.id}.jsonl`));
+  const stats = await sessionStatsOf(meta.id, path.join(dir, `${meta.id}.jsonl`));
   if (!stats) return meta;
   if (stats.parsedEvents === 0) return meta;
   return {
@@ -636,6 +645,28 @@ function statsFromEventLogLike(sessionId: string, log: EventLogLike): SessionLog
   const snapshot = log as { slice?: (from?: number, to?: number) => ReadonlyArray<MoxxyEvent> };
   if (typeof snapshot.slice !== 'function') return null;
   return statsFromEvents(sessionId, snapshot.slice());
+}
+
+/**
+ * What each event log said when it was last read, keyed by its path. Naming a
+ * chat whose metadata never learned its first message takes its whole log, and
+ * the app asks for the list many times while it starts, so a log is read again
+ * only when its mtime or size changes. The read itself is kept, not just its
+ * result: lists asked for at the same moment then share one read.
+ */
+const logStatsCache = new Map<string, { mtimeMs: number; size: number; stats: Promise<SessionLogStats | null> }>();
+
+async function sessionStatsOf(sessionId: string, logPath: string): Promise<SessionLogStats | null> {
+  const stat = await fs.stat(logPath).catch(() => null);
+  if (!stat) return null;
+  const known = logStatsCache.get(logPath);
+  if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) return known.stats;
+  const entry = { mtimeMs: stat.mtimeMs, size: stat.size, stats: matchingSessionStatsFromLog(sessionId, logPath) };
+  logStatsCache.set(logPath, entry);
+  const stats = await entry.stats;
+  // A log another program held open is not what the log says: ask again next time.
+  if (!stats && logStatsCache.get(logPath) === entry) logStatsCache.delete(logPath);
+  return stats;
 }
 
 async function matchingSessionStatsFromLog(
@@ -902,8 +933,9 @@ export async function readEventPage(
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const page = await pageOfLines(logPath, opts);
     if (!page) return { events: [], prevCursor: null };
-    const events = await eventsAtLines(logPath, mediaDirOf(dir, sessionId), page.events);
-    if (events) return { events, prevCursor: page.prevCursor };
+    const { events: lines, ...rest } = page;
+    const events = await eventsAtLines(logPath, mediaDirOf(dir, sessionId), lines);
+    if (events) return { events, ...rest };
   }
   throw new Error(`session log ${sessionId} kept changing while a page was read`);
 }
@@ -916,17 +948,21 @@ export async function readEventPage(
  * must not make the rest unreadable), same as restoreEvents. Read-only: we
  * never rewrite the file here. Only where each event's line is kept: the page
  * needs a few events, and holding every event of a long chat, pictures and
- * all, cost as much memory as the log is long.
+ * all, cost as much memory as the log is long. Every line is read anyway, so
+ * the page also says which auto-approve switch came last.
  */
 async function pageOfLines(
   logPath: string,
   opts: { before: number | null; limit: number },
-): Promise<{ events: LineOfEvent[]; prevCursor: number | null } | null> {
+): Promise<(Omit<EventPage, 'events'> & { events: LineOfEvent[] }) | null> {
   const all: LineOfEvent[] = [];
+  let autoApprove: boolean | null = null;
   try {
     for await (const { bytes, offset } of readLineBytes(logPath)) {
       const parsed = parseEventLine(bytes.toString('utf8'));
-      if (isMoxxyEventShape(parsed)) all.push({ seq: parsed.seq, id: parsed.id, offset, length: bytes.length });
+      if (!isMoxxyEventShape(parsed)) continue;
+      all.push({ seq: parsed.seq, id: parsed.id, offset, length: bytes.length });
+      autoApprove = autoApproveSwitch(parsed) ?? autoApprove;
     }
   } catch {
     return null;
@@ -934,7 +970,7 @@ async function pageOfLines(
   // Delegate ALL paging (including the limit/cursor clamping) to pageEvents so
   // the disk and in-memory paths are identical by construction — no separate
   // limit handling here that could diverge from the in-memory page.
-  return pageEvents(all, opts.before, opts.limit);
+  return { ...pageEvents(all, opts.before, opts.limit), ...(autoApprove === null ? {} : { autoApprove }) };
 }
 
 /** Where one event's line is in a log, and what it was when the log was read. */
@@ -1099,6 +1135,30 @@ export async function deleteSession(
   metaCache.delete(metaPath(dir, sessionId));
 }
 
+/**
+ * Empty a session no runner has: its conversation goes, the session stays, with
+ * its name and its workspace, as `log.clear()` leaves a live one. Its metadata
+ * file is there all the time, so no list drops the session on the way. `header`
+ * is what the runner knew and had not written yet.
+ */
+export async function clearSession(
+  sessionId: string,
+  header: Partial<Pick<SessionMeta, 'provider'>> = {},
+  dir = defaultSessionsDir(),
+): Promise<void> {
+  assertSafeSessionId(sessionId);
+  await fs.truncate(path.join(dir, `${sessionId}.jsonl`)).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err;
+  });
+  await fs.rm(mediaDirOf(dir, sessionId), { recursive: true, force: true });
+  await patchSessionMeta(sessionId, { ...header, ...emptied() }, dir);
+}
+
+/** What the metadata says of a session whose conversation is gone. */
+function emptied(): Pick<SessionMeta, 'eventCount' | 'firstPrompt' | 'lastActivity'> {
+  return { eventCount: 0, firstPrompt: null, lastActivity: new Date().toISOString() };
+}
+
 /** Per-session metadata file path: `<id>.json` (one file per session). */
 function metaPath(dir: string, id: string): string {
   return path.join(dir, `${id}.json`);
@@ -1115,14 +1175,15 @@ async function readMetaSidecar(dir: string, id: string): Promise<SessionMeta | n
 }
 
 /**
- * Patch the UI-owned fields of a session's `<id>.json` in place (read-modify-
- * write): the rename (`title`) and move (`groupId`) paths. A live runner adopts
- * and re-merges these on its next write, so this is safe whether or not a runner
- * is attached. No-op if the session has no metadata file yet.
+ * Patch a session's `<id>.json` in place (read-modify-write). The UI-owned
+ * fields, the rename (`title`) and move (`groupId`) paths, may be patched at any
+ * time: a live runner adopts and re-merges them on its next write. The others
+ * are the runner's own, for a session no runner has. No-op if the session has no
+ * metadata file yet.
  */
 async function patchSessionMeta(
   sessionId: string,
-  patch: Partial<Pick<SessionMeta, 'title' | 'groupId'>>,
+  patch: Partial<SessionMeta>,
   dir: string,
 ): Promise<void> {
   assertSafeSessionId(sessionId);
@@ -1229,6 +1290,7 @@ async function readSessionsDir(dir: string): Promise<{ metas: SessionMeta[]; log
   }
   const live = new Set(files.map((d) => path.join(dir, d.name)));
   for (const key of metaCache.keys()) if (!live.has(key)) metaCache.delete(key);
+  for (const key of logStatsCache.keys()) if (!logs.has(path.basename(key, '.jsonl'))) logStatsCache.delete(key);
   const parsedFiles = await mapWithConcurrency(files, READ_INDEX_CONCURRENCY, async (d) => {
     const file = path.join(dir, d.name);
     let handle: import('node:fs/promises').FileHandle | null = null;

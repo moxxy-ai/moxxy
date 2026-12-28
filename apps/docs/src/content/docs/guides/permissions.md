@@ -39,7 +39,10 @@ matching against the tool name (`*` matches anything inside one segment).
 
 The TUI's resolver wraps the file policy with an interactive prompt:
 file-allowed → silent allow; file-denied → silent deny; otherwise →
-"allow once / allow always / deny once / deny always" picker.
+"allow once / allow always / deny once / deny always" picker. With
+[auto-approve](/packages/plugin-cli/#auto-approve) on, a call no rule
+denies runs without the picker. A call marked `askPerson` is the exception:
+the TUI, the desktop app, Telegram and Discord ask about it even then.
 
 The desktop app asks with a sheet (also shown in the focus window): **Allow once** runs this one call and asks again next time;
 **Allow for session** lets the tool run without asking for the rest of the

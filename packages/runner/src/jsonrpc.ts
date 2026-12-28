@@ -70,6 +70,7 @@ export class JsonRpcPeer {
   private readonly notificationHandlers = new Map<string, NotificationHandler>();
   private readonly closeHandlers: Array<(err?: Error) => void> = [];
   private closed = false;
+  private answeringNow = 0;
 
   constructor(private readonly transport: Transport) {
     transport.onFrame((frame) => void this.handleFrame(frame));
@@ -102,6 +103,11 @@ export class JsonRpcPeer {
 
   get isClosed(): boolean {
     return this.closed;
+  }
+
+  /** How many of the other side's requests are still being worked on. */
+  get answering(): number {
+    return this.answeringNow;
   }
 
   /** Issue a request and await the typed reply. Rejects with {@link RpcError}. */
@@ -211,6 +217,7 @@ export class JsonRpcPeer {
       return;
     }
     let replied = false;
+    this.answeringNow += 1;
     try {
       await handler(params, result => {
         if (replied || this.closed) return;
@@ -226,6 +233,8 @@ export class JsonRpcPeer {
       // reads `f.error.data` (see handleFrame); this completes the symmetry.
       const data = err instanceof RpcError ? err.data : undefined;
       this.transport.send({ id, error: { message, ...(data !== undefined ? { data } : {}) } });
+    } finally {
+      this.answeringNow -= 1;
     }
   }
 

@@ -45,6 +45,8 @@ export function attachSessionPersistence(
         onShutdown: async () => {
           detach();
         },
+        // Every event is written as it happens.
+        onIdleCheck: () => undefined,
       },
     }),
   );

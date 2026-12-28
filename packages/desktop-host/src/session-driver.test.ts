@@ -23,6 +23,7 @@ import {
   asPluginId,
   asTurnId,
   assertDefined,
+  createSessionGrants,
   defineMode,
   definePlugin,
   defineProvider,
@@ -547,6 +548,59 @@ describe('SessionDriver, a turn another client runs', () => {
     expect(driver.activeForegroundTurnId()).toBeNull();
     driver.dispose();
   });
+
+  it('takes the question of such a turn away once the turn is stopped', async () => {
+    const socketPath = tmpSocket();
+    const agent = new FakeAgentProvider(async function* (req) {
+      if (req.continuesAgentTurn) await req.host.approve({ callId: 'w1', name: 'Write', input: { file_path: 'a.txt' } });
+      yield { type: 'message', text: 'ok' };
+    });
+    const session = buildSession(agent);
+    session.pluginHost.registerStatic(defaultModePlugin);
+    session.modes.setActive('default');
+    servers.push(await startRunnerServer(session, { socketPath }));
+    const remote = await connectRemoteSession({ socketPath, role: 'driver-test' });
+    remotes.push(remote);
+    const { win, sent } = fakeWindow();
+    const driver = new SessionDriver(remote, win, 'ws-chat');
+    await driver.runTurn('start a helper');
+    await waitFor(() => sent.some((f) => f.channel === 'runner.turn.complete'));
+
+    agent.startAgentTurn(String(session.id), 'A background task needs your permission');
+    await waitFor(() => sent.some((f) => f.channel === 'ask.request'));
+    const { requestId } = sent.find((f) => f.channel === 'ask.request')?.payload as AskRequest;
+    const turnId = driver.activeForegroundTurnId();
+    assertDefined(turnId, 'the agent’s turn');
+    driver.abortTurn(turnId);
+
+    await waitFor(() => sent.some((f) => f.channel === 'ask.resolved'));
+    expect(sent).toContainEqual({ channel: 'ask.resolved', payload: { workspaceId: 'ws-chat', requestId } });
+    driver.dispose();
+  });
+
+  it('ends the bot’s turn in every window when the chat’s process goes away', async () => {
+    const { session, socketPath } = await serveBlocking();
+    const remote = await connectRemoteSession({ socketPath, role: 'driver-test' });
+    remotes.push(remote);
+    const main = fakeWindow();
+    const mini = fakeWindow();
+    const driver = new SessionDriver(remote, main.win, 'ws-chat');
+    driver.attachWindow(mini.win);
+    const abort = new AbortController();
+    const turn = (async () => {
+      const opts = { turnId: asTurnId('bot-turn'), signal: abort.signal };
+      for await (const _event of session.runTurn('from discord', opts)) void _event;
+    })();
+    await waitFor(() => mini.sent.some((f) => f.channel === 'runner.turn.started'));
+
+    driver.dispose();
+
+    const ended = { channel: 'runner.turn.complete', payload: { workspaceId: 'ws-chat', turnId: 'bot-turn', error: null } };
+    expect(main.sent).toContainEqual(ended);
+    expect(mini.sent).toContainEqual(ended);
+    abort.abort();
+    await turn;
+  });
 });
 
 describe('SessionDriver Computer Use status', () => {
@@ -660,6 +714,32 @@ describe('SessionDriver foreground turn status', () => {
     driver.dispose();
   });
 
+  it('tells every window that a turn ended which the chat’s process took with it', async () => {
+    const { remote } = fakeRemote({
+      runTurn: async function* runTurn(_prompt, opts) {
+        await new Promise<void>((_resolve, reject) => {
+          (opts as { signal: AbortSignal }).signal.addEventListener('abort', () => reject(new Error('the process is gone')), { once: true });
+        });
+      },
+    });
+    const main = fakeWindow();
+    const mini = fakeWindow();
+    const driver = new SessionDriver(remote, main.win, 'ws-lost');
+    driver.attachWindow(mini.win);
+    const { turnId } = await driver.runTurn('a long task');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    driver.dispose();
+
+    const ended = {
+      channel: 'runner.turn.complete',
+      payload: { workspaceId: 'ws-lost', turnId, error: 'the process is gone' },
+    };
+    await waitFor(() => main.sent.some((frame) => frame.channel === 'runner.turn.complete'));
+    expect(main.sent).toContainEqual(ended);
+    expect(mini.sent).toContainEqual(ended);
+  });
+
   it('does not expose a background settings task as the active chat turn', async () => {
     const { remote } = fakeRemote({
       runTurn: async function* runTurn() {
@@ -710,6 +790,22 @@ describe('SessionDriver background work', () => {
     await expect(driver.stopBackgroundWork('b1')).resolves.toBe(false);
     driver.dispose();
   });
+
+  it("reads what a command of the conversation's agent prints, through the runner", async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'message', text: 'ok' };
+    });
+    provider.printed.set('b1', 'ready\n');
+    const socketPath = tmpSocket();
+    servers.push(await startRunnerServer(buildSession(provider), { socketPath }));
+    const remote = await connectRemoteSession({ socketPath, role: 'driver-test' });
+    remotes.push(remote);
+    const driver = new SessionDriver(remote, fakeWindow().win, 'ws-w');
+
+    await expect(driver.readBackgroundOutput('b1')).resolves.toBe('ready\n');
+    await expect(driver.readBackgroundOutput('b9')).resolves.toBeNull();
+    driver.dispose();
+  });
 });
 
 describe('SessionDriver questions', () => {
@@ -743,8 +839,11 @@ describe('SessionDriver permission answers through a real tool loop', () => {
   type AskMode = 'allow' | 'allow_session' | 'allow_always' | 'deny';
 
   /** A conversation on the default tool loop with two tools that must ask. */
-  async function serveTools(script: ConstructorParameters<typeof FakeProvider>[0]['script']): Promise<{ session: Session; remote: RemoteSession }> {
-    const provider = new FakeProvider({ script });
+  function serveTools(script: ConstructorParameters<typeof FakeProvider>[0]['script']): Promise<{ session: Session; remote: RemoteSession }> {
+    return serveToolsOn(new FakeProvider({ script }));
+  }
+
+  async function serveToolsOn(provider: FakeProvider): Promise<{ session: Session; remote: RemoteSession }> {
     const session = new Session({ cwd: process.cwd(), logger: silentLogger, permissionResolver: autoAllowResolver });
     session.pluginHost.registerStatic(
       definePlugin({
@@ -827,6 +926,24 @@ describe('SessionDriver permission answers through a real tool loop', () => {
     driver.dispose();
   });
 
+  it('leaves a call only the person may allow to the person while auto-approve is on', async () => {
+    const write = { name: 'Write', input: { file_path: '/elsewhere/notes.txt' } };
+    const allowed: boolean[] = [];
+    const agent = new FakeAgentProvider(async function* (req) {
+      allowed.push((await req.host.approve({ callId: 'c1', ...write })).allow);
+      allowed.push((await req.host.approve({ callId: 'c2', ...write, askPerson: true })).allow);
+      yield { type: 'message', text: 'ok' };
+    });
+    const { remote } = await serveToolsOn(agent);
+    const { win, sent } = fakeWindow();
+    const driver = new SessionDriver(remote, win, 'ws-person');
+    await driver.setAutoApprove(true);
+
+    expect(await runAnswering(remote, sent, 'deny')).toEqual(['Write']);
+    expect(allowed).toEqual([true, false]);
+    driver.dispose();
+  });
+
   it('"Allow for session" asks once and lets later calls of that tool run without asking', async () => {
     const { remote } = await serveTools(twoWrites);
     const { win, sent } = fakeWindow();
@@ -901,6 +1018,24 @@ describe('SessionDriver permission answers through a real tool loop', () => {
     driver.dispose();
   });
 
+  it('a session grant is still there when the conversation is connected again, until /new', async () => {
+    const write = [toolUseReply('Write', { file_path: 'a.txt', content: 'a' }), textReply('done')];
+    const { session, remote } = await serveTools([...write, ...write, ...write]);
+    const grants = createSessionGrants();
+    const first = fakeWindow();
+    const lost = new SessionDriver(remote, first.win, 'ws-back', grants);
+    expect(await runAnswering(remote, first.sent, 'allow_session')).toEqual(['Write']);
+    lost.dispose();
+
+    const { win, sent } = fakeWindow();
+    const driver = new SessionDriver(remote, win, 'ws-back', grants);
+    expect(await runAnswering(remote, sent, 'allow_session')).toEqual([]);
+    await session.reset();
+    await waitFor(() => sent.some((f) => f.channel === 'chat.cleared'));
+    expect(await runAnswering(remote, sent, 'allow_session')).toEqual(['Write']);
+    driver.dispose();
+  });
+
   it('a new conversation (/new) forgets the session grant and asks again', async () => {
     const { session, remote } = await serveTools([
       toolUseReply('Write', { file_path: 'a.txt', content: 'a' }),
@@ -915,6 +1050,25 @@ describe('SessionDriver permission answers through a real tool loop', () => {
     await session.reset();
     await waitFor(() => sent.some((f) => f.channel === 'chat.cleared'));
     expect(await runAnswering(remote, sent, 'allow_session')).toEqual(['Write']);
+    driver.dispose();
+  });
+
+  it('an answer to a sheet from before /new is not a grant for the new conversation', async () => {
+    const write = [toolUseReply('Write', { file_path: 'a.txt', content: 'a' }), textReply('done')];
+    const { session, remote } = await serveTools([...write, ...write]);
+    const { win, sent } = fakeWindow();
+    const driver = new SessionDriver(remote, win, 'ws-late');
+    const turn = (async () => {
+      for await (const event of remote.runTurn('go')) void event;
+    })();
+    await waitFor(() => sent.some((f) => f.channel === 'ask.request'));
+
+    await session.reset();
+    await waitFor(() => sent.some((f) => f.channel === 'chat.cleared'));
+    answerAsk((sent.find((f) => f.channel === 'ask.request')?.payload as AskRequest).requestId, { mode: 'allow_session' });
+    await turn;
+
+    expect(await runAnswering(remote, sent, 'deny')).toEqual(['Write']);
     driver.dispose();
   });
 

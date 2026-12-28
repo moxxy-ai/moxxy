@@ -1,10 +1,12 @@
 export { parseSkillFile, parseFrontmatter } from './parse.js';
 export {
   discoverSkills,
+  startSkillDiscovery,
   defaultUserSkillsDir,
   defaultProjectSkillsDir,
   defaultSharedUserSkillsDirs,
   defaultSharedProjectSkillsDirs,
+  type PluginSkillDir,
   type SharedSkillDir,
   type SkillLoadOptions,
   type DiscoveredSkill,

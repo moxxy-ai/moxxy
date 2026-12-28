@@ -55,6 +55,11 @@ export class SurfaceHostImpl implements SurfaceHost {
     private readonly logger?: Logger,
   ) {}
 
+  /** A surface is open here, or on its way to be. */
+  get anyOpen(): boolean {
+    return this.instances.size > 0 || this.opening.size > 0;
+  }
+
   async list(): Promise<ReadonlyArray<SurfaceInfo>> {
     const out: SurfaceInfo[] = [];
     for (const def of this.registry.list()) {

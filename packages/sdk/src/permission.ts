@@ -64,11 +64,18 @@ export interface StandingAllowRule {
 
 export interface PermissionContext {
   readonly turnId?: string;
+  /**
+   * What the person is told of the call: the Moxxy tool's description, or an
+   * agent's words on a tool of its own. Never look it up by the call's name,
+   * which an agent's tool can share with a Moxxy tool.
+   */
   readonly toolDescription?: string;
   /**
    * The rule declared by the tool this turn offers under the call's name. A
    * mode may offer tools the session registry does not hold (plan mode's
-   * `plan_complete`), so the resolver needs it from the call site.
+   * `plan_complete`), so the resolver needs it from the call site. For an
+   * agent's own tool it says that the person decides, never what a Moxxy tool
+   * of the same name declares.
    */
   readonly toolPermission?: PermissionRule;
   /**

@@ -73,6 +73,14 @@ export async function getSharedTerminal(
   return promise;
 }
 
+/** Shells the person or the agent typed into. Any other has only shown its prompt. */
+const typedInto = new WeakSet<TerminalProcess>();
+
+/** Whether a shell runs that something may have been started in. Closing the pane leaves it running. */
+export function anyTerminalInUse(): boolean {
+  return [...shared.values()].some((proc) => proc.alive && typedInto.has(proc));
+}
+
 /** Dispose every shared terminal (plugin shutdown / session close). */
 export function closeAllTerminals(): void {
   // Bump the epoch FIRST so any create that resolves after this point sees the
@@ -140,6 +148,7 @@ export function buildTerminalSurface() {
         }),
         input: (msg) => {
           if (msg.type === 'data' && typeof msg.data === 'string') {
+            typedInto.add(proc);
             proc.write(msg.data);
           } else {
             // A viewer/relay sending a wrong-shaped message (field rename,
@@ -223,6 +232,7 @@ export function buildTerminalTool() {
     },
     handler: async (input, ctx) => {
       const proc = await getSharedTerminal(ctx.cwd ?? process.cwd());
+      typedInto.add(proc);
       const timeoutMs = input.timeoutMs ?? 30_000;
       // Honor the turn's abort signal: when the loop/user cancels the turn, the
       // command must stop waiting PROMPTLY rather than blocking the tool slot for

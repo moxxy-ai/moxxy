@@ -37,6 +37,8 @@ export interface WorkflowRunNowInput {
 }
 
 export interface WorkflowRunner {
+  /** Whether a run goes on, also one that waits for an approval. */
+  readonly busy: boolean;
   runNow(input: WorkflowRunNowInput): Promise<WorkflowRunResult>;
   resumeNow(runId: string, reply: string): Promise<WorkflowRunResult>;
 }
@@ -55,8 +57,21 @@ export function buildWorkflowRunner(args: {
 }): WorkflowRunner {
   const { session, store, logger } = args;
   const inFlight = new Set<string>();
+  let runs = 0;
+  const counted =
+    <A extends unknown[]>(run: (...args: A) => Promise<WorkflowRunResult>) =>
+    async (...args: A): Promise<WorkflowRunResult> => {
+      runs += 1;
+      try {
+        return await run(...args);
+      } finally {
+        runs -= 1;
+      }
+    };
 
   async function runNow(input: WorkflowRunNowInput): Promise<WorkflowRunResult> {
+    // Any process may fire a schedule, also of a workflow another one saved since this one read them.
+    await store.load();
     const entry = await store.get(input.name);
     if (!entry) {
       return {
@@ -245,7 +260,13 @@ export function buildWorkflowRunner(args: {
     }
   }
 
-  return { runNow, resumeNow };
+  return {
+    get busy() {
+      return runs > 0;
+    },
+    runNow: counted(runNow),
+    resumeNow: counted(resumeNow),
+  };
 }
 
 /**

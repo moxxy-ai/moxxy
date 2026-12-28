@@ -24,7 +24,7 @@ const SHOWN: Record<string, AcpSessionUpdate> = {
 /** The kinds Moxxy leaves out of the chat, and why. */
 const LEFT_ALONE: Record<string, string> = {
   user_message_chunk: "the person's own message, which Moxxy already shows (sent again when a session is loaded)",
-  available_commands_update: "the session reads the agent's commands and skills from it, so a Moxxy skill of the same name is left to the agent's",
+  available_commands_update: "the session reads the agent's commands and skills from it, so a skill of yours with the same name is left to the agent's",
   config_option_update: 'the agent reporting its model, mode and effort, which Moxxy sets itself',
   current_mode_update: 'the agent reporting its mode, which Moxxy sets itself',
   session_info_update: "the session's title and details, for the agent's own list; OpenCode's note of a retry in it is a live stage only",

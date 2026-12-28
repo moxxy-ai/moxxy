@@ -1,4 +1,4 @@
-import type { ComposerAttachment } from '@/chat/composer/useComposerAttachments';
+import type { ComposerAttachment } from '@/chat/composer/composer-attachment';
 import { imagePreviewSrc, type ImagePreviewItem } from '@/chat/image-preview/types';
 import { XIcon } from './focus-icons';
 import { style } from './focus-styles';

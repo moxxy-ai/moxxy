@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, onAgentWorkFocus } from '@moxxy/client-core';
 import type { WorkbenchTab } from './Workbench';
 import { useAgentSurfaceReveal } from './surfaces/useAgentSurfaceReveal';
-import { askBrowserFor } from './surfaces/browser-link-requests';
+import { askBrowserFor } from './surfaces/browser-requests';
 
 /** The pane a first open lands on, before any pane has been used. */
 const FIRST_TAB: WorkbenchTab = 'files';

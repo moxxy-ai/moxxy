@@ -275,6 +275,8 @@ export interface ClaudeQuery extends AsyncIterable<ClaudeMessage> {
   setModel(model?: string): Promise<void>;
   /** Stop one of Claude's tasks (a background command or helper); Claude then reports it stopped. */
   stopTask(taskId: string): Promise<void>;
+  /** The last 8 KB a running task printed, colour codes included. The SDK has it at run time, but not in its types. */
+  getTaskOutput?(taskId: string): Promise<{ readonly output: string; readonly truncated: boolean }>;
   close(): void;
 }
 

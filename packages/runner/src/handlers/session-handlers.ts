@@ -6,6 +6,7 @@ import {
   permissionAddAllowParamsSchema,
   sessionLoadHistoryParamsSchema,
   sessionReadAttachmentParamsSchema,
+  sessionReadBackgroundOutputParamsSchema,
   sessionRecordExchangeParamsSchema,
   sessionSetAutoApproveParamsSchema,
   sessionStopBackgroundWorkParamsSchema,
@@ -13,6 +14,7 @@ import {
   sessionSetFastParamsSchema,
   type CommandRunResult,
   type SessionLoadHistoryResult,
+  type SessionReadBackgroundOutputResult,
   type SessionRecordExchangeResult,
   type SessionStopBackgroundWorkResult,
 } from '../protocol.js';
@@ -147,6 +149,15 @@ export async function handleSessionStopBackgroundWork(
 ): Promise<SessionStopBackgroundWorkResult> {
   const { workId } = sessionStopBackgroundWorkParamsSchema.parse(raw);
   return { stopped: await ctx.session.stopBackgroundWork(workId) };
+}
+
+/** What a command the agent runs in the background has printed (v40). */
+export async function handleSessionReadBackgroundOutput(
+  ctx: HandlerContext,
+  raw: unknown,
+): Promise<SessionReadBackgroundOutputResult> {
+  const { workId } = sessionReadBackgroundOutputParamsSchema.parse(raw);
+  return { output: await ctx.session.readBackgroundOutput(workId) };
 }
 
 export async function handlePermissionAddAllow(

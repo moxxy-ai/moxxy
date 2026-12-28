@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/re
 import { __setApiOverride } from '@moxxy/client-core';
 import type { MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { Header } from './Header';
-import type { AgentSession } from '../agent-picker/useAgentSession';
+import { useAgentSession, type AgentSession } from '../agent-picker/useAgentSession';
 
 const connectedPhase = {
   phase: 'connected',
@@ -322,6 +322,54 @@ describe('chat Header voice and focus controls', () => {
     render(header({ active: false, disabled: false, onToggle: vi.fn() }));
     for (const name of ['Start voice conversation', 'Focus mode', 'Show work panel']) {
       expect(screen.getByRole('button', { name })).toHaveAttribute('data-tip-side', 'bottom');
+    }
+  });
+});
+
+describe('the model in the chat Header', () => {
+  /** The header over the chat's own session info, the way the chat surface puts them together. */
+  function HeaderOfChat({ inTurn }: { readonly inTurn: boolean }): JSX.Element {
+    return (
+      <Header
+        phase={connectedPhase}
+        deskName="blocky"
+        sessionName="a run"
+        runState={inTurn ? 'running' : 'idle'}
+        agent={useAgentSession('ws-test', inTurn)}
+        agentDisabled={false}
+        workspaceId="ws-test"
+        searchQuery={null}
+        onSearchChange={vi.fn()}
+        canRename
+        onRename={vi.fn()}
+      />
+    );
+  }
+
+  it('stays, and so does its open window, when a turn starts and when it ends', async () => {
+    const info = {
+      providers: [{ name: 'codex-agent', models: [{ id: 'gpt-6-luna' }] }],
+      modes: ['default'],
+      activeProvider: 'codex-agent',
+      activeMode: 'default',
+      activeModeBadge: null,
+      defaultModel: 'gpt-6-luna',
+    };
+    let answers = true;
+    const invoke = vi.fn((cmd: string): Promise<unknown> => {
+      if (cmd !== 'session.info') return Promise.resolve([]);
+      return answers ? Promise.resolve(info) : new Promise(() => {});
+    });
+    __setApiOverride({ invoke, subscribe: () => () => undefined } as unknown as MoxxyApi);
+    const { rerender } = render(<HeaderOfChat inTurn={false} />);
+    fireEvent.click(await screen.findByTestId('instrument-telemetry'));
+    // From here on the session is asked and has not answered yet.
+    answers = false;
+
+    for (const inTurn of [true, false]) {
+      rerender(<HeaderOfChat inTurn={inTurn} />);
+      expect(screen.getByTestId('instrument-telemetry')).toHaveTextContent('gpt-6-luna');
+      expect(screen.getByRole('dialog', { name: 'Model & usage' })).toBeInTheDocument();
     }
   });
 });

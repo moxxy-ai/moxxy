@@ -9,6 +9,7 @@ import { Icon } from '@moxxy/desktop-ui';
 import { Transcript } from '@/chat/Transcript';
 import { ComposerStatus } from '@/chat/composer/ComposerStatus';
 import { QueuedChip } from '@/chat/composer/QueuedChip';
+import { QueuedMessageModal } from '@/chat/composer/QueuedMessageModal';
 import { SendButton } from '@/chat/composer/SendButton';
 import { SlashMenu } from '@/chat/composer/slash/SlashMenu';
 import { ImagePreviewModal } from '@/chat/image-preview/ImagePreviewModal';
@@ -142,6 +143,7 @@ export function MiniText({
                     key={queued.key}
                     text={queued.prompt}
                     onRemove={queued.onRemove}
+                    {...(queued.onEdit ? { onEdit: queued.onEdit } : {})}
                     compact
                   />
                 ))}
@@ -180,6 +182,7 @@ export function MiniText({
           </form>
         </div>
       </div>
+      {composer.queuedEdit && <QueuedMessageModal {...composer.queuedEdit} />}
       <ImagePreviewModal image={composer.imagePreview.image} onClose={composer.imagePreview.close} />
     </>
   );

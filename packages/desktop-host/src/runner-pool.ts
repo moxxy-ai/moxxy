@@ -14,10 +14,11 @@
 
 import { EventEmitter } from 'node:events';
 
-import { platformSocket } from '@moxxy/runner';
+import { platformSocket, type ReleaseAnswer } from '@moxxy/runner';
 import { moxxyPath } from '@moxxy/sdk/server';
 
-import { RunnerSupervisor } from './runner-supervisor';
+import { RunnerSupervisor, type ReleasedChat } from './runner-supervisor';
+import { SpareRunner } from './spare-runner';
 
 /** Workspace id used for the "no workspace bound" runner. Stable across
  *  runs so the same socket is reused. */
@@ -32,6 +33,8 @@ export interface RunnerPoolOptions {
   /** One-time host preparation that must finish before any runner starts (the
    *  desktop uses it for plugin seeding + stale-socket cleanup). */
   readonly beforeStart?: () => Promise<void>;
+  /** How long after a chat opened the process for the next one is prepared. */
+  readonly spareDelayMs?: number;
 }
 
 export class RunnerPool extends EventEmitter {
@@ -41,12 +44,18 @@ export class RunnerPool extends EventEmitter {
    *  share ONE creation instead of both seeding + spawning (which would orphan
    *  a supervisor and race two writes of the session log). */
   private pending = new Map<string, Promise<RunnerSupervisor>>();
+  /** Chats whose process is just being asked whether it can end. */
+  private asking = new Map<string, Promise<unknown>>();
+  /** Chats that gave their process back and were not opened since. */
+  private released = new Map<string, ReleasedChat>();
   private activeId: string | null = null;
   private preparation: Promise<void> | null = null;
   private stopped = false;
+  private readonly spare: SpareRunner;
 
   constructor(private readonly options: RunnerPoolOptions = {}) {
     super();
+    this.spare = new SpareRunner({ delayMs: options.spareDelayMs });
   }
 
   /**
@@ -58,6 +67,7 @@ export class RunnerPool extends EventEmitter {
   async getOrCreate(id: string, cwd: string | null): Promise<RunnerSupervisor> {
     if (this.stopped) throw new Error('RunnerPool is stopped');
     await this.prepare();
+    await this.asked(id);
     if (this.stopped) throw new Error('RunnerPool stopped before runner startup completed');
     const existing = this.entries.get(id);
     if (existing) {
@@ -123,7 +133,13 @@ export class RunnerPool extends EventEmitter {
     // workspace resumes its own conversation + model context across app
     // restarts (the runner persists to ~/.moxxy/sessions/<id>.jsonl and
     // resumes it next launch) instead of booting an empty session every time.
-    const supervisor = new RunnerSupervisor(socketPath, id);
+    const returning = this.released.get(id);
+    this.released.delete(id);
+    const supervisor = new RunnerSupervisor(socketPath, id, { spare: this.spare, returning });
+    // Only once a chat is open: before that it would slow that chat down.
+    supervisor.on('change', () => {
+      if (supervisor.remote()) this.spare.prepare();
+    });
     if (cwd) await supervisor.setCwd(cwd);
     if (this.stopped) {
       await supervisor.stop();
@@ -132,6 +148,58 @@ export class RunnerPool extends EventEmitter {
     this.track(id, supervisor);
     if (this.activeId === null) this.activeId = id;
     return supervisor;
+  }
+
+  /**
+   * Take the process back from a chat nobody uses. The process has the last word;
+   * when nothing needs it, it ends with everything it started, and the chat is then
+   * like one not opened since the app started: {@link getOrCreate} brings it back.
+   * Settles once the process is gone.
+   */
+  async release(id: string): Promise<ReleaseAnswer> {
+    const entry = this.entries.get(id);
+    if (!entry || this.asking.has(id)) return { kind: 'stays', why: 'it has no process' };
+    if (id === this.activeId) return { kind: 'stays', why: 'it is the open chat' };
+    // Terminals find this one by its address, and may come at any time.
+    if (id === UNBOUND_ID) return { kind: 'stays', why: 'terminals attach to it' };
+    const asked = this.ask(entry);
+    this.asking.set(id, asked);
+    const answer = await asked;
+    if (answer.kind === 'stays') return answer;
+    await answer.chat.gone;
+    return { kind: 'ending' };
+  }
+
+  private async ask({ id, supervisor }: Entry): ReturnType<RunnerSupervisor['release']> {
+    try {
+      const answer = await supervisor.release();
+      if (answer.kind === 'ending') this.letGo(id, supervisor, answer.chat);
+      return answer;
+    } finally {
+      this.asking.delete(id);
+    }
+  }
+
+  private letGo(id: string, supervisor: RunnerSupervisor, chat: ReleasedChat): void {
+    supervisor.removeAllListeners();
+    this.entries.delete(id);
+    this.released.set(id, chat);
+    this.emit('change', id);
+    // It became the open chat while its process was asked.
+    if (this.activeId === id) void this.bringBack(id).catch(() => undefined);
+  }
+
+  /** Start the process of a chat that gave its own back again. Any other chat is left as it is. */
+  async bringBack(id: string): Promise<void> {
+    await this.asked(id);
+    const chat = this.released.get(id);
+    if (chat) await this.getOrCreate(id, chat.cwd);
+  }
+
+  /** Settles once it is known whether the chat keeps its process. Whoever wants to
+   *  use a chat waits for this: a process that agreed to end takes no more work. */
+  async asked(id: string): Promise<void> {
+    while (this.asking.has(id)) await this.asking.get(id);
   }
 
   private track(id: string, supervisor: RunnerSupervisor): void {
@@ -191,7 +259,11 @@ export class RunnerPool extends EventEmitter {
    *  workspace deletion. */
   async remove(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) return;
+    if (!entry) {
+      const released = this.released.get(id);
+      this.released.delete(id);
+      return released?.gone;
+    }
     this.entries.delete(id);
     if (this.activeId === id) {
       const next = this.entries.keys().next();
@@ -219,6 +291,8 @@ export class RunnerPool extends EventEmitter {
             .finally(() => e.supervisor.removeAllListeners()),
         ),
         ...[...this.transient].map((supervisor) => this.stopTransient(supervisor)),
+        ...[...this.released.values()].map(({ gone }) => gone),
+        this.spare.stop(),
         ...pending.map((creation) => creation.then(() => undefined).catch(() => undefined)),
         ...(preparation
           ? [preparation.then(() => undefined).catch(() => undefined)]

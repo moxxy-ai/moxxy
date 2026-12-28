@@ -48,6 +48,9 @@ import {
 import { Inactive } from './Inactive';
 import { Active } from './Active';
 import { MiniText } from './MiniText';
+import { HeldMessages } from '../chat/held-messages/HeldMessages';
+import { useHandOverOnClose } from '../chat/held-messages/hand-over';
+import { useReportChats } from '../chat/held-messages/report-chats';
 import { MoxxyBrowserContext } from '../chat/moxxy-browser-context';
 import { useTheme } from '@/lib/useTheme';
 import { useFocusTileGesture, type FocusTileHorizontalAnchor } from './useFocusTileGesture';
@@ -117,6 +120,8 @@ export function focusActiveWidth({
 
 export function FocusWidget(): JSX.Element {
   useTheme();
+  useHandOverOnClose();
+  useReportChats('focus');
   const workspaceId = useActiveWorkspaceId();
   return (
     // The Mini Chat's links open in the default browser: the Moxxy browser
@@ -124,6 +129,7 @@ export function FocusWidget(): JSX.Element {
     <MoxxyBrowserContext.Provider value={false}>
       <ConnectionBridge />
       <ChatStoreBridge />
+      <HeldMessages />
       <Surface workspaceId={workspaceId} />
     </MoxxyBrowserContext.Provider>
   );

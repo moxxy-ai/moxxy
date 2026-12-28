@@ -202,10 +202,9 @@ describe('AnthropicProvider OAuth refresh concurrency', () => {
     });
     // Pin the fake across the refresh-driven client rebuild.
     const internals = p as unknown as {
-      client: Anthropic;
-      makeOauthClient: (t: string) => Anthropic;
+      connectWithToken: (t: string) => () => Promise<Anthropic>;
     };
-    internals.makeOauthClient = () => client;
+    internals.connectWithToken = () => async () => client;
 
     const baseReq: ProviderRequest = { model: 'm', messages: [] };
     // Kick off two streams concurrently; both observe the stale expiry and call

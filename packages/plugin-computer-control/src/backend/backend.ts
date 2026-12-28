@@ -120,6 +120,8 @@ export class ComputerBackend {
       onInit: (ctx) => { ctx.services.register('computerControl', this.controls.forSession(ctx.sessionId)); },
       onTurnEnd: (ctx) => this.release(ctx.sessionId, ctx.turnId),
       onShutdown: (ctx) => this.release(ctx.sessionId),
+      onIdleCheck: (ctx) =>
+        [...this.turns.values()].some((turn) => turn.sessionId === ctx.sessionId) ? 'Computer Use runs' : undefined,
     };
   }
 

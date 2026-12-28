@@ -17,6 +17,7 @@ import { computeElisionState } from '../elision-state.js';
 import type { MoxxyEvent, UserPromptEvent } from '../events.js';
 import { asToolCallId } from '../ids.js';
 import type { ModeContext } from '../mode.js';
+import type { PermissionRule } from '../permission.js';
 import type {
   AgentGoalStatus,
   AgentApprovalDecision,
@@ -599,6 +600,13 @@ async function runMoxxyTool(
   return { ok: false, message, ...(endsTurn ? { endsTurn: true } : {}) };
 }
 
+/**
+ * The rule of every tool of the agent's own: the person decides. Left out, the
+ * session would take the rule of a Moxxy tool with the same name, written for
+ * that tool's inputs: a search of `path: "/etc"` ran by the one for Moxxy's `cwd`.
+ */
+const AGENT_TOOL_RULE: PermissionRule = { action: 'prompt' };
+
 /** May the agent run one of its own tools? Hooks, then the person (unless policy only), then standing rules. */
 async function approveAgentTool(
   ctx: ModeContext,
@@ -607,7 +615,7 @@ async function approveAgentTool(
   record: (event: MoxxyEvent) => void,
 ): Promise<AgentApprovalDecision> {
   const call = { callId: asToolCallId(request.callId), name: request.name, input: request.input };
-  const scope = { sessionId: String(ctx.sessionId), turnId: String(ctx.turnId) };
+  const scope = { sessionId: String(ctx.sessionId), turnId: String(ctx.turnId), toolPermission: AGENT_TOOL_RULE };
   const deny = async (reason: string, decidedBy: 'hook' | 'resolver' | 'policy'): Promise<AgentApprovalDecision> => {
     record(
       await ctx.emit({
@@ -638,7 +646,8 @@ async function approveAgentTool(
   if (!request.policyOnly) {
     const decision = await ctx.permissions.check(call, {
       ...scope,
-      toolDescription: request.description ?? ctx.tools.get(request.name)?.description,
+      // Only the agent's words: a Moxxy tool of the same name is another tool. Moxxy's own tools ask in `runTool`.
+      toolDescription: request.description,
       ...(request.askPerson ? { askPerson: true } : {}),
     });
     if (decision.mode === 'deny') {

@@ -63,6 +63,7 @@ export const codexAgentPlugin = definePlugin({
   hooks: {
     // The conversation's Codex ends with it; its thread stays saved by Codex, to resume.
     onShutdown: (ctx) => codexSessions().close(String(ctx.sessionId)),
+    onIdleCheck: (ctx) => codexSessions().inUse(String(ctx.sessionId)),
   },
 });
 

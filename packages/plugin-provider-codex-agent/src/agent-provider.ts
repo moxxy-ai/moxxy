@@ -124,6 +124,11 @@ export class CodexAgentProvider implements LLMProvider {
     return live ? live.stopWork(workId) : false;
   }
 
+  /** What a command Codex runs in the background in the conversation has printed. */
+  async readBackgroundOutput(sessionId: string, workId: string): Promise<string | null> {
+    return this.sessions().running(sessionId)?.readOutput(workId) ?? null;
+  }
+
   private sessions(): AgentSessionPool<CodexAgentSession> {
     return this.config.sessions ?? codexSessions();
   }

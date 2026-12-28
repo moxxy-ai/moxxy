@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { __setApiOverride } from '@moxxy/client-core';
 import type { MoxxyApi, ProviderEntry } from '@moxxy/desktop-ipc-contract';
 import type { AgentCliReport } from '@moxxy/sdk';
@@ -7,6 +7,7 @@ import { SESSION_INFO_REFRESH_EVENT } from './types';
 import { ProviderModelGrid } from './ProviderModelGrid';
 
 afterEach(() => {
+  vi.useRealTimers();
   __setApiOverride(null);
 });
 
@@ -299,5 +300,70 @@ describe('ProviderModelGrid providers', () => {
 
     const models = await screen.findByRole('group', { name: 'API · API key login' });
     expect(within(models).getAllByRole('option')).toHaveLength(4);
+  });
+
+  /** Claude has answered nothing yet: no sign-in, no look at its CLI. */
+  const claudeSilent = settings.map((p) => (p.name === 'claude-code' ? { ...p, ready: false, agentCli: undefined } : p));
+
+  it('keeps the place of an agent that has not answered yet, with a loader, and does not offer it', async () => {
+    renderGrid(async (command) => (command === 'settings.providers' ? claudeSilent : []));
+
+    const agents = await screen.findByRole('group', { name: 'SDK · OAuth login' });
+    const claude = await within(agents).findByRole('option', { name: /claude-code/ });
+    expect(within(agents).getAllByRole('option').map((o) => o.textContent)).toEqual(['opencode', 'claude-code']);
+    expect(claude).toBeDisabled();
+    expect(claude).toHaveAttribute('title', 'Checking whether claude-code is signed in…');
+    expect(within(claude).getByRole('img', { name: 'Checking' })).toBeInTheDocument();
+    // The ones that answered look as always, and no loader stands where nobody waits.
+    expect(screen.getAllByRole('img', { name: 'Checking' })).toHaveLength(1);
+    expect(screen.getByRole('option', { name: 'openai' })).toBeEnabled();
+
+    fireEvent.click(claude);
+    expect(screen.getByText('Models · opencode')).toBeInTheDocument();
+  });
+
+  it('turns that row into one to pick when the agent answers, or takes it away when it is signed out', async () => {
+    let answer = claudeSilent;
+    renderGrid(async (command) => (command === 'settings.providers' ? answer : []));
+    await screen.findByRole('img', { name: 'Checking' });
+
+    answer = settings;
+    act(() => void window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT)));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'claude-code' })).toBeEnabled());
+    expect(screen.queryByRole('img', { name: 'Checking' })).toBeNull();
+
+    answer = settings.map((p) =>
+      p.name === 'claude-code' ? { ...p, ready: false, agentCli: { ...signedIn, command: 'claude', signedIn: false } } : p,
+    );
+    act(() => void window.dispatchEvent(new CustomEvent(SESSION_INFO_REFRESH_EVENT)));
+    await waitFor(() => expect(screen.queryByRole('option', { name: /claude-code/ })).toBeNull());
+  });
+
+  it('stops the loader after 30 seconds and says there is no answer, on one line', async () => {
+    vi.useFakeTimers();
+    renderGrid(async (command) => (command === 'settings.providers' ? claudeSilent : []));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(29_000));
+    expect(screen.getByRole('img', { name: 'Checking' })).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+    expect(screen.queryByRole('img', { name: 'Checking' })).toBeNull();
+    const claude = screen.getByRole('option', { name: /claude-code/ });
+    expect(claude).toHaveTextContent('claude-codeno answer');
+    expect(claude).toHaveAttribute('title', expect.stringContaining('has not said yet whether it is signed in'));
+    expect(screen.getByText('claude-code').style.whiteSpace).toBe('nowrap');
+    expect(claude).toBeDisabled();
+  });
+
+  it('says the providers are being checked until Settings answers', async () => {
+    let answer: (value: unknown) => void = () => {};
+    renderGrid((command) => (command === 'settings.providers' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve([])));
+    expect(screen.getByRole('listbox', { name: 'Providers' })).toHaveTextContent('Checking providers…');
+
+    await act(async () => answer(settings));
+
+    expect(screen.getByRole('listbox', { name: 'Providers' })).not.toHaveTextContent('Checking providers…');
+    expect(screen.getByRole('option', { name: 'claude-code' })).toBeInTheDocument();
   });
 });

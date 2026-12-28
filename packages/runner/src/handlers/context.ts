@@ -1,12 +1,11 @@
 import type { Session } from '@moxxy/core';
-import type { Mutex } from '@moxxy/sdk';
 import type { SpokenExchanges } from '../spoken-exchanges.js';
 
 /**
  * The slice of {@link RunnerServer} state a per-domain handler needs.
  *
  * Each `handleX` used to be a private method on the 757-line server, closing
- * over `this.session`, the prefs mutex, and `this.broadcastInfo()`. The handlers
+ * over `this.session` and `this.broadcastInfo()`. The handlers
  * are otherwise independent per domain (providers / media / MCP / workflows /
  * surfaces / session-ops), so we lift their bodies into sibling modules under
  * `handlers/` and hand them exactly this context. The server keeps the dispatch
@@ -16,12 +15,8 @@ import type { SpokenExchanges } from '../spoken-exchanges.js';
 export interface HandlerContext {
   /** The Session the runner owns and serves to attached clients. */
   readonly session: Session;
-  /**
-   * Serializes this runner's preferences read-modify-write handlers
-   * (provider setActive / setEnabled) so two overlapping writes can't both read
-   * the same set and clobber each other (invariant #5).
-   */
-  readonly prefsMutex: Mutex;
+  /** How long a client may wait for the providers to say whether they are signed in. */
+  readonly signInCheckLimitMs: number;
   /** Push the fresh registry snapshot to every attached client. */
   readonly broadcastInfo: () => void;
   /** Voice exchanges, held while a turn runs so they stay out of its context. */

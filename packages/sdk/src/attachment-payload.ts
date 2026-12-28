@@ -71,6 +71,8 @@ export const HISTORY_PAGE_MAX_CHARS = 4 * 1024 * 1024;
 export interface HistoryPage {
   readonly events: ReadonlyArray<MoxxyEvent>;
   readonly prevCursor: number | null;
+  /** The last auto-approve switch in the whole log (see `EventPage.autoApprove`). */
+  readonly autoApprove?: boolean;
 }
 
 /**
@@ -91,10 +93,10 @@ export function historyPageForClient(page: HistoryPage): HistoryPage {
     room -= size;
     start -= 1;
   }
-  if (start === 0) return { events, prevCursor: page.prevCursor };
+  if (start === 0) return { ...page, events };
   const kept = events.slice(start);
   const oldest = kept[0];
-  return { events: kept, prevCursor: oldest === undefined ? page.prevCursor : oldest.seq };
+  return { ...page, events: kept, prevCursor: oldest === undefined ? page.prevCursor : oldest.seq };
 }
 
 /** One slice of an attachment's `content`, starting at `offset` (in characters). */

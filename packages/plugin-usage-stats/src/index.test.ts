@@ -165,6 +165,13 @@ afterEach(async () => {
 });
 
 describe('usage-stats plugin', () => {
+  it('does not keep a chat in use: what it counted is written as the process ends', () => {
+    const { hooks } = buildUsageStatsPlugin({ statsPath });
+    assertDefined(hooks, 'usage-stats plugin hooks');
+    assertDefined(hooks.onIdleCheck, 'the plugin says whether it is in use');
+    expect(hooks.onIdleCheck(ctxFor([resp(0, 'opus', 100)]))).toBeUndefined();
+  });
+
   it('folds the whole session for a fresh (non-resumed) run', async () => {
     const plugin = buildUsageStatsPlugin({ statsPath });
     const events = [resp(0, 'opus', 100), resp(1, 'opus', 50)];

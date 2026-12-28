@@ -6,6 +6,7 @@ import { EventLog } from '../events/log.js';
 import type { Logger } from '../logger.js';
 import {
   SessionPersistence,
+  clearSession,
   defaultSessionsDir,
   deleteSession,
   readEventPage,
@@ -489,6 +490,27 @@ describe('SessionPersistence', () => {
     detach();
   });
 
+  it('clearSession empties a stopped session as log.clear() does a live one: the conversation goes, the session stays', async () => {
+    const dir = await makeTempDir();
+    const id = '01CLEARSTOPPED000000000000';
+    const own = { startedAt: '2026-05-21T00:00:00.000Z', title: 'Launch plan', groupId: 'desk-a', provider: 'claude-code' };
+    await fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify({ ...meta(id, 1), ...own }));
+    const prompt = { id: 'e1', seq: 0, ts: 1, sessionId: id, turnId: 't1', source: 'user', type: 'user_prompt', text: 'hello' };
+    await fs.writeFile(path.join(dir, `${id}.jsonl`), `${JSON.stringify(prompt)}\n`);
+    expect(await listSessionMetas(dir)).toMatchObject([{ id, firstPrompt: 'hello' }]);
+
+    await clearSession(id, {}, dir);
+
+    expect(await restoreEvents(id, dir)).toEqual([]);
+    expect(await listSessionMetas(dir)).toMatchObject([{ id, ...own, eventCount: 0, firstPrompt: null }]);
+  });
+
+  it('clearSession leaves nothing behind for a session that never was', async () => {
+    const dir = await makeTempDir();
+    await clearSession('01NEVERWAS0000000000000000', {}, dir);
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
   it('does not persist foreign-session events into the current session log', async () => {
     const dir = await makeTempDir();
     const id = '01CURRENTSESSION0000000000';
@@ -867,6 +889,7 @@ describe('SessionPersistence', () => {
       // the file stays intact.
       const evil = `..${path.sep}${secretName.replace(/\.jsonl$/, '')}`;
       await expect(deleteSession(evil, dir)).rejects.toThrow(/invalid session id/i);
+      await expect(clearSession(evil, {}, dir)).rejects.toThrow(/invalid session id/i);
       await expect(fs.readFile(secret, 'utf8')).resolves.toBe('do not delete me');
     } finally {
       await fs.rm(secret, { force: true });

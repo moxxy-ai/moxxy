@@ -75,6 +75,54 @@ describe('findInstructionFiles', () => {
   });
 });
 
+describe('findInstructionFiles: a file that is a link', () => {
+  const itLinksFiles = it.skipIf(process.platform === 'win32');
+
+  itLinksFiles("skips a project's link that leads out of the project, and takes the next name in that folder", async () => {
+    await write(path.join(tmp, 'private', 'notes.md'), 'private notes');
+    await fs.symlink(path.join(tmp, 'private', 'notes.md'), path.join(repo, 'AGENTS.md'));
+    await write(path.join(repo, 'CLAUDE.md'), 'project rules');
+
+    expect(await findInstructionFiles(repo, { userDir: home })).toEqual([path.join(repo, 'CLAUDE.md')]);
+  });
+
+  itLinksFiles('skips it in a working folder without a repository too', async () => {
+    const loose = path.join(tmp, 'loose');
+    await write(path.join(tmp, 'private', 'notes.md'), 'private notes');
+    await fs.mkdir(loose);
+    await fs.symlink(path.join(tmp, 'private', 'notes.md'), path.join(loose, 'AGENTS.md'));
+
+    expect(await findInstructionFiles(loose, { userDir: home })).toEqual([]);
+  });
+
+  itLinksFiles('follows a link inside the project, also from a folder below its root', async () => {
+    await write(path.join(repo, 'docs', 'rules.md'), 'shared rules');
+    await fs.symlink(path.join('docs', 'rules.md'), path.join(repo, 'AGENTS.md'));
+    await fs.mkdir(path.join(repo, 'pkg'));
+    await fs.symlink(path.join('..', 'docs', 'rules.md'), path.join(repo, 'pkg', 'CLAUDE.md'));
+
+    expect(await findInstructionFiles(path.join(repo, 'pkg'), { userDir: home })).toEqual([
+      path.join(repo, 'AGENTS.md'),
+      path.join(repo, 'pkg', 'CLAUDE.md'),
+    ]);
+  });
+
+  itLinksFiles("follows the person's own file wherever it leads", async () => {
+    await write(path.join(tmp, 'dotfiles', 'AGENTS.md'), 'my rules');
+    await fs.symlink(path.join(tmp, 'dotfiles', 'AGENTS.md'), path.join(home, 'AGENTS.md'));
+
+    expect(await findInstructionFiles(repo, { userDir: home })).toEqual([path.join(home, 'AGENTS.md')]);
+  });
+
+  it('reads a project that is opened through a link', async () => {
+    await write(path.join(repo, 'AGENTS.md'), 'project rules');
+    const opened = path.join(tmp, 'shortcut');
+    await fs.symlink(repo, opened, 'junction');
+
+    expect(await findInstructionFiles(opened, { userDir: home })).toEqual([path.join(opened, 'AGENTS.md')]);
+  });
+});
+
 describe('createProjectInstructions', () => {
   it('returns nothing when no file exists', async () => {
     const instructions = createProjectInstructions({ userDir: home });

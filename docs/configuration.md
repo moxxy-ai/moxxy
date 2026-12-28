@@ -67,6 +67,19 @@ context:
 
 When a turn ends right on a step that did not get done — a run of browser or Computer Use steps that stopped short of its last step — the agent is reminded once, before the turn closes, to take another way or to say plainly what stops it. The reminder is asked at most once in a turn and only then: not after a later step that worked, not after the agent handed the page over to you, not after a permission you refused, an error, or Stop. A step that was delivered but whose effect was not seen is checked first, never sent again blind. With `false` the turn ends as before and nothing is asked. `moxxy` in the terminal, the desktop and the channels read the same setting.
 
+### Skill folders
+
+```yaml
+skills:
+  extraDirs:
+    - ~/work/team-skills       # more folders with your skills
+  includeHomeFolders: true     # also ~/.claude/skills and ~/.agents/skills; leave out for off
+```
+
+Moxxy reads `~/.moxxy/skills` and, in the working folder, `.moxxy/skills`, `.claude/skills` and `.agents/skills`. `extraDirs` adds folders to these. In your own `~/.moxxy/config.yaml` it can name any folder on the computer. In a project's settings file it names folders of that project, and Moxxy says so when it leaves another one out. `~` is your home folder, a relative path starts at the working folder, and the lists of both files count together.
+
+When two skills have the same name, the later one in this order is used: built-in, plugin, `extraDirs`, `~/.claude/skills`, `~/.agents/skills`, `~/.moxxy/skills`, then the project's `.claude/skills`, `.agents/skills` and `.moxxy/skills`. What a skill file looks like is in [Skills](features.md#skills).
+
 Do not commit plaintext credentials. See [SECURITY.md](../SECURITY.md) for the security model and hardening guidance.
 
 ## Environment variables

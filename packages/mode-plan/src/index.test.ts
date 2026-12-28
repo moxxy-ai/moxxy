@@ -180,7 +180,7 @@ describe('plan mode', () => {
         (content) => content.type === 'text' && content.text.includes('Return the final plan through'),
       );
 
-    expect(nudge).toBeDefined();
+    expect(nudge).toMatchObject({ text: expect.stringMatching(/not opened the files .* yet, read them first/) });
     expect(
       events.some(
         (event) => event.type === 'plugin_event' && event.subtype === 'plan_completed',
@@ -279,6 +279,85 @@ describe('plan mode', () => {
     expect(provider.steps[1]?.prompt[0]).toMatchObject({ type: 'text', text: expect.stringContaining('plan_complete') });
     const card = events.find((event) => event.type === 'plugin_event' && event.subtype === 'plan_completed');
     expect(card).toMatchObject({ payload: { title: firstPlan.title, steps: firstPlan.steps.length } });
+  });
+
+  const PROSE_PLAN = '# Storage plan\n\n1. Add the table\n2. Write the migration\n3. Cover it with a test';
+
+  it('takes the plan an agent wrote as a message when it writes it so again after the reminders', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'message', text: provider.steps.length < 3 ? 'Still thinking about the plan.' : PROSE_PLAN };
+    });
+    const session = createFakeSession({ provider });
+    session.pluginHost.registerStatic(planModePlugin);
+    session.modes.setActive(PLAN_MODE_NAME);
+
+    const events = await collectTurn(session, 'Plan the storage');
+
+    expect(provider.steps).toHaveLength(3);
+    expect(events.filter((event) => event.type === 'error')).toEqual([]);
+    expect(events.find((event) => event.type === 'plugin_event' && event.subtype === 'plan_completed')).toMatchObject({
+      payload: { title: 'Storage plan', questions: 0 },
+    });
+    expect(events.filter((event) => event.type === 'assistant_message').at(-1)).toMatchObject({ source: 'system', content: PROSE_PLAN });
+  });
+
+  it('keeps the plan it was first sent when the reminders bring only a remark', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'message', text: provider.steps.length === 1 ? PROSE_PLAN : 'The plan is above.' };
+    });
+    const session = createFakeSession({ provider });
+    session.pluginHost.registerStatic(planModePlugin);
+    session.modes.setActive(PLAN_MODE_NAME);
+
+    const events = await collectTurn(session, 'Plan the storage');
+
+    expect(provider.steps).toHaveLength(3);
+    expect(events.filter((event) => event.type === 'assistant_message').at(-1)).toMatchObject({ source: 'system', content: PROSE_PLAN });
+  });
+
+  it('counts its reminders over the whole turn, so an agent that goes on looking around still ends with its plan', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      const callId = `s${provider.steps.length}`;
+      yield { type: 'tool_call', callId, name: 'search', input: {} };
+      yield { type: 'tool_result', callId, ok: true, output: '' };
+      yield { type: 'message', text: PROSE_PLAN };
+    });
+    const session = createFakeSession({ provider });
+    session.pluginHost.registerStatic(planModePlugin);
+    session.modes.setActive(PLAN_MODE_NAME);
+
+    const events = await collectTurn(session, 'Plan the storage');
+
+    expect(provider.steps).toHaveLength(3);
+    expect(events.filter((event) => event.type === 'plugin_event' && event.subtype === 'plan_completed')).toHaveLength(1);
+  });
+
+  it('takes a written plan from an API model the same way', async () => {
+    const provider = new FakeProvider({ script: [textReply(PROSE_PLAN), textReply(PROSE_PLAN), textReply(PROSE_PLAN)] });
+    const session = createFakeSession({ provider });
+    session.pluginHost.registerStatic(planModePlugin);
+    session.modes.setActive(PLAN_MODE_NAME);
+
+    const events = await collectTurn(session, 'Plan the storage');
+
+    expect(provider.received).toHaveLength(3);
+    expect(events.filter((event) => event.type === 'error')).toEqual([]);
+    expect(events.find((event) => event.type === 'plugin_event' && event.subtype === 'plan_completed')).toMatchObject({ payload: { title: 'Storage plan' } });
+  });
+
+  it('leaves an answer that is no plan as the answer', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'message', text: 'Which database should I plan for?' };
+    });
+    const session = createFakeSession({ provider });
+    session.pluginHost.registerStatic(planModePlugin);
+    session.modes.setActive(PLAN_MODE_NAME);
+
+    const events = await collectTurn(session, 'Plan the storage');
+
+    expect(provider.steps).toHaveLength(3);
+    expect(events.filter((event) => event.type === 'error')).toEqual([]);
+    expect(events.filter((event) => event.type === 'plugin_event' && event.subtype === 'plan_completed')).toEqual([]);
   });
 
   it('asks an agent with its own plan mode that wrote its plan as a message to hand it over, once', async () => {

@@ -7,6 +7,12 @@ import {
 } from '../image-attachments.js';
 import { readClipboardImageSync } from '../clipboard-image.js';
 
+/** Images behind the `[Image #N]` placeholders of one text. */
+export interface PendingImages {
+  readonly byId: Map<number, Promise<UserPromptAttachment | null>>;
+  nextId: number;
+}
+
 export interface ImageAttachmentsHandle {
   /** Insert the detected image path into the buffer as `[Image #N]`. */
   registerImage: (detected: ReturnType<typeof detectPastedImagePath>) => string;
@@ -24,7 +30,16 @@ export interface ImageAttachmentsHandle {
     providerName: string,
     activeModel: string,
   ) => Promise<UserPromptAttachment[] | { error: string }>;
+  /** The images of a message that waits, under the numbers its text names. */
+  pendingOf: (message: {
+    readonly text: string;
+    readonly attachments: ReadonlyArray<UserPromptAttachment>;
+  }) => PendingImages;
+  /** Put other images behind the field's placeholders; returns those that were there. */
+  swapPending: (next: PendingImages) => PendingImages;
 }
+
+const noImages = (): PendingImages => ({ byId: new Map(), nextId: 1 });
 
 /**
  * Pending images keyed by the integer in `[Image #N]` placeholders.
@@ -36,14 +51,16 @@ export interface ImageAttachmentsHandle {
 export function useImageAttachments(
   onError: (msg: string) => void,
 ): ImageAttachmentsHandle {
-  const imageAttachmentsRef = useRef<Map<number, Promise<UserPromptAttachment | null>>>(new Map());
-  const nextImageIdRef = useRef(1);
+  const pendingRef = useRef<PendingImages>(noImages());
+  // The number each image had in its text, to find it again in an edit.
+  const numbersRef = useRef(new WeakMap<UserPromptAttachment, number>());
 
   const registerImage = (detected: ReturnType<typeof detectPastedImagePath>): string => {
     if (!detected) return '';
-    const id = nextImageIdRef.current;
-    nextImageIdRef.current += 1;
-    imageAttachmentsRef.current.set(
+    const pending = pendingRef.current;
+    const id = pending.nextId;
+    pending.nextId += 1;
+    pending.byId.set(
       id,
       loadImageAttachment(detected).catch((err) => {
         onError(
@@ -74,9 +91,9 @@ export function useImageAttachments(
     return pasted;
   };
 
-  const resetPending = (): void => {
-    imageAttachmentsRef.current.clear();
-    nextImageIdRef.current = 1;
+  /** Let go of the images of a text that is done with, unless others are there by now. */
+  const release = (pending: PendingImages): void => {
+    if (pendingRef.current === pending) pendingRef.current = noImages();
   };
 
   const resolveAttachments = async (
@@ -85,14 +102,15 @@ export function useImageAttachments(
     providerName: string,
     activeModel: string,
   ): Promise<UserPromptAttachment[] | { error: string }> => {
+    const pending = pendingRef.current;
     const referencedIds = extractImagePlaceholders(text);
     // Clear the per-prompt map up front so a submit that references NO
     // placeholders (e.g. the user pasted an image then deleted the
     // `[Image #N]` text, or sent a slash command) still releases any
     // eagerly-decoded base64 buffers instead of retaining them for the whole
-    // session and letting nextImageIdRef climb forever.
+    // session and letting the numbers climb forever.
     if (referencedIds.length === 0) {
-      resetPending();
+      release(pending);
       return [];
     }
     if (activeDescriptor && activeDescriptor.supportsImages !== true) {
@@ -104,14 +122,30 @@ export function useImageAttachments(
     }
     const attachments: UserPromptAttachment[] = [];
     for (const id of referencedIds) {
-      const pending = imageAttachmentsRef.current.get(id);
-      if (!pending) continue;
-      const att = await pending;
-      if (att) attachments.push(att);
+      const att = await pending.byId.get(id);
+      if (!att) continue;
+      numbersRef.current.set(att, id);
+      attachments.push(att);
     }
-    resetPending();
+    release(pending);
     return attachments;
   };
 
-  return { registerImage, handlePasteText, resolveAttachments };
+  const pendingOf: ImageAttachmentsHandle['pendingOf'] = ({ text, attachments }) => ({
+    byId: new Map(
+      attachments.flatMap((att) => {
+        const id = numbersRef.current.get(att);
+        return id === undefined ? [] : [[id, Promise.resolve(att)] as const];
+      }),
+    ),
+    nextId: Math.max(0, ...extractImagePlaceholders(text)) + 1,
+  });
+
+  const swapPending = (next: PendingImages): PendingImages => {
+    const before = pendingRef.current;
+    pendingRef.current = next;
+    return before;
+  };
+
+  return { registerImage, handlePasteText, resolveAttachments, pendingOf, swapPending };
 }

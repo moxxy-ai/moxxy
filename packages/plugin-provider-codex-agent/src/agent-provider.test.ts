@@ -30,7 +30,7 @@ import { goalModePlugin } from '@moxxy/mode-goal';
 import { AgentSessionPool } from '@moxxy/agent-connection-kit';
 import { CODEX_AGENT_STARTER_MODEL, CodexAgentProvider, codexAgentModels } from './agent-provider.js';
 import { toolsLentToCodex, type CodexAgentSession } from './codex-session.js';
-import { FakeCodex, type CodexScene, type FakeCodexDefaults, type FakeCodexTurn } from './fake-codex.testkit.js';
+import { FakeCodex, type CodexScene, type FakeCodexDefaults, type FakeCodexTurn, type FakeSubagent } from './fake-codex.testkit.js';
 
 const sessions: Session[] = [];
 const pools: AgentSessionPool<CodexAgentSession>[] = [];
@@ -805,6 +805,7 @@ describe("the person's Moxxy skills on Codex", () => {
       async (turn) => {
         read.push(await turn.callMoxxyTool('load_skill', { name: 'monthly-invoices' }));
         read.push(await turn.callMoxxyTool('load_skill', { name: 'deploy-staging' }));
+        read.push(await turn.callMoxxyTool('load_skill', {}));
         turn.say('ok');
       },
       { ownSkills: ['deploy-staging'] },
@@ -815,7 +816,9 @@ describe("the person's Moxxy skills on Codex", () => {
     const events = await collectTurn(session, 'do the invoices');
 
     expect(read[0]).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for monthly-invoices.') }] });
-    expect(read[1]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('No Moxxy skill is named "deploy-staging"') }] });
+    // Not listed, yet handed over when the agent looks for it in the wrong place.
+    expect(read[1]).toEqual({ content: [{ type: 'text', text: expect.stringContaining('Steps for deploy-staging.') }] });
+    expect(read[2]).toEqual({ content: [{ type: 'text', text: expect.not.stringContaining('deploy-staging') }] });
     expect(events).toContainEqual(expect.objectContaining({ type: 'skill_invoked', name: 'monthly-invoices' }));
   });
 
@@ -1436,7 +1439,7 @@ describe('the Moxxy tools Codex gets', () => {
 
 describe('work Codex leaves running when its turn ends', () => {
   /** Codex does not start a turn when it finishes (checked with 0.155.1): Moxxy opens one to show the end, sending Codex nothing. */
-  async function leaveRunning(start: (turn: Parameters<CodexScene>[0]) => void) {
+  async function leaveRunning(start: (turn: Parameters<CodexScene>[0]) => void, defaults?: FakeCodexDefaults) {
     let later: ((method: string, params: Record<string, unknown>) => void) | undefined;
     let ids = { threadId: '', turnId: '' };
     const { codex, session, pool } = connect(async (turn) => {
@@ -1445,7 +1448,7 @@ describe('work Codex leaves running when its turn ends', () => {
       later = (method, params) => turn.server.notify(method, params);
       start(turn);
       turn.say('started');
-    });
+    }, defaults);
     session.setPermissionResolver(allowAll);
     const first = await collectTurn(session, 'Start it and do not wait');
     return { codex, session, pool, first, ids, later: (method: string, params: Record<string, unknown>) => later?.(method, params) };
@@ -1531,6 +1534,34 @@ describe('work Codex leaves running when its turn ends', () => {
     expect(opened(session)[0]?.origin).toMatchObject({ workId: 'bg-1' });
   });
 
+  it('reads what a command prints while Codex runs it, in the turn that started it and after', async () => {
+    const command = { type: 'commandExecution', id: 'bg-1', command: "/bin/zsh -lc 'npm run dev'", cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
+    const { session, ids, later } = await leaveRunning((turn) => {
+      turn.started(command);
+      turn.server.notify('item/commandExecution/outputDelta', { threadId: turn.threadId, turnId: turn.id, itemId: 'bg-1', delta: 'compiling\n' });
+    });
+    expect(await session.readBackgroundOutput('bg-1')).toBe('compiling\n');
+
+    later('item/commandExecution/outputDelta', { ...ids, itemId: 'bg-1', delta: '\u001b[32mready\u001b[0m\n' });
+    later('item/commandExecution/outputDelta', { ...ids, threadId: 'thread-child', itemId: 'bg-1', delta: 'from a subagent' });
+    await vi.waitFor(async () => expect(await session.readBackgroundOutput('bg-1')).toBe('compiling\nready\n'));
+    expect(await session.readBackgroundOutput('bg-9')).toBeNull();
+
+    later('item/completed', { ...ids, item: { ...command, status: 'completed', aggregatedOutput: 'compiling\n\u001b[32mready\u001b[0m\n', exitCode: 0 } });
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
+    expect(workOf(session, 'background_work_ended')).toEqual([expect.objectContaining({ id: 'bg-1', output: 'compiling\nready\n' })]);
+    expect(await session.readBackgroundOutput('bg-1')).toBeNull();
+  });
+
+  it('does not call a running command silent before Codex has sent anything it printed', async () => {
+    const command = { type: 'commandExecution', id: 'bg-1', command: "/bin/zsh -lc 'python3 -m http.server'", cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
+    const { session, ids, later } = await leaveRunning((turn) => turn.started(command));
+    expect(await session.readBackgroundOutput('bg-1')).toBeNull();
+
+    later('item/commandExecution/outputDelta', { ...ids, itemId: 'bg-1', delta: 'GET / 200\n' });
+    await vi.waitFor(async () => expect(await session.readBackgroundOutput('bg-1')).toBe('GET / 200\n'));
+  });
+
   it("lists a subagent going on after the turn, with what it says as it works, until it ends", async () => {
     const activity = (kind: string) => ({ type: 'subAgentActivity', id: `act-${kind}`, kind, agentThreadId: 'thread-child', agentPath: '/root/check_later' });
     const child = { threadId: 'thread-child', turnId: 'turn-child' };
@@ -1545,9 +1576,37 @@ describe('work Codex leaves running when its turn ends', () => {
     await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
   });
 
+  it('counts as in use while a command it started runs, also one a failed turn left behind that Moxxy does not list', async () => {
+    const command = { type: 'commandExecution', id: 'bg-1', command: "/bin/zsh -lc 'npm run dev'", cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
+    const { codex, session, pool } = connect(async (turn) => {
+      turn.started(command);
+      return { status: 'failed', error: 'the model is overloaded' };
+    });
+    const agent = () => pool.inUse(String(session.id));
+    await collectTurn(session, 'start the dev server');
+    expect(session.getInfo().backgroundWork).toEqual([]);
+    expect(agent()).toBe('its agent works in the background');
+
+    codex.last.notify('item/completed', { threadId: codex.last.thread.id, turnId: 'turn-1', item: { ...command, status: 'completed', aggregatedOutput: '', exitCode: 0 } });
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
+  });
+
+  it('counts as in use while a subagent goes on after the turn, and not once it ended and that was shown', async () => {
+    const activity = (kind: string) => ({ type: 'subAgentActivity', id: `act-${kind}`, kind, agentThreadId: 'thread-child', agentPath: '/root/check_later' });
+    const { session, pool, ids, later } = await leaveRunning((turn) => turn.server.notify('item/started', { threadId: turn.threadId, turnId: turn.id, item: activity('started') }));
+    const agent = () => pool.inUse(String(session.id));
+    expect(agent()).toBe('its agent works in the background');
+
+    later('item/started', { ...ids, turnId: 'turn-x', item: activity('completed') });
+
+    await vi.waitFor(() => expect(opened(session)).toHaveLength(1));
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
+  });
+
   it('stops a command Codex left running, and says when it runs no such command', async () => {
     const command = { type: 'commandExecution', id: 'bg-1', command: "/bin/zsh -lc 'npm run dev'", cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
     const { codex, session, ids, later } = await leaveRunning((turn) => turn.started(command));
+    later('item/commandExecution/outputDelta', { ...ids, itemId: 'bg-1', delta: 'ready' });
 
     expect(await session.stopBackgroundWork('bg-1')).toBe(true);
     expect(await session.stopBackgroundWork('bg-9')).toBe(false);
@@ -1555,7 +1614,6 @@ describe('work Codex leaves running when its turn ends', () => {
     expect([...codex.last.thread.terminals.keys()]).toEqual([]);
 
     // A stopped command ends as stopped, and no turn of Codex follows it: the person ended it.
-    later('item/completed', { ...ids, item: { ...command, status: 'failed', aggregatedOutput: 'ready', exitCode: null } });
     await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
     const ended = session.log.ofType('plugin_event').find((e) => e.subtype === 'background_work_ended');
     expect(ended?.payload).toMatchObject({ id: 'bg-1', status: 'stopped', output: 'ready' });
@@ -1600,6 +1658,197 @@ describe('work Codex leaves running when its turn ends', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(session.log.ofType('user_prompt')).toHaveLength(1);
     expect(session.log.ofType('plugin_event').filter((e) => e.subtype === 'subagent_completed')).toHaveLength(1);
+  });
+
+  /** A conversation whose turn `start` began some subagents in, which `helpers` hands back by name. */
+  async function leaveToSubagents(start: (turn: FakeCodexTurn, subagent: (name: string) => FakeSubagent) => void, defaults?: FakeCodexDefaults) {
+    const left = await leaveRunning((turn) => start(turn, (name) => turn.server.startSubagent(turn, name)), defaults);
+    const listed = () => left.session.getInfo().backgroundWork;
+    const terminated = () => left.codex.last.sent('thread/backgroundTerminals/terminate').map((sent) => sent.threadId);
+    return { ...left, listed, terminated, helper: (name: string) => left.codex.last.subagent(name) };
+  }
+
+  it('goes on showing a command a finished subagent left running, with what it prints, and stops it in the thread it runs in', async () => {
+    const { session, helper, listed, terminated } = await leaveToSubagents((_turn, subagent) => {
+      const ticker = subagent('ticker');
+      ticker.runs('exec-1', './tick.sh one');
+      ticker.prints('exec-1', 'tick 1\n');
+      ticker.answers('left it running');
+    });
+    await vi.waitFor(() => expect(listed()).toEqual([{ id: 'exec-1', kind: 'command', label: './tick.sh one' }]));
+    expect(await session.readBackgroundOutput('exec-1')).toBe('tick 1\n');
+
+    helper('ticker').prints('exec-1', 'tick 2\n');
+    await vi.waitFor(async () => expect(await session.readBackgroundOutput('exec-1')).toBe('tick 1\ntick 2\n'));
+
+    expect(await session.stopBackgroundWork('exec-1')).toBe(true);
+    await vi.waitFor(() => expect(listed()).toEqual([]));
+    expect(terminated()).toEqual(['thread-of-ticker']);
+    expect(workOf(session, 'background_work_ended')).toEqual([expect.objectContaining({ id: 'exec-1', status: 'stopped', output: 'tick 1\ntick 2\n' })]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(opened(session)).toHaveLength(0);
+  });
+
+  it('lists only what runs once a subagent is done: a command that ended before it is not background work, one that ends later shows its end in a turn Moxxy opens', async () => {
+    const { session, helper, listed } = await leaveToSubagents((_turn, subagent) => {
+      const ticker = subagent('ticker');
+      ticker.runs('exec-quick', 'echo quick');
+      ticker.ends('exec-quick');
+      ticker.runs('exec-1', './tick.sh one 12');
+      ticker.answers('left it running');
+    });
+    await vi.waitFor(() => expect(listed()?.map((work) => work.id)).toEqual(['exec-1']));
+
+    helper('ticker').prints('exec-1', 'finished\n');
+    helper('ticker').ends('exec-1');
+    await vi.waitFor(() => expect(opened(session)).toHaveLength(1));
+
+    expect(opened(session)[0]?.origin).toMatchObject({ name: 'A command Codex left running finished', workId: 'exec-1' });
+    expect(workOf(session, 'background_work_ended')).toEqual([expect.objectContaining({ id: 'exec-1', status: 'completed', output: 'finished\n' })]);
+    expect(listed()).toEqual([]);
+    await vi.waitFor(() => expect(session.log.slice().filter((e) => e.type === 'tool_result')).toEqual([expect.objectContaining({ ok: true, output: 'finished\n' })]));
+  });
+
+  it("stops one subagent's command and leaves another's, also one of a subagent a subagent started", async () => {
+    const { session, listed, terminated } = await leaveToSubagents((turn, subagent) => {
+      const alpha = subagent('alpha');
+      const inner = turn.server.startSubagent(alpha, 'inner');
+      inner.runs('exec-inner', './tick.sh inner');
+      inner.answers('inner left it');
+      alpha.runs('exec-alpha', './tick.sh alpha');
+      alpha.answers('alpha left it');
+    });
+    await vi.waitFor(() => expect(listed()?.map((work) => work.id)).toEqual(['exec-inner', 'exec-alpha']));
+
+    expect(await session.stopBackgroundWork('exec-inner')).toBe(true);
+    await vi.waitFor(() => expect(listed()?.map((work) => work.id)).toEqual(['exec-alpha']));
+    expect(await session.stopBackgroundWork('exec-alpha')).toBe(true);
+    await vi.waitFor(() => expect(listed()).toEqual([]));
+    expect(terminated()).toEqual(['thread-of-inner', 'thread-of-alpha']);
+  });
+
+  it('keeps a command a subagent left running through more work for that subagent, beside what this leaves running', async () => {
+    const { helper, listed } = await leaveToSubagents((_turn, subagent) => {
+      const ticker = subagent('ticker');
+      ticker.runs('exec-1', './tick.sh one');
+      ticker.answers('left it running');
+      ticker.start('interacted');
+      ticker.runs('exec-2', './tick.sh two');
+    });
+    await vi.waitFor(() => expect(listed()?.map((work) => work.id)).toEqual(['exec-1']));
+
+    helper('ticker').answers('left another running');
+
+    await vi.waitFor(() => expect(listed()?.map((work) => work.id)).toEqual(['exec-1', 'exec-2']));
+  });
+
+  it('counts as in use while a command of a finished subagent runs, and no longer', async () => {
+    const { session, pool, listed } = await leaveToSubagents((_turn, subagent) => {
+      const ticker = subagent('ticker');
+      ticker.runs('exec-1', './tick.sh one');
+      ticker.answers('left it running');
+    });
+    const agent = () => pool.inUse(String(session.id));
+    await vi.waitFor(() => expect(listed()).toHaveLength(1));
+    expect(agent()).toBe('its agent works in the background');
+
+    await session.stopBackgroundWork('exec-1');
+    await vi.waitFor(() => expect(agent()).toBeUndefined());
+  });
+
+  it('stops the commands a working subagent started together with it, and leaves those of others', async () => {
+    const { session, helper, listed } = await leaveToSubagents((_turn, subagent) => {
+      const ticker = subagent('ticker');
+      ticker.runs('exec-1', './tick.sh one');
+      ticker.runs('exec-2', 'sleep 60');
+      const other = subagent('other');
+      other.runs('exec-other', 'npm run dev');
+      other.answers('left it running');
+    });
+    await vi.waitFor(() => expect(listed()?.map((work) => work.id)).toEqual(['exec-other', 'thread-of-ticker']));
+
+    expect(await session.stopBackgroundWork('thread-of-ticker')).toBe(true);
+    await vi.waitFor(() => expect([...helper('ticker').terminals.keys()]).toEqual([]));
+    await vi.waitFor(() => expect(listed()?.map((work) => work.id)).toEqual(['exec-other']));
+    expect(workOf(session, 'background_work_ended')).toEqual(['exec-1', 'exec-2'].map((id) => expect.objectContaining({ id, status: 'stopped' })));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(opened(session)).toHaveLength(0);
+  });
+
+  it('goes on showing a command Codex did not end with its subagent, and its end as that of any other', async () => {
+    const { session, helper, listed } = await leaveToSubagents((_turn, subagent) => subagent('ticker').runs('exec-1', './tick.sh one'), { refuseStop: 'commands' });
+
+    expect(await session.stopBackgroundWork('thread-of-ticker')).toBe(true);
+    await vi.waitFor(() => expect(listed()?.map((work) => work.id)).toEqual(['exec-1']));
+    expect(await session.stopBackgroundWork('exec-1')).toBe(false);
+
+    helper('ticker').ends('exec-1');
+    await vi.waitFor(() => expect(opened(session)).toHaveLength(1));
+    expect(workOf(session, 'background_work_ended')).toEqual([expect.objectContaining({ id: 'exec-1', status: 'completed' })]);
+  });
+
+  it("shows a finished subagent's command while the conversation's turn goes on, and adds nothing to that turn when the person stops it", async () => {
+    let finish = () => {};
+    const { codex, session } = connect(async (turn) => {
+      const ticker = turn.server.startSubagent(turn, 'ticker');
+      turn.server.startSubagent(turn, 'other');
+      ticker.runs('exec-1', './tick.sh one');
+      ticker.answers('left it running');
+      await new Promise<void>((resolve) => (finish = resolve));
+      turn.say('done');
+    });
+    const listed = () => session.getInfo().backgroundWork?.map((work) => work.id);
+    const turn = collectTurn(session, 'Start it and go on');
+    await vi.waitFor(() => expect(listed()).toEqual(['exec-1', 'thread-of-other']));
+    codex.last.subagent('other').answers('nothing left');
+    await vi.waitFor(() => expect(listed()).toEqual(['exec-1']));
+
+    expect(await session.stopBackgroundWork('exec-1')).toBe(true);
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
+    finish();
+
+    const events = await turn;
+    expect(said(events)).toEqual(['done']);
+    expect(events.filter((e) => e.type === 'tool_call_requested')).toEqual([]);
+    expect(workOf(session, 'background_work_ended')).toEqual([expect.objectContaining({ id: 'exec-1', status: 'stopped' })]);
+  });
+
+  it('lists no background work for subagents that end in the turn that started them and leave nothing', async () => {
+    const { session } = connect(async (turn) => {
+      const first = turn.server.startSubagent(turn, 'first');
+      const second = turn.server.startSubagent(turn, 'second');
+      first.runs('exec-1', 'echo quick');
+      first.ends('exec-1');
+      first.answers('one');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      second.answers('two');
+      turn.say('done');
+    });
+
+    await collectTurn(session, 'Ask two');
+
+    expect(workOf(session, 'background_work')).toEqual([]);
+  });
+
+  it('says so when Codex does not stop a command or a subagent, and the command then ends as any other', async () => {
+    const command = { type: 'commandExecution', id: 'bg-1', command: 'sleep 9', cwd: '/work/app', status: 'inProgress', aggregatedOutput: null, exitCode: null };
+    const { session, ids, later } = await leaveRunning(
+      (turn) => {
+        turn.started(command);
+        turn.server.notify('item/started', { threadId: turn.threadId, turnId: turn.id, item: { type: 'subAgentActivity', id: 'act', kind: 'started', agentThreadId: 'thread-child', agentPath: '/root/check_later' } });
+        turn.server.notify('turn/started', { threadId: 'thread-child', turn: { id: 'turn-child', status: 'inProgress' } });
+      },
+      { refuseStop: true },
+    );
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(2));
+
+    expect(await session.stopBackgroundWork('bg-1')).toBe(false);
+    expect(await session.stopBackgroundWork('thread-child')).toBe(false);
+
+    later('item/completed', { ...ids, item: { ...command, status: 'completed', aggregatedOutput: 'ok', exitCode: 0 } });
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork?.map((work) => work.id)).toEqual(['thread-child']));
+    const ended = session.log.ofType('plugin_event').find((e) => e.subtype === 'background_work_ended');
+    expect(ended?.payload).toMatchObject({ id: 'bg-1', status: 'completed' });
   });
 
   it('shows what finished while the person was already writing in their next turn instead', async () => {

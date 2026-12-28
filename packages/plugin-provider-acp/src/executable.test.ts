@@ -95,12 +95,21 @@ describe('the OpenCode Moxxy starts for a conversation', () => {
     expect(seen.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 
-  it('starts OpenCode 2 with `acp` alone: it takes no port, so Moxxy has no API to read', () => {
+  it('starts OpenCode 2 with `acp` alone, which takes no port', () => {
     const launch = opencodeAcpLaunch({ inherited: {} });
 
     expect(launch.args).toEqual(['acp']);
     expect(launch.env).toEqual({ OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'true' });
     expect(launch.api).toBeUndefined();
+  });
+
+  it("gives OpenCode 2 Moxxy's plugin beside the person's inline settings, or those of the restart that asks before changes", () => {
+    const plugin = { package: '/cache/plugin', options: { port: 4321, token: 'secret', outputLimit: 8192 } };
+    const inherited = { OPENCODE_CONFIG_CONTENT: '{"model":"openai/gpt-6-luna","plugins":["their-own"]}' };
+    const config = (env?: Record<string, string>) => JSON.parse(String(opencodeAcpLaunch({ plugin, inherited, ...(env ? { env } : {}) }).env.OPENCODE_CONFIG_CONTENT)) as unknown;
+
+    expect(config()).toEqual({ model: 'openai/gpt-6-luna', plugins: ['their-own', plugin] });
+    expect(config({ OPENCODE_CONFIG_CONTENT: '{"agent":{}}' })).toEqual({ agent: {}, plugins: [plugin] });
   });
 });
 

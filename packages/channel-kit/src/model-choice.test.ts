@@ -8,6 +8,7 @@ import {
   formatModelChoice,
   listModelOptions,
   parseModelChoice,
+  type ModelSwitchSession,
 } from './model-choice.js';
 
 let session: Session;
@@ -40,6 +41,24 @@ beforeEach(() => {
     return { token: `${name}-token` };
   };
 });
+
+/** The session as a client of its runner has it: no keys, and a switch only the runner makes. */
+function joinedTo(setActiveProvider: (name: string) => Promise<void>): ModelSwitchSession {
+  const { providers } = session;
+  return {
+    readyProviders: new Set(['alpha', 'beta']),
+    setActiveProvider,
+    providers: {
+      list: () => providers.list(),
+      getActive: () => providers.getActive(),
+      getActiveName: () => providers.getActiveName(),
+      setActive: () => {
+        throw new Error('the client switched by itself');
+      },
+      replace: () => undefined,
+    },
+  };
+}
 
 describe('parseModelChoice / formatModelChoice', () => {
   it('round-trips provider::model', () => {
@@ -117,6 +136,25 @@ describe('applyModelChoice', () => {
     expect(result).toMatchObject({ ok: false, reason: 'not-connected' });
     expect(result.ok ? '' : result.message).toMatch(/beta/);
     expect(session.providers.getActiveName()).toBe('alpha');
+  });
+
+  it('has the runner make the switch in a chat joined to one, as only the runner holds the keys', async () => {
+    const switched: string[] = [];
+    const joined = joinedTo(async (name) => void switched.push(name));
+
+    expect(await applyModelChoice(joined, { provider: 'beta', model: 'b-fast' })).toEqual({ ok: true });
+
+    expect(switched).toEqual(['beta']);
+  });
+
+  it('says why the provider could not be switched to, instead of claiming it was', async () => {
+    const joined = joinedTo(async () => {
+      throw new Error('beta has not said yet whether it is signed in');
+    });
+
+    const result = await applyModelChoice(joined, { provider: 'beta', model: 'b-fast' });
+
+    expect(result).toEqual({ ok: false, reason: 'refused', message: 'beta has not said yet whether it is signed in' });
   });
 
   it('refuses an unknown provider', async () => {
