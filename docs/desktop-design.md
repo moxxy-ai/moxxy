@@ -774,37 +774,38 @@ sections — Media, Files and Links — use the existing recessed segmented
 control. Search and the All / You / Agent sender filter sit below it; changing
 chats resets these controls. Typing and switching filters do not animate.
 
-Images form a responsive square grid under quiet month headings. Only visible
-tiles and their immediate neighbours request thumbnails, one at a time per
-chat, in the order the tiles asked. A tile that leaves the view before its turn
-is never asked for, and asks again when it comes back. While an image opens in
-the preview, no new thumbnail starts, so the image waits for one thumbnail at
-most; closing the preview or moving to another image stops reading the old one
-(`thumbnail-queue.ts` in client-core). The host shrinks PNG and JPEG and
-draws any other image up to 1.5 MB whole. For a larger image of another type
-(a BMP scan, a WebP, a GIF) it answers with no thumbnail before reading it,
-and the tile draws its own: it reads the image slice by slice in its turn
-(up to 32 MB), the window decodes it and draws a copy of at most 640 px, a
-PNG when it has transparency and a JPEG otherwise (`shrink-image.ts` in the
-Media pane). That read stops at the next slice when the tile leaves the
-view, and when an image opens in the preview, after which it starts over. An
-image the window cannot draw either keeps its icon and is not read again
-until it changes. The tile shows its drawing at once and hands it to the host
-(`chat.saveMediaThumbnail`), which keeps Electron's own copy of it (bytes it
-cannot read are refused) beside its other thumbnails, so the next look, also
-after a restart, does not read the image again. A picture file's drawing is
-kept only for the version of the file it was drawn from, and every tile of a
-picture file names that version, so a rewritten file gets a new thumbnail in
-the window and on the disk. Every chat's thumbnails together are kept to
-about 500 MB: a thumbnail is dated when it is shown, and the room is checked
-at start and every 32 thumbnails written, when those shown longest ago are
-removed until the rest fit. Between two checks the thumbnails written since
-can pass the limit by up to 31 thumbnails (usually a few MB); on Windows a
-thumbnail being read at that moment stays until the next check. A small spark marks
-an agent image without making its tile a different colour. Clicking opens the
-existing image preview, with previous/next controls and arrow keys through the
-filtered images. If an image file is unavailable, the pane shows a notice. Clicking
-the tile again retries the read, so restoring the file makes it available immediately.
+Images form a responsive square grid under quiet month headings, and the
+gallery is ready before it is opened. Each image has one small copy (320 px on
+its shorter side, 640 px at most), drawn once by a worker of the window and
+kept by the host in the chat's cache (`shell/surfaces/media/thumbnails`,
+`chat-media/thumbnails.ts` in desktop-host). A copy is drawn right after an
+image comes into any chat, for the whole chat when it is opened, and, ten
+seconds after the start and while no chat works, for the ten chats used last.
+Copies are drawn one at a time; a tile in view that waits for its own goes
+first, two at a time. An opaque copy is a JPEG, one with transparency a PNG. A
+GIF, WebP or other image up to 1.5 MB is its own small copy. An image the
+window cannot draw keeps its icon.
+
+The list itself never opens an image: the size and the digest in the name of a
+stored picture's file are all it needs. It shows as it was last read at once,
+and is read again when the chat writes something that can add to it. Only
+tiles near the view hold an image. A small spark marks an agent image without
+making its tile a different colour. Two pictures an agent took of one
+unchanged screen are one tile, the newer: they are compared when their copies
+are drawn, so the older one leaves the grid then.
+
+Clicking opens the existing image preview, with previous/next controls and
+arrow keys through the filtered images. The small copy fills the place of the
+image at once, in the image's own shape, and the image replaces it when it is
+drawn. If an image file is unavailable, the pane shows a notice. Clicking the
+tile again tries once more, so restoring the file makes it available
+immediately.
+
+A picture file that is rewritten gets a new small copy. Every chat's copies
+together are kept to about 500 MB: a copy is dated when it is shown, and the
+room is checked at start and every 32 copies written, when those shown longest
+ago are removed until the rest fit.
+
 File and link rows share one layout: a quiet icon, a truncated
 name, then size or host and date. Missing local files say so and cannot open.
 Links open through the same link menu as in the chat; the library never fetches a page preview.
@@ -817,22 +818,25 @@ the cache never rewrites the conversation.
 
 A picture a message shows from a file on this computer (`![alt](/path/picture.png)`,
 also `%20`-escaped or as a `file://` address) is listed as an image too. The
-chat cannot load a local path itself, so it asks the host for the picture by the
-address the message wrote (`p:<address>`); the host reads only a picture file
-(PNG, JPEG, GIF, WebP, BMP, AVIF or SVG, up to 32 MB) that this chat's own
-messages showed, and opens on a click in the same preview as every other
-picture in the chat. The host reads the file only where each slice of it lies
-(a slice of 1 MiB of base64 is 786,432 bytes of the file), so it never holds a
-whole picture, and every slice names the file's version: when the file changes
-while it is read, the chat starts over rather than join two versions. The
-window keeps the pictures it read up to about 20 MB together, letting the least
-recently shown go first; a larger picture is read again when it comes back. While it is read the message says "loading image…"; a file
-that is gone, too large or not a picture shows its description with "image not
-available" instead of a broken image. A relative address and a picture from the
-web are drawn as the message wrote them.
+chat draws it by the address the message wrote (`p:<address>`), and the host
+serves only a picture file (PNG, JPEG, GIF, WebP, BMP, AVIF or SVG, up to
+32 MB) that this chat's own messages showed. It opens on a click in the same
+preview as every other picture in the chat. Until it is drawn the message says
+"loading image…"; a file that is gone, too large or not a picture shows its
+description with "image not available" instead of a broken image. A relative
+address and a picture from the web are drawn as the message wrote them.
 
-Every read the pane makes (the list, each thumbnail, each slice of an image)
-first checks that the chat is one this desktop shows, and refuses any other.
+The window draws these pictures from read-only addresses on the app's own
+scheme: `moxxy-app://chat-media/<chat>/whole/<image>` and
+`…/small/<copy>` (`chat-media-links.ts` in the IPC contract, `serve.ts` in
+desktop-host). The host sends the file in pieces, so a picture never passes
+through a message between the two processes. An address answers only one of the
+app's own pages, which the request names (the window's local server sends
+`Referrer-Policy: origin` for that), only for a picture the chat's log shows,
+and only as an image that cannot run anything.
+
+Every read (the list, each small copy, each image) first checks that the chat
+is one this desktop shows, and refuses any other.
 A plain chat is checked from its own description, its log and the desk file
 (`canReadSession` in workspace-registry), so the check does not grow with the
 number of chats on the computer; an older save, an unusual id, or a hidden or
