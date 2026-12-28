@@ -12,7 +12,7 @@ const chatState = vi.hoisted(() => ({
 /** The desk the surface's session belongs to, as the registry reports it. */
 const deskState = vi.hoisted(() => ({
   desk: undefined as
-    | { id: string; name: string; activeSessionId: string; sessions: Array<{ id: string; name: string; eventCount?: number }> }
+    | { id: string; name: string; activeSessionId: string; sessions: Array<{ id: string; name: string; eventCount?: number; firstPrompt?: string | null }> }
     | undefined,
 }));
 
@@ -239,6 +239,34 @@ describe('ChatSurface session readiness', () => {
     expect(screen.queryByText('Moxxy is loading this session…')).not.toBeInTheDocument();
     expect(screen.getByText('Getting your workspace ready…')).toBeInTheDocument();
     expect(screen.getByTestId('composer-mock')).toHaveAttribute('data-ready', 'false');
+  });
+
+  describe('for a session where nobody wrote yet, only a setting such as auto-approve was saved', () => {
+    const withSettings = (firstPrompt: string | null) => {
+      deskState.desk = { id: 'desk', name: 'Moxxy', activeSessionId: 'new-session', sessions: [{ id: 'new-session', name: 'New session', eventCount: 1, firstPrompt }] };
+      render(<ChatSurface phase={loadingPhase} workspaceId="new-session" sessionLoading warmingUp />);
+    };
+
+    it('shows the empty state and takes a message while its runner starts', () => {
+      withSettings(null);
+
+      expect(screen.queryByText('Moxxy is loading this session…')).not.toBeInTheDocument();
+      expect(screen.getByText('Getting your workspace ready…')).toBeInTheDocument();
+      expect(screen.getByTestId('composer-mock')).toHaveAttribute('data-warming', 'true');
+    });
+
+    it('waits until its log was read', () => {
+      chatState.loading = true;
+      withSettings(null);
+
+      expect(screen.getByText('Moxxy is loading this session…')).toBeInTheDocument();
+    });
+
+    it('waits for the runner when somebody did write there', () => {
+      withSettings('an earlier message');
+
+      expect(screen.getByText('Moxxy is loading this session…')).toBeInTheDocument();
+    });
   });
 
   it('still waits for the history of a session that has one', () => {

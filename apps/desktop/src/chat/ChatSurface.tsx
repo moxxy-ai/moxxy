@@ -231,7 +231,10 @@ export function ChatSurface({
   // A session the registry knows is empty (just made with New session) has no
   // history to wait for: it keeps the surface — composer and empty state — while
   // its runner starts, instead of swapping it for a loader and back.
-  const knownEmpty = activeDesk?.sessions.find((sn) => sn.id === workspaceId)?.eventCount === 0;
+  // The same once the log of one was read where nobody wrote and only a setting
+  // was saved, as auto-approve is for an agent that has it on by itself.
+  const session = activeDesk?.sessions.find((sn) => sn.id === workspaceId);
+  const knownEmpty = session?.eventCount === 0 || (session?.firstPrompt === null && !chat.loading);
   const showBlockingLoading = (sessionLoading || chat.loading) && chat.isEmpty && !knownEmpty;
 
   // Written ahead only under a conversation the person can see, and only in the
