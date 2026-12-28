@@ -20,8 +20,15 @@ work here — @changesets/cli isn't a workspace dep; it's `pnpm dlx
 '@moxxy/cli': patch
 ---
 
-One-line summary of the change (becomes the changelog entry).
+What the user gains and how it works now, in one line.
 ```
+
+The text is the public changelog entry, so keep it short:
+- One line is the norm. A large PR gets one file per topic, each with a line and
+  a few bullets.
+- New SDK exports, hooks and renames get a last paragraph that starts with
+  `For plugin authors:`.
+- When behaviour changes, update `docs/` in the same PR; the details go there.
 
 Which packages to name:
 - **Published to npm:** only `@moxxy/sdk` and `@moxxy/cli`. Everything else is
