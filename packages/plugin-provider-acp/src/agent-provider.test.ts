@@ -1209,6 +1209,21 @@ describe("the person's Moxxy skills on OpenCode", () => {
     expect(events).toContainEqual(expect.objectContaining({ type: 'skill_invoked', name: 'monthly-invoices' }));
   });
 
+  it("come with the skill of Moxxy's browser, also when OpenCode has a `browser` of its own", async () => {
+    const lists: string[] = [];
+    const { session } = withSkills(async (turn) => void lists.push(JSON.stringify(await turn.callMoxxyTool('load_skill', {}))), { ownSkills: ['browser'] });
+    session.tools.register(defineTool({ name: 'browser_click', description: 'Clicks', inputSchema: z.object({}), handler: async () => 'ok' }));
+    session.skills.register({
+      ...skill('browser'),
+      scope: 'builtin',
+      frontmatter: { name: 'browser', description: "Moxxy's browser", label: 'Moxxy Browser', 'allowed-tools': ['browser_click'] },
+    });
+
+    await collectTurn(session, 'open the page');
+
+    expect(lists).toEqual([expect.stringContaining("- browser: Moxxy's browser")]);
+  });
+
   it("are in what OpenCode puts in its prompt, since OpenCode 2 keeps the tools of an MCP server out of it", async () => {
     const { opencode, session } = withSkills(async (turn) => turn.say('ok'), { ownSkills: ['deploy-staging'] });
     session.skills.register(skill('monthly-invoices'));

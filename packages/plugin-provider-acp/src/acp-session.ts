@@ -365,7 +365,7 @@ export class AcpAgentSession implements LiveSession {
     return { catalog, ...(toolsThroughExecute ? { executeNamespace: mcpServerName } : {}) };
   }
 
-  /** A Moxxy skill named like one of the agent's own commands or skills is left to the agent's. */
+  /** The person's skill named like one of the agent's own commands or skills is left to the agent's. */
   private skillsFor(skills: ReadonlyArray<Skill> | undefined): Skill[] {
     return skillsForAgent(skills ?? [], this.listed.map((tool) => tool.name), this.ownCommands, this.settings.agent.skillFolders);
   }

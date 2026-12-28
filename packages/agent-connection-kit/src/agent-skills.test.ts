@@ -61,7 +61,23 @@ describe('the Moxxy skills offered to an agent', () => {
   });
 
   it("leave a skill to the agent when it has one of that name itself", () => {
-    expect(names(skillsForAgent([deploy, invoices, browser], ['browser_click'], ['Deploy-Staging', 'browser'], []))).toEqual(['monthly-invoices']);
+    const added = { ...skill('house-style', 'plugin'), plugin: 'acme-moxxy-plugin' };
+
+    expect(names(skillsForAgent([deploy, invoices, added], [], ['Deploy-Staging', 'house-style'], []))).toEqual(['monthly-invoices']);
+  });
+
+  it("keep a Moxxy feature's skill beside an agent's own of that name, which is about the agent's own tools (OpenCode's `browser`)", () => {
+    expect(names(skillsForAgent([computer, browser], ['browser_click', 'computer_click'], ['browser', 'computer-control'], []))).toEqual([
+      'computer-control',
+      'browser',
+    ]);
+    expect(names(skillsForAgent([browser], [], ['browser'], []))).toEqual([]);
+  });
+
+  it("leave a skill the person wrote in a feature's place to the agent's own of that name", () => {
+    const own = skill('browser', 'user', { label: 'Moxxy Browser', 'allowed-tools': ['browser_click'] });
+
+    expect(names(skillsForAgent([own], ['browser_click'], ['browser'], []))).toEqual([]);
   });
 });
 

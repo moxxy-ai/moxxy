@@ -350,7 +350,7 @@ through `load_skill`.
 
 - Moxxy's own built-in skills stay out: the agent has its own. The skill of a
   Moxxy feature whose tools the agent is lent comes along (Moxxy Browser,
-  Computer Use).
+  Computer Use), also when the agent has a skill of that name itself.
 - When the agent has a skill of the same name itself, Moxxy leaves yours out
   and the agent uses its own.
 - A skill saved during the conversation reaches the agent at its next message,

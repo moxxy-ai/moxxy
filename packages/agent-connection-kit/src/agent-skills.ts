@@ -37,8 +37,8 @@ const INTRO =
  * installed, and the skill of a Moxxy feature (Moxxy Browser, Computer Use: the
  * skills that carry a label). One that names tools comes only while the agent
  * is lent some of them. Moxxy's other built-in skills, and those of its own
- * plugins, stay out: the agent has its own. A skill named like one of the agent's own is left to the agent's, and so is
- * one from a shared `.agents/skills` / `.claude/skills` folder the agent reads itself.
+ * plugins, stay out: the agent has its own. The person's or a plugin's skill named like one of the agent's own is left
+ * to the agent's, and so is one from a shared `.agents/skills` / `.claude/skills` folder the agent reads itself.
  */
 export function skillsForAgent(
   skills: ReadonlyArray<Skill>,
@@ -49,12 +49,13 @@ export function skillsForAgent(
 ): Skill[] {
   const own = new Set(ownSkillNames.map((name) => name.toLowerCase()));
   const offered = skills.filter((skill) => {
-    if (own.has(skill.frontmatter.name.toLowerCase())) return false;
     // A skill from a folder the agent reads itself would be listed twice.
     if (skill.sharedFolder && readsFolders.includes(skill.sharedFolder)) return false;
-    if (skill.scope === 'project' || skill.scope === 'user') return true;
+    const agentHasOne = own.has(skill.frontmatter.name.toLowerCase());
+    if (skill.scope === 'project' || skill.scope === 'user') return !agentHasOne;
     const withinReach = skillsWithinReach([skill], lentToolNames).length === 1;
-    if (skill.plugin !== undefined && !skill.plugin.startsWith('@moxxy/')) return withinReach;
+    if (skill.plugin !== undefined && !skill.plugin.startsWith('@moxxy/')) return withinReach && !agentHasOne;
+    // It is about the Moxxy tools the agent is lent; the agent's own of that name is about the agent's (OpenCode's `browser`).
     return skill.frontmatter.label !== undefined && (skill.frontmatter['allowed-tools'] ?? []).length > 0 && withinReach;
   });
   return offered.sort((a, b) => SCOPE_ORDER.indexOf(a.scope) - SCOPE_ORDER.indexOf(b.scope));
