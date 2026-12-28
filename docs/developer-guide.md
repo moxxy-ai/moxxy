@@ -168,6 +168,10 @@ no signal a process could answer that way. A process still there after 2 seconds
 is killed. One that does not confirm within half a second, such as one from an
 older version, gets SIGTERM first.
 
+The terminal closes its own conversation before its process ends
+(`packages/cli/src/commands/run-tui.ts`): with `/exit`, with Ctrl+C and with a
+signal alike, and within 4 seconds.
+
 ### Writing while a chat starts
 
 A message sent before the chat's runner is ready waits in that chat's queue,

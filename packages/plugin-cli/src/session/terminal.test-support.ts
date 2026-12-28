@@ -28,6 +28,8 @@ export function openTerminal(element: React.ReactElement) {
   });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn(), ref: vi.fn(), unref: vi.fn() });
   const app = render(element, { stdout: stdout as never, stdin: stdin as never, debug: true, patchConsole: false });
+  // Asked for now: ink never answers it once the screen has closed.
+  const closed = app.waitUntilExit();
 
   const until = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 5_000 });
   const shown = (text: string): Promise<void> => until(() => expect(screen).toContain(text));
@@ -48,5 +50,7 @@ export function openTerminal(element: React.ReactElement) {
       stdin.write('\r');
     },
     close: () => app.unmount(),
+    /** Settles once the screen has closed, also when the person closes it. */
+    closed,
   };
 }

@@ -1,6 +1,7 @@
 ---
 '@moxxy/runner': patch
 '@moxxy/plugin-provider-claude-code': patch
+'@moxxy/plugin-cli': patch
 '@moxxy/cli': patch
 '@moxxy/desktop': patch
 ---

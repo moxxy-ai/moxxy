@@ -544,6 +544,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
         editingMessage={turn.editing}
         onEditNext={() => void queueEdit.openNext()}
         onEditCancel={queueEdit.cancel}
+        onInterrupt={() => performSessionAction('exit')}
         field={field}
         commandHotkeys={commandHotkeys}
         onShiftTab={cycleMode}

@@ -50,6 +50,8 @@ interface InteractiveZoneProps {
   /** ↑: open the first message that waits, then the next one. */
   onEditNext: () => void;
   onEditCancel: () => void;
+  /** Ctrl+C in the input box: leave the terminal. */
+  onInterrupt: () => void;
   /** The words of the input box, which outlive it while a dialog is in its place. */
   field: PromptField;
   /** Ctrl+<letter> hotkeys plumbed into the input editor (Ink's useInput
@@ -95,6 +97,7 @@ export const InteractiveZone: React.FC<InteractiveZoneProps> = ({
   editingMessage,
   onEditNext,
   onEditCancel,
+  onInterrupt,
   field,
   commandHotkeys,
   onShiftTab,
@@ -207,6 +210,7 @@ export const InteractiveZone: React.FC<InteractiveZoneProps> = ({
         onSubmit={onSubmit}
         onUp={onEditNext}
         onEscape={editingMessage ? onEditCancel : undefined}
+        onInterrupt={onInterrupt}
         disabled={false}
         yolo={yolo}
         voicePhase={voicePhase}

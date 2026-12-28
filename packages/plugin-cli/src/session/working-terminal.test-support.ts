@@ -95,6 +95,7 @@ export async function workingTerminal({ supportsImages = false } = {}) {
     field: () => terminal.screen().split('\n').findLast((line) => line.includes('›'))?.replace('›', '').trim() ?? '',
     screen: terminal.screen,
     close: terminal.close,
+    closed: terminal.closed,
     /** The names of the images the last message took along. */
     imagesSent: () => {
       const prompt = session.log.slice().findLast((event) => event.type === 'user_prompt');

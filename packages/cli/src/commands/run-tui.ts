@@ -450,16 +450,14 @@ async function runSelfHostedTui(
   const shutdown = async (signal: NodeJS.Signals | 'normal'): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
-    // Force-exit guard for signal-driven shutdown: never hang holding the port /
-    // a tunnel child if a stop() stalls. (Harmless on the normal-exit path, where
-    // the process exits on its own and this unref'd timer is moot.)
-    if (signal !== 'normal') {
-      const force = setTimeout(() => process.exit(0), 4000);
-      force.unref?.();
-    }
+    // Force-exit guard: never hang holding the port / a tunnel child, or the
+    // person's terminal, if a stop() stalls.
+    const force = setTimeout(() => process.exit(0), 4000);
+    force.unref?.();
     // Let an in-flight switch settle so we never close a half-booted session.
     await switching.catch(() => undefined);
     await teardownCurrent(signal);
+    clearTimeout(force);
   };
 
   const onSignal = (signal: NodeJS.Signals): void => {
