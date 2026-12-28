@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  SAY_FIRST_NOTE,
   SELF_REFERENCE_NOTE,
   toolOutputForModel,
   zodToJsonSchema,
@@ -48,10 +49,17 @@ const ABOUT_CATALOG =
   `Moxxy's tools are reached through three of them: ${FIND_TOOLS} lists them by group and finds one by what it does, ` +
   `${DESCRIBE_TOOLS} shows a tool's input, and ${CALL_TOOL} runs it.`;
 
-/** Only the self-reference rule follows Moxxy from chat and voice to the vendor agent. */
+/** The only two of Moxxy's own rules a vendor agent gets: how she speaks of herself, and a first sentence before the tools. */
+const AGENT_RULES = [SELF_REFERENCE_NOTE, SAY_FIRST_NOTE].join('\n\n');
+
+/** The same rules for the first message of a session, when the agent does not put an MCP server's instructions in its prompt. */
+export const AGENT_RULES_NOTE =
+  'Moxxy is the app the person writes to you through. Two rules hold for this whole conversation; there is no need to bring them up.\n\n' +
+  AGENT_RULES;
+
 export function moxxyInstructions(toolNames: ReadonlyArray<string>, catalog = false): string {
   const browser = toolNames.some((name) => name.startsWith('browser_'));
-  return [ABOUT_MOXXY, SELF_REFERENCE_NOTE, ...(catalog ? [ABOUT_CATALOG] : []), ...(browser ? [ABOUT_BROWSER] : [])].join('\n\n');
+  return [ABOUT_MOXXY, AGENT_RULES, ...(catalog ? [ABOUT_CATALOG] : []), ...(browser ? [ABOUT_BROWSER] : [])].join('\n\n');
 }
 
 export interface MoxxyToolsOptions {

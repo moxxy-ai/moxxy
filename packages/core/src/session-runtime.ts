@@ -14,6 +14,7 @@ import type {
   ReasoningEffort,
   SessionId,
   SkillRegistry,
+  TurnActivity,
   TurnId,
 } from '@moxxy/sdk';
 
@@ -95,4 +96,6 @@ export interface SessionRuntime {
   readonly defaultModels?: Readonly<Record<string, string>>;
   startTurn(): { turnId: TurnId };
   appContext(): AppContext;
+  /** Broadcast ephemeral turn progress/heartbeat without writing to the event log. */
+  emitTurnActivity?(activity: TurnActivity): void;
 }

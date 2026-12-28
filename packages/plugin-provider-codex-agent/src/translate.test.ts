@@ -13,15 +13,28 @@ it('labels only deltas of the Codex item announced as commentary', () => {
 });
 
 describe("Codex's web searches", () => {
-  it('are shown once finished, with the query Codex only knows by then', () => {
+  it('signal searching on start and show the tool call once finished with the query', () => {
     const translator = new TurnTranslator();
     const started = { type: 'webSearch', id: 'ws1', query: '', action: null, results: null };
-    expect(translator.translate('item/started', { item: started })).toEqual([]);
+    expect(translator.translate('item/started', { item: started })).toEqual([{ type: 'activity', phase: 'searching' }]);
 
     const completed = { ...started, action: { type: 'search', query: 'frankfurter api v2' } };
     expect(translator.translate('item/completed', { item: completed })).toEqual([
       { type: 'tool_call', callId: 'ws1', name: 'web_search', input: { query: 'frankfurter api v2' } },
       { type: 'tool_result', callId: 'ws1', ok: true, output: '' },
+    ]);
+  });
+
+  it('signals ephemeral activity on reasoning start, empty reasoning delta, and agent message start', () => {
+    const translator = new TurnTranslator();
+    expect(translator.translate('item/started', { item: { type: 'reasoning', id: 'r1', summary: [], content: [] } })).toEqual([
+      { type: 'activity', phase: 'thinking' },
+    ]);
+    expect(translator.translate('item/reasoning/summaryTextDelta', { delta: '' })).toEqual([
+      { type: 'activity', phase: 'thinking' },
+    ]);
+    expect(translator.translate('item/started', { item: { type: 'agentMessage', id: 'm1', text: '' } })).toEqual([
+      { type: 'activity', phase: 'writing' },
     ]);
   });
 

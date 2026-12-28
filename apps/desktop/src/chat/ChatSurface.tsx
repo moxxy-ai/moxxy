@@ -301,6 +301,9 @@ export function ChatSurface({
             streamingText={searchQuery ? '' : chat.streamingText}
             streamingCommentary={chat.streamingCommentary}
             streamingReasoning={searchQuery ? '' : chat.streamingReasoning}
+            liveActivity={searchQuery ? null : chat.liveActivity}
+            waitingForApproval={waitingOnPerson}
+            connectionPhase={phase.phase}
             sending={chat.sending}
             workspaceId={workspaceId}
             hasOlder={!searchQuery && chat.hasOlder}

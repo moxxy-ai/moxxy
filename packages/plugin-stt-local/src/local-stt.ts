@@ -30,7 +30,7 @@ import {
   type ModelFilesProgress,
 } from '@moxxy/model-fetch';
 
-import { splitAtSilence, TARGET_SAMPLE_RATE } from './audio.js';
+import { hasSpeech, shortenSilence, splitAtSilence, TARGET_SAMPLE_RATE } from './audio.js';
 import { decodeToMono16k } from './decode.js';
 import { HostClient, type HostClientLike } from './host-client.js';
 import {
@@ -158,8 +158,7 @@ export class LocalSttTranscriber implements Transcriber {
     opts.signal?.throwIfAborted();
 
     const language = this.model.joiner ? '' : ((opts.language ?? this.defaultLanguage) || '').trim();
-    const { maxChunkSeconds } = this.model;
-    const parts = maxChunkSeconds ? splitAtSilence(samples, TARGET_SAMPLE_RATE, maxChunkSeconds) : [samples];
+    const parts = this.partsToHear(samples);
     const texts: string[] = [];
     let detected: string | undefined;
 
@@ -198,6 +197,17 @@ export class LocalSttTranscriber implements Transcriber {
     } = { text: texts.filter(Boolean).join(' '), durationSec };
     if (reported) out.language = reported;
     return out;
+  }
+
+  /** The recording in pieces the model can hear at once. */
+  private partsToHear(samples: Float32Array): Float32Array[] {
+    const { maxChunkSeconds, fillsSilence } = this.model;
+    const heard = fillsSilence ? shortenSilence(samples, TARGET_SAMPLE_RATE) : samples;
+    const parts = maxChunkSeconds ? splitAtSilence(heard, TARGET_SAMPLE_RATE, maxChunkSeconds) : [heard];
+    if (!fillsSilence) return parts;
+    const spoken = parts.filter((part) => hasSpeech(part, TARGET_SAMPLE_RATE));
+    // Nothing at all may also be a very weak microphone: leave that to the model.
+    return spoken.length > 0 ? spoken : parts;
   }
 
   /** Kill this transcriber's sidecar (if any) and drop registration. */

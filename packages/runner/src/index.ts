@@ -44,6 +44,7 @@ export {
   type ApprovalConfirmParams,
   type ApprovalConfirmResult,
   type EventNotification,
+  type TurnActivityNotification,
   type TurnCompleteNotification,
   type InfoChangedNotification,
   type ReplayStartNotification,

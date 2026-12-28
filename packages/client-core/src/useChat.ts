@@ -7,9 +7,9 @@ import { connectionStore } from './useConnection.js';
 import { wireAskBridge } from './askStore.js';
 import { toErrorMessage } from './errors.js';
 import { desksStore } from './useDesks.js';
-import type { Extension } from './chatModel.js';
+import type { Extension, LiveTurnActivity } from './chatModel.js';
 
-export type { Extension, RenderNode, FoldedBlock } from './chatModel.js';
+export type { Extension, LiveTurnActivity, RenderNode, FoldedBlock } from './chatModel.js';
 export { buildRenderNodes, groupToolNodes } from './chatModel.js';
 
 export interface UseChat {
@@ -22,6 +22,8 @@ export interface UseChat {
   readonly streamingCommentary?: boolean;
   /** In-flight reasoning/thinking text, rendered as a dim live preview. */
   readonly streamingReasoning: string;
+  /** Ephemeral live progress and heartbeat timestamps for the active turn. */
+  readonly liveActivity: LiveTurnActivity | null;
   readonly sending: boolean;
   readonly activeTurnId: string | null;
   readonly error: string | null;
@@ -130,6 +132,12 @@ export function ChatStoreBridge(): null {
         if (event.type === 'user_prompt') scheduleSessionTitleRefresh(workspaceId);
       },
     );
+    const offActivity = api().subscribe(
+      'runner.turn.activity',
+      ({ workspaceId, activity }) => {
+        chatStore.dispatch(workspaceId, { type: 'turn_activity', activity });
+      },
+    );
     const offStarted = api().subscribe(
       'runner.turn.started',
       ({ workspaceId, turnId, visibility }) => {
@@ -184,6 +192,7 @@ export function ChatStoreBridge(): null {
     const offAsk = wireAskBridge();
     return () => {
       offEvent();
+      offActivity();
       offStarted();
       offComplete();
       offModel();
@@ -304,6 +313,7 @@ export function useChat(workspaceId: string | null): UseChat {
     streamingText: snap.streamingText,
     streamingCommentary: snap.streamingCommentary,
     streamingReasoning: snap.streamingReasoning,
+    liveActivity: snap.liveActivity,
     sending: snap.sending,
     activeTurnId: snap.activeTurnId,
     error: snap.error,

@@ -108,6 +108,14 @@ export function runsWithoutAsking(mode: ClaudePermissionMode | undefined): boole
   return mode === 'bypassPermissions' || mode === 'auto';
 }
 
+/** Older Claude models (4.5 and earlier) reject adaptive thinking options. */
+const NO_ADAPTIVE_THINKING = /^claude-(?:3\b|(?:opus|sonnet|haiku)-4(?:-[0-5])?(?:-\d{8})?(?:$|\[))/i;
+
+/** Whether `model` supports adaptive thinking with summarized display in Claude Agent SDK. */
+export function supportsAdaptiveThinking(model: string): boolean {
+  return !NO_ADAPTIVE_THINKING.test(model.trim());
+}
+
 /**
  * The permission mode a new Claude starts in; `undefined` keeps the mode from
  * the person's Claude settings. `ownMode` is that mode when the conversation
@@ -180,6 +188,8 @@ export class ClaudeAgentSession implements LiveSession {
   private alive = true;
   private closed = false;
   private inTurn = false;
+  /** The running turn's Stop. */
+  private stop: AbortSignal | undefined;
   /** This turn handed Claude's plan to the plan card through ExitPlanMode. */
   private planHandedOver = false;
   /** A turn ended before Claude's `result` (its reader stopped early); the next turn waits it out. */
@@ -255,6 +265,7 @@ export class ClaudeAgentSession implements LiveSession {
         cwd: settings.cwd,
         model: settings.model,
         ...(settings.effort ? { effort: settings.effort } : {}),
+        ...(supportsAdaptiveThinking(settings.model) ? { thinking: { type: 'adaptive', display: 'summarized' } } : {}),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         ...(settings.executable ? { pathToClaudeCodeExecutable: settings.executable } : {}),
         ...(settings.permissionMode ? { permissionMode: settings.permissionMode } : {}),
@@ -284,11 +295,12 @@ export class ClaudeAgentSession implements LiveSession {
   }
 
   /** Whether this Claude was started with what the turn needs (settings a running Claude cannot change). */
-  fits(settings: Pick<ClaudeSessionSettings, 'effort' | 'executable' | 'cwd'>): boolean {
+  fits(settings: Pick<ClaudeSessionSettings, 'effort' | 'executable' | 'cwd'> & { readonly model?: string }): boolean {
     return (
       settings.effort === this.settings.effort &&
       settings.executable === this.settings.executable &&
-      settings.cwd === this.settings.cwd
+      settings.cwd === this.settings.cwd &&
+      (settings.model === undefined || supportsAdaptiveThinking(settings.model) === supportsAdaptiveThinking(this.settings.model))
     );
   }
 
@@ -300,7 +312,8 @@ export class ClaudeAgentSession implements LiveSession {
     this.inTurn = true;
     this.lastHost = req.host;
     this.switchedOn = req.autoApprove;
-    const interrupt = () => void this.query.interrupt().catch(() => undefined);
+    this.stop = req.signal;
+    const interrupt = () => this.interrupt();
     req.signal.addEventListener('abort', interrupt, { once: true });
     const all = await this.lentTools(toolsLentToClaude(req.allTools ?? req.tools));
     if (!sameToolNames(all, this.listed)) this.listed = all;
@@ -335,6 +348,7 @@ export class ClaudeAgentSession implements LiveSession {
       let planFile: string | undefined;
       for (;;) {
         const item = await this.inbox.next();
+        this.interruptIfStopped(item);
         if (item.kind === 'ended') {
           yield* translator.finish();
           yield this.endedError(item.error);
@@ -379,6 +393,9 @@ export class ClaudeAgentSession implements LiveSession {
             }
             yield event;
           }
+          // Whatever Claude sends says it is there, also what shows nothing in the chat (a command's progress, a helper's
+          // thoughts). Said last: nothing may come between a mode loosened elsewhere and setting it back.
+          yield { type: 'activity' };
           continue;
         }
         yield* this.handle(item, req, translator, mode);
@@ -395,6 +412,7 @@ export class ClaudeAgentSession implements LiveSession {
       }
     } finally {
       req.signal.removeEventListener('abort', interrupt);
+      this.stop = undefined;
       this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, LENT_AS));
       this.inTurn = false;
       this.dismissQueued();
@@ -562,6 +580,7 @@ export class ClaudeAgentSession implements LiveSession {
     this.send(text);
     for (;;) {
       const item = await this.inbox.next();
+      this.interruptIfStopped(item);
       if (item.kind === 'ended') return;
       if (item.kind !== 'message') {
         refuse(item);
@@ -573,6 +592,20 @@ export class ClaudeAgentSession implements LiveSession {
       }
       onMessage?.(item.message);
     }
+  }
+
+  /**
+   * Stop interrupts what Claude is doing at that moment: pressed before the person's message went out (Claude still
+   * starting, or reading the record of what it missed), it left that message to run with nothing to end it. So Claude
+   * is interrupted as it takes a message up after Stop. The message is still sent: as after any Stop, Claude knows
+   * what the person had asked. Not a wait of its own, so nothing comes between a mode loosened elsewhere and setting it back.
+   */
+  private interruptIfStopped(item: Item): void {
+    if (this.stop?.aborted && item.kind === 'message' && isInit(item.message)) this.interrupt();
+  }
+
+  private interrupt(): void {
+    void this.query.interrupt().catch(() => undefined);
   }
 
   /** Wait out the result of a turn whose reader stopped early, so it does not leak into this one. */

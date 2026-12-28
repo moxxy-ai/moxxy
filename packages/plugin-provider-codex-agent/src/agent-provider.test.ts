@@ -30,7 +30,7 @@ import { goalModePlugin } from '@moxxy/mode-goal';
 import { AgentSessionPool } from '@moxxy/agent-connection-kit';
 import { CODEX_AGENT_STARTER_MODEL, CodexAgentProvider, codexAgentModels } from './agent-provider.js';
 import { toolsLentToCodex, type CodexAgentSession } from './codex-session.js';
-import { FakeCodex, type CodexScene, type FakeCodexDefaults } from './fake-codex.testkit.js';
+import { FakeCodex, type CodexScene, type FakeCodexDefaults, type FakeCodexTurn } from './fake-codex.testkit.js';
 
 const sessions: Session[] = [];
 const pools: AgentSessionPool<CodexAgentSession>[] = [];
@@ -1614,5 +1614,57 @@ describe('work Codex leaves running when its turn ends', () => {
     expect(said(next)).toEqual(['4']);
     const shown = session.log.slice().filter((e) => e.type === 'tool_result' && e.ok && e.output === 'ok');
     expect(shown).toHaveLength(1);
+  });
+});
+
+describe('live signals while Codex works', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The stages and moments the chat is told of during one turn of `scene`. */
+  async function signalsOf(scene: CodexScene): Promise<Array<{ phase?: string; ts: number }>> {
+    const { session } = connect(scene);
+    const seen: Array<{ phase?: string; ts: number }> = [];
+    session.onTurnActivity((activity) => seen.push(activity));
+    await collectTurn(session, 'go');
+    return seen;
+  }
+
+  it('tell a lost connection from a request that failed, while Codex tries again by itself', async () => {
+    const retrying = (turn: FakeCodexTurn, codexErrorInfo: unknown, threadId = turn.threadId) =>
+      turn.server.notify('error', { threadId, turnId: turn.id, willRetry: true, error: { message: 'Reconnecting... 1/5', codexErrorInfo, additionalDetails: null } });
+
+    const phases = async (codexErrorInfo: unknown, threadId?: string) =>
+      (await signalsOf(async (turn) => {
+        retrying(turn, codexErrorInfo, threadId);
+        turn.say('done');
+      })).map((signal) => signal.phase);
+
+    expect(await phases({ responseStreamDisconnected: { httpStatusCode: null } })).toContain('reconnecting');
+    expect(await phases({ httpConnectionFailed: { httpStatusCode: null } })).toContain('reconnecting');
+    const failed = await phases({ responseStreamConnectionFailed: { httpStatusCode: 503 } });
+    expect(failed).toContain('retrying');
+    expect(failed).not.toContain('reconnecting');
+    expect(await phases('serverOverloaded')).toContain('retrying');
+    // A helper's own trouble is not the conversation's.
+    expect(await phases('serverOverloaded', 'helper-thread')).not.toContain('retrying');
+  });
+
+  it('come from everything Codex sends, also the output of a command still running', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+
+    const seen = await signalsOf(async (turn) => {
+      turn.started({ type: 'commandExecution', id: 'c1', command: 'pnpm test', cwd: '/work/app', status: 'inProgress' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      vi.setSystemTime(1_030_000);
+      turn.server.notify('item/commandExecution/outputDelta', { threadId: turn.threadId, turnId: turn.id, itemId: 'c1', delta: '.' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      vi.setSystemTime(1_060_000);
+      turn.completed({ type: 'commandExecution', id: 'c1', command: 'pnpm test', cwd: '/work/app', status: 'completed', aggregatedOutput: '.', exitCode: 0 });
+      turn.say('done');
+    });
+
+    expect(seen).toContainEqual(expect.objectContaining({ ts: 1_030_000 }));
   });
 });

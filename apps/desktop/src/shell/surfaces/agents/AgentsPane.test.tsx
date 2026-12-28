@@ -120,7 +120,7 @@ describe('AgentsPane', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Inspect files/ }));
     expect(screen.queryByText('Working…')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Listing \*\.txt/, expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: /Looking for \.txt files/, expanded: false }));
     act(() => seed(id, [helper('subagent_tool_call', { childSessionId: 'sub-1', name: 'Read', input: { path: 'notes.txt' } })]));
 
     expect(screen.getByRole('button', { name: /Reading notes\.txt/, expanded: true })).toBeInTheDocument();

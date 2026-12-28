@@ -285,6 +285,15 @@ export type {
   AgentApprovalRequest,
   AgentApprovalDecision,
 } from './provider.js';
+export {
+  ACTIVITY_HEARTBEAT_INTERVAL_MS,
+  createActivityReporter,
+  type ActivityReporter,
+  type ActivityReporterOptions,
+  type TurnActivity,
+  type TurnActivityPhase,
+  type TurnActivitySignal,
+} from './turn-activity.js';
 export { startingModel } from './starting-model.js';
 export {
   ACCOUNT_LIMIT_NEAR_PERCENT,
@@ -582,7 +591,7 @@ export {
   type Progress,
 } from './progress.js';
 export { openShortfall, shortfallNudge, shortfallOf, unfinishedStepCheckpoint, type Shortfall } from './shortfall.js';
-export { AGENT_CONDUCT, SELF_REFERENCE_NOTE, withAgentConduct } from './conduct.js';
+export { AGENT_CONDUCT, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, withAgentConduct } from './conduct.js';
 export {
   applyLazyTools,
   buildToolIndex,

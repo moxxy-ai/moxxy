@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import { createAnthropicClient } from './client.js';
 
 export type ValidationResult = { ok: true } | { ok: false; message: string };
 
@@ -52,7 +52,7 @@ function friendlyValidationError(err: unknown, key: string): string {
 }
 
 function defaultMaker(apiKey: string): { messages: { create: (args: Record<string, unknown>) => Promise<unknown> } } {
-  return new Anthropic({ apiKey }) as unknown as {
+  return createAnthropicClient({ apiKey }) as unknown as {
     messages: { create: (args: Record<string, unknown>) => Promise<unknown> };
   };
 }

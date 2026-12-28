@@ -19,6 +19,7 @@ import type {
   SessionInfo,
   GovernanceInfo,
   LLMProvider,
+  TurnActivity,
 } from '@moxxy/sdk';
 import { newSessionId, newTurnId } from './events/factory.js';
 import { runTurn as runTurnImpl } from './run-turn.js';
@@ -266,6 +267,7 @@ export class Session implements ClientSession, SessionRuntime {
     this.questions = new SessionQuestionsImpl({
       log: this.log, sessionId: this.id,
       saveShared: (name, value) => this.services.require<{ setShared(name: string, value: string): Promise<void> }>('vault').setShared(name, value),
+      onAsked: (turnId) => this.emitTurnActivity({ sessionId: this.id, turnId, ts: Date.now(), phase: 'waiting_approval' }),
     });
     if (opts.log) {
       this.questions.closeLeftOver().catch((err: unknown) => {
@@ -741,6 +743,7 @@ export class Session implements ClientSession, SessionRuntime {
   /** When the agent set itself to come back by itself, as it last said; like `runningWork`, gone with the process. */
   private scheduledWakeups: ReadonlyArray<AgentScheduledWakeup> = [];
   private readonly workListeners = new Set<() => void>();
+  private readonly activityListeners = new Set<(activity: TurnActivity) => void>();
   /** The agent's helpers between turns, by id, to name them in what they do later. */
   private readonly agentHelpers: SubagentNames = new Map();
 
@@ -795,6 +798,25 @@ export class Session implements ClientSession, SessionRuntime {
       stopCli();
       this.workListeners.delete(tell);
     };
+  }
+
+  /** Subscribe to ephemeral turn progress/heartbeat signals (never persisted to the event log). */
+  onTurnActivity(listener: (activity: TurnActivity) => void): () => void {
+    this.activityListeners.add(listener);
+    return () => {
+      this.activityListeners.delete(listener);
+    };
+  }
+
+  /** Broadcast an ephemeral turn progress/heartbeat signal to live subscribers. */
+  emitTurnActivity(activity: TurnActivity): void {
+    for (const listener of [...this.activityListeners]) {
+      try {
+        listener(activity);
+      } catch {
+        // Ephemeral status listeners must not interrupt the turn.
+      }
+    }
   }
 
   /**

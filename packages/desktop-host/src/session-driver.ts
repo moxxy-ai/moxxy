@@ -85,6 +85,14 @@ export class SessionDriver {
     });
     this.disposes.push(logUnsub);
 
+    // Forward ephemeral live turn activity / heartbeats (never written to the log).
+    if (typeof this.session.onTurnActivity === 'function') {
+      const activityUnsub = this.session.onTurnActivity((activity) => {
+        this.send('runner.turn.activity', { workspaceId, activity });
+      });
+      this.disposes.push(activityUnsub);
+    }
+
     // Forward registry-snapshot pushes (`info.changed`) so the renderer's
     // info-derived views (Settings tabs, mode badge, action catalog) refresh
     // when a provider/MCP/workflow/mode changes on the runner — including

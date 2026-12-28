@@ -27,6 +27,17 @@ function rawPcm16(n: number, value = 0.3): Uint8Array {
 
 const AUDIO = rawPcm16(240); // 240 @24k → 160 @16k after resample
 
+function joinPcm(...stretches: readonly Uint8Array[]): Uint8Array {
+  return Uint8Array.from(stretches.flatMap((stretch) => [...stretch]));
+}
+
+/** A silent room through a microphone that removes noise: its level goes up and
+ *  down, and now and then a tenth of a second is louder. */
+function quietRoom(seconds: number): Uint8Array {
+  const tenths = Array.from({ length: seconds * 10 }, (_, i) => (i % 30 === 29 ? 0.005 : i % 2 ? 0.0006 : 0.0002));
+  return joinPcm(...tenths.map((level) => rawPcm16(2_400, level)));
+}
+
 /** A fake host recording each transcribe request; returns a canned result. */
 function fakeHost(result: TranscribeResult = { text: 'hello world' }): {
   host: HostClientLike;
@@ -177,6 +188,49 @@ describe('LocalSttTranscriber.transcribe', () => {
     expect(out.text).toBe('padded');
   });
 
+  it('reads a recording longer than Whisper hears at once in pieces, losing none of it', async () => {
+    const { transcriber, host } = makeTranscriber();
+    const out = await transcriber.transcribe(rawPcm16(24_000 * 70), { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    const seconds = host.reqs.map((req) => req.samples.length / req.sampleRate);
+    expect(Math.max(...seconds)).toBeLessThanOrEqual(29.5);
+    expect(seconds.reduce((sum, part) => sum + part, 0)).toBeCloseTo(70, 0);
+    expect(out.text).toBe(host.reqs.map(() => 'hello world').join(' '));
+  });
+
+  it('does not play the model a long silence, which it would fill with words nobody said', async () => {
+    const { transcriber, host } = makeTranscriber();
+    const audio = new Uint8Array(24_000 * 2 * 75);
+    audio.set(rawPcm16(24_000 * 5));
+    const out = await transcriber.transcribe(audio, { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    expect(host.reqs.map((req) => Math.round(req.samples.length / req.sampleRate))).toEqual([6]);
+    expect(out.durationSec).toBeCloseTo(75, 0);
+  });
+
+  it('does not play the model a piece in which nobody speaks, for which it would make words up', async () => {
+    const { transcriber, host } = makeTranscriber();
+    const audio = joinPcm(rawPcm16(24_000 * 5), quietRoom(75));
+    const out = await transcriber.transcribe(audio, { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    expect(host.reqs).toHaveLength(1);
+    expect(host.reqs[0]!.samples[0]).toBeCloseTo(0.3, 2);
+    expect(out.text).toBe('hello world');
+  });
+
+  it('plays a piece with a single quiet word in it', async () => {
+    const { transcriber, host } = makeTranscriber();
+    const word = rawPcm16(24_000 * 0.3, 0.003);
+    const audio = joinPcm(rawPcm16(24_000 * 5), quietRoom(45), word, quietRoom(5));
+    await transcriber.transcribe(audio, { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    expect(host.reqs).toHaveLength(2);
+    expect(host.reqs[1]!.samples.filter((sample) => Math.abs(sample - 0.003) < 0.0002).length).toBeGreaterThan(4_000);
+  });
+
+  it('plays a recording without any speech whole: it may be a very weak microphone', async () => {
+    const { transcriber, host } = makeTranscriber();
+    await transcriber.transcribe(quietRoom(40), { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    const seconds = host.reqs.map((req) => req.samples.length / req.sampleRate);
+    expect(seconds.reduce((sum, part) => sum + part, 0)).toBeCloseTo(40, 0);
+  });
+
   it('shutdown tears down the host', async () => {
     const { transcriber, host } = makeTranscriber();
     await transcriber.transcribe(AUDIO, { mimeType: MOXXY_PCM16_24KHZ_MIME });
@@ -275,6 +329,21 @@ describe('local-parakeet', () => {
     expect(host.reqs).toHaveLength(2);
     expect(out.text).toBe('hello world hello world');
     expect(out.durationSec).toBeCloseTo(90, 0);
+  });
+
+  it('hears a long silence as it was recorded: only Whisper makes up words for it', async () => {
+    const { transcriber, host } = makeParakeet();
+    const audio = new Uint8Array(24_000 * 2 * 50);
+    audio.set(rawPcm16(24_000 * 5));
+    await transcriber.transcribe(audio, { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    expect(host.reqs.map((req) => Math.round(req.samples.length / req.sampleRate))).toEqual([50]);
+  });
+
+  it('hears a piece in which nobody speaks too', async () => {
+    const { transcriber, host } = makeParakeet();
+    const audio = joinPcm(rawPcm16(24_000 * 5), quietRoom(85));
+    await transcriber.transcribe(audio, { mimeType: MOXXY_PCM16_24KHZ_MIME });
+    expect(host.reqs).toHaveLength(2);
   });
 
   it('stops between pieces when the caller aborts', async () => {

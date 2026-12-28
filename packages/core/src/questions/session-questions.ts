@@ -38,6 +38,7 @@ export class SessionQuestionsImpl implements SessionQuestions {
     readonly log: EventLog;
     readonly sessionId: SessionId;
     readonly saveShared?: (name: string, value: string) => Promise<void>;
+    readonly onAsked?: (turnId: TurnId) => void;
   }) {}
 
   get surfaceCount(): number {
@@ -70,6 +71,7 @@ export class SessionQuestionsImpl implements SessionQuestions {
     this.waiting.add(questionId);
     try {
       await this.record(turnId, QUESTION_ASKED, { questionId, questions });
+      this.deps.onAsked?.(turnId);
       const settled = await outcome;
       if (settled.status === 'ready') return settled.value;
       // The asker closed it for a reason of its own (the agent went on), or the turn stopped.

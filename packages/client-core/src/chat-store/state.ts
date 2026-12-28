@@ -15,7 +15,7 @@
  */
 
 import type { MoxxyEvent, UserPromptAttachment } from '@moxxy/sdk';
-import { createRuntime, type ChatRuntime, type Extension } from '../chatModel.js';
+import { createRuntime, type ChatRuntime, type Extension, type LiveTurnActivity } from '../chatModel.js';
 import { EMPTY_USAGE, type UsageSnapshot } from './usage.js';
 
 /** One queued turn — the user hit Enter while a previous turn was in
@@ -38,6 +38,8 @@ export interface ChatSnapshot {
   readonly streamingCommentary?: boolean;
   /** Live reasoning/thinking preview for the active turn (empty when none). */
   readonly streamingReasoning: string;
+  /** Ephemeral live progress and heartbeat timestamps for the active turn. */
+  readonly liveActivity: LiveTurnActivity | null;
   readonly sending: boolean;
   readonly activeTurnId: string | null;
   readonly error: string | null;
@@ -97,6 +99,7 @@ export const EMPTY_SNAPSHOT: ChatSnapshot = Object.freeze({
   extensions: EMPTY_EXTENSIONS,
   streamingText: '',
   streamingReasoning: '',
+  liveActivity: null,
   sending: false,
   activeTurnId: null,
   error: null,
@@ -158,6 +161,7 @@ export function buildSnapshot(slot: Slot): ChatSnapshot {
     streamingText: rt.streamingText,
     streamingCommentary: rt.streamingCommentary,
     streamingReasoning: rt.streamingReasoning,
+    liveActivity: rt.liveActivity,
     sending: rt.sending,
     activeTurnId: rt.activeTurnId,
     error: rt.error,

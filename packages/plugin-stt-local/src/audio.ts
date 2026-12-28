@@ -222,19 +222,25 @@ function wavError(detail: string): MoxxyError {
 
 /** Pauses are looked for this far before the limit, in frames this long. */
 const CUT_SEARCH_SECONDS = 10;
-const CUT_FRAME_SECONDS = 0.1;
+const FRAME_SECONDS = 0.1;
+
+function frameLength(sampleRate: number): number {
+  return Math.max(1, Math.floor(FRAME_SECONDS * sampleRate));
+}
+
+/** The energy of the frame that ends at `end`. */
+function frameEnergy(samples: Float32Array, end: number, frame: number): number {
+  let sum = 0;
+  for (let i = end - frame; i < end; i += 1) sum += (samples[i] ?? 0) ** 2;
+  return sum;
+}
 
 /** The quietest moment between `from` and `to`; `to` itself when nothing is quieter. */
 function quietestCut(samples: Float32Array, from: number, to: number, frame: number): number {
-  const energy = (end: number): number => {
-    let sum = 0;
-    for (let i = end - frame; i < end; i += 1) sum += (samples[i] ?? 0) ** 2;
-    return sum;
-  };
   let cut = to;
-  let quietest = energy(to);
+  let quietest = frameEnergy(samples, to, frame);
   for (let end = to - frame; end - frame >= from; end -= frame) {
-    const current = energy(end);
+    const current = frameEnergy(samples, end, frame);
     if (current < quietest) {
       quietest = current;
       cut = end - Math.floor(frame / 2);
@@ -252,7 +258,7 @@ export function splitAtSilence(samples: Float32Array, sampleRate: number, maxSec
   const limit = Math.floor(maxSeconds * sampleRate);
   if (samples.length <= limit) return [samples];
   const search = Math.min(limit, Math.floor(CUT_SEARCH_SECONDS * sampleRate));
-  const frame = Math.max(1, Math.floor(CUT_FRAME_SECONDS * sampleRate));
+  const frame = frameLength(sampleRate);
   const parts: Float32Array[] = [];
   let start = 0;
   while (samples.length - start > limit) {
@@ -263,4 +269,74 @@ export function splitAtSilence(samples: Float32Array, sampleRate: number, maxSec
   }
   parts.push(samples.slice(start));
   return parts;
+}
+
+/** Silence sounds like the room does: at most twice as loud (6 dB)... */
+const SILENCE_OVER_ROOM = 2;
+/** ...and never louder than this (-50 dB of full scale). */
+const SILENCE_LEVEL = 0.003;
+/** The room is as loud as the quietest twentieth of the recording. */
+const ROOM_SHARE = 0.05;
+const LONG_SILENCE_SECONDS = 2;
+const KEPT_SILENCE_SECONDS = 1;
+
+/**
+ * Leave a second of every long silence. Silence is told by how loud the room is,
+ * not by how loud the speech is: next to a bang, or somebody close to the
+ * microphone, quiet speech would pass for silence and be lost.
+ */
+export function shortenSilence(samples: Float32Array, sampleRate: number): Float32Array {
+  const frame = frameLength(sampleRate);
+  const energies: number[] = [];
+  for (let end = frame; end <= samples.length; end += frame) energies.push(frameEnergy(samples, end, frame));
+  const room = [...energies].sort((a, b) => a - b)[Math.floor(energies.length * ROOM_SHARE)] ?? 0;
+  const limit = Math.min(SILENCE_LEVEL ** 2 * frame, room * SILENCE_OVER_ROOM ** 2);
+
+  const long = Math.round(LONG_SILENCE_SECONDS / FRAME_SECONDS);
+  const margin = Math.round(KEPT_SILENCE_SECONDS / 2 / FRAME_SECONDS);
+  const kept: Float32Array[] = [];
+  let from = 0;
+  let quietSince = 0;
+  for (let i = 0; i <= energies.length; i += 1) {
+    if (i < energies.length && energies[i]! <= limit) continue;
+    if (i - quietSince >= long) {
+      kept.push(samples.subarray(from, (quietSince + margin) * frame));
+      from = (i - margin) * frame;
+    }
+    quietSince = i + 1;
+  }
+  if (kept.length === 0) return samples;
+  kept.push(samples.subarray(from));
+  return joined(kept);
+}
+
+/** Speech is louder than this (-56 dB of full scale)... */
+const SPEECH_LEVEL = 0.0015;
+/** ...in 4 of 8 twentieths of a second. A click is over sooner, and a word such
+ *  as "stop" has a gap in it. */
+const SPEECH_FRAMES = 4;
+const WORD_FRAMES = 8;
+
+/** Whether anything in it lasts as long as a short word, a whispered one included. */
+export function hasSpeech(samples: Float32Array, sampleRate: number): boolean {
+  const frame = Math.max(1, Math.floor(sampleRate / 20));
+  const limit = SPEECH_LEVEL ** 2 * frame;
+  const loud: number[] = [];
+  for (let end = frame; end <= samples.length; end += frame) {
+    if (frameEnergy(samples, end, frame) <= limit) continue;
+    loud.push(end);
+    const first = loud[loud.length - SPEECH_FRAMES];
+    if (first !== undefined && end - first < WORD_FRAMES * frame) return true;
+  }
+  return false;
+}
+
+function joined(parts: readonly Float32Array[]): Float32Array {
+  const out = new Float32Array(parts.reduce((length, part) => length + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
 }

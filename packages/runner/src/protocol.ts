@@ -18,6 +18,7 @@ import type {
   SurfaceInputMessage,
   SurfaceSize,
   TranscriptionResult,
+  TurnActivity,
   UserPromptAttachment,
 } from '@moxxy/sdk';
 
@@ -218,7 +219,13 @@ import type {
  * a line as one without a picture. This bump sends every older desktop through
  * the installer, so the app it falls back to reads those files too.
  */
-export const RUNNER_PROTOCOL_VERSION = 38;
+/**
+ * v39: `turn.activity` broadcasts ephemeral live turn phase and heartbeat
+ * updates (`connecting` | `thinking` | `preparing_tool` | `searching` |
+ * `writing` | `waiting_approval` | `reconnecting` | `retrying`) without
+ * writing them to the session event log (additive).
+ */
+export const RUNNER_PROTOCOL_VERSION = 39;
 
 /**
  * Lowest client protocol version this build's CORE session protocol is
@@ -399,6 +406,11 @@ export const RunnerNotification = {
    * every turn of the session, so a client replaces what it showed (v23).
    */
   ComputerChanged: 'computer.changed',
+  /**
+   * Ephemeral live progress or liveness heartbeat for an in-flight turn (v39).
+   * Never persisted to the session event log.
+   */
+  TurnActivity: 'turn.activity',
 } as const;
 export type RunnerNotification = (typeof RunnerNotification)[keyof typeof RunnerNotification];
 
@@ -694,6 +706,9 @@ export interface InfoChangedNotification {
 }
 export interface ComputerChangedNotification {
   readonly turns: ReadonlyArray<ComputerControlSnapshot>;
+}
+export interface TurnActivityNotification {
+  readonly activity: TurnActivity;
 }
 export interface ReplayStartNotification {
   /** First seq this connection replays/streams; the mirror rebases to it. */

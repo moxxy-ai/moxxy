@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import type {
   LLMProvider,
   ModelDescriptor,
@@ -12,6 +12,7 @@ import { resolveProviderTools } from '@moxxy/sdk';
 type MessageStreamParams = Anthropic.Messages.MessageStreamParams;
 type MessageCountTokensParams = Anthropic.Messages.MessageCountTokensParams;
 import { toFriendlyError } from '@moxxy/sdk';
+import { createAnthropicClient, isCompatibleServer } from './client.js';
 import { anthropicEffort } from './effort.js';
 import type { AnthropicContentBlock } from './translate.js';
 import { toAnthropicMessages, toAnthropicTools } from './translate.js';
@@ -124,27 +125,13 @@ export class AnthropicProvider implements LLMProvider {
     } else {
       this.client =
         config.client ??
-        new Anthropic({
-          apiKey: config.apiKey ?? process.env.ANTHROPIC_API_KEY,
-          ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-        });
+        createAnthropicClient({ apiKey: config.apiKey ?? process.env.ANTHROPIC_API_KEY }, config.baseURL);
     }
   }
 
-  /**
-   * Build an Anthropic client in OAuth (bearer) mode. `apiKey: null` stops
-   * the SDK from falling back to `ANTHROPIC_API_KEY` and suppresses the
-   * `x-api-key` header (its `apiKeyAuth()` returns `{}` when apiKey is null),
-   * so only `Authorization: Bearer <token>` goes out, plus the beta header.
-   */
+  /** A client that sends only `Authorization: Bearer <token>`, plus the beta header. */
   private makeOauthClient(token: string): Anthropic {
-    const beta = this.oauth?.beta ?? [];
-    return new Anthropic({
-      apiKey: null,
-      authToken: token,
-      ...(beta.length > 0 ? { defaultHeaders: { 'anthropic-beta': beta.join(',') } } : {}),
-      ...(this.baseURL ? { baseURL: this.baseURL } : {}),
-    });
+    return createAnthropicClient({ oauthToken: token, beta: this.oauth?.beta ?? [] }, this.baseURL);
   }
 
   /** Proactively refresh the bearer token when it's within the skew window. */
@@ -271,15 +258,19 @@ export class AnthropicProvider implements LLMProvider {
     // NARROW cast: `messages`/`tools`/`systemParam` are our hand-rolled
     // Anthropic shapes (e.g. `media_type: string`) which the SDK narrows to
     // literal unions it can't see we never violate. The body is otherwise
-    // typed as the SDK's real `MessageStreamParams` — `model`/`max_tokens`/
-    // `temperature` are checked at compile time.
+    // typed as the SDK's real `MessageStreamParams` — `model`/`max_tokens` are
+    // checked at compile time.
     const requestBody: MessageStreamParams = {
       model,
       max_tokens: maxTokens,
       system: systemParam as MessageStreamParams['system'],
       messages: messages as MessageStreamParams['messages'],
       tools: requestTools as MessageStreamParams['tools'],
-      ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
+      // Anthropic answers 400 to any `temperature` since API version 2026-10-21;
+      // compatible servers still take it.
+      ...(req.temperature !== undefined && isCompatibleServer(this.baseURL)
+        ? { temperature: req.temperature }
+        : {}),
     };
 
     // Reasoning: on supported models (gated upstream by `supportsReasoning`),
@@ -412,6 +403,7 @@ export class AnthropicProvider implements LLMProvider {
                 ? { cacheCreationTokens: u.cache_creation_input_tokens }
                 : {}),
             };
+            yield { type: 'activity', phase: 'connecting' };
             break;
           }
           case 'content_block_start': {
@@ -427,9 +419,19 @@ export class AnthropicProvider implements LLMProvider {
             } else if (block && block.type === 'thinking') {
               if (typeof event.index === 'number') thinkingBlockIndices.add(event.index);
               pendingThinkingSig = '';
+              yield { type: 'activity', phase: 'thinking' };
             } else if (block && block.type === 'redacted_thinking') {
               // No readable text — replay the opaque blob verbatim on round-trip.
+              yield { type: 'activity', phase: 'thinking' };
               yield { type: 'reasoning_signature', redacted: true, ...(block.data ? { encrypted: block.data } : {}) };
+            } else if (block && block.type === 'text') {
+              yield { type: 'activity', phase: 'writing' };
+            } else if (block && block.type === 'server_tool_use') {
+              yield {
+                type: 'activity',
+                phase: block.name === 'web_search' ? 'searching' : 'preparing_tool',
+                ...(block.name ? { toolName: block.name } : {}),
+              };
             }
             break;
           }
@@ -438,7 +440,8 @@ export class AnthropicProvider implements LLMProvider {
             const delta = event.delta;
             if (!delta) break;
             if (delta.type === 'text_delta' && typeof delta.text === 'string') {
-              yield { type: 'text_delta', delta: delta.text };
+              if (delta.text) yield { type: 'text_delta', delta: delta.text };
+              else yield { type: 'activity', phase: 'writing' };
             } else if (delta.type === 'citations_delta') {
               const citation = delta.citation;
               const url = citation?.url;
@@ -448,7 +451,8 @@ export class AnthropicProvider implements LLMProvider {
                 yield { type: 'text_delta', delta: ` [${escapeMarkdownLabel(title)}](${url})` };
               }
             } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
-              yield { type: 'reasoning_delta', delta: delta.thinking };
+              if (delta.thinking) yield { type: 'reasoning_delta', delta: delta.thinking };
+              else yield { type: 'activity', phase: 'thinking' };
             } else if (delta.type === 'signature_delta' && typeof delta.signature === 'string') {
               pendingThinkingSig += delta.signature;
             } else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
@@ -655,7 +659,7 @@ interface AnthropicStreamEvent {
     };
   };
   content_block?: {
-    type: 'text' | 'tool_use' | 'thinking' | 'redacted_thinking';
+    type: 'text' | 'tool_use' | 'thinking' | 'redacted_thinking' | 'server_tool_use';
     id: string;
     name: string;
     /** redacted_thinking carries an opaque encrypted blob (no readable text). */

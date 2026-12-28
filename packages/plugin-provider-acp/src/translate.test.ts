@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { LentWorkingPictures } from '@moxxy/agent-connection-kit';
 import type { AcpSessionUpdate } from './protocol.js';
-import { AcpTurnTranslator } from './translate.js';
+import { AcpTurnTranslator, shownCall } from './translate.js';
 
 const started = (id: string, tool: string, rawInput: Record<string, unknown>): AcpSessionUpdate => ({
   sessionUpdate: 'tool_call',
@@ -22,6 +22,16 @@ const finished = (id: string, output: string, metadata: Record<string, unknown>,
   status: 'completed',
   content: [{ type: 'content', content: { type: 'text', text: output } }, ...content],
   rawOutput: { output, metadata },
+});
+
+describe('the file tools of OpenCode 2, which call the file `path`', () => {
+  it.each([
+    ['read', 'read', { path: 'src/price.js' }, { name: 'Read', input: { file_path: 'src/price.js' } }],
+    ['write', 'edit', { path: 'notes.txt', content: 'hi' }, { name: 'Write', input: { file_path: 'notes.txt', content: 'hi' } }],
+    ['edit', 'edit', { path: 'notes.txt', oldString: 'hi', newString: 'hello' }, { name: 'Edit', input: { file_path: 'notes.txt', old_string: 'hi', new_string: 'hello' } }],
+  ] as const)('names the file of a %s', (tool, kind, input, shown) => {
+    expect(shownCall(tool, kind, input)).toEqual(shown);
+  });
 });
 
 describe("OpenCode's file changes", () => {
@@ -349,4 +359,46 @@ it('routes the actual Antigravity file request through the Write policy', () => 
   const t = new AcpTurnTranslator('mcp_moxxy_');
   const { call } = t.callFor({ toolCallId: 'w', title: 'File denied.txt', kind: 'edit', rawInput: { Content: 'TEST', Path: 'denied.txt' } });
   expect(call).toEqual({ name: 'Write', input: { file_path: 'denied.txt', content: 'TEST' } });
+});
+
+describe('ACP ephemeral activity signals', () => {
+  it('signals tool preparation on pending tool calls and thinking on empty thought chunks without emitting premature tool_call events', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+
+    expect(
+      t.update({ sessionUpdate: 'tool_call', toolCallId: 'p1', title: 'write', kind: 'edit', status: 'pending', rawInput: {} }),
+    ).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Write' }]);
+    expect(
+      t.update({ sessionUpdate: 'tool_call', toolCallId: 'p2', title: 'websearch', kind: 'search', status: 'pending', rawInput: {} }),
+    ).toEqual([{ type: 'activity', phase: 'searching', toolName: 'web_search' }]);
+    expect(
+      t.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '' } }),
+    ).toEqual([{ type: 'activity', phase: 'thinking' }]);
+    expect(
+      t.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'non_text' } }),
+    ).toEqual([{ type: 'activity', phase: 'thinking' }]);
+    // Pending tool still emits its real tool_call once in_progress arrives with arguments.
+    expect(
+      t.update({ sessionUpdate: 'tool_call_update', toolCallId: 'p1', status: 'in_progress', rawInput: { filePath: '/repo/a.ts', content: 'x' } }),
+    ).toEqual([{ type: 'tool_call', callId: 'p1', name: 'Write', input: { file_path: '/repo/a.ts', content: 'x' } }]);
+  });
+
+  it('names a search of the files by its tool: only a web search is one of the web', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    const pending = (title: string) => t.update({ sessionUpdate: 'tool_call', toolCallId: title, title, kind: 'search', status: 'pending', rawInput: {} });
+
+    expect(pending('grep')).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Grep' }]);
+    expect(pending('glob')).toEqual([{ type: 'activity', phase: 'preparing_tool', toolName: 'Glob' }]);
+  });
+
+  it('says OpenCode tries a request again, and tells a lost connection from a failed request', () => {
+    const t = new AcpTurnTranslator('moxxy_', '/repo');
+    const retry = (value: unknown) => t.update({ sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': value } });
+    const failure = (type: string) => ({ attempt: 2, nextRetryAt: '2026-12-23T03:21:54.863Z', error: { type, message: 'it failed' } });
+
+    expect(retry(failure('provider.transport'))).toEqual([{ type: 'activity', phase: 'reconnecting' }]);
+    expect(retry(failure('provider.rate_limit'))).toEqual([{ type: 'activity', phase: 'retrying' }]);
+    // OpenCode clears the note as each attempt starts: nothing has come back yet.
+    expect(retry(null)).toEqual([]);
+  });
 });

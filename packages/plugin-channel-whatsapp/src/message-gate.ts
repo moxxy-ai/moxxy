@@ -17,8 +17,9 @@ import type { WaInboundMessage } from './socket.js';
  *  4. drop `fromMe` messages outside the owner's self-chat ("Note to Self"):
  *     those are the owner talking to OTHER people from their phone — the bot
  *     must never treat someone's private conversation as a prompt.
- *  5. allow-list by normalized JID: the owner's self-chat is allowed by
- *     default (seeded by the channel); everything else must be explicitly
+ *  5. allow-list by normalized JID, either the chat's id or the phone number
+ *     behind a sender's LID: the owner's self-chat is allowed by default
+ *     (seeded by the channel); everything else must be explicitly
  *     allow-listed. Unauthorized senders are dropped SILENTLY — replying would
  *     both leak the bot's existence and look like spam (ban risk).
  */
@@ -30,6 +31,7 @@ export const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 
 const keySchema = z.object({
   remoteJid: z.string().min(1).max(256),
+  remoteJidAlt: z.string().max(256).nullish(),
   fromMe: z.boolean().nullish(),
   id: z.string().min(1).max(256).nullish(),
 });
@@ -53,9 +55,9 @@ export type GateVerdict =
     };
 
 export interface GateState {
-  /** The linked account's own normalized JID (null until the socket opens). */
-  readonly ownJid: string | null;
-  /** Normalized JIDs allowed to drive the session (includes ownJid). */
+  /** The linked account's own normalized ids, number and LID (empty until known). */
+  readonly ownJids: ReadonlySet<string>;
+  /** Normalized JIDs allowed to drive the session (includes the owner's number). */
   readonly allowedJids: ReadonlySet<string>;
   /** Message ids of THIS client's own recent sends (echo/loop protection). */
   readonly isOwnSend: (messageId: string) => boolean;
@@ -70,7 +72,7 @@ export function gateInboundMessage(
 
   const key = keySchema.safeParse(raw?.key ?? {});
   if (!key.success) return drop('invalid message key shape');
-  const { remoteJid, fromMe, id } = key.data;
+  const { remoteJid, remoteJidAlt, fromMe, id } = key.data;
   if (remoteJid === 'status@broadcast') return drop('status broadcast');
 
   const jid = normalizeJid(remoteJid);
@@ -80,11 +82,16 @@ export function gateInboundMessage(
 
   if (fromMe) {
     // Same-account messages: only the owner's self-chat is a prompt surface.
-    if (state.ownJid == null || jid !== state.ownJid) {
-      return drop('own message in a foreign chat');
+    // Never look at remoteJidAlt here: it names the sender, so in a chat with
+    // somebody else it is the OWNER and would let a private message through.
+    if (!state.ownJids.has(jid)) return drop('own message in a foreign chat');
+  } else {
+    // The allow-list holds phone numbers; a LID-addressed sender carries theirs
+    // in remoteJidAlt.
+    const altJid = normalizeJid(remoteJidAlt);
+    if (!state.allowedJids.has(jid) && (altJid == null || !state.allowedJids.has(altJid))) {
+      return drop('sender not allow-listed');
     }
-  } else if (!state.allowedJids.has(jid)) {
-    return drop('sender not allow-listed');
   }
 
   const content = unwrapMessageContent(raw?.message ?? null);

@@ -13,7 +13,7 @@ import { __setApiOverride } from './transport.js';
 import { connectionStore } from './useConnection.js';
 import { chatStore } from './chatStore.js';
 import { createIpcPersistence } from './chatPersistence.js';
-import { useChat } from './useChat.js';
+import { ChatStoreBridge, useChat } from './useChat.js';
 
 let wsSeq = 0;
 function ws(): string {
@@ -247,5 +247,60 @@ describe('useChat history backfill on runner connect', () => {
       'e-hi',
       'e-arrived while offline',
     ]);
+  });
+
+  it('routes runner.turn.activity notifications through ChatStoreBridge into useChat().liveActivity', async () => {
+    const id = ws();
+    const handlers = new Map<string, Set<(payload: unknown) => void>>();
+    const emit = (channel: string, payload: unknown): void => {
+      for (const fn of handlers.get(channel) ?? []) fn(payload);
+    };
+    const invoke = (async (cmd: string) => {
+      if (cmd === 'chat.loadHistory') return { events: [], prevCursor: null };
+      if (cmd === 'session.activeTurn') return { turnId: null };
+      return undefined;
+    }) as unknown as MoxxyApi['invoke'];
+    const subscribe = ((channel: string, fn: (payload: unknown) => void) => {
+      let set = handlers.get(channel);
+      if (!set) {
+        set = new Set();
+        handlers.set(channel, set);
+      }
+      set.add(fn);
+      return () => set.delete(fn);
+    }) as unknown as MoxxyApi['subscribe'];
+
+    __setApiOverride({ invoke, subscribe });
+    const bridge = renderHook(() => ChatStoreBridge());
+    const { result } = renderHook(() => useChat(id));
+
+    await waitFor(() => expect(handlers.has('runner.turn.activity')).toBe(true));
+
+    act(() => {
+      emit('runner.turn.started', { workspaceId: id, turnId: 'T-bridge', visibility: 'foreground' });
+      emit('runner.turn.activity', {
+        workspaceId: id,
+        activity: {
+          sessionId: 'S',
+          turnId: 'T-bridge',
+          ts: Date.now() + 2_000,
+          phase: 'preparing_tool',
+          toolName: 'Write',
+        },
+      });
+    });
+
+    expect(result.current.liveActivity).toMatchObject({
+      turnId: 'T-bridge',
+      phase: 'preparing_tool',
+      toolName: 'Write',
+    });
+
+    act(() => {
+      emit('runner.turn.complete', { workspaceId: id, turnId: 'T-bridge', error: null });
+    });
+
+    expect(result.current.liveActivity).toBeNull();
+    bridge.unmount();
   });
 });

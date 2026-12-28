@@ -1,5 +1,32 @@
 # @moxxy/plugin-cli
 
+## 0.54.1
+
+### Patch Changes
+
+- Updated dependencies [a82e594]
+  - @moxxy/sdk@0.54.1
+  - @moxxy/channel-kit@0.54.1
+  - @moxxy/chat-model@0.5.23
+  - @moxxy/config@0.54.1
+  - @moxxy/core@0.54.1
+  - @moxxy/plugin-mcp@0.54.1
+  - @moxxy/plugin-plugins-admin@0.54.1
+
+## 0.54.0
+
+### Patch Changes
+
+- Updated dependencies [f5af1a3]
+- Updated dependencies [8210cb3]
+  - @moxxy/sdk@0.54.0
+  - @moxxy/channel-kit@0.54.0
+  - @moxxy/chat-model@0.5.22
+  - @moxxy/config@0.54.0
+  - @moxxy/core@0.54.0
+  - @moxxy/plugin-mcp@0.54.0
+  - @moxxy/plugin-plugins-admin@0.54.0
+
 ## 0.53.1
 
 ### Patch Changes

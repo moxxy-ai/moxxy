@@ -30,10 +30,12 @@ import type {
   PermissionMode,
   ModeBadge,
   SessionInfo,
+  TurnActivity,
+  TurnActivityPhase,
   UserPromptAttachment,
 } from '@moxxy/sdk';
 
-export type { ApprovalRequest, ApprovalOption, PermissionMode, ModeBadge, UserPromptAttachment };
+export type { ApprovalRequest, ApprovalOption, PermissionMode, ModeBadge, TurnActivity, TurnActivityPhase, UserPromptAttachment };
 export type { SessionInfo };
 
 // `validateIpcInput` / `ipcInputSchemas` are exposed via the

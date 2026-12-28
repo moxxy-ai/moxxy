@@ -88,6 +88,54 @@ describe('an agent connection turn', () => {
     expect(events).toContainEqual(expect.objectContaining({ type: 'provider_response', inputTokens: 10, outputTokens: 5 }));
   });
 
+  it('opens a new request where the agent writes its answer again after a failed one', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'activity', phase: 'retrying' };
+      yield { type: 'text_delta', delta: 'The old ' };
+      yield { type: 'activity', phase: 'reconnecting' };
+      yield { type: 'activity', phase: 'reconnecting' };
+      yield { type: 'text_delta', delta: 'The new ' };
+      yield { type: 'text_delta', delta: 'answer.' };
+      yield { type: 'message', text: 'The new answer.', stopReason: 'tool_use' };
+      yield { type: 'activity', phase: 'retrying' };
+      yield { type: 'text_delta', delta: 'Done.' };
+      yield { type: 'message', text: 'Done.' };
+    });
+    const session = sessionWith(provider);
+
+    const events = await collectTurn(session, 'Tell me');
+
+    // Only where words were thrown away: a retry before any words, or after a finished message, writes nothing again.
+    expect(types(events).filter((type) => ['provider_request', 'assistant_chunk', 'assistant_message'].includes(type))).toEqual([
+      'provider_request',
+      'assistant_chunk',
+      'provider_request',
+      'assistant_chunk',
+      'assistant_chunk',
+      'assistant_message',
+      'assistant_chunk',
+      'assistant_message',
+    ]);
+    await session.close();
+  });
+
+  it('sets the words of a failed request aside also when the agent goes on with a tool instead', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'text_delta', delta: 'The old ' };
+      yield { type: 'activity', phase: 'retrying' };
+      yield { type: 'tool_call', callId: 'c1', name: 'Read', input: { file_path: 'a.ts' } };
+      yield { type: 'tool_result', callId: 'c1', ok: true, output: 'ok' };
+      yield { type: 'message', text: 'Done.' };
+    });
+    const session = sessionWith(provider);
+
+    const events = types(await collectTurn(session, 'Tell me'));
+
+    expect(events.lastIndexOf('provider_request')).toBeGreaterThan(events.indexOf('assistant_chunk'));
+    expect(events.lastIndexOf('provider_request')).toBeLessThan(events.indexOf('tool_call_requested'));
+    await session.close();
+  });
+
   it('hands fast mode to the agent, which runs it on its own faster tier', async () => {
     const provider = new FakeAgentProvider(async function* () {
       yield { type: 'message', text: 'ok' };

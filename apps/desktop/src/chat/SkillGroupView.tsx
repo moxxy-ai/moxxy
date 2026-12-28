@@ -11,7 +11,7 @@ import {
 import { isFileDiffDisplay, type FileDiffDisplay } from '@moxxy/sdk/tool-display';
 import type { IconName } from '@moxxy/desktop-ui';
 import type { ToolIcon } from '@moxxy/sdk';
-import { currentToolActivity } from './current-tool-activity';
+import { stepWords } from './step-words/step-words';
 import { ActivityRow } from './ActivityRow';
 import { AnsweredQuestionBlock } from './blocks/AnsweredQuestionBlock';
 import { FileDiffBlock } from './blocks/FileDiffBlock';
@@ -113,7 +113,7 @@ export function iconForTool(name: string, declared?: ToolIcon): IconName {
 export function toolActivityLabel(tool: Pick<ToolRowData, 'name' | 'input' | 'outcome'>): string {
   if (statusOf(tool.outcome) === 'error') return tool.name;
   return tool.outcome === null
-    ? currentToolActivity(tool.name, tool.input)
+    ? stepWords(tool.name, tool.input).now
     : formatToolActivity(tool.name, tool.input, false);
 }
 
@@ -198,7 +198,7 @@ export function SkillGroupView({ scope }: { readonly scope: SkillScope }): JSX.E
   return (
     <div className="activity-block" data-testid="block-skill" data-status={status}>
       <ActivityRow
-        label={current ? currentToolActivity(current.name, current.input) : label}
+        label={current ? stepWords(current.name, current.input).now : label}
         detailMeta={meta}
         active={running}
         open={open}

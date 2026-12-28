@@ -31,6 +31,7 @@ import type {
   ToolsClientView,
   TranscribersClientView,
   SynthesizersClientView,
+  TurnActivity,
   TurnId,
 } from '@moxxy/sdk';
 import { sleepWithAbort } from '@moxxy/sdk';
@@ -77,6 +78,7 @@ import {
   type SessionStopBackgroundWorkResult,
   type SurfaceDataNotification,
   type SurfaceListResult,
+  type TurnActivityNotification,
   type TurnCompleteNotification,
 } from './protocol.js';
 
@@ -232,6 +234,8 @@ export class RemoteSession implements ClientSession {
   private readonly resetListeners = new Set<() => void>();
   /** Subscribers to `surface.data` frames (see {@link onSurfaceData}). */
   private readonly surfaceDataListeners = new Set<(data: SurfaceDataMessage) => void>();
+  /** Subscribers to `turn.activity` ephemeral frames (see {@link onTurnActivity}). */
+  private readonly activityListeners = new Set<(activity: TurnActivity) => void>();
   /**
    * The protocol version the SERVER reported at attach. Defaults to our own
    * version until the handshake resolves. Version-specific client methods (the
@@ -282,6 +286,16 @@ export class RemoteSession implements ClientSession {
       for (const fn of this.surfaceDataListeners) {
         try {
           fn(data);
+        } catch {
+          /* ignore */
+        }
+      }
+    });
+    this.peer.on(RunnerNotification.TurnActivity, (params) => {
+      const { activity } = params as TurnActivityNotification;
+      for (const fn of this.activityListeners) {
+        try {
+          fn(activity);
         } catch {
           /* ignore */
         }
@@ -598,6 +612,12 @@ export class RemoteSession implements ClientSession {
   onSurfaceData(fn: (data: SurfaceDataMessage) => void): () => void {
     this.surfaceDataListeners.add(fn);
     return () => this.surfaceDataListeners.delete(fn);
+  }
+
+  /** Subscribe to ephemeral `turn.activity` progress and heartbeat frames (v39). */
+  onTurnActivity(fn: (activity: TurnActivity) => void): () => void {
+    this.activityListeners.add(fn);
+    return () => this.activityListeners.delete(fn);
   }
 
   /** Available surface kinds + availability. Empty when no surface plugin is

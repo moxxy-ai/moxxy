@@ -88,6 +88,9 @@ export function MiniText({
               streamingText={transcript.streamingText}
               streamingCommentary={transcript.streamingCommentary}
               streamingReasoning={transcript.streamingReasoning}
+              liveActivity={transcript.liveActivity}
+              waitingForApproval={ask !== null || transcript.waitingForApproval}
+              connectionPhase={transcript.connectionPhase}
               sending={transcript.sending}
               workspaceId={workspaceId ?? undefined}
               hasOlder={transcript.hasOlder}

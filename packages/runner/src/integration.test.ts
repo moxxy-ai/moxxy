@@ -2367,3 +2367,54 @@ function assertQuestions(remote: RemoteSession) {
   if (!questions) throw new Error('RemoteSession has no questions slice');
   return questions;
 }
+
+describe('ephemeral turn activity streaming', () => {
+  it('streams live turn.activity notifications to clients without persisting them to the session log', async () => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'activity', phase: 'thinking' };
+      yield { type: 'activity', phase: 'preparing_tool', toolName: 'Write' };
+      yield { type: 'text_delta', delta: 'All set.' };
+      yield { type: 'message', text: 'All set.', stopReason: 'end_turn' };
+    }, 'fake-activity-agent');
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'moxxy-activity-log-'));
+    const socketPath = tmpSocket();
+    const session = new Session({ cwd: process.cwd(), logger: silentLogger, permissionResolver: autoAllowResolver });
+    session.pluginHost.registerStatic(
+      definePlugin({
+        name: 'runner-activity-provider',
+        providers: [defineProvider({ name: provider.name, models: [...provider.models], createClient: () => provider })],
+      }),
+    );
+    session.providers.setActive(provider.name);
+    session.pluginHost.registerStatic(defaultModePlugin);
+    const persistence = new SessionPersistence({ sessionId: session.id, cwd: session.cwd, dir, logger: silentLogger });
+    const detachPersistence = persistence.attach(session.log);
+    const server = await startRunnerServer(session, { socketPath });
+    servers.push(server);
+
+    try {
+      const remote = await attach(socketPath, 'desktop');
+      const seen: Array<{ phase?: string; toolName?: string; turnId: string; ts: number }> = [];
+      const off = remote.onTurnActivity((activity) => seen.push(activity));
+
+      try {
+        for await (const _event of remote.runTurn('do work')) void _event;
+        await waitFor(() => seen.some((a) => a.phase === 'writing'));
+      } finally {
+        off();
+      }
+      expect(seen.map((a) => a.phase)).toEqual(expect.arrayContaining(['connecting', 'thinking', 'preparing_tool', 'writing']));
+      expect(seen.find((a) => a.phase === 'preparing_tool')).toMatchObject({ toolName: 'Write' });
+
+      // Durable session log stays completely clean of ephemeral activity entries.
+      await persistence.settleWrites();
+      await persistence.flush();
+      const restored = await restoreSessionEvents(session.id, dir, silentLogger);
+      expect(restored.every((e) => (e.type as string) !== 'activity')).toBe(true);
+      expect(session.log.slice().every((e) => (e.type as string) !== 'activity')).toBe(true);
+    } finally {
+      detachPersistence();
+      await removeDir(dir);
+    }
+  });
+});

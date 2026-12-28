@@ -7,6 +7,11 @@
 
 export type ClaudePermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan' | 'dontAsk' | 'auto';
 export type ClaudeEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type ClaudeThinkingDisplay = 'summarized' | 'omitted';
+export type ClaudeThinkingConfig =
+  | { readonly type: 'adaptive'; readonly display?: ClaudeThinkingDisplay }
+  | { readonly type: 'enabled'; readonly budgetTokens?: number; readonly display?: ClaudeThinkingDisplay }
+  | { readonly type: 'disabled' };
 
 export interface ClaudeContentBlockText {
   readonly type: 'text';
@@ -86,7 +91,13 @@ export type ClaudeMessage =
       readonly permissionMode?: ClaudePermissionMode;
       readonly model?: string;
     }
-  | { readonly type: 'system'; readonly subtype: string; readonly session_id?: string }
+  | {
+      readonly type: 'system';
+      readonly subtype: string;
+      readonly session_id?: string;
+      /** On `api_retry`: what the failed request answered; `null` when it never reached the API. */
+      readonly error_status?: number | null;
+    }
   | {
       readonly type: 'assistant';
       /** `usage` is that of the one API call the message came from. */
@@ -109,8 +120,16 @@ export type ClaudeMessage =
       readonly type: 'stream_event';
       readonly event: {
         readonly type: string;
+        readonly index?: number;
+        readonly content_block?: { readonly type?: string; readonly id?: string; readonly name?: string };
         /** A block's delta (`type` set), or a reply's (`message_delta`): how the reply stopped. */
-        readonly delta?: { readonly type?: string; readonly text?: string; readonly thinking?: string; readonly stop_reason?: string | null };
+        readonly delta?: {
+          readonly type?: string;
+          readonly text?: string;
+          readonly thinking?: string;
+          readonly partial_json?: string;
+          readonly stop_reason?: string | null;
+        };
       };
       readonly parent_tool_use_id: string | null;
     }
@@ -192,6 +211,7 @@ export interface ClaudeQueryOptions {
   readonly cwd: string;
   readonly model?: string;
   readonly effort?: ClaudeEffort;
+  readonly thinking?: ClaudeThinkingConfig;
   /** The Claude Code preset for agent turns; a plain prompt for one-off text calls. */
   readonly systemPrompt: { readonly type: 'preset'; readonly preset: 'claude_code' } | string;
   readonly pathToClaudeCodeExecutable?: string;

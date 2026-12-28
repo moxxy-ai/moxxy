@@ -1,5 +1,27 @@
 # @moxxy/plugin-tts-local
 
+## 0.54.1
+
+### Patch Changes
+
+- 7e6fc7b: Better dictation with Whisper turbo on this computer, for long recordings and long pauses.
+
+  - It lost whatever came after the first 30 seconds, and the last words of a short sentence spoken fast in languages such as Polish, Ukrainian or Hindi.
+  - It no longer has to listen to long quiet pauses, also at the end of a recording, so it is less likely to add or repeat words there.
+
+- Updated dependencies [a82e594]
+  - @moxxy/sdk@0.54.1
+  - @moxxy/chat-model@0.5.23
+
+## 0.54.0
+
+### Patch Changes
+
+- Updated dependencies [f5af1a3]
+- Updated dependencies [8210cb3]
+  - @moxxy/sdk@0.54.0
+  - @moxxy/chat-model@0.5.22
+
 ## 0.53.1
 
 ### Patch Changes
