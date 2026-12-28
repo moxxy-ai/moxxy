@@ -33,6 +33,31 @@ describe('ImagePreviewModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the small copy in the shape of the whole image until that is there', async () => {
+    render(
+      <ImagePreviewModal
+        image={{ name: 'shot.png', src: 'whole.png', small: { src: 'small.jpg', whole: { width: 3840, height: 2160 } } }}
+        onClose={() => undefined}
+      />,
+    );
+    const image = screen.getByAltText('shot.png');
+    expect(image).toHaveAttribute('src', 'whole.png');
+    expect(image).toHaveStyle({ aspectRatio: '3840 / 2160' });
+    expect(image.style.backgroundImage).toContain('small.jpg');
+
+    // The test DOM decodes nothing; the browser answers once the image can be painted.
+    Object.defineProperty(image, 'decode', { value: () => Promise.resolve() });
+    fireEvent.load(image);
+    await waitFor(() => expect(image.style.backgroundImage).toBe(''));
+  });
+
+  it('tells its owner when the image cannot be shown', () => {
+    const onBroken = vi.fn();
+    render(<ImagePreviewModal image={{ name: 'gone.png', src: 'gone.png' }} onClose={() => undefined} onBroken={onBroken} />);
+    fireEvent.error(screen.getByAltText('gone.png'));
+    expect(onBroken).toHaveBeenCalledTimes(1);
+  });
+
   it('closes from the backdrop and close button', () => {
     const onClose = vi.fn();
     render(

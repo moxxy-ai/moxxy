@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { __clearChatMediaThumbnails, __setApiOverride } from '@moxxy/client-core';
+import { __forgetChatMedia, __setApiOverride } from '@moxxy/client-core';
 import type { ChatMediaItem, MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { MediaPane } from './MediaPane';
 
-const PNG_1x1 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const WHOLE = 'moxxy-app://chat-media/w1/whole/';
+const SMALL = 'moxxy-app://chat-media/w1/small/';
 const OCT = new Date(`${new Date().getFullYear()}-10-10T10:00:00`).getTime();
 
 const ITEMS: ChatMediaItem[] = [
@@ -19,6 +19,8 @@ const ITEMS: ChatMediaItem[] = [
     mediaType: 'image/png',
     name: null,
     bytes: 70,
+    src: `${WHOLE}shot`,
+    thumbnail: { src: `${SMALL}shot.jpg`, whole: { width: 3840, height: 2160 } },
   },
   {
     kind: 'image',
@@ -30,6 +32,8 @@ const ITEMS: ChatMediaItem[] = [
     mediaType: 'image/png',
     name: 'poster.png',
     bytes: 70,
+    src: `${WHOLE}poster`,
+    thumbnail: { src: `${SMALL}poster.jpg`, whole: { width: 3840, height: 2160 } },
   },
   {
     kind: 'link',
@@ -72,10 +76,8 @@ function host(items: ReadonlyArray<ChatMediaItem> = ITEMS) {
     switch (command) {
       case 'chat.media':
         return { items };
-      case 'chat.mediaThumbnail':
-        return { mediaType: 'image/png', base64: PNG_1x1 };
-      case 'chat.readMediaImage':
-        return { mediaType: 'image/png', data: PNG_1x1, total: PNG_1x1.length };
+      case 'chat.saveMediaThumbnail':
+        return { thumbnail: { src: `${SMALL}drawn.jpg`, whole: { width: 9, height: 9 } }, repeats: false };
       case 'chat.openMediaFile':
         return { opened: 'app' };
       default:
@@ -91,7 +93,8 @@ function host(items: ReadonlyArray<ChatMediaItem> = ITEMS) {
 
 afterEach(() => {
   __setApiOverride(null);
-  __clearChatMediaThumbnails();
+  __forgetChatMedia();
+  vi.unstubAllGlobals();
 });
 
 describe('MediaPane', () => {
@@ -101,13 +104,45 @@ describe('MediaPane', () => {
     const grid = await screen.findByRole('list', { name: 'October' });
     const tiles = within(grid).getAllByRole('button');
     expect(tiles).toHaveLength(2);
-    await waitFor(() =>
-      expect(within(tiles[1] as HTMLElement).getByRole('img')).toHaveAttribute(
-        'src',
-        `data:image/png;base64,${PNG_1x1}`,
-      ),
-    );
+    expect(within(tiles[1] as HTMLElement).getByRole('img')).toHaveAttribute('src', `${SMALL}poster.jpg`);
     expect(within(tiles[0] as HTMLElement).getByLabelText('From the agent')).toBeInTheDocument();
+  });
+
+  it('lists an image with no thumbnail at once, and draws one for it', async () => {
+    /** Stands in for the browser's worker, which the test DOM does not have. */
+    const asked: string[] = [];
+    let answer: () => void = () => undefined;
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage: ((event: { data: unknown }) => void) | null = null;
+        postMessage({ id, src }: { id: number; src: string }): void {
+          asked.push(src);
+          const drawing = { whole: { width: 9, height: 9 }, mediaType: 'image/jpeg', base64: 'AAAA' };
+          answer = () => this.onmessage?.({ data: { id, drawing } });
+        }
+        terminate(): void {}
+      },
+    );
+    const [shot] = ITEMS;
+    if (shot?.kind !== 'image') throw new Error('the first item is an image');
+    host([{ ...shot, src: `${WHOLE}new`, thumbnail: null }]);
+    render(<MediaPane workspaceId="w1" />);
+    const tile = within(await screen.findByRole('list', { name: 'October' })).getByRole('button');
+    await waitFor(() => expect(asked).toEqual([`${WHOLE}new`]));
+    expect(within(tile).queryByRole('img')).toBeNull();
+    answer();
+    await waitFor(() => expect(within(tile).getByRole('img')).toHaveAttribute('src', `${SMALL}drawn.jpg`));
+  });
+
+  it('draws the image itself when its thumbnail is gone, and an icon when that is gone too', async () => {
+    host();
+    render(<MediaPane workspaceId="w1" />);
+    const [tile] = within(await screen.findByRole('list', { name: 'October' })).getAllByRole('button');
+    fireEvent.error(within(tile as HTMLElement).getByRole('img'));
+    expect(within(tile as HTMLElement).getByRole('img')).toHaveAttribute('src', `${WHOLE}shot`);
+    fireEvent.error(within(tile as HTMLElement).getByRole('img'));
+    expect(within(tile as HTMLElement).queryByRole('img')).toBeNull();
   });
 
   it('opens an image in the preview, where it steps to the next', async () => {
@@ -115,10 +150,20 @@ describe('MediaPane', () => {
     render(<MediaPane workspaceId="w1" />);
     const grid = await screen.findByRole('list', { name: 'October' });
     fireEvent.click(within(grid).getAllByRole('button')[0] as HTMLElement);
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('img')).toHaveAttribute('src', `${WHOLE}shot`);
     expect(screen.getByText('1 of 2')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next image' }));
     expect(await screen.findByText('2 of 2')).toBeInTheDocument();
+  });
+
+  it('closes the preview and says so when the image is no longer there', async () => {
+    host();
+    render(<MediaPane workspaceId="w1" />);
+    fireEvent.click(within(await screen.findByRole('list', { name: 'October' })).getAllByRole('button')[0] as HTMLElement);
+    fireEvent.error(within(await screen.findByRole('dialog')).getByRole('img'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Cannot open this image. The file is unavailable.');
   });
 
   it("shows only the person's images, or the agent's", async () => {

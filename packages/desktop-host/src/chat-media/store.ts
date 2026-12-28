@@ -6,56 +6,47 @@
  * The log stays the truth. The index records how many bytes of the log it has
  * read and a fingerprint of the log's first line; a later read goes on from
  * there, and a log that shrank or begins differently (the chat was cleared)
- * is read again from the start. Bytes are never copied into the index: an
- * image is read back from its event's line when a thumbnail or a preview asks,
- * and a line that no longer holds the event it should is a reason to rebuild.
+ * is read again from the start. An image is never opened for the index: the
+ * window draws it, whole or small, from an address (`chat-media-links.ts`) that
+ * {@link ChatMediaStore.whole} and {@link ChatMediaStore.thumbnailFile} answer.
  *
  * Reads and writes of one chat run one after another, so two panes asking at
  * once cannot write the index over each other.
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, open, readdir, readFile, rm, stat, utimes, type FileHandle } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import { mkdir, open, readdir, readFile, rm, stat, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { defaultSessionsDir, eventFromLogLine, isMoxxyEventShape, mediaDirOf } from '@moxxy/core';
-import { ATTACHMENT_READ_CHUNK_CHARS, invariant, toolImagesOf, type MoxxyEvent } from '@moxxy/sdk';
+import { TURN_SETTLED_SUBTYPE, toolImagesOf, type MoxxyEvent } from '@moxxy/sdk';
 import { moxxyPath, writeFileAtomic } from '@moxxy/sdk/server';
-import type { ChatMediaImageChunk, ChatMediaImageData } from '@moxxy/desktop-ipc-contract';
 import {
-  ChatMediaCollector,
-  imageKey,
-  type ChatMediaEntry,
-  type ChatMediaState,
-  type ImageFingerprint,
-} from './collect';
+  smallPictureLink,
+  wholePictureLink,
+  type ChatMediaImage,
+  type ChatMediaItem,
+  type ChatMediaThumbnail,
+  type KeptChatMediaThumbnail,
+} from '@moxxy/desktop-ipc-contract';
+import { ChatMediaCollector, type ChatMediaEntry, type ChatMediaState } from './collect';
+import { imageKey } from './image-key';
 import { pictureId } from './local-file';
-
-/** Makes a small copy of an image, or null when it cannot (a type Electron does not decode). */
-export type Thumbnailer = (
-  bytes: Buffer,
-  mediaType: string,
-) => Promise<{ readonly mediaType: string; readonly bytes: Buffer } | null>;
+import { isSafeChatId, ThumbnailFiles, thumbnailName, type DrawnThumbnail, type KeptThumbnail } from './thumbnails';
 
 export interface ChatMediaStoreOptions {
   readonly sessionsDir?: string;
   readonly cacheDir?: string;
-  readonly thumbnail: Thumbnailer;
-  /**
-   * Whether `thumbnail` can shrink an image of this type. A larger image it
-   * cannot is answered with no thumbnail before it is read, and the window
-   * draws its own. Without it every image is handed to `thumbnail`.
-   */
-  readonly canThumbnail?: (mediaType: string) => boolean;
   /**
    * The room every chat's thumbnails are kept to together; those shown
    * longest ago go first. Checked at start and every few thumbnails written,
    * so it can be passed by those written in between. 500 MiB when not given.
    */
   readonly thumbnailCacheBytes?: number;
-  /** Lets the agent's screenshots of one screen show once; without it only identical bytes merge. */
-  readonly fingerprint?: ImageFingerprint;
 }
+
+/** An image to serve whole: a file, or bytes that lie in the log. */
+export type WholePicture = { readonly mediaType: string } & ({ readonly path: string } | { readonly bytes: Buffer });
 
 interface Loaded {
   readonly collector: ChatMediaCollector;
@@ -76,122 +67,91 @@ interface IndexFile {
 }
 
 /** Only these events can add to the library; the rest are skipped unparsed. */
-const WANTED_TYPES = ['user_prompt', 'assistant_message', 'tool_call_requested', 'tool_result'].map((type) =>
-  Buffer.from(`"type":"${type}"`),
-);
+const WANTED = [
+  ...['user_prompt', 'assistant_message', 'tool_call_requested', 'tool_result'].map((type) => `"type":"${type}"`),
+  `"subtype":"${TURN_SETTLED_SUBTYPE}"`,
+].map((marker) => Buffer.from(marker));
 const READ_CHUNK = 1024 * 1024;
 const HEAD_BYTES = 64 * 1024;
-// A picture file's slices join only when each one is whole groups of four base64 characters.
-invariant(ATTACHMENT_READ_CHUNK_CHARS % 4 === 0, 'a picture slice holds whole groups of three bytes');
 /** A picture a message shows from a file is read up to this size; a larger one is not drawn. */
 const PICTURE_MAX_BYTES = 32 * 1024 * 1024;
-/** An image Electron cannot shrink is drawn whole up to this size. */
-const WHOLE_THUMBNAIL_MAX_BYTES = 1536 * 1024;
-/** The room every chat's thumbnails are kept to: about ten thousand of them. */
-const THUMBNAIL_CACHE_BYTES = 500 * 1024 * 1024;
-/** How many thumbnails are written between checks of their room (it is also checked at start). */
-const WRITES_PER_ROOM_CHECK = 32;
-/** The largest thumbnail the window may hand over to be kept. */
-const DRAWN_THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024;
-/** One path segment: no separators, no dots. A leading `_` is the startup chat's `__unbound__`. */
-const SAFE_SESSION_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$/;
+/** Images the window draws a thumbnail of whatever their size. */
+const ALWAYS_DRAWN = new Set(['image/png', 'image/jpeg', 'image/jpg']);
+/** An image of any other type (a GIF may move) is its own thumbnail up to this size. */
+const OWN_THUMBNAIL_MAX_BYTES = 1536 * 1024;
 
 export class ChatMediaStore {
   private readonly sessionsDir: string;
   private readonly cacheDir: string;
-  private readonly makeThumbnail: Thumbnailer;
-  private readonly canThumbnail: (mediaType: string) => boolean;
-  private readonly thumbnailCacheBytes: number;
-  /** Thumbnails written since their room was last checked. */
-  private writesSinceCheck = 0;
-  private readonly fingerprint: ImageFingerprint | undefined;
+  private readonly thumbnails: ThumbnailFiles;
   private readonly loaded = new Map<string, Loaded>();
   private readonly queues = new Map<string, Promise<unknown>>();
 
-  constructor(options: ChatMediaStoreOptions) {
+  constructor(options: ChatMediaStoreOptions = {}) {
     this.sessionsDir = options.sessionsDir ?? defaultSessionsDir();
     this.cacheDir = options.cacheDir ?? moxxyPath('cache', 'chat-media');
-    this.makeThumbnail = options.thumbnail;
-    this.canThumbnail = options.canThumbnail ?? (() => true);
-    this.thumbnailCacheBytes = options.thumbnailCacheBytes ?? THUMBNAIL_CACHE_BYTES;
-    this.fingerprint = options.fingerprint;
+    this.thumbnails = new ThumbnailFiles(this.cacheDir, options.thumbnailCacheBytes);
   }
 
   /** The chat's library, newest first, with the size of each linked file still on the disk. */
-  async library(sessionId: string): Promise<ChatMediaEntry[]> {
-    const entries = await this.serial(sessionId, async () =>
-      (await this.catchUp(sessionId)).collector.entries(),
+  async library(sessionId: string): Promise<Array<{ readonly item: ChatMediaItem }>> {
+    return (await this.listed(sessionId)).items;
+  }
+
+  /** The images that have no thumbnail yet, newest first, without a running turn's working screenshots. */
+  async toDraw(sessionId: string): Promise<ChatMediaImage[]> {
+    const { items, working } = await this.listed(sessionId);
+    return items.flatMap(({ item }) =>
+      item.kind === 'image' && item.thumbnail === null && item.bytes > 0 && !working.has(item.seq) ? [item] : [],
     );
-    return Promise.all(entries.map(withFileSize));
   }
 
-  async image(sessionId: string, id: string): Promise<ChatMediaImageData | null> {
-    return this.serial(sessionId, () => this.readImage(sessionId, id));
+  /** An image to serve whole, or null when the chat does not hold it. */
+  async whole(sessionId: string, id: string): Promise<WholePicture | null> {
+    // The library the window draws from is never newer than the index it was listed from.
+    const wanted = libraryId(id);
+    const found =
+      (wanted && this.loaded.get(sessionId)?.collector.find(wanted)) ??
+      (await this.serial(sessionId, () => this.find(sessionId, id)));
+    if (!found || found.entry.item.kind !== 'image') return null;
+    const { mediaType } = found.entry.item;
+    if (found.entry.file) return (await pictureInfo(found.entry.file)) ? { mediaType, path: found.entry.file } : null;
+    if (found.entry.stored) return { mediaType, path: path.join(this.mediaDir(sessionId), found.entry.stored) };
+    const image = await this.serial(sessionId, () => this.readImage(sessionId, id));
+    return image && { mediaType, bytes: Buffer.from(image.base64, 'base64') };
   }
 
-  /**
-   * One slice of a library image from `offset` base64 characters. A picture
-   * shown from a file is read only where the slice lies, so serving it holds
-   * one slice in memory, however large the file and however many pictures the
-   * chat reads at once.
-   */
-  async imageChunk(sessionId: string, id: string, offset: number): Promise<ChatMediaImageChunk | null> {
-    return this.serial(sessionId, async () => {
-      const found = await this.find(sessionId, id);
-      if (!found || found.entry.item.kind !== 'image') return null;
-      if (found.entry.file) return readPictureSlice(found.entry.file, found.entry.item.mediaType, offset);
-      const image = await this.readImage(sessionId, id, found);
-      if (!image) return null;
-      return {
-        mediaType: image.mediaType,
-        data: image.base64.slice(offset, offset + ATTACHMENT_READ_CHUNK_CHARS),
-        total: image.base64.length,
-      };
-    });
-  }
-
-  async thumbnail(sessionId: string, id: string): Promise<ChatMediaImageData | null> {
-    return this.serial(sessionId, async () => {
-      const found = await this.find(sessionId, id);
-      if (!found || found.entry.item.kind !== 'image') return null;
-      // Too large to send whole and not one Electron reads: the window draws it, and this answers its copy.
-      if (!this.canThumbnail(found.entry.item.mediaType) && (await imageSize(found.entry)) > WHOLE_THUMBNAIL_MAX_BYTES) {
-        const drawn = await drawnName(found);
-        return drawn ? this.readKept(sessionId, drawn.name) : null;
-      }
-      const image = await this.readImage(sessionId, id, found);
-      if (!image) return null;
-      const name = createHash('sha1').update(image.base64).digest('hex').slice(0, 20);
-      const kept = await this.readKept(sessionId, name);
-      if (kept) return kept;
-      const bytes = Buffer.from(image.base64, 'base64');
-      const small = await this.makeThumbnail(bytes, image.mediaType).catch(() => null);
-      if (!small) return bytes.length <= WHOLE_THUMBNAIL_MAX_BYTES ? image : null;
-      await this.keep(sessionId, name, small);
-      return { mediaType: small.mediaType, base64: small.bytes.toString('base64') };
-    });
+  /** Where a thumbnail named in the library is, or null when it was removed since. */
+  async thumbnailFile(sessionId: string, file: string): Promise<{ readonly path: string; readonly mediaType: string } | null> {
+    return this.thumbnails.open(sessionId, file);
   }
 
   /**
-   * Keep a thumbnail the window drew of an image this cannot shrink. What is
-   * kept is Electron's own copy of the drawing, so bytes that are not a
-   * picture it reads are never written, and a picture file's drawing is kept
-   * only while the file is still the `version` it was drawn from.
+   * Keep the thumbnail the window drew of a library image. A picture file's is
+   * kept only while the file is still the `version` it was drawn from.
    */
   async saveThumbnail(
     sessionId: string,
     id: string,
-    drawing: { readonly version?: string; readonly bytes: Buffer },
-  ): Promise<boolean> {
-    if (drawing.bytes.length === 0 || drawing.bytes.length > DRAWN_THUMBNAIL_MAX_BYTES) return false;
+    drawing: DrawnThumbnail & { readonly version?: string },
+  ): Promise<KeptChatMediaThumbnail | null> {
     return this.serial(sessionId, async () => {
       const found = await this.find(sessionId, id);
-      if (!found || found.entry.item.kind !== 'image' || this.canThumbnail(found.entry.item.mediaType)) return false;
-      const drawn = await drawnName(found);
-      if (!drawn || drawn.version !== drawing.version) return false;
-      const small = await this.makeThumbnail(drawing.bytes, 'image/png').catch(() => null);
-      if (!small) return false;
-      return this.keep(sessionId, drawn.name, small);
+      if (!found || found.entry.item.kind !== 'image') return null;
+      const { file } = found.entry;
+      const info = file ? await pictureInfo(file) : null;
+      const version = info ? pictureVersion(info) : undefined;
+      if ((file && !info) || version !== drawing.version) return null;
+      const kept = await this.thumbnails.keep(sessionId, thumbnailName(found.key, version), drawing);
+      if (!kept) return null;
+      const looks = await this.thumbnails.of(sessionId);
+      const repeats =
+        isScreenshot(found.entry) &&
+        kept.look !== undefined &&
+        (await this.catchUp(sessionId)).collector
+          .keyed()
+          .some(([key, entry]) => key !== found.key && isScreenshot(entry) && looks.get(thumbnailName(key, undefined))?.look === kept.look);
+      return { thumbnail: thumbnailOf(sessionId, kept), repeats };
     });
   }
 
@@ -234,69 +194,44 @@ export class ChatMediaStore {
   async sweep(): Promise<void> {
     const names = await readdir(this.cacheDir).catch(() => [] as string[]);
     for (const name of names) {
-      if (!SAFE_SESSION_ID.test(name)) continue;
-      if (existsSync(path.join(this.sessionsDir, `${name}.jsonl`))) continue;
+      if (!isSafeChatId(name)) continue;
+      if (existsSync(path.join(this.sessionsDir, `${name}.jsonl`))) {
+        // Thumbnails as an earlier version named them: nothing asks for them any more.
+        await rm(path.join(this.cacheDir, name, 'thumbs'), { recursive: true, force: true }).catch(() => undefined);
+        continue;
+      }
       await this.serial(name, async () => {
         this.loaded.delete(name);
+        this.thumbnails.forget(name);
         await rm(path.join(this.cacheDir, name), { recursive: true, force: true });
       });
     }
-    await this.fitThumbnails().catch(() => undefined);
+    await this.thumbnails.makeRoom().catch(() => undefined);
   }
 
-  /**
-   * Remove the thumbnails shown longest ago (a thumbnail's file is dated
-   * when it is shown) until every chat's together fit their room. A chat
-   * reading one at the same moment only makes it again.
-   */
-  private async fitThumbnails(): Promise<void> {
-    this.writesSinceCheck = 0;
-    const kept: Array<{ readonly file: string; readonly size: number; readonly shown: number }> = [];
-    for (const name of await readdir(this.cacheDir).catch(() => [] as string[])) {
-      if (!SAFE_SESSION_ID.test(name)) continue;
-      const dir = this.thumbsDir(name);
-      for (const file of await readdir(dir).catch(() => [] as string[])) {
-        const info = await stat(path.join(dir, file)).catch(() => null);
-        if (info?.isFile()) kept.push({ file: path.join(dir, file), size: info.size, shown: info.mtimeMs });
-      }
-    }
-    let total = kept.reduce((sum, thumb) => sum + thumb.size, 0);
-    kept.sort((a, b) => a.shown - b.shown);
-    for (const thumb of kept) {
-      if (total <= this.thumbnailCacheBytes) break;
-      // Windows refuses to remove a file being read: it stays until the next check.
-      if (await rm(thumb.file, { force: true }).then(() => true, () => false)) total -= thumb.size;
-    }
-  }
-
-  // ---------- kept thumbnails ---------------------------------------------------
-
-  private async readKept(sessionId: string, name: string): Promise<ChatMediaImageData | null> {
-    for (const [ext, mediaType] of THUMB_TYPES) {
-      const file = path.join(this.thumbsDir(sessionId), `${name}.${ext}`);
-      const kept = await readFile(file).catch(() => null);
-      if (!kept) continue;
-      // Dated when shown, so the room is made from those shown longest ago.
-      const now = new Date();
-      await utimes(file, now, now).catch(() => undefined);
-      return { mediaType, base64: kept.toString('base64') };
-    }
-    return null;
-  }
-
-  private async keep(
+  /** What the library holds, and which of it a running turn may still remove. */
+  private async listed(
     sessionId: string,
-    name: string,
-    small: { readonly mediaType: string; readonly bytes: Buffer },
-  ): Promise<boolean> {
-    const ext = THUMB_TYPES.find(([, mediaType]) => mediaType === small.mediaType)?.[0];
-    if (!ext) return false;
-    await mkdir(this.thumbsDir(sessionId), { recursive: true });
-    await writeFileAtomic(path.join(this.thumbsDir(sessionId), `${name}.${ext}`), small.bytes);
-    this.writesSinceCheck += 1;
-    // A thumbnail written is served even when making room fails.
-    if (this.writesSinceCheck >= WRITES_PER_ROOM_CHECK) await this.fitThumbnails().catch(() => undefined);
-    return true;
+  ): Promise<{ readonly items: Array<{ readonly item: ChatMediaItem }>; readonly working: ReadonlySet<number> }> {
+    const { found, working, thumbnails } = await this.serial(sessionId, async () => {
+      const { collector } = await this.catchUp(sessionId);
+      return {
+        found: collector.keyed().reverse(),
+        working: collector.openWorking(),
+        thumbnails: await this.thumbnails.of(sessionId),
+      };
+    });
+    const looks = new Set<string>();
+    const listed = await Promise.all(found.map(([key, entry]) => listedItem(sessionId, key, entry, thumbnails)));
+    const items = listed.filter((_, at) => {
+      const [key, entry] = found[at] ?? [];
+      const look = key && entry && isScreenshot(entry) ? thumbnails.get(thumbnailName(key, undefined))?.look : undefined;
+      if (look === undefined) return true;
+      if (looks.has(look)) return false;
+      looks.add(look);
+      return true;
+    });
+    return { items: items.map((item) => ({ item })), working };
   }
 
   // ---------- reading the log -------------------------------------------------
@@ -304,9 +239,9 @@ export class ChatMediaStore {
   private async catchUp(sessionId: string): Promise<Loaded> {
     const log = this.logPath(sessionId);
     const info = await stat(log).catch(() => null);
-    let current = this.loaded.get(sessionId) ?? (await this.readIndex(sessionId)) ?? this.fresh();
+    let current = this.loaded.get(sessionId) ?? (await this.readIndex(sessionId)) ?? this.fresh(sessionId);
     if (!info) {
-      current = this.fresh();
+      current = this.fresh(sessionId);
       this.loaded.set(sessionId, current);
       return current;
     }
@@ -316,7 +251,7 @@ export class ChatMediaStore {
       (current.logSize > 0 && current.head !== head) ||
       (current.tail !== '' && current.tail !== (await fingerprintBefore(log, current.logSize)))
     )
-      current = this.fresh();
+      current = this.fresh(sessionId);
     this.loaded.set(sessionId, current);
     if (info.size > current.logSize) {
       const before = current.logSize;
@@ -332,14 +267,13 @@ export class ChatMediaStore {
     sessionId: string,
     id: string,
   ): Promise<{ readonly key: string; readonly entry: ChatMediaEntry } | null> {
-    // A picture shown from a file is asked for by the address the message wrote.
-    const wanted = id.startsWith('p:') ? pictureId(id.slice('p:'.length)) : id;
+    const wanted = libraryId(id);
     return wanted ? (await this.catchUp(sessionId)).collector.find(wanted) : null;
   }
 
   /** Forget the chat's index, so the next look reads its log again. */
   private async rebuild(sessionId: string): Promise<void> {
-    this.loaded.set(sessionId, this.fresh());
+    this.loaded.set(sessionId, this.fresh(sessionId));
     await rm(this.indexPath(sessionId), { force: true });
   }
 
@@ -362,19 +296,13 @@ export class ChatMediaStore {
   }
 
   /**
-   * The picture a tile was listed with, or null. Its key names its bytes, so a
-   * line that now holds another picture (the log was rewritten) rebuilds the
-   * index, and the answer is still only ever that same picture.
+   * A picture inside the log, or null. Its key names its bytes, so a line that
+   * now holds another picture (the log was rewritten) rebuilds the index, and
+   * the answer is still only ever the picture the library listed.
    */
-  private async readImage(
-    sessionId: string,
-    id: string,
-    // A caller that has just looked the entry up passes it, so the log is not checked twice.
-    known?: { readonly key: string; readonly entry: ChatMediaEntry },
-  ): Promise<ChatMediaImageData | null> {
-    const found = known ?? (await this.find(sessionId, id));
+  private async readImage(sessionId: string, id: string): Promise<LogImage | null> {
+    const found = await this.find(sessionId, id);
     if (!found || found.entry.item.kind !== 'image') return null;
-    if (found.entry.file) return this.readPicture(found.entry.file, found.entry.item.mediaType);
     const image = await this.imageAt(sessionId, found.entry);
     if (image?.base64 === '') return null;
     if (image && imageKey(image.base64) === found.key) return image;
@@ -385,33 +313,31 @@ export class ChatMediaStore {
     return reread?.base64 && imageKey(reread.base64) === again.key ? reread : null;
   }
 
-  private async imageAt(sessionId: string, entry: ChatMediaEntry): Promise<ChatMediaImageData | null> {
+  private async imageAt(sessionId: string, entry: ChatMediaEntry): Promise<LogImage | null> {
     const event = await this.readEvent(sessionId, entry, false);
     if (event?.type === 'user_prompt') {
       const att = event.attachments?.[entry.index];
-      return att && att.mediaType ? { mediaType: att.mediaType, base64: att.content } : null;
+      return att && att.mediaType ? { base64: att.content } : null;
     }
     if (event?.type === 'tool_result') {
       const image = toolImagesOf(event.output)?.images[entry.index];
-      return image ? { mediaType: image.mediaType, base64: image.base64 } : null;
+      return image ? { base64: image.base64 } : null;
     }
     return null;
   }
 
-  /** A picture file a message showed, whole (for a small copy), while it is still a file of a size worth drawing. */
-  private async readPicture(file: string, mediaType: string): Promise<ChatMediaImageData | null> {
-    if (!(await pictureInfo(file))) return null;
-    const bytes = await readFile(file).catch(() => null);
-    return bytes ? { mediaType, base64: bytes.toString('base64') } : null;
-  }
-
-  private fresh(): Loaded {
+  private fresh(sessionId: string): Loaded {
     return {
-      collector: new ChatMediaCollector(undefined, { fingerprint: this.fingerprint }),
+      collector: new ChatMediaCollector(undefined, this.storedBytes(sessionId)),
       logSize: 0,
       head: '',
       tail: '',
     };
+  }
+
+  private storedBytes(sessionId: string): { readonly storedBytes: (file: string) => number | null } {
+    const dir = this.mediaDir(sessionId);
+    return { storedBytes: (file) => statSync(path.join(dir, file), { throwIfNoEntry: false })?.size ?? null };
   }
 
   // ---------- the index file --------------------------------------------------
@@ -427,7 +353,7 @@ export class ChatMediaStore {
       )
         return null;
       return {
-        collector: ChatMediaCollector.fromJSON(raw.state, { fingerprint: this.fingerprint }),
+        collector: ChatMediaCollector.fromJSON(raw.state, this.storedBytes(sessionId)),
         logSize: raw.logSize,
         head: raw.head,
         tail: typeof raw.tail === 'string' ? raw.tail : '',
@@ -463,16 +389,12 @@ export class ChatMediaStore {
     return path.join(this.cacheDir, sessionId);
   }
 
-  private thumbsDir(sessionId: string): string {
-    return path.join(this.sessionCache(sessionId), 'thumbs');
-  }
-
   private indexPath(sessionId: string): string {
     return path.join(this.sessionCache(sessionId), 'index.json');
   }
 
   private serial<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
-    if (!SAFE_SESSION_ID.test(sessionId))
+    if (!isSafeChatId(sessionId))
       return Promise.reject(new Error(`invalid session id: ${sessionId}`));
     const previous = this.queues.get(sessionId) ?? Promise.resolve();
     const next = previous.then(run, run);
@@ -485,84 +407,59 @@ export class ChatMediaStore {
   }
 }
 
-const THUMB_TYPES: ReadonlyArray<readonly [string, string]> = [
-  ['jpg', 'image/jpeg'],
-  ['png', 'image/png'],
-];
-
-async function withFileSize(entry: ChatMediaEntry): Promise<ChatMediaEntry> {
-  const { item } = entry;
-  if (item.kind === 'image' && entry.file) {
-    const info = await stat(entry.file).catch(() => null);
-    return info?.isFile()
-      ? { ...entry, item: { ...item, bytes: info.size, version: pictureVersion(info) } }
-      : { ...entry, item: { ...item, bytes: 0 } };
-  }
-  if (item.kind !== 'file' || item.path === null) return entry;
-  const info = await stat(item.path).catch(() => null);
-  return { ...entry, item: { ...item, bytes: info?.isFile() ? info.size : null } };
+/** A picture inside the log, as it is written there. */
+interface LogImage {
+  readonly base64: string;
 }
 
-/**
- * The name a thumbnail the window drew is kept under, without reading the
- * image: a picture in the log by its bytes' digest (the index's key), a
- * picture file by its path and the version on the disk now. Null for a file
- * that is gone.
- */
-async function drawnName(found: {
-  readonly key: string;
-  readonly entry: ChatMediaEntry;
-}): Promise<{ readonly name: string; readonly version?: string } | null> {
-  let version: string | undefined;
-  if (found.entry.file) {
-    const info = await pictureInfo(found.entry.file);
-    if (!info) return null;
-    version = pictureVersion(info);
-  }
-  const digest = createHash('sha1').update(`${found.key}\u0000${version ?? ''}`).digest('hex').slice(0, 20);
-  return { name: `drawn-${digest}`, version };
+/** The id the library keeps an item under: a picture shown from a file may be asked for by the address the message wrote. */
+function libraryId(id: string): string | null {
+  return id.startsWith('p:') ? pictureId(id.slice('p:'.length)) : id;
 }
 
-/** How large an image is: a picture file as it is on the disk now, any other as the log recorded it. */
-async function imageSize(entry: ChatMediaEntry): Promise<number> {
-  if (entry.file) return (await pictureInfo(entry.file))?.size ?? 0;
-  return entry.item.kind === 'image' ? entry.item.bytes : 0;
+/** An image a tool showed the agent: captures of one unchanged screen show once. */
+function isScreenshot(entry: ChatMediaEntry): boolean {
+  return entry.item.kind === 'image' && entry.item.owner === 'agent' && entry.file === undefined;
 }
 
-/** Which version of a picture file is on the disk: its slices, its tile and its kept thumbnail all name it so. */
+function thumbnailOf(sessionId: string, kept: KeptThumbnail): ChatMediaThumbnail {
+  return { src: smallPictureLink(sessionId, kept.file), whole: kept.whole };
+}
+
+/** An entry as the window gets it: with what the disk says now, and the addresses its image is drawn from. */
+async function listedItem(
+  sessionId: string,
+  key: string,
+  entry: ChatMediaEntry,
+  thumbnails: ReadonlyMap<string, KeptThumbnail>,
+): Promise<ChatMediaItem> {
+  const { item, file } = entry;
+  if (item.kind === 'link') return item;
+  if (item.kind === 'file') return item.path === null ? item : { ...item, bytes: (await fileInfo(item.path))?.size ?? null };
+  const info = file ? await fileInfo(file) : null;
+  const version = info ? pictureVersion(info) : undefined;
+  const bytes = file ? (info?.size ?? 0) : item.bytes;
+  const src = wholePictureLink(sessionId, item.id, version ?? thumbnailName(key, undefined));
+  const kept = thumbnails.get(thumbnailName(key, version));
+  const isOwn = !ALWAYS_DRAWN.has(item.mediaType.toLowerCase()) && bytes > 0 && bytes <= OWN_THUMBNAIL_MAX_BYTES;
+  return { ...item, bytes, version, src, thumbnail: kept ? thumbnailOf(sessionId, kept) : isOwn ? { src } : null };
+}
+
+/** Which version of a picture file is on the disk: its address and its kept thumbnail name it so. */
 function pictureVersion(info: { readonly size: number; readonly mtimeMs: number }): string {
   return `${info.size}:${info.mtimeMs}`;
 }
 
-/** A picture file still on the disk and of a size worth drawing, or null. */
-async function pictureInfo(file: string): Promise<{ readonly size: number; readonly mtimeMs: number } | null> {
+/** A file still on the disk, or null. */
+async function fileInfo(file: string): Promise<{ readonly size: number; readonly mtimeMs: number } | null> {
   const info = await stat(file).catch(() => null);
-  return info?.isFile() && info.size > 0 && info.size <= PICTURE_MAX_BYTES ? info : null;
+  return info?.isFile() ? info : null;
 }
 
-/**
- * The slice of a picture file's base64 that starts at `offset` characters.
- * Four base64 characters are three bytes, so a slice that starts on a whole
- * group is the base64 of the bytes from `offset / 4 * 3`, and the slices join
- * to exactly the base64 of the whole file. Any other start is refused.
- */
-async function readPictureSlice(file: string, mediaType: string, offset: number): Promise<ChatMediaImageChunk | null> {
-  const info = await pictureInfo(file);
-  if (!info || !Number.isSafeInteger(offset) || offset < 0 || offset % 4 !== 0) return null;
-  const total = Math.ceil(info.size / 3) * 4;
-  const start = (offset / 4) * 3;
-  if (start >= info.size) return null;
-  const length = Math.min((ATTACHMENT_READ_CHUNK_CHARS / 4) * 3, info.size - start);
-  const handle = await open(file, 'r').catch(() => null);
-  if (!handle) return null;
-  try {
-    const bytes = Buffer.alloc(length);
-    const { bytesRead } = await handle.read(bytes, 0, length, start);
-    if (bytesRead !== length) return null;
-    return { mediaType, data: bytes.toString('base64'), total, version: pictureVersion(info) };
-  } finally {
-    await handle.close();
-  }
+/** A picture file still on the disk and of a size worth drawing, or null. */
+async function pictureInfo(file: string): Promise<{ readonly size: number; readonly mtimeMs: number } | null> {
+  const info = await fileInfo(file);
+  return info && info.size > 0 && info.size <= PICTURE_MAX_BYTES ? info : null;
 }
 
 /** Feed the whole lines of `[from, to)` to the collector; returns where the last whole line ends. */
@@ -612,11 +509,9 @@ interface LinePlace {
 }
 
 function consumeLine(line: Buffer, at: LinePlace, collector: ChatMediaCollector): void {
-  if (!WANTED_TYPES.some((marker) => line.includes(marker))) return;
+  if (!WANTED.some((marker) => line.includes(marker))) return;
   const event = parseEvent(line);
-  if (!event) return;
-  // Attachment references already carry the digest and size needed by the index.
-  collector.add(event.type === 'user_prompt' ? event : eventFromLogLine(event, at), { offset: at.offset, length: line.length });
+  if (event) collector.add(event, { offset: at.offset, length: line.length });
 }
 
 function parseEvent(bytes: Buffer): MoxxyEvent | null {

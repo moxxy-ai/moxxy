@@ -10,13 +10,11 @@
  *
  * Bytes never enter the fold. An entry keeps where its event sits in the log
  * file (`at`) and which of its images it is (`index`), so the bytes are read
- * back from the log only when a thumbnail or a preview needs them.
+ * back only when the window draws the image. An image kept in a file of its
+ * own beside the log is known by that file's name (`stored`) and never opened.
  *
- * Repeats show once, at their newest. The same bytes are one item whoever sent
- * them. The agent's screenshots go further: a capture of a screen it already
- * showed with identical pixels in a different encoding replaces the earlier
- * one. A person's own photos are never merged by looks:
- * two similar shots sent on purpose are two photos.
+ * Repeats show once, at their newest: the same bytes are one item whoever sent
+ * them. (The store goes further for the agent's screenshots of one screen.)
  */
 
 import { createHash } from 'node:crypto';
@@ -25,10 +23,12 @@ import { z } from 'zod/v3';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
-import { attachmentBytes, isTurnSettled, isWorkingScreenshot, toolImagesOf, type MoxxyEvent, type UserPromptAttachment } from '@moxxy/sdk';
-import { storedAttachmentDigest } from '@moxxy/core';
-import type { ChatMediaItem, ChatMediaOwner } from '@moxxy/desktop-ipc-contract';
+import { attachmentBytes, isTurnSettled, isWorkingScreenshot, type MoxxyEvent, type UserPromptAttachment } from '@moxxy/sdk';
+import { storedPictureFile } from '@moxxy/core';
+import type { ChatMediaFile, ChatMediaImage, ChatMediaLink, ChatMediaOwner } from '@moxxy/desktop-ipc-contract';
+import { digestKey, imageKey } from './image-key';
 import { localMediaFilePath, pictureId, pictureType } from './local-file';
+import { listedToolPictures } from './tool-pictures';
 
 /** Where an event's line sits in the log file, in bytes. */
 export interface LineAt {
@@ -36,25 +36,23 @@ export interface LineAt {
   readonly length: number;
 }
 
+/** A library item as the log alone gives it, before the disk adds where its image is drawn from. */
+export type CollectedItem = ChatMediaFile | ChatMediaLink | Omit<ChatMediaImage, 'version' | 'src' | 'thumbnail'>;
+
 export interface ChatMediaEntry {
-  readonly item: ChatMediaItem;
+  readonly item: CollectedItem;
   readonly at: LineAt;
   /** The attachment's or the tool image's position inside its event. */
   readonly index: number;
-  /** What an agent image looks like ({@link ImageFingerprint}), to find a repeat of its screen. */
-  readonly look?: string;
   /** Where a picture a message showed from a file is; its bytes are read from there. */
   readonly file?: string;
+  /** The file beside the log a picture of this chat is kept in, by name; absent for one inside the log. */
+  readonly stored?: string;
 }
 
-/**
- * The dimensions and exact decoded pixels, as a SHA-256 digest; null when the
- * image cannot be decoded. Similar but different images remain separate.
- */
-export type ImageFingerprint = (base64: string) => string | null;
-
 export interface ChatMediaCollectorOptions {
-  readonly fingerprint?: ImageFingerprint;
+  /** How many bytes a file beside the log holds, by its name; null once it is gone. */
+  readonly storedBytes?: (file: string) => number | null;
 }
 
 export interface ChatMediaState {
@@ -78,8 +76,8 @@ const itemBase = {
 const cachedEntry = z.object({
   at: z.object({ offset: z.number().int().nonnegative(), length: z.number().int().nonnegative() }),
   index: z.number().int().nonnegative(),
-  look: z.string().optional(),
   file: z.string().optional(),
+  stored: z.string().regex(/^[0-9a-f]{64}\.[a-z0-9]{1,8}$/).optional(),
   item: z.discriminatedUnion('kind', [
     z.object({
       ...itemBase,
@@ -121,7 +119,7 @@ const MAX_PENDING_CALLS = 500;
 export class ChatMediaCollector {
   private readonly byKey: Map<string, ChatMediaEntry>;
   private readonly calls: Map<string, string>;
-  private readonly fingerprint: ImageFingerprint | undefined;
+  private readonly storedBytes: (file: string) => number | null;
   /** Working screenshots not settled yet, oldest first (see the SDK's `working-screenshots.ts`). */
   private working: number[];
 
@@ -129,7 +127,7 @@ export class ChatMediaCollector {
     this.byKey = new Map(state?.entries ?? []);
     this.calls = new Map(state?.calls ?? []);
     this.working = [...(state?.working ?? [])];
-    this.fingerprint = options.fingerprint;
+    this.storedBytes = options.storedBytes ?? (() => null);
   }
 
   static fromJSON(raw: unknown, options: ChatMediaCollectorOptions = {}): ChatMediaCollector {
@@ -143,6 +141,16 @@ export class ChatMediaCollector {
   /** Newest first. */
   entries(): ChatMediaEntry[] {
     return [...this.byKey.values()].reverse();
+  }
+
+  /** Every entry with the key it is kept under, oldest first. */
+  keyed(): Array<[string, ChatMediaEntry]> {
+    return [...this.byKey];
+  }
+
+  /** Seqs of the working screenshots a running turn may still leave behind. */
+  openWorking(): ReadonlySet<number> {
+    return new Set(this.working);
   }
 
   /** The entry with this id and the key it is kept under: an image's key names its bytes ({@link imageKey}). */
@@ -176,15 +184,11 @@ export class ChatMediaCollector {
         this.calls.delete(event.callId);
         if (!event.ok) return;
         if (isWorkingScreenshot(event.output)) this.working.push(event.seq);
-        const shown = toolImagesOf(event.output);
+        const shown = listedToolPictures(event.output, this.storedBytes);
         if (!shown) return;
         const caption = captionOf(`${call} ${shown.text}`);
-        shown.images.forEach((image, index) => {
-          const key = imageKey(image.base64);
-          const look = this.byKey.has(key) ? undefined : (this.fingerprint?.(image.base64) ?? undefined);
-          if (look !== undefined) this.dropSameScreen(look);
-          this.put(key, {
-            look,
+        shown.pictures.forEach((picture, index) => {
+          this.put(picture.key, {
             item: {
               kind: 'image',
               id: `t:${event.seq}:${index}`,
@@ -192,12 +196,13 @@ export class ChatMediaCollector {
               seq: event.seq,
               ts: event.ts,
               caption,
-              mediaType: image.mediaType,
+              mediaType: picture.mediaType,
               name: null,
-              bytes: base64Bytes(image.base64),
+              bytes: picture.bytes,
             },
             at,
             index,
+            stored: picture.stored,
           });
         });
         return;
@@ -232,8 +237,8 @@ export class ChatMediaCollector {
         id: `a:${event.seq}:${index}`,
       };
       if (att.kind === 'image' && att.mediaType) {
-        const storedDigest = storedAttachmentDigest(att);
-        this.put(storedDigest ? `img:${storedDigest}` : imageKey(att.content), {
+        const stored = storedPictureFile(att);
+        this.put(stored ? digestKey(stored.slice(0, 64)) : imageKey(att.content), {
           item: {
             ...base,
             kind: 'image',
@@ -243,6 +248,7 @@ export class ChatMediaCollector {
           },
           at,
           index,
+          stored,
         });
       } else if (att.kind === 'document' || att.kind === 'file') {
         const name = attachmentName(att);
@@ -317,17 +323,6 @@ export class ChatMediaCollector {
     });
   }
 
-  /** Forget the agent's earlier capture of the screen `look` shows: the new one replaces it. */
-  private dropSameScreen(look: string): void {
-    for (const [key, entry] of this.byKey) {
-      if (entry.item.owner !== 'agent' || entry.look === undefined) continue;
-      if (entry.look === look) {
-        this.byKey.delete(key);
-        return;
-      }
-    }
-  }
-
   /** A repeat moves to the newest place; something the person sent stays theirs. */
   private put(key: string, entry: ChatMediaEntry): void {
     const earlier = this.byKey.get(key);
@@ -337,13 +332,12 @@ export class ChatMediaCollector {
       return;
     }
     const owner: ChatMediaOwner = earlier.item.owner === 'me' ? 'me' : entry.item.owner;
-    const look = entry.look ?? earlier.look;
-    const item = { ...entry.item, owner } as ChatMediaItem;
+    const item: CollectedItem = { ...entry.item, owner };
     if (item.kind === 'image' && earlier.item.kind === 'image' && item.name === null) {
-      this.byKey.set(key, { ...entry, look, item: { ...item, name: earlier.item.name } });
+      this.byKey.set(key, { ...entry, item: { ...item, name: earlier.item.name } });
       return;
     }
-    this.byKey.set(key, { ...entry, look, item });
+    this.byKey.set(key, { ...entry, item });
   }
 }
 
@@ -443,16 +437,6 @@ function attachmentName(att: UserPromptAttachment): string {
   return att.kind === 'document' ? 'document' : 'file';
 }
 
-/** The key an image is kept under: its bytes, so the same picture shows once and a key names what it shows. */
-export function imageKey(base64: string): string {
-  return `img:${createHash('sha256').update(base64, 'base64').digest('hex')}`;
-}
-
 function digest(content: string): string {
   return createHash('sha1').update(content).digest('hex').slice(0, 20);
-}
-
-function base64Bytes(base64: string): number {
-  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
-  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
 }

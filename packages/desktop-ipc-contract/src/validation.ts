@@ -76,9 +76,12 @@ const optionalWorkspace = z.string().min(1).max(256).optional();
 
 const localTranscriptionModelSchema = z.enum(['parakeet', 'turbo']);
 
+/** A picture a message shows from a file is named by its path. */
+const MAX_MEDIA_ID_CHARS = 4_200;
 const chatMediaItemArgs = z
-  .object({ workspaceId: z.string().min(1).max(256), id: z.string().min(1).max(200) })
+  .object({ workspaceId: z.string().min(1).max(256), id: z.string().min(1).max(MAX_MEDIA_ID_CHARS) })
   .strict();
+const pictureSide = z.number().int().min(1).max(999_999);
 /** A thumbnail the window drew: at most 2 MiB of PNG or JPEG, as base64. */
 const MAX_DRAWN_THUMBNAIL_CHARS = Math.ceil((2 * 1024 * 1024) / 3) * 4;
 /** Mirrors the runner's per-side cap for a recorded exchange. */
@@ -645,11 +648,12 @@ export const ipcInputSchemas: Partial<Record<IpcCommandName, z.ZodTypeAny>> = {
     .strict(),
   // The media library names an item by the id the host gave it, never a path.
   'chat.media': z.object({ workspaceId: z.string().min(1).max(256) }).strict(),
-  'chat.mediaThumbnail': chatMediaItemArgs,
-  'chat.readMediaImage': chatMediaItemArgs.extend({ offset: z.number().int().nonnegative() }).strict(),
+  'chat.mediaToDraw': z.object({ workspaceId: z.string().min(1).max(256) }).strict(),
   'chat.saveMediaThumbnail': chatMediaItemArgs
     .extend({
       version: z.string().min(1).max(64).optional(),
+      whole: z.object({ width: pictureSide, height: pictureSide }).strict(),
+      look: z.string().regex(/^[0-9a-f]{32}$/).optional(),
       mediaType: z.enum(['image/png', 'image/jpeg']),
       base64: z.string().min(1).max(MAX_DRAWN_THUMBNAIL_CHARS),
     })

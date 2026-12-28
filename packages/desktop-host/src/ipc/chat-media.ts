@@ -32,19 +32,14 @@ export function registerChatMediaHandlers(
     return { items: entries.map((entry) => entry.item) };
   });
 
-  handle('chat.mediaThumbnail', async ({ workspaceId, id }) => {
+  handle('chat.mediaToDraw', async ({ workspaceId }) => {
     if (!(await isReadableSession(workspaceId, desks))) return null;
-    return store.thumbnail(workspaceId, id);
+    return store.toDraw(workspaceId);
   });
 
-  handle('chat.saveMediaThumbnail', async ({ workspaceId, id, version, base64 }) => {
-    if (!(await isReadableSession(workspaceId, desks))) return false;
-    return store.saveThumbnail(workspaceId, id, { version, bytes: Buffer.from(base64, 'base64') });
-  });
-
-  handle('chat.readMediaImage', async ({ workspaceId, id, offset }) => {
+  handle('chat.saveMediaThumbnail', async ({ workspaceId, id, base64, ...drawing }) => {
     if (!(await isReadableSession(workspaceId, desks))) return null;
-    return store.imageChunk(workspaceId, id, offset);
+    return store.saveThumbnail(workspaceId, id, { ...drawing, bytes: Buffer.from(base64, 'base64') });
   });
 
   handle('chat.openMediaFile', async ({ workspaceId, id }) => {

@@ -9,6 +9,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Icon } from '@moxxy/desktop-ui';
 import { imagePreviewSrc, type ImagePreviewItem } from './types';
+import { useImagePlaceholder } from './useImagePlaceholder';
 
 const MIN_SCALE = 0.5;
 const MAX_SCALE = 3;
@@ -62,6 +63,7 @@ export function ImagePreviewModal({
   position,
   onPrevious,
   onNext,
+  onBroken,
 }: {
   readonly image: ImagePreviewItem | null;
   readonly onClose: () => void;
@@ -70,6 +72,8 @@ export function ImagePreviewModal({
   /** Given only when there is an image before / after this one. */
   readonly onPrevious?: () => void;
   readonly onNext?: () => void;
+  /** The image cannot be drawn: its file is gone, or is not an image. */
+  readonly onBroken?: () => void;
 }): JSX.Element | null {
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState<PanPoint>(CENTER_PAN);
@@ -77,6 +81,7 @@ export function ImagePreviewModal({
   const imageRef = useRef<HTMLImageElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const placeholder = useImagePlaceholder(image);
 
   useEffect(() => {
     setScale(1);
@@ -184,15 +189,19 @@ export function ImagePreviewModal({
         }}
       >
         <img
+          key={imagePreviewSrc(image)}
           ref={imageRef}
           src={imagePreviewSrc(image)}
           alt={image.name}
           draggable={false}
+          onLoad={placeholder.onLoad}
+          onError={onBroken}
           onMouseDown={beginDrag}
           style={{
             maxWidth: 'min(100%, 1440px)',
             maxHeight: '100%',
             objectFit: 'contain',
+            ...placeholder.style,
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
             transformOrigin: 'center',
             transition: dragging ? 'none' : 'transform 140ms ease',

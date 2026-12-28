@@ -2207,6 +2207,11 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   background: none;
   cursor: zoom-in;
 }
+/* Still being read: its note stands in its place. */
+.markdown-picture[hidden],
+.markdown-picture-button[hidden] {
+  display: none;
+}
 .markdown-picture--placeholder {
   display: inline-block;
   padding: var(--space-4) var(--space-8);

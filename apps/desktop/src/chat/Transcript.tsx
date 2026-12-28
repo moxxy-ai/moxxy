@@ -14,7 +14,7 @@ import { AgentWorkLinkProvider } from './agent-work-link';
 import { BlockView } from './BlockView';
 import { AssistantMessageEntry } from './blocks/EventBlockView';
 import { AttachmentReaderProvider } from './attachments/AttachmentReaderContext';
-import { PictureReaderProvider } from './markdown/PictureReaderContext';
+import { PictureChatProvider } from './markdown/PictureChatContext';
 import { ToolIconProvider } from './ToolIconContext';
 import { ImagePreviewProvider } from './image-preview/ImagePreviewContext';
 import { ToolGroupView } from './ToolGroupView';
@@ -301,7 +301,7 @@ export function Transcript({
     <ToolIconProvider workspaceId={workspaceId}>
     <ImagePreviewProvider value={onPreviewImage ?? null}>
     <AttachmentReaderProvider workspaceId={workspaceId}>
-    <PictureReaderProvider workspaceId={workspaceId}>
+    <PictureChatProvider value={workspaceId ?? null}>
     <AgentWorkLinkProvider workspaceId={workspaceId ?? null}>
     {/* Relative wrapper so the jump-to-latest button can float over the
         scroller without joining the virtualised content. */}
@@ -342,7 +342,7 @@ export function Transcript({
       <JumpToLatest visible={!atBottom} unread={newBelow} onJump={jumpToLatest} />
     </div>
     </AgentWorkLinkProvider>
-    </PictureReaderProvider>
+    </PictureChatProvider>
     </AttachmentReaderProvider>
     </ImagePreviewProvider>
     </ToolIconProvider>

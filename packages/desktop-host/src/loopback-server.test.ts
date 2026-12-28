@@ -76,6 +76,12 @@ describe('loopback static server', () => {
     await rm(path.join(path.dirname(dir), 'outside-secret.txt'), { force: true });
   });
 
+  it('lets its pages and their workers name themselves to the app\'s own scheme', async () => {
+    for (const file of ['/index.html', '/assets/app-abc123.js']) {
+      expect((await raw(port, file)).headers['referrer-policy']).toBe('origin');
+    }
+  });
+
   it('binds loopback and reports an https://desktop.moxxy.ai origin', () => {
     expect(server.origin).toBe(`https://${DESKTOP_APP_HOST}:${port}`);
     expect(server.url('index.html')).toBe(`https://${DESKTOP_APP_HOST}:${port}/index.html`);

@@ -127,23 +127,14 @@ export function MediaPane({ workspaceId }: { readonly workspaceId: string | null
         )}
       </div>
       {state.preview && (
-        <>
-          {!state.preview.image && (
-            <div className="media-pane__preview-loading" role="status">
-              Opening image…
-              <button type="button" onClick={state.preview.close}>
-                Cancel
-              </button>
-            </div>
-          )}
-          <ImagePreviewModal
-            image={state.preview.image}
-            onClose={state.preview.close}
-            position={state.preview.position}
-            onPrevious={state.preview.hasPrevious ? state.preview.previous : undefined}
-            onNext={state.preview.hasNext ? state.preview.next : undefined}
-          />
-        </>
+        <ImagePreviewModal
+          image={state.preview.image}
+          onClose={state.preview.close}
+          position={state.preview.position}
+          onPrevious={state.preview.hasPrevious ? state.preview.previous : undefined}
+          onNext={state.preview.hasNext ? state.preview.next : undefined}
+          onBroken={state.preview.broken}
+        />
       )}
     </section>
   );
@@ -158,7 +149,7 @@ function ImageTile({
   readonly item: ChatMediaImage;
   readonly onOpen: (id: string) => void;
 }): JSX.Element {
-  const { ref, src } = useMediaTile(workspaceId, item);
+  const { ref, src, onError } = useMediaTile(workspaceId, item);
   return (
     <button
       ref={ref}
@@ -168,7 +159,7 @@ function ImageTile({
       title={item.name ?? item.caption}
       aria-label={(item.name ?? item.caption) || 'Image'}
     >
-      {src ? <img src={src} alt={item.name ?? 'Image'} /> : <Icon name="image" size={22} />}
+      {src ? <img src={src} alt={item.name ?? 'Image'} onError={onError} /> : <Icon name="image" size={22} />}
       {item.owner === 'agent' && (
         <span className="media-pane__agent" aria-label="From the agent">
           <Icon name="spark" size={12} />

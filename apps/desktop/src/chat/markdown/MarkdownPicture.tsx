@@ -4,19 +4,41 @@ import { useMarkdownPicture } from './useMarkdownPicture';
 /** A picture inside a message: drawn once it can be (and opened in the preview on a click), or named with a note when it cannot. */
 export const MarkdownPicture = memo(function MarkdownPicture({ src, alt }: { readonly src?: string; readonly alt?: string }): JSX.Element {
   const picture = useMarkdownPicture(src, alt);
-  if (picture.state === 'ready') {
-    const image = <img className="markdown-picture" src={picture.src} alt={alt ?? ''} />;
-    if (!picture.open) return image;
-    return (
-      <button type="button" className="markdown-picture-button" data-zoomable="true" aria-label={`Preview ${alt || 'image'}`} onClick={picture.open}>
-        {image}
-      </button>
-    );
-  }
+  const loading = picture.state === 'loading';
+  const image = picture.src !== null && picture.state !== 'missing' && (
+    <img
+      className="markdown-picture"
+      src={picture.src}
+      alt={alt ?? ''}
+      width={picture.size?.width}
+      height={picture.size?.height}
+      hidden={loading}
+      onLoad={picture.onLoad}
+      onError={picture.onError}
+    />
+  );
   return (
-    <span className="markdown-picture markdown-picture--placeholder" data-state={picture.state}>
-      {alt ? `${alt} · ` : ''}
-      {picture.state === 'loading' ? 'loading image…' : 'image not available'}
-    </span>
+    <>
+      {picture.state !== 'ready' && (
+        <span className="markdown-picture markdown-picture--placeholder" data-state={picture.state}>
+          {alt ? `${alt} · ` : ''}
+          {loading ? 'loading image…' : 'image not available'}
+        </span>
+      )}
+      {image && picture.open ? (
+        <button
+          type="button"
+          className="markdown-picture-button"
+          data-zoomable="true"
+          aria-label={`Preview ${alt || 'image'}`}
+          hidden={loading}
+          onClick={picture.open}
+        >
+          {image}
+        </button>
+      ) : (
+        image
+      )}
+    </>
   );
 });

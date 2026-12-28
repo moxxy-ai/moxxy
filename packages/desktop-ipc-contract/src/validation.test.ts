@@ -101,23 +101,25 @@ describe('IPC payload validation', () => {
   });
 
   it('names a library item by its id, never by a path', () => {
-    for (const command of ['chat.mediaThumbnail', 'chat.openMediaFile'] as const) {
-      expect(() => validateIpcInput(command, { workspaceId: 'w1', id: 'a:4:0' })).not.toThrow();
-      expect(() => validateIpcInput(command, { workspaceId: 'w1', id: '' })).toThrow();
-      expect(() => validateIpcInput(command, { workspaceId: 'w1', id: 'x'.repeat(201) })).toThrow();
-      expect(() => validateIpcInput(command, { workspaceId: 'w1', id: 'a:4:0', path: '/etc/passwd' })).toThrow();
-    }
-    const read = { workspaceId: 'w1', id: 't:9:1', offset: 0 };
-    expect(() => validateIpcInput('chat.readMediaImage', read)).not.toThrow();
-    expect(() => validateIpcInput('chat.readMediaImage', { ...read, offset: -4 })).toThrow();
-    expect(() => validateIpcInput('chat.readMediaImage', { ...read, offset: 0.5 })).toThrow();
+    const command = 'chat.openMediaFile';
+    expect(() => validateIpcInput(command, { workspaceId: 'w1', id: 'a:4:0' })).not.toThrow();
+    expect(() => validateIpcInput(command, { workspaceId: 'w1', id: '' })).toThrow();
+    expect(() => validateIpcInput(command, { workspaceId: 'w1', id: 'x'.repeat(5_000) })).toThrow();
+    expect(() => validateIpcInput(command, { workspaceId: 'w1', id: 'a:4:0', path: '/etc/passwd' })).toThrow();
+    expect(() => validateIpcInput('chat.mediaToDraw', { workspaceId: 'w1' })).not.toThrow();
+    expect(() => validateIpcInput('chat.mediaToDraw', { workspaceId: '' })).toThrow();
   });
 
   it('takes a thumbnail the window drew only as a bounded PNG or JPEG of a library item', () => {
-    const save = { workspaceId: 'w1', id: 'p:/a.bmp', version: '10:2', mediaType: 'image/png', base64: 'AAAA' };
+    const save = { workspaceId: 'w1', id: 'p:/a.bmp', version: '10:2', whole: { width: 3840, height: 2160 }, mediaType: 'image/png', base64: 'AAAA' };
     expect(() => validateIpcInput('chat.saveMediaThumbnail', save)).not.toThrow();
     const { version: _version, ...logImage } = save;
     expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...logImage, id: 'a:4:0' })).not.toThrow();
+    // A picture file is named by its path, however deep it lies.
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, id: `p:/${'folder/'.repeat(100)}a.png` })).not.toThrow();
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, look: 'a1'.repeat(16) })).not.toThrow();
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, look: '../../a' })).toThrow();
+    expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, whole: { width: 0, height: 10 } })).toThrow();
     expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, mediaType: 'image/svg+xml' })).toThrow();
     expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, base64: '' })).toThrow();
     expect(() => validateIpcInput('chat.saveMediaThumbnail', { ...save, base64: 'A'.repeat(2_800_004) })).toThrow();

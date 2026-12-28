@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { __setApiOverride } from '@moxxy/client-core';
+import { __forgetChatMedia, __setApiOverride } from '@moxxy/client-core';
 import type { ChatMediaItem, MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { useMediaPane } from './useMediaPane';
 
@@ -14,6 +14,8 @@ const image = (id: string, owner: 'me' | 'agent', caption = ''): ChatMediaItem =
   mediaType: 'image/png',
   name: `${id}.png`,
   bytes: 1,
+  src: `whole-${id}`,
+  thumbnail: { src: `small-${id}`, whole: { width: 3840, height: 2160 } },
 });
 
 const ITEMS: ChatMediaItem[] = [
@@ -45,10 +47,8 @@ const ITEMS: ChatMediaItem[] = [
 ];
 
 function host({ open = async () => ({ opened: 'app' }) }: { open?: () => Promise<unknown> } = {}) {
-  const invoke = vi.fn(async (command: string, args: { id?: string; offset?: number }) => {
+  const invoke = vi.fn(async (command: string) => {
     if (command === 'chat.media') return { items: ITEMS };
-    if (command === 'chat.readMediaImage')
-      return { mediaType: 'image/png', data: `bytes-of-${args.id}`, total: `bytes-of-${args.id}`.length };
     if (command === 'chat.openMediaFile') return open();
     throw new Error(`unexpected ${command}`);
   });
@@ -59,7 +59,10 @@ function host({ open = async () => ({ opened: 'app' }) }: { open?: () => Promise
   return invoke;
 }
 
-afterEach(() => __setApiOverride(null));
+afterEach(() => {
+  __setApiOverride(null);
+  __forgetChatMedia();
+});
 
 describe('useMediaPane', () => {
   it('opens on the images, everyone’s, and narrows by owner and words', async () => {
@@ -85,53 +88,37 @@ describe('useMediaPane', () => {
     expect(result.current.empty).toBe(false);
   });
 
-  it('previews an image whole and steps through the images on the shelf', async () => {
+  it('previews an image at once from its small copy and steps through the images on the shelf', async () => {
     host();
     const { result } = renderHook(() => useMediaPane('w1'));
     await waitFor(() => expect(result.current.items).toHaveLength(3));
 
     act(() => result.current.openImage('i2'));
-    await waitFor(() => expect(result.current.preview?.image?.base64).toBe('bytes-of-i2'));
-    expect(result.current.preview).toMatchObject({ position: '2 of 3', hasPrevious: true, hasNext: true });
+    expect(result.current.preview).toMatchObject({
+      image: { name: 'i2.png', src: 'whole-i2', small: { src: 'small-i2', whole: { width: 3840, height: 2160 } } },
+      position: '2 of 3',
+      hasPrevious: true,
+      hasNext: true,
+    });
 
     act(() => result.current.preview?.next());
-    await waitFor(() => expect(result.current.preview?.image?.base64).toBe('bytes-of-i1'));
+    expect(result.current.preview?.image).toMatchObject({ src: 'whole-i1' });
     expect(result.current.preview?.hasNext).toBe(false);
 
     act(() => result.current.preview?.close());
     expect(result.current.preview).toBeNull();
-    act(() => result.current.openImage('i1'));
-    expect(result.current.preview?.image).toBeNull();
-    await waitFor(() => expect(result.current.preview?.image?.base64).toBe('bytes-of-i1'));
   });
 
-  it('stops reading an image the preview no longer shows', async () => {
-    let answerSlice: () => void = () => undefined;
-    const invoke = vi.fn(
-      (command: string, args: { offset?: number }) =>
-        new Promise((resolve) => {
-          if (command === 'chat.media') return resolve({ items: ITEMS });
-          // A big image: two slices, the first answered when the test says so.
-          const slice = { mediaType: 'image/png', data: 'AAAA', total: 8 };
-          if (args.offset === 0) answerSlice = () => resolve(slice);
-          else resolve(slice);
-        }),
-    );
-    __setApiOverride({
-      invoke: invoke as unknown as MoxxyApi['invoke'],
-      subscribe: (() => () => undefined) as MoxxyApi['subscribe'],
-    });
-    const { result } = renderHook(() => useMediaPane('w1'));
+  it('keeps the image open as it is while the library is read again', async () => {
+    host();
+    const { result, rerender } = renderHook(() => useMediaPane('w1'));
     await waitFor(() => expect(result.current.items).toHaveLength(3));
-
-    act(() => result.current.openImage('i3'));
-    await waitFor(() => expect(invoke.mock.calls.filter(([name]) => name === 'chat.readMediaImage')).toHaveLength(1));
-    act(() => result.current.preview?.close());
-    await act(async () => answerSlice());
-
-    expect(invoke.mock.calls.filter(([name]) => name === 'chat.readMediaImage')).toHaveLength(1);
-    expect(result.current.preview).toBeNull();
-    expect(result.current.notice).toBeNull();
+    act(() => result.current.openImage('i2'));
+    const image = result.current.preview?.image;
+    act(() => result.current.setQuery('cart'));
+    rerender();
+    expect(result.current.preview?.image).toBe(image);
+    expect(result.current.preview?.position).toBe('');
   });
 
   it('opens a file through the host, and says so when it cannot', async () => {

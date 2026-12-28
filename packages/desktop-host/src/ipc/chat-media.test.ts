@@ -38,6 +38,11 @@ async function writeLog(sessionId: string, events: ReadonlyArray<Record<string, 
 }
 
 const PNG = Buffer.from('a picture').toString('base64');
+const DRAWN = {
+  whole: { width: 40, height: 30 },
+  mediaType: 'image/jpeg',
+  base64: Buffer.from([0xff, 0xd8, 0xff, 1]).toString('base64'),
+};
 
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mox-chat-media-ipc-'));
@@ -54,7 +59,6 @@ beforeEach(async () => {
   const store = new ChatMediaStore({
     sessionsDir: path.join(tmp, 'sessions'),
     cacheDir: path.join(tmp, 'cache'),
-    thumbnail: async () => null,
   });
   // Electron's `shell` is the one external boundary — recorded, not executed.
   registerChatMediaHandlers(desks, store, {
@@ -95,7 +99,6 @@ describe('chat media IPC', () => {
     const store = new ChatMediaStore({
       sessionsDir: path.join(tmp, 'sessions'),
       cacheDir: path.join(tmp, 'cache'),
-      thumbnail: async () => null,
     });
     await store.library(SESSION);
     const bus = new EventBus();
@@ -123,26 +126,19 @@ describe('chat media IPC', () => {
 
   it('serves nothing from a chat that is not one of this desktop', async () => {
     expect(await call('chat.media', { workspaceId: STRANGER })).toBeNull();
-    expect(await call('chat.mediaThumbnail', { workspaceId: STRANGER, id: 'a:0:0' })).toBeNull();
-    expect(await call('chat.readMediaImage', { workspaceId: STRANGER, id: 'a:0:0', offset: 0 })).toBeNull();
-    expect(
-      await call('chat.saveMediaThumbnail', { workspaceId: STRANGER, id: 'a:0:0', mediaType: 'image/png', base64: PNG }),
-    ).toBe(false);
+    expect(await call('chat.mediaToDraw', { workspaceId: STRANGER })).toBeNull();
+    expect(await call('chat.saveMediaThumbnail', { workspaceId: STRANGER, id: 'a:0:0', ...DRAWN })).toBeNull();
     await expect(call('chat.openMediaFile', { workspaceId: STRANGER, id: 'a:0:1' })).rejects.toThrow();
     expect(opened).toEqual([]);
   });
 
-  it('reads an image in slices with its type', async () => {
-    expect(await call('chat.readMediaImage', { workspaceId: SESSION, id: 'a:0:0', offset: 0 })).toEqual({
-      mediaType: 'image/png',
-      data: PNG,
-      total: PNG.length,
+  it('names the images without a thumbnail, until the window hands theirs over', async () => {
+    expect(await call('chat.mediaToDraw', { workspaceId: SESSION })).toEqual([expect.objectContaining({ id: 'a:0:0' })]);
+    expect(await call('chat.saveMediaThumbnail', { workspaceId: SESSION, id: 'a:0:0', ...DRAWN })).toEqual({
+      thumbnail: { src: expect.stringContaining('/small/'), whole: DRAWN.whole },
+      repeats: false,
     });
-    expect(await call('chat.readMediaImage', { workspaceId: SESSION, id: 'a:0:0', offset: 8 })).toEqual({
-      mediaType: 'image/png',
-      data: PNG.slice(8),
-      total: PNG.length,
-    });
+    expect(await call('chat.mediaToDraw', { workspaceId: SESSION })).toEqual([]);
   });
 
   it('opens an attached document with its app, and only shows a script in its folder', async () => {

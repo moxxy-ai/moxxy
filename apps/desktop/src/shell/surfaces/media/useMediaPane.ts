@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, readChatMediaImage, toErrorMessage, useChatMedia } from '@moxxy/client-core';
-import type { ChatMediaItem } from '@moxxy/desktop-ipc-contract';
+import { api, toErrorMessage, useChatMedia } from '@moxxy/client-core';
+import type { ChatMediaImage, ChatMediaItem } from '@moxxy/desktop-ipc-contract';
 import type { ImagePreviewItem } from '../../../chat/image-preview/types';
 import {
   filterMedia,
@@ -9,10 +9,10 @@ import {
   type MediaOwnerFilter,
   type MonthGroup,
 } from './media-library';
+import { thumbnails } from './thumbnails/thumbnails';
 
 export interface MediaPreview {
-  /** Null while the whole image is read. */
-  readonly image: ImagePreviewItem | null;
+  readonly image: ImagePreviewItem;
   /** "2 of 90" on the shelf as filtered. */
   readonly position: string;
   readonly hasPrevious: boolean;
@@ -20,6 +20,8 @@ export interface MediaPreview {
   readonly previous: () => void;
   readonly next: () => void;
   readonly close: () => void;
+  /** The image could not be drawn: closes the preview and says so. */
+  readonly broken: () => void;
 }
 
 export interface MediaPaneState {
@@ -54,11 +56,8 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
   const [kind, setKind] = useState<MediaKind>('image');
   const [owner, setOwner] = useState<MediaOwnerFilter>('all');
   const [query, setQuery] = useState('');
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  const [previewImage, setPreviewImage] = useState<{
-    readonly id: string;
-    readonly image: ImagePreviewItem;
-  } | null>(null);
+  /** As it was when opened: reading the library again leaves the preview alone. */
+  const [opened, setOpened] = useState<{ readonly id: string; readonly image: ImagePreviewItem } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const shownChat = useRef(workspaceId);
 
@@ -68,9 +67,18 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
     setKind('image');
     setOwner('all');
     setQuery('');
-    setPreviewId(null);
+    setOpened(null);
     setNotice(null);
   }
+
+  const { reload } = library;
+  useEffect(
+    () =>
+      thumbnails.subscribe((change) => {
+        if (change.repeats && change.workspaceId === workspaceId) reload();
+      }),
+    [workspaceId, reload],
+  );
 
   const items = useMemo(
     () => filterMedia(library.items, { kind, owner, query }),
@@ -78,48 +86,22 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
   );
   const groups = useMemo(() => groupByMonth(items, new Date()), [items]);
   const images = useMemo(
-    () => filterMedia(library.items, { kind: 'image', owner, query }),
+    () => filterMedia(library.items, { kind: 'image', owner, query }).filter((item) => item.kind === 'image'),
     [library.items, owner, query],
   );
-  // Read by the preview for the image's name only: reading the image again
-  // whenever the shelf changes would flash the preview.
-  const imagesNow = useRef(images);
-  imagesNow.current = images;
-
-  useEffect(() => {
-    if (!workspaceId || previewId === null) return undefined;
-    let live = true;
-    // Closing the preview or moving to another image stops reading this one.
-    const wanted = new AbortController();
-    const item = imagesNow.current.find((candidate) => candidate.id === previewId);
-    readChatMediaImage(workspaceId, previewId, wanted.signal).then(
-      (whole) => {
-        if (!live) return;
-        if (!whole) {
-          setNotice('Cannot open this image. The file is unavailable.');
-          setPreviewId(null);
-          return;
-        }
-        const name = item?.kind === 'image' ? (item.name ?? 'Image') : 'Image';
-        setPreviewImage({ id: previewId, image: { name, mediaType: whole.mediaType, base64: whole.base64 } });
-      },
-      (e: unknown) => {
-        if (!live) return;
-        setNotice(toErrorMessage(e));
-        setPreviewId(null);
-      },
-    );
-    return () => {
-      live = false;
-      wanted.abort();
-    };
-  }, [workspaceId, previewId]);
-
-  const openImage = useCallback((id: string) => {
+  const show = useCallback((item: ChatMediaImage) => {
+    const image = { name: item.name ?? 'Image', src: item.src, small: thumbnails.of(item) ?? undefined };
     setNotice(null);
-    setPreviewImage(null);
-    setPreviewId(id);
+    setOpened({ id: item.id, image });
   }, []);
+
+  const openImage = useCallback(
+    (id: string) => {
+      const item = images.find((candidate) => candidate.id === id);
+      if (item) show(item);
+    },
+    [images, show],
+  );
 
   const openFile = useCallback(
     async (id: string) => {
@@ -135,22 +117,26 @@ export function useMediaPane(workspaceId: string | null): MediaPaneState {
   );
 
   const preview = useMemo((): MediaPreview | null => {
-    if (previewId === null) return null;
-    const index = images.findIndex((item) => item.id === previewId);
+    if (!opened) return null;
+    const index = images.findIndex((item) => item.id === opened.id);
     const step = (by: number) => () => {
       const target = images[index + by];
-      if (target) openImage(target.id);
+      if (target) show(target);
     };
     return {
-      image: previewImage?.id === previewId ? previewImage.image : null,
+      image: opened.image,
       position: index >= 0 ? `${index + 1} of ${images.length}` : '',
       hasPrevious: index > 0,
       hasNext: index >= 0 && index < images.length - 1,
       previous: step(-1),
       next: step(1),
-      close: () => setPreviewId(null),
+      close: () => setOpened(null),
+      broken: () => {
+        setNotice('Cannot open this image. The file is unavailable.');
+        setOpened(null);
+      },
     };
-  }, [previewId, previewImage, images, openImage]);
+  }, [opened, images, show]);
 
   return {
     kind,
