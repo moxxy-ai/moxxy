@@ -18,6 +18,6 @@
 '@moxxy/reflector-default': patch
 ---
 
-A chat you have not used for 15 minutes gives back the memory it takes: its process ends, together with the agent and the servers it started. The chat stays in the list. Open it or write to it, and it goes on in the same mode, on the same connection and with what you allowed. It keeps its process while you look at it, while anything works in it or waits for you, and while it has a schedule, a webhook, a bot or a terminal you typed in.
+A chat with nothing to do for 15 minutes gives its memory back and stays in the list. Open it or write to it, and it goes on in the same mode, on the same connection and with what you allowed.
 
 For plugin authors: with the `onIdleCheck` hook of `@moxxy/sdk` a plugin says whether it still needs the process of its chat. A plugin with an `onShutdown` and without this hook keeps that process running.
