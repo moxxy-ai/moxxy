@@ -228,7 +228,11 @@ describe('stopping what OpenCode 2 runs', () => {
   describe('when OpenCode does not say which process a command is', () => {
     const older = () => plugged('acp', '2.1.4');
     /** `ps` tells a start to the second, so commands of one second are the hard ones to tell apart. */
-    const startOfASecond = () => new Promise((resolve) => setTimeout(resolve, 1000 - (Date.now() % 1000)));
+    const startOfASecond = async () => {
+      // A busy computer wakes late: only the first fifth of a second leaves time to start two.
+      do await new Promise((resolve) => setTimeout(resolve, 1000 - (Date.now() % 1000)));
+      while (Date.now() % 1000 > 200);
+    };
     /** Linux may tell a start up to two seconds early: what began before that is no command of now. */
     const pastDoubt = () => new Promise((resolve) => setTimeout(resolve, 2100));
 
