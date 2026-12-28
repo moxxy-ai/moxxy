@@ -36,6 +36,22 @@ Choose the interface that fits the task while keeping the same underlying sessio
 | Cron | Prompts triggered by cron expressions or one-shot timestamps; a cron can be limited to a time window (`startAt`/`endAt`) and stops by itself after it; the desktop's Schedules screen lists them as cards and creates them with a New schedule form (no cron needed); the tool, the CLI and the form check a new schedule by the same rules and refuse a one-shot more than a minute in the past or a window that already ended | `moxxy schedule add ... --from <iso> --until <iso>` |
 | Webhooks | Prompts triggered by verified and filtered external POST requests | `moxxy serve` |
 
+### Messages that wait in the terminal
+
+A message you write while the agent works waits above the input box. When the agent is done, the waiting messages go to it together.
+
+| Key or command | What it does |
+|---|---|
+| `↑` | Opens the first waiting message in the input box, with its images. Press it again to keep your changes and open the next one. |
+| `Enter` | Saves the message in its place. |
+| `Esc` | Leaves the message as it was. |
+| `Ctrl+T` | Sends the first waiting message next, by itself. |
+| `Ctrl+B` | Drops the first waiting message. |
+| `/queue` | Lists the waiting messages. |
+| `/clear-queue` | Drops all of them. |
+
+An open message, and those behind it, wait until you save or leave it. Then the text you had in the input box comes back. `Ctrl+T` and `Ctrl+B` work while no message is open.
+
 See [Getting started](getting-started.md) for background service commands.
 
 ## Providers and modes
@@ -97,7 +113,33 @@ The agent waits on events, not on a clock. A long command — a dev server, a wa
 
 The `terminal` tool (the shared terminal you see in the desktop's workbench) also returns as soon as its command ends — including in a shell whose hooks set the window title, as Oh My Zsh does, which used to make every call wait out its full timeout. It returns what the terminal shows as plain text, without color codes or title sequences. The desktop's Terminal pane opens once the conversation's runner is up — a pane shown while a new conversation still starts no longer stays on "Terminal unavailable: not connected to a runner" — and opens again after the runner restarts. A long or multi-line command (a script fed through a heredoc) is saved to a private temporary file and sourced, instead of typed into the shell, which can lose part of long typed input and then sit at `heredoc>`; what the script changes in the shell (`cd`, `export`) stays, as if it had been typed. A shell still waiting for the rest of a command when the timeout comes (`heredoc>`, `quote>`) gets Ctrl-C, so the next command runs, and the result says so. Commands the agent runs get a UTF-8 character type (`LC_CTYPE`) when the environment sets none, so `pbcopy` and other tools keep Polish letters instead of turning them into mojibake.
 
+### Skills
+
 Skills are Markdown playbooks that teach the agent repeatable procedures without adding runtime code. When no skill fits, the agent can author and register a new one. Plugins ship skills too (Computer Use's `computer-control`, OAuth, sub-agents), loaded with the plugin from its `package.json#moxxy.plugin.skills` folder. In any chat — the desktop, the terminal UI, a channel bot — `@skill-name` in a prompt calls that skill for the request (an `aliases:` entry works too, and `_` reads as `-`): `@computer_use` does the task in the app on your screen through Computer Use and keeps Moxxy's own Browser out of it, and `@moxxy_browser` does it in Moxxy's Browser and keeps Computer Use out. In the desktop, typing `@` opens a menu of these tools above the composer (Computer Use and Moxxy Browser first, then the other skills, narrowed as you type, in English or Polish: `@komputer`, `@przegladarka`); arrows move, Enter or Tab puts the pick in, Escape closes it. The skill is recorded on the prompt, so every surface and every replay sees the same request; a prompt a trigger wrote (a webhook, a schedule) calls no skill.
+
+A skill is one Markdown file, or a folder with a `SKILL.md` and the files it names. The file is UTF-8, with or without a byte order mark, and starts with its fields between two `---` lines:
+
+```yaml
+---
+name: release-notes
+description: >-
+  Write the release notes
+  from the merged changes.
+triggers: write the release notes, what shipped
+allowed-tools: Read Bash(git:*)
+---
+```
+
+- `name` (small letters, digits and hyphens, up to 120 characters) and `description` (up to 1,024) are required. A file without them is skipped.
+- `description` can be one line, a block (`>-`, `|`), or text that goes on over indented lines.
+- `triggers` and `tags` take a list or text with commas. `allowed-tools` takes a list or text with spaces or commas.
+- `version` can be a number. Fields Moxxy does not know, such as `metadata:` with fields of its own, are left alone.
+
+A skill can be a link to a file or a folder. In a project's skill folders (`.moxxy/skills`, `.claude/skills`, `.agents/skills`) a link counts when it leads inside that project: its git repository, or the working folder when there is none. In your own folders, such as `~/.moxxy/skills`, it can lead anywhere except to a whole disk. The home folder is yours, not a project.
+
+The same goes for the `AGENTS.override.md`, `AGENTS.md` and `CLAUDE.md` files Moxxy reads for the turns it runs itself: a project's file can be a link inside the project, and your own in `~/.moxxy` can lead anywhere.
+
+The skill folders and their order are in the [configuration reference](configuration.md#skill-folders). See also [Authoring a skill](../apps/docs/src/content/docs/guides/authoring-a-skill.md).
 
 ## Runtime capabilities
 
