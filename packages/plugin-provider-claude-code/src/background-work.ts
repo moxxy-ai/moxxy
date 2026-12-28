@@ -97,6 +97,11 @@ export class ClaudeBackgroundWork {
     return this.live.length > 0;
   }
 
+  /** Every task Claude runs in the background now. */
+  get tasksRunning(): ReadonlyArray<string> {
+    return this.live;
+  }
+
   /** The Claude task running the work, if Claude runs it now. */
   taskOf(workId: string): string | undefined {
     return this.live.find((taskId) => this.workIdOf(taskId) === workId);

@@ -236,6 +236,45 @@ describe('a chat brought back without being opened', () => {
   });
 });
 
+describe('a process the app ends', () => {
+  const supervisor = () => {
+    const found = pool.get(idle);
+    assertDefined(found, 'the chat is open');
+    return found;
+  };
+
+  it.each([
+    ['removing the chat', () => pool.remove(idle)],
+    ['quitting the app', () => pool.stopAll()],
+    ['restarting it', () => supervisor().restart()],
+    ['a new conversation', () => supervisor().resetSession()],
+    ['another folder', () => supervisor().setCwd(path.join(chats.dir, '..'))],
+  ])('%s: ends itself with all that it started, also where a signal would end it at once', async (_what, ends) => {
+    chats.set('killed', idle);
+    chats.set('busy', idle);
+    await open(idle);
+    const { process, helper } = chats.pids(idle);
+
+    await ends();
+
+    expect(isAlive(process)).toBe(false);
+    expect(chats.history(idle).slice(0, 2)).toEqual(['started', 'ended']);
+    await vi.waitFor(() => expect(isAlive(helper)).toBe(false));
+  });
+
+  it('is ended all the same when it is from before it could be told', async () => {
+    chats.set('killed', idle);
+    chats.set('old', idle);
+    await open(idle);
+    const { process } = chats.pids(idle);
+
+    await pool.remove(idle);
+
+    expect(isAlive(process)).toBe(false);
+    expect(chats.history(idle)).toEqual(['started']);
+  });
+});
+
 describe('whoever ends chats for good', () => {
   it.each([
     ['removing the chat', () => pool.remove(idle)],

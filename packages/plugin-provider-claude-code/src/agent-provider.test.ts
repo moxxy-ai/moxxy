@@ -923,6 +923,49 @@ describe("Claude's work in the background", () => {
 
     await vi.waitFor(() => expect(session.getInfo().backgroundWork).toEqual([]));
   });
+
+  it('has Claude end what it runs in the background before it closes, as on Windows that would go on without it', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+
+    await pool.close(String(session.id));
+
+    expect(claude.last.stoppedTasks).toEqual(['t2']);
+    expect(claude.last.interrupts).toBe(0);
+    expect(claude.last.closed).toBe(true);
+  });
+
+  it('has Claude end the command of a turn it is closed in', async () => {
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantToolUse('toolu_long', 'Bash', { command: 'npm run build' });
+      await new Promise(() => {});
+    });
+    session.setPermissionResolver(allowAll);
+    const turn = collectTurn(session, 'build it');
+    await vi.waitFor(() => expect(session.log.ofType('tool_call_requested')).toHaveLength(1));
+
+    await pool.close(String(session.id));
+    await turn;
+
+    expect(claude.last.interrupts).toBe(1);
+    expect(claude.last.closed).toBe(true);
+  });
+
+  it('closes a Claude that does not answer all the same, without asking one that does nothing', async () => {
+    const { claude, session, pool } = connect(startServer);
+    session.setPermissionResolver(allowAll);
+    await collectTurn(session, 'start the dev server');
+    await vi.waitFor(() => expect(session.getInfo().backgroundWork).toHaveLength(1));
+    const { last } = claude;
+    last.stopTask = () => new Promise(() => {});
+
+    await pool.close(String(session.id));
+
+    expect(last.closed).toBe(true);
+    expect(last.interrupts).toBe(0);
+  });
 });
 
 describe('stopping and failing', () => {

@@ -157,6 +157,17 @@ this hook, which stay installed until the next full installer brings new ones.
 Work a plugin does without saying so, and a program an agent started detached,
 end as they do when the app closes.
 
+### Ending a chat's process
+
+Quitting the app, removing a chat, starting it anew or changing its folder ends
+the chat's process the same way on every system
+(`RunnerSupervisor`, `packages/desktop-host/src/runner-supervisor.ts`). The app
+tells the process to end itself (`end-process`,
+`packages/runner/src/release.ts`), so the agent can end what it runs; Windows has
+no signal a process could answer that way. A process still there after 2 seconds
+is killed. One that does not confirm within half a second, such as one from an
+older version, gets SIGTERM first.
+
 ### Writing while a chat starts
 
 A message sent before the chat's runner is ready waits in that chat's queue,

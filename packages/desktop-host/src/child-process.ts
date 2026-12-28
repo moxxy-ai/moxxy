@@ -12,10 +12,11 @@ export function isRunning(child: ChildProcess): boolean {
 /**
  * SIGTERM the child, then SIGKILL if it hasn't exited within the grace
  * window — so a wedged `moxxy serve` can't survive as a zombie holding
- * the socket after the desktop quits. Resolves once the child is gone or
- * the grace elapses.
+ * the socket after the desktop quits. One that already `endsItself` gets the
+ * same window without the signal, which on Windows would end it at once.
+ * Resolves once the child is gone or the grace elapses.
  */
-export function terminateChild(child: ChildProcess): Promise<void> {
+export function terminateChild(child: ChildProcess, { endsItself = false }: { readonly endsItself?: boolean } = {}): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   // A child whose start failed has no pid and no process to stop. Signalling it
   // anyway reached kill(0, SIGTERM) on Node 22: the app's whole process group.
@@ -33,6 +34,7 @@ export function terminateChild(child: ChildProcess): Promise<void> {
       clearTimeout(timer);
       resolve();
     });
+    if (endsItself) return;
     try {
       child.kill('SIGTERM');
     } catch {

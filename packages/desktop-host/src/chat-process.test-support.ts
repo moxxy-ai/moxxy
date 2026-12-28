@@ -9,6 +9,7 @@
  *   silent-<chat>  it does not get to the question as long as the file is there
  *   asks-<chat>    a turn in it asks the person which colour they want
  *   writes-<chat>  a turn in it wants to write a file
+ *   killed-<chat>  a signal ends it at once, as every signal does on Windows
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -68,7 +69,7 @@ const end = async () => {
   log('ended');
   process.exit(0);
 };
-process.on('SIGTERM', () => void end());
+if (!is('killed')) process.on('SIGTERM', () => void end());
 if (!is('old')) acceptRelease(session, server, { end: () => void end() });
 `;
 
@@ -92,7 +93,7 @@ export class ChatProcesses {
   }
 
   /** Make the processes of `chat` behave in one of the ways above, or as usual again. */
-  set(what: 'busy' | 'old' | 'slow' | 'silent' | 'asks' | 'writes', chat: string, on = true): void {
+  set(what: 'busy' | 'old' | 'slow' | 'silent' | 'asks' | 'writes' | 'killed', chat: string, on = true): void {
     const file = path.join(this.dir, `${what}-${chat}`);
     if (on) writeFileSync(file, '');
     else if (existsSync(file)) rmSync(file);

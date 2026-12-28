@@ -252,12 +252,14 @@ export class FakeQuery implements ClaudeQuery {
   }
 
   async interrupt(): Promise<unknown> {
+    if (this.closed) throw new Error('Query closed before response received');
     this.interrupts += 1;
     this.stop.abort();
     return undefined;
   }
 
   async stopTask(taskId: string): Promise<void> {
+    if (this.closed) throw new Error('Query closed before response received');
     this.stoppedTasks.push(taskId);
   }
 

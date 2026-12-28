@@ -20,7 +20,7 @@ export {
   readStandbyAssignment,
   type StandbyAssignment,
 } from './standby.js';
-export { acceptRelease, askToEnd, type AcceptReleaseOptions, type ReleaseAnswer } from './release.js';
+export { acceptRelease, askToEnd, tellToEnd, type AcceptReleaseOptions, type ReleaseAnswer } from './release.js';
 export { RunnerServer, startRunnerServer } from './server.js';
 export { providerSignIns, refreshProviderReadiness } from './provider-readiness.js';
 export {

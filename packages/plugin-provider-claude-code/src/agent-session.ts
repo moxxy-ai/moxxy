@@ -28,7 +28,7 @@ import {
   type AgentMcpServer,
 } from '@moxxy/agent-connection-kit';
 import { claudeHiddenRules, claudeMcpServers, claudeServerRule, loadClaudeSpellings, rememberClaudeServers } from './claude-mcp-sources.js';
-import { isContextWindowSize } from '@moxxy/sdk';
+import { isContextWindowSize, waitUpTo } from '@moxxy/sdk';
 import { fromClaudeQuestions, toClaudeAnswers } from './questions.js';
 import type {
   ClaudeAgentSdk,
@@ -163,6 +163,8 @@ const CLAUDE_SKILL_FOLDERS = ['claude'] as const;
 const READ_ONLY_REPLY = 'Reply with OK only: the person\'s message follows next.';
 class SessionGone extends Error {}
 const MAX_STDERR = 2048;
+/** How long Claude gets to end the commands it runs as its conversation closes. */
+const END_COMMANDS_WITHIN_MS = 1_000;
 /** Where Claude's plan mode keeps the plan it writes: `~/.claude/plans/<name>.md`. */
 const PLAN_FILE = /[\\/]\.claude[\\/]plans[\\/][^\\/]+\.md$/;
 
@@ -451,14 +453,26 @@ export class ClaudeAgentSession implements LiveSession {
 
   async close(): Promise<void> {
     if (this.closed) return;
-    this.closed = true;
-    this.alive = false;
+    const commandsEnded = this.alive ? this.endCommands() : undefined;
     // Claude's background work ends with it.
     this.report(this.background.stopped());
+    this.closed = true;
+    this.alive = false;
+    await commandsEnded;
     this.input.push(null);
     this.query.close();
     this.dismissQueued();
     await this.mcp.close();
+  }
+
+  /**
+   * Have Claude end the commands it runs, in its turn and in the background, as
+   * Stop does: on Windows they would go on once Claude is gone.
+   */
+  private async endCommands(): Promise<void> {
+    const working = this.owesResult || this.agentTurnPending;
+    const asked = [...(working ? [this.query.interrupt()] : []), ...this.background.tasksRunning.map((task) => this.query.stopTask(task))];
+    if (asked.length > 0) await waitUpTo(END_COMMANDS_WITHIN_MS, Promise.allSettled(asked));
   }
 
   /** What Claude asked of Moxxy, answered in order with the turn's host. */
@@ -757,7 +771,7 @@ export class ClaudeAgentSession implements LiveSession {
   }
 
   private report(events: ReadonlyArray<AgentStepEvent>): void {
-    if (events.length > 0) this.settings.onActivity?.(events);
+    if (events.length > 0 && !this.closed) this.settings.onActivity?.(events);
   }
 
   /**

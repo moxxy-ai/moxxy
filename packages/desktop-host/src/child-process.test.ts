@@ -39,6 +39,16 @@ describe('terminateChild', () => {
     expect(ended).toHaveBeenCalled();
   });
 
+  it('sends nothing to one that ends itself, unless it takes too long', async () => {
+    const { proc, signals } = stubbornChild();
+    void terminateChild(proc, { endsItself: true });
+
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(signals).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signals).toEqual(['SIGKILL']);
+  });
+
   it('does not wait forever for one the system cannot end', async () => {
     const ended = vi.fn();
     void terminateChild(stubbornChild().proc).then(ended);

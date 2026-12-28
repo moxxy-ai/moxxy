@@ -33,6 +33,7 @@ import {
   runnerSocketPath,
   RUNNER_PROTOCOL_VERSION,
   STANDBY_OUTDATED_EXIT_CODE,
+  tellToEnd,
   type ReleaseAnswer,
   type RemoteSession,
 } from '@moxxy/runner';
@@ -164,22 +165,8 @@ export class RunnerSupervisor extends EventEmitter {
     // A runner left alive between attempts would otherwise be re-attached in
     // the OLD directory, so stop it even when no link is up.
     if (this.session || this.child) {
-      // Close the session — the run loop will then attempt to spawn
-      // a fresh runner in the new directory.
-      const session = this.session;
-      this.session = null;
-      try {
-        await session?.close();
-      } catch {
-        /* ignore */
-      }
-      if (this.child) {
-        // Graceful SIGTERM→SIGKILL: a bare kill() returns before the child has
-        // released its socket, so the run loop's immediate respawn would race
-        // it and hit EADDRINUSE. terminateChild waits for the child to go.
-        await terminateChild(this.child);
-        this.child = null;
-      }
+      // The run loop then spawns a fresh runner in the new directory.
+      await this.endRunner();
       this.forceRetry();
     }
   }
@@ -201,25 +188,11 @@ export class RunnerSupervisor extends EventEmitter {
       await this.session?.reset();
       return;
     }
-    const session = this.session;
     // The connection the chat is on. A switch nobody used yet is not in its file.
-    const provider = session?.getInfo().activeProvider;
-    this.session = null;
-    if (session) {
-      try {
-        await session.close();
-      } catch {
-        /* ignore */
-      }
-    }
+    const provider = this.session?.getInfo().activeProvider;
+    await this.endRunner();
     this.mode = null;
     this.grants.forget();
-    if (this.child) {
-      // Wait for the child to release its socket before clearing + respawning,
-      // mirroring setCwd — a bare kill races the respawn into EADDRINUSE.
-      await terminateChild(this.child);
-      this.child = null;
-    }
     if (this.sessionId) {
       try {
         await clearSession(this.sessionId, provider ? { provider } : {});
@@ -300,23 +273,7 @@ export class RunnerSupervisor extends EventEmitter {
    *  the CLI + respawn — used after the CLI is updated so the new
    *  binary is picked up immediately, without a relaunch. */
   async restart(): Promise<void> {
-    if (this.session) {
-      const s = this.session;
-      this.session = null;
-      try {
-        await s.close();
-      } catch {
-        /* ignore */
-      }
-    }
-    if (this.child) {
-      // Same graceful SIGTERM→SIGKILL wait as setCwd/resetSession/stop: a bare
-      // kill() returns before the child has released its socket, so the run
-      // loop's immediate respawn would race the dying process and hit
-      // EADDRINUSE — the exact race every other teardown path guards against.
-      await terminateChild(this.child);
-      this.child = null;
-    }
+    await this.endRunner();
     this.forceRetry();
   }
 
@@ -349,7 +306,7 @@ export class RunnerSupervisor extends EventEmitter {
         if (isTerminalPhase(this.currentPhase.phase)) break;
         if (this.stopped) break;
         if (this.giveUpAfterRepeatedFailures()) {
-          await this.stopOwnRunner();
+          await this.endRunner();
           break;
         }
         await this.waitForRetry();
@@ -379,27 +336,26 @@ export class RunnerSupervisor extends EventEmitter {
     return true;
   }
 
-  private async stopOwnRunner(): Promise<void> {
-    if (!this.child) return;
-    await terminateChild(this.child);
-    this.child = null;
+  /**
+   * Let go of the connection and end the process, when it is one of ours. It is
+   * told to end itself, as only that ends what it started on every system, and
+   * is ended from outside when it does not hear it or takes too long. Waits for
+   * it to go: it holds the socket the next one needs.
+   */
+  private async endRunner(): Promise<void> {
+    const { session, child } = this;
+    this.session = null;
+    const endsItself = session !== null && child !== null && (await tellToEnd(session));
+    await session?.close().catch(() => undefined);
+    if (!child) return;
+    await terminateChild(child, { endsItself });
+    if (this.child === child) this.child = null;
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
     this.retryNotify();
-    if (this.session) {
-      try {
-        await this.session.close();
-      } catch {
-        /* ignore */
-      }
-      this.session = null;
-    }
-    if (this.child) {
-      await terminateChild(this.child);
-      this.child = null;
-    }
+    await this.endRunner();
     await this.options.returning?.gone;
   }
 
