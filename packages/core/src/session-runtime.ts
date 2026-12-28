@@ -97,6 +97,8 @@ export interface SessionRuntime {
   readonly defaultModels?: Readonly<Record<string, string>>;
   /** The turns that run now, whoever drives them. One set for every view of the session. */
   readonly runningTurns?: Set<TurnId>;
+  /** Settles once auto-approve says how the active agent runs, which may still be being read as a message comes. */
+  autoApproveSettled?: (signal: AbortSignal) => Promise<void>;
   /** Reads the skill folders again; a turn does so first, so a skill saved while the chat was open counts. */
   refreshSkills?: () => Promise<void>;
   startTurn(): { turnId: TurnId };

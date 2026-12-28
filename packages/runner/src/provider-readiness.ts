@@ -1,6 +1,6 @@
 import type { Session } from '@moxxy/core';
+import { waitUpTo } from '@moxxy/sdk';
 import { AwaitedAgent } from './awaited-agent.js';
-import { waitUpTo } from './wait-up-to.js';
 
 /**
  * The longest anyone waits for sign-in checks. On a slow PC the agents take

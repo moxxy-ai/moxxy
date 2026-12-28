@@ -73,6 +73,7 @@ import {
   autoApproveRecorded,
   evaluateToolRule,
   isSelectableMode,
+  waitUpTo,
 } from '@moxxy/sdk';
 import type {
   ApprovalResolver,
@@ -93,6 +94,9 @@ import type {
 import { createLogger, silentLogger, type Logger } from './logger.js';
 import { clearRetainedChildren, hasRetainedChildren } from './subagents/registry.js';
 import { AgentCliWatch } from './agent-cli-watch.js';
+
+/** How long a message waits for the agent to say how it runs on its own. */
+const OWN_SETTING_WAIT_MS = 10_000;
 
 export interface SessionOptions {
   readonly cwd: string;
@@ -296,8 +300,13 @@ export class Session implements ClientSession, SessionRuntime {
       stopRecording();
     };
     // A conversation on an agent connection shows how the agent really runs from the first moment.
-    const stopAdopting = this.providers.onActiveChange(() => void this.adoptOwnAutoApprove());
-    const stopAdoptingOnClear = this.log.onClear(() => void this.adoptOwnAutoApprove());
+    const adopt = (): void => {
+      this.ownAutoApproveAdopted = this.adoptOwnAutoApprove().catch((err: unknown) => {
+        this.logger.warn('recording how the agent runs on its own failed', { error: err instanceof Error ? err.message : String(err) });
+      });
+    };
+    const stopAdopting = this.providers.onActiveChange(adopt);
+    const stopAdoptingOnClear = this.log.onClear(adopt);
     this.stopAdoptingOwnAutoApprove = () => {
       stopAdopting();
       stopAdoptingOnClear();
@@ -692,6 +701,18 @@ export class Session implements ClientSession, SessionRuntime {
 
   private readonly stopWatchingAgentTurns: () => void;
   private readonly stopAdoptingOwnAutoApprove: () => void;
+  /** Settles once the active agent's own setting is read and on the switch, or cannot be. */
+  private ownAutoApproveAdopted: Promise<void> = Promise.resolve();
+
+  /**
+   * Wait until the switch says how the active agent runs, so a message sent
+   * while that is still being read (an agent may take seconds to say it) runs
+   * under the switch the person sees. An agent that never says it holds nothing
+   * up for longer than OWN_SETTING_WAIT_MS.
+   */
+  async autoApproveSettled(signal: AbortSignal): Promise<void> {
+    await waitUpTo(OWN_SETTING_WAIT_MS, this.ownAutoApproveAdopted, signal);
+  }
 
   /**
    * The person's switch stands on every connection the conversation goes to.

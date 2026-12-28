@@ -1,5 +1,6 @@
 import { setCategoryDefault, setProviderEnabled } from '@moxxy/config';
 import type { Session } from '@moxxy/core';
+import { waitUpTo } from '@moxxy/sdk';
 import {
   providerCloseAgentSessionsParamsSchema,
   providerConfigureParamsSchema,
@@ -7,7 +8,6 @@ import {
   providerSetEnabledParamsSchema,
 } from '../protocol.js';
 import { providerSignIns } from '../provider-readiness.js';
-import { waitUpTo } from '../wait-up-to.js';
 import type { HandlerContext } from './context.js';
 
 /** How many switches each session was asked for. One can wait for a sign-in while a later one is already done. */

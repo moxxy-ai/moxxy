@@ -1,5 +1,6 @@
 import type { Session } from '@moxxy/core';
-import { providerSignIns, waitUpTo } from '@moxxy/runner';
+import { providerSignIns } from '@moxxy/runner';
+import { waitUpTo } from '@moxxy/sdk';
 
 /**
  * The longest a start waits for an agent to say whether it is signed in. It can

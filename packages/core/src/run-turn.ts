@@ -118,6 +118,7 @@ export async function* runTurn(
         ? [session.signal, opts.signal, turnController.signal]
         : [session.signal, turnController.signal],
     );
+    await session.autoApproveSettled?.(effectiveSignal);
     // A provider with a runtime catalog (currently the local Ollama provider)
     // owns the trust-boundary fetch and updates its descriptor before the mode
     // sizes compaction/elision. Clients never get to assert a context window.

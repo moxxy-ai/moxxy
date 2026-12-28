@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { asToolCallId, autoApproveSwitch, type MoxxyEvent, type ProviderDef } from '@moxxy/sdk';
+import { asToolCallId, autoApproveFromEvents, autoApproveSwitch, defineMode, definePlugin, type MoxxyEvent, type ProviderDef } from '@moxxy/sdk';
 import { withPermissionScope } from './permissions/scope.js';
+import { collectTurn } from './run-turn.js';
 import { Session } from './session.js';
 
 const call = (name = 'Bash') => ({ callId: asToolCallId(`c-${name}`), name, input: {} });
@@ -249,5 +250,47 @@ describe("an agent connection's own setting", () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(s.getInfo().autoApprove).toBe(false);
+  });
+
+  /** A chat on an agent whose settings take a moment to read; `worked` says what the switch said as the agent began. */
+  function chatWithSlowAgent() {
+    let answer: (own: boolean) => void = () => undefined;
+    const { s } = agentSession(() => new Promise((resolve) => (answer = resolve)));
+    const worked: boolean[] = [];
+    s.pluginHost.registerStatic(
+      definePlugin({
+        name: 'one-step',
+        version: '0.0.0',
+        modes: [defineMode({ name: 'one-step', run: async function* (ctx) { worked.push(autoApproveFromEvents(ctx.log.slice())); } })],
+      }),
+    );
+    s.modes.setActive('one-step');
+    s.providers.setActive('claude-agent');
+    return { s, worked, answer: (own: boolean) => answer(own) };
+  }
+
+  it('is on the switch before the agent begins, also for a message sent while it is still being read', async () => {
+    const { s, worked, answer } = chatWithSlowAgent();
+
+    const turn = collectTurn(s, 'hello', { model: 'claude' });
+    await vi.waitFor(() => expect(s.log.slice().map((e) => e.type)).toContain('user_prompt'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(worked).toEqual([]);
+    answer(true);
+    await turn;
+
+    expect(worked).toEqual([true]);
+  });
+
+  it('holds no message the person stops while it is being read', async () => {
+    const { s, worked } = chatWithSlowAgent();
+    const stop = new AbortController();
+
+    const turn = collectTurn(s, 'hello', { model: 'claude', signal: stop.signal });
+    await vi.waitFor(() => expect(s.log.slice().map((e) => e.type)).toContain('user_prompt'));
+    stop.abort();
+    await turn;
+
+    expect(worked).toEqual([false]);
   });
 });
