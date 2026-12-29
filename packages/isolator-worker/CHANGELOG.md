@@ -1,5 +1,13 @@
 # @moxxy/isolator-worker
 
+## 0.0.95
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+  - @moxxy/plugin-security@0.55.1
+
 ## 0.0.94
 
 ### Patch Changes

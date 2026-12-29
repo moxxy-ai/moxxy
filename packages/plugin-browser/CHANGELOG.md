@@ -1,5 +1,13 @@
 # @moxxy/plugin-browser
 
+## 0.55.1
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+  - @moxxy/jev@0.2.29
+
 ## 0.55.0
 
 ### Patch Changes

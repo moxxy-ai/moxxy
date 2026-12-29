@@ -1,5 +1,14 @@
 # @moxxy/plugin-computer-control
 
+## 0.55.1
+
+### Patch Changes
+
+- edb63b6: Computer Use on Linux: a button that ignores the first click gets a real mouse click when it is clicked again, also while a text cursor blinks in the same window.
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+  - @moxxy/jev@0.2.29
+
 ## 0.55.0
 
 ### Patch Changes

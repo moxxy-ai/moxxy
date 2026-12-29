@@ -1,5 +1,12 @@
 # @moxxy/account-sync
 
+## 0.0.15
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/desktop-ipc-contract@0.18.17
+
 ## 0.0.14
 
 ### Patch Changes

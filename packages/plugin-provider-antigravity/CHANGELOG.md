@@ -1,5 +1,14 @@
 # @moxxy/plugin-provider-antigravity
 
+## 0.55.1
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+  - @moxxy/agent-connection-kit@0.5.1
+  - @moxxy/plugin-provider-acp@0.55.1
+
 ## 0.55.0
 
 ### Patch Changes

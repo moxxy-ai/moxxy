@@ -1,5 +1,13 @@
 # @moxxy/mode-deep-research
 
+## 0.55.1
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+  - @moxxy/plugin-subagents@0.55.1
+
 ## 0.55.0
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @moxxy/client-core
 
+## 0.18.1
+
+### Patch Changes
+
+- 54efba6: Media opens at once, however many large pictures a chat has: small copies are made in the background, and a clicked picture shows right away and sharpens a moment later. Pictures a message shows from your computer appear in the chat, one on the web is a link that opens it, and chats with large pictures open faster.
+
+  For plugin authors: `isWorkingScreenshot` and `WORKING_RETENTION` are now in `@moxxy/sdk/tool-display` too, for code that runs in a browser.
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+  - @moxxy/desktop-ipc-contract@0.18.17
+  - @moxxy/chat-model@0.5.25
+  - @moxxy/workflows-builder@0.1.83
+
 ## 0.18.0
 
 ### Minor Changes

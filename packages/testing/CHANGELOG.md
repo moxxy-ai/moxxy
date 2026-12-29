@@ -1,5 +1,13 @@
 # @moxxy/testing
 
+## 0.0.100
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+  - @moxxy/core@0.55.1
+
 ## 0.0.99
 
 ### Patch Changes
