@@ -51,6 +51,27 @@ function captureLogger(): {
 }
 
 /**
+ * Write `file`, and write it AGAIN while nothing fired, until `fired`.
+ *
+ * `fs.watch(dir, { recursive: true })` is FSEvents on macOS, and the stream is
+ * not delivering yet when the call returns. A write issued right after it lands
+ * in that gap and is dropped outright, so no waiting rescues it.
+ *
+ * Extra writes cannot make a second run: the 600ms debounce coalesces events
+ * per watch key, and the `wf-file:` fire lock (3s TTL) coalesces fires per key
+ * across runners. The attempts are bounded, so a dead watcher still fails.
+ */
+async function editUntil(file: string, fired: () => boolean): Promise<void> {
+  for (let i = 0; i < 10 && !fired(); i++) {
+    await fs.writeFile(file, `hello ${i}`);
+    // Past the debounce, plus slack for a loaded machine.
+    await vi
+      .waitFor(() => expect(fired()).toBe(true), { timeout: 1500, interval: 25 })
+      .catch(() => undefined);
+  }
+}
+
+/**
  * Drive the trigger loop the way the live subscription does: each fired run
  * "completes" and feeds its (extended) chain back into the dispatcher —
  * exactly what the workflow_completed event round-trip does in production.
@@ -501,17 +522,12 @@ describe('buildWorkflowsIntegration afterWorkflow wiring', () => {
         ].join('\n'),
       );
 
-      // Touch a matching file; the watcher (debounced 600ms) should fire runNow.
-      await fs.writeFile(path.join(watchedDir, 'note.txt'), 'hello');
-
-      // The watcher itself debounces for 600ms. Full-monorepo Vitest runs can
-      // heavily delay timers on shared CI workers, so leave enough wall time
-      // for the already-registered event to drain without weakening the check.
-      await vi.waitFor(() => expect(runs).toContain('on-touch'), { timeout: 10_000, interval: 50 });
+      await editUntil(path.join(watchedDir, 'note.txt'), () => runs.length > 0);
+      expect(runs).toContain('on-touch');
     } finally {
       integration.stop();
     }
-  });
+  }, 40_000);
 
   it('a fileChanged edit runs the workflow ONCE across two concurrent runners', async () => {
     // Two runners (two `moxxy serve` processes, here two integrations sharing one
@@ -566,30 +582,7 @@ describe('buildWorkflowsIntegration afterWorkflow wiring', () => {
     const a = await boot('runner-A');
     const b = await boot('runner-B');
     try {
-      // Write, and write AGAIN if nothing fired, until a run is observed.
-      //
-      // `fs.watch(dir, { recursive: true })` is FSEvents on macOS, and the
-      // stream is not delivering yet when the call returns. A single write
-      // issued right after boot lands in that gap and is dropped outright, so
-      // no waiting rescues it: the event never comes. That is what made this
-      // the repo's flakiest test, and why raising the timeout did not help.
-      //
-      // Retrying is safe, and does not weaken the at-most-once assertion,
-      // because duplicates collapse twice over: the 600ms debounce coalesces
-      // events per watch key, and the `wf-file:` fire lock (3s TTL) coalesces
-      // fires per key across BOTH runners. So extra writes cannot manufacture
-      // the second run this test exists to rule out. We stop at the first
-      // observed run regardless, and a genuinely dead watcher still fails,
-      // because the attempts are bounded.
-      const attempts = 10;
-      for (let i = 0; i < attempts && runs.length === 0; i++) {
-        await fs.writeFile(path.join(watchedDir, 'note.txt'), `hello ${i}`);
-        // Past the 600ms debounce, plus slack for a loaded machine.
-        await vi.waitFor(() => expect(runs.length).toBeGreaterThanOrEqual(1), {
-          timeout: 1500,
-          interval: 25,
-        }).catch(() => undefined);
-      }
+      await editUntil(path.join(watchedDir, 'note.txt'), () => runs.length > 0);
       expect(runs.length, 'the fs watcher never delivered an event').toBeGreaterThanOrEqual(1);
       // ...then give the other runner ample time to (wrongly) also fire. It must
       // not: the cross-process lock lets exactly one claim the change.

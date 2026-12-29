@@ -550,6 +550,39 @@ export async function readSessionMeta(
   return hydrateMetaFirstPrompt(meta, dir);
 }
 
+/** An id that names its own files: no path separators, no dots. */
+const PLAIN_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * The {@link listSessionMetas} row of ONE session (as with `hydrateStale`),
+ * read from that session's own `<id>.json` and log only, never the folder.
+ * Null whenever that is not certain: an id that is not plain, a description
+ * kept under another file name, a broken one, one naming another session, or
+ * no log. A caller that needs an answer for those reads the full listing.
+ */
+export async function readOwnSessionMeta(
+  sessionId: string,
+  dir = defaultSessionsDir(),
+): Promise<SessionMeta | null> {
+  // `index.json` is never a session's description in the listing.
+  if (!PLAIN_SESSION_ID.test(sessionId) || sessionId === 'index') return null;
+  const metaFile = path.join(dir, `${sessionId}.json`);
+  try {
+    const [text, metaStat, logStat] = await Promise.all([
+      fs.readFile(metaFile, 'utf8'),
+      fs.lstat(metaFile),
+      fs.lstat(path.join(dir, `${sessionId}.jsonl`)),
+    ]);
+    // Regular files only, as the listing counts them (a link is not one).
+    if (!metaStat.isFile() || !logStat.isFile()) return null;
+    const raw = JSON.parse(text) as unknown;
+    if (!isSessionMeta(raw) || raw.id !== sessionId) return null;
+    return shouldHydrateMeta(raw) ? await hydrateMetaFirstPrompt(raw, dir) : raw;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Whether any conversation was ever held here. The small metadata files say so
  * for all but the oldest builds' sessions, one after another until the first

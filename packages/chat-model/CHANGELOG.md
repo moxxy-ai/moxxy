@@ -1,5 +1,12 @@
 # @moxxy/chat-model
 
+## 0.5.25
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+
 ## 0.5.24
 
 ### Patch Changes

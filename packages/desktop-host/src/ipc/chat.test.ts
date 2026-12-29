@@ -43,7 +43,7 @@ function setup({
   readonly readAttachment: (args: { workspaceId?: string; seq: number; index: number; offset: number }) => Promise<unknown>;
   readonly handOver: (unsent: UnsentMessages) => Promise<unknown>;
   readonly readHistory: ReturnType<typeof vi.fn>;
-  readonly deskForSession: ReturnType<typeof vi.fn>;
+  readonly canReadSession: ReturnType<typeof vi.fn>;
 } {
   const handlers = new Map<string, Handler>();
   const bus = {
@@ -53,8 +53,8 @@ function setup({
     activeWorkspaceId: () => 'session-1',
     get: () => ({ remote: () => remote }) as unknown as RunnerSupervisor,
   } as unknown as RunnerPool;
-  const deskForSession = vi.fn(async () => (known ? { id: 'desk-1' } : null));
-  const desks = { deskForSession } as unknown as DeskStore;
+  const canReadSession = vi.fn(async () => known);
+  const desks = { canReadSession } as unknown as DeskStore;
   const readHistory = vi.fn(
     async (_id: string, opts: { before: number | null; limit: number }): Promise<EventPage> => {
       const older = disk.filter((e) => opts.before === null || e.seq < opts.before);
@@ -77,7 +77,7 @@ function setup({
     invoke: (workspaceId = 'session-1') => handler({ workspaceId, before: null, limit: 50 }),
     readAttachment: ({ workspaceId = 'session-1', ...rest }) => attachmentHandler({ workspaceId, ...rest }),
     readHistory,
-    deskForSession,
+    canReadSession,
   };
 }
 
@@ -89,19 +89,19 @@ describe('chat.loadHistory cache-first paging', () => {
   it('prefers the connected runner live log', async () => {
     const livePage = { events: [event], prevCursor: null };
     const loadHistory = vi.fn(async () => livePage);
-    const { invoke, readHistory, deskForSession } = setup({ remote: { loadHistory } });
+    const { invoke, readHistory, canReadSession } = setup({ remote: { loadHistory } });
 
     await expect(invoke()).resolves.toEqual(livePage);
     expect(loadHistory).toHaveBeenCalledWith(null, 50);
     expect(readHistory).not.toHaveBeenCalled();
-    expect(deskForSession).not.toHaveBeenCalled();
+    expect(canReadSession).not.toHaveBeenCalled();
   });
 
   it('pages validated disk history before a known session runner connects', async () => {
-    const { invoke, readHistory, deskForSession } = setup();
+    const { invoke, readHistory, canReadSession } = setup();
 
     await expect(invoke()).resolves.toEqual({ events: [event], prevCursor: null });
-    expect(deskForSession).toHaveBeenCalledWith('session-1');
+    expect(canReadSession).toHaveBeenCalledWith('session-1');
     expect(readHistory).toHaveBeenCalledWith('session-1', { before: null, limit: 50 });
   });
 
@@ -130,10 +130,10 @@ describe('chat.loadHistory cache-first paging', () => {
   });
 
   it('allows only the explicit unbound startup session without a desk lookup', async () => {
-    const { invoke, readHistory, deskForSession } = setup({ known: false });
+    const { invoke, readHistory, canReadSession } = setup({ known: false });
 
     await expect(invoke(UNBOUND_ID)).resolves.toEqual({ events: [event], prevCursor: null });
-    expect(deskForSession).not.toHaveBeenCalled();
+    expect(canReadSession).not.toHaveBeenCalled();
     expect(readHistory).toHaveBeenCalledWith(UNBOUND_ID, { before: null, limit: 50 });
   });
 

@@ -1,5 +1,28 @@
 # @moxxy/desktop
 
+## 0.56.1
+
+### Patch Changes
+
+- 54efba6: Media opens at once, however many large pictures a chat has: small copies are made in the background, and a clicked picture shows right away and sharpens a moment later. Pictures a message shows from your computer appear in the chat, one on the web is a link that opens it, and chats with large pictures open faster.
+
+  For plugin authors: `isWorkingScreenshot` and `WORKING_RETENTION` are now in `@moxxy/sdk/tool-display` too, for code that runs in a browser.
+
+- 2bc1e4c: On a Mac, Moxxy keeps a single icon in the Dock during the first start after an update.
+- Updated dependencies [54efba6]
+- Updated dependencies [edb63b6]
+- Updated dependencies [2bc1e4c]
+  - @moxxy/desktop-host@0.18.17
+  - @moxxy/sdk@0.55.1
+  - @moxxy/client-core@0.18.1
+  - @moxxy/desktop-ipc-contract@0.18.17
+  - @moxxy/runner@0.2.87
+  - @moxxy/cli@0.55.1
+  - @moxxy/chat-model@0.5.25
+  - @moxxy/client-platform-web@0.1.102
+  - @moxxy/plugin-vault@0.55.1
+  - @moxxy/workflows-builder@0.1.83
+
 ## 0.56.0
 
 ### Minor Changes

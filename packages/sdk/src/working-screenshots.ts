@@ -1,5 +1,9 @@
 import type { MoxxyEvent } from './events.js';
 import { asPluginId } from './ids.js';
+import { isWorkingScreenshot } from './tool-display.js';
+
+// Kept in `tool-display`, the entry the desktop window may import.
+export { isWorkingScreenshot, WORKING_RETENTION } from './tool-display.js';
 
 /**
  * Screenshots a tool takes so the agent can see where to act next (Computer
@@ -21,17 +25,9 @@ export const WORKING_SCREENSHOTS_PLUGIN_ID = asPluginId('@moxxy/working-screensh
 /** Recorded when a turn finished normally: not stopped, not failed. */
 export const TURN_SETTLED_SUBTYPE = 'turn_settled';
 
-/** What a tool sets on an image result it took only to see where to act next. */
-export const WORKING_RETENTION = 'working';
 
 const CLOSED_NOTE = '[The screenshot from this step was not kept.]';
 
-/** Whether a tool output is a picture its tool marked as working. */
-export function isWorkingScreenshot(output: unknown): boolean {
-  if (typeof output !== 'object' || output === null) return false;
-  const o = output as { mediaType?: unknown; retention?: unknown };
-  return typeof o.mediaType === 'string' && o.retention === WORKING_RETENTION;
-}
 
 /** Whether an event records that a turn finished normally. */
 export function isTurnSettled(event: MoxxyEvent): boolean {

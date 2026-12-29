@@ -469,6 +469,9 @@ export function clerkCspHostSources(publishableKey?: string | null): string[] {
  * NO network host (see {@link ../apps/assets-protocol.ts}) — so it enables zero
  * network egress and the anonymizer's offline guarantee at use time still holds.
  * It is deliberately NOT a real http(s) host: `connect-src` is not widened.
+ * `img-src` allows the scheme too: a chat's pictures are drawn from
+ * `moxxy-app://chat-media/...`, read-only and only those the chat holds
+ * (see {@link ../chat-media/serve.ts}).
  * Voice playback uses short, renderer-created Blob URLs for synthesized audio.
  * `media-src` therefore permits only the app origin and `blob:`; the allowance
  * does not extend to scripts, workers, connections, objects, or remote media.
@@ -486,7 +489,7 @@ function buildCspDirectives(extraClerkHosts: readonly string[], clerkHost?: stri
     // (style-src) and `fonts.gstatic.com` (font-src) are gone. Two fewer remote
     // origins that could serve the renderer a stylesheet or a font.
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob: https://img.clerk.com https://*.clerk.com${extra}`,
+    `img-src 'self' data: blob: moxxy-app: https://img.clerk.com https://*.clerk.com${extra}`,
     "font-src 'self' data:",
     "media-src 'self' blob:",
     // challenges.cloudflare.com: Clerk's bot-protection (Turnstile) runs on

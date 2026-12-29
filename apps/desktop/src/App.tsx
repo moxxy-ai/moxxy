@@ -31,6 +31,7 @@ import { WorkspaceSidebar } from './shell/WorkspaceSidebar';
 import { ShellNavProvider } from './shell/navigation/ShellNav';
 import { useShellNavigation } from './shell/navigation/useShellNavigation';
 import { ShellPalette } from './shell/navigation/ShellPalette';
+import { useThumbnailsAhead } from './shell/surfaces/media/thumbnails/useThumbnailsAhead';
 import { useSections } from './shell/navigation/useSections';
 import type { SectionTarget } from './shell/navigation/places';
 import { WindowWorkbench } from './shell/WindowWorkbench';
@@ -274,6 +275,7 @@ function AppWindow({ prefs, prefsLoading, covered, justFinishedOnboarding, onFin
   // the user lands on the prefilled composer.
   useComposerChatViewRequest(() => go('chat'));
   useTakeOver();
+  useThumbnailsAhead(desks, activeWorkspaceId);
   useReportChats('main');
 
   // One window-level dispatcher for the whole keymap; the bindings themselves

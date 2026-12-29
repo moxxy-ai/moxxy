@@ -14,8 +14,9 @@
  * tests skip it so PATH isolation actually isolates.
  */
 
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { spawn, type ChildProcess, type ChildProcessByStdio, type SpawnOptions } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import type { Readable } from 'node:stream';
 import { PATH_FALLBACK_ENV } from '@moxxy/agent-connection-kit';
 import { compareSemver, z } from '@moxxy/sdk';
 import path from 'node:path';
@@ -253,6 +254,20 @@ export function electronNodeBinary(
     `${name} Helper`,
   );
   return exists(helper) ? helper : execPath;
+}
+
+/**
+ * Runs Node with `args` in a process of its own: the app's Electron as Node
+ * (see {@link electronNodeBinary}), or the Node that runs this code outside
+ * Electron. Stdin is closed; the caller reads stdout and stderr.
+ */
+export function spawnElectronNode(args: ReadonlyArray<string>): ChildProcessByStdio<null, Readable, Readable> {
+  return spawn(electronNodeBinary(process.execPath), [...args], {
+    shell: false,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+  });
 }
 
 /**

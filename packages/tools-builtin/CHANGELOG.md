@@ -1,5 +1,12 @@
 # @moxxy/tools-builtin
 
+## 0.1.47
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+
 ## 0.1.46
 
 ### Patch Changes

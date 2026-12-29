@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '@moxxy/client-core';
 import type { ComposerAttachment } from '../composer/composer-attachment';
-import type { ImagePreviewItem } from './types';
+import type { InlinePreviewImage } from './types';
 
-function samePreview(a: ImagePreviewItem | undefined, b: ImagePreviewItem): boolean {
+function samePreview(a: InlinePreviewImage | undefined, b: InlinePreviewImage): boolean {
   return (
     a?.name === b.name &&
     a.mediaType === b.mediaType &&
@@ -15,8 +15,8 @@ function samePreview(a: ImagePreviewItem | undefined, b: ImagePreviewItem): bool
 export function useAttachmentImagePreviews(
   workspaceId: string | undefined,
   attachments: ReadonlyArray<ComposerAttachment>,
-): ReadonlyMap<string, ImagePreviewItem> {
-  const [previews, setPreviews] = useState<ReadonlyMap<string, ImagePreviewItem>>(
+): ReadonlyMap<string, InlinePreviewImage> {
+  const [previews, setPreviews] = useState<ReadonlyMap<string, InlinePreviewImage>>(
     () => new Map(),
   );
   const attachmentKey = useMemo(
@@ -30,7 +30,7 @@ export function useAttachmentImagePreviews(
 
     setPreviews((current) => {
       let changed = false;
-      const next = new Map<string, ImagePreviewItem>();
+      const next = new Map<string, InlinePreviewImage>();
       for (const [path, preview] of current) {
         if (activePaths.has(path)) next.set(path, preview);
         else changed = true;

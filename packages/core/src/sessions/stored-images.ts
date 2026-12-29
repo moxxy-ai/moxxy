@@ -193,11 +193,18 @@ const recent = new Map<string, string>();
 const RECENT_MAX_CHARS = 32 * 1024 * 1024;
 let recentChars = 0;
 
-/** The digest in an on-disk attachment reference also identifies an unavailable picture. */
-export function storedAttachmentDigest(attachment: unknown): string | undefined {
-  if (!isRecord(attachment)) return undefined;
-  const ref = storedRefOf(attachment[STORED_KEY.content]);
-  return ref && STORED_FILE.test(ref.file) ? ref.file.slice(0, 64) : undefined;
+/**
+ * The file (`<sha256>.<ext>`) a picture of a log line is kept in, from the
+ * line alone: it names the picture without reading it, also once the file is
+ * gone. Undefined for a picture inside the line.
+ */
+export function storedPictureFile(picture: unknown): string | undefined {
+  if (!isRecord(picture)) return undefined;
+  for (const key of Object.values(STORED_KEY)) {
+    const ref = storedRefOf(picture[key]);
+    if (ref && STORED_FILE.test(ref.file)) return ref.file;
+  }
+  return undefined;
 }
 
 function sourceCacheKey(source: Source): string | null {

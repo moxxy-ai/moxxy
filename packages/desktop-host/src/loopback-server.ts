@@ -343,6 +343,10 @@ async function handle(
     'Content-Length': String(size),
     'Cache-Control': cacheControl,
     'X-Content-Type-Options': 'nosniff',
+    // A page on https names itself to no other scheme by default, and the
+    // pictures on `moxxy-app:` are served only to the app's own pages
+    // (`chat-media/serve.ts`). A worker takes this from its script.
+    'Referrer-Policy': 'origin',
   };
 
   if (req.method === 'HEAD') {

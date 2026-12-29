@@ -228,6 +228,16 @@ export interface ToolImage {
   readonly base64: string;
 }
 
+/** What a tool sets on an image result it took only to see where to act next (see `working-screenshots.ts`). */
+export const WORKING_RETENTION = 'working';
+
+/** Whether a tool output is a picture its tool marked as working. */
+export function isWorkingScreenshot(output: unknown): boolean {
+  if (typeof output !== 'object' || output === null) return false;
+  const o = output as { mediaType?: unknown; retention?: unknown };
+  return typeof o.mediaType === 'string' && o.retention === WORKING_RETENTION;
+}
+
 /**
  * The images in a tool output and the text beside them, or `null`. A tool
  * returns `{ mediaType, base64, forModel?, moreImages? }` (Moxxy's screenshot

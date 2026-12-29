@@ -20,6 +20,8 @@ const image = (
   mediaType: 'image/png',
   name,
   bytes: 10,
+  src: `whole-${id}`,
+  thumbnail: null,
 });
 
 const link = (url: string, label: string | null = null, caption = ''): ChatMediaLink => ({

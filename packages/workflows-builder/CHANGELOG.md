@@ -1,5 +1,12 @@
 # @moxxy/workflows-builder
 
+## 0.1.83
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+
 ## 0.1.82
 
 ### Patch Changes

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { localMediaFilePath } from './local-file';
+import { localMediaFilePath, pictureId } from './local-file';
 
 describe('local media paths', () => {
   it('decodes file links using the target platform', () => {
@@ -30,5 +30,20 @@ describe('local media paths', () => {
         expect(localMediaFilePath(input, windows), input).toBeNull();
       }
     }
+  });
+});
+
+describe('picture ids', () => {
+  it('names one picture file the same however a message wrote its address', () => {
+    const posix = 'p:/Users/me/Moxxy Film/Rozmowa.png';
+    for (const href of ['/Users/me/Moxxy Film/Rozmowa.png', '/Users/me/Moxxy%20Film/Rozmowa.png', 'file:///Users/me/Moxxy%20Film/Rozmowa.png'])
+      expect(pictureId(href, false), href).toBe(posix);
+    const windows = 'p:C:\\Users\\me\\Film\\Rozmowa.png';
+    for (const href of ['C:\\Users\\me\\Film\\Rozmowa.png', 'C:/Users/me/Film/Rozmowa.png', '/C:/Users/me/Film/Rozmowa.png', 'file:///C:/Users/me/Film/Rozmowa.png'])
+      expect(pictureId(href, true), href).toBe(windows);
+  });
+  it('is null for a file that is not a picture, a remote share or a web address', () => {
+    for (const href of ['/Users/me/notes.txt', '//server/share/a.png', 'https://example.com/a.png', 'relative/a.png'])
+      expect(pictureId(href, false), href).toBeNull();
   });
 });

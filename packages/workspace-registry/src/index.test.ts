@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -408,5 +408,81 @@ describe('cwdForSession', () => {
     const desk = await reg.create({ name: 'Proj', cwd: deskCwd });
     const live = (await reg.list()).find((d) => d.id === desk.id)!;
     expect(cwdForSession(live, desk.id)).toBe(deskCwd);
+  });
+});
+
+describe('WorkspaceRegistry — canReadSession', () => {
+  /** Every kind of chat the session folder can hold, each with the answer it must get. */
+  function writeEveryKind(): Record<string, boolean> {
+    const project = path.join(home, 'project');
+    writeSession({ id: 'app-chat', cwd: project, source: 'desktop' });
+    writeSession({ id: 'cli-chat', cwd: project, source: 'cli', firstPrompt: 'hello' });
+    writeSession({ id: 'cli-empty', cwd: project, source: 'cli' });
+    writeSession({ id: 'cli-gone-folder', cwd: path.join(home, 'gone'), source: 'cli', firstPrompt: 'hi', realizeCwd: false });
+    writeSession({ id: 'bot-chat', cwd: project, source: 'telegram', firstPrompt: 'hi' });
+    writeSessionWithLog({ id: 'stale-cli', cwd: project, source: 'cli', logPrompt: 'from the log' });
+    writeSession({ id: 'moxxy-chat', cwd: project, source: 'desktop', groupId: MOXXY_WORKSPACE_ID });
+    // No log beside the description, and a log with no description.
+    writeSession({ id: 'no-log', cwd: project, source: 'desktop' });
+    rmSync(path.join(sessionsDir, 'no-log.jsonl'));
+    writeFileSync(path.join(sessionsDir, 'no-meta.jsonl'), '', 'utf8');
+    // An older save: the description sits in a file under another name.
+    writeSession({ id: 'legacy-chat', cwd: project, source: 'desktop' });
+    renameSync(path.join(sessionsDir, 'legacy-chat.json'), path.join(sessionsDir, 'legacy-chat-old-name.json'));
+    // A broken description under the chat's own name, a good one under another.
+    writeSession({ id: 'broken-canonical', cwd: project, source: 'desktop' });
+    renameSync(path.join(sessionsDir, 'broken-canonical.json'), path.join(sessionsDir, 'broken-canonical-copy.json'));
+    writeFileSync(path.join(sessionsDir, 'broken-canonical.json'), '{not json', 'utf8');
+    // A description whose own id is another chat's.
+    writeSession({ id: 'named-wrong', cwd: project, source: 'desktop' });
+    writeFileSync(
+      path.join(sessionsDir, 'named-wrong.json'),
+      readFileSync(path.join(sessionsDir, 'app-chat.json'), 'utf8'),
+      'utf8',
+    );
+    return {
+      'app-chat': true,
+      'cli-chat': true,
+      'cli-empty': false,
+      'cli-gone-folder': false,
+      'bot-chat': false,
+      'stale-cli': true,
+      'moxxy-chat': true,
+      'no-log': false,
+      'no-meta': false,
+      'legacy-chat': true,
+      'broken-canonical': true,
+      'named-wrong': false,
+      unknown: false,
+      '../sessions/app-chat': false,
+      '': false,
+    };
+  }
+
+  it('answers every kind of chat as the desk list does', async () => {
+    const reg = registry();
+    await reg.create({ name: 'Project', cwd: path.join(home, 'project') });
+    const expected = writeEveryKind();
+    for (const [id, readable] of Object.entries(expected)) {
+      const listed = (await reg.deskForSession(id)) !== null;
+      expect({ id, listed }).toEqual({ id, listed: readable });
+      expect({ id, readable: await reg.canReadSession(id) }).toEqual({ id, readable });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('answers a chat with a colon in its id as the desk list does', async () => {
+    const reg = registry();
+    writeSession({ id: '01M3::architect', cwd: path.join(home, 'project'), source: 'desktop' });
+    expect(await reg.deskForSession('01M3::architect')).not.toBeNull();
+    expect(await reg.canReadSession('01M3::architect')).toBe(true);
+  });
+
+  it('stops answering yes the moment a chat is removed', async () => {
+    const reg = registry();
+    writeSession({ id: 'app-chat', cwd: path.join(home, 'project'), source: 'desktop' });
+    expect(await reg.canReadSession('app-chat')).toBe(true);
+    rmSync(path.join(sessionsDir, 'app-chat.json'));
+    rmSync(path.join(sessionsDir, 'app-chat.jsonl'));
+    expect(await reg.canReadSession('app-chat')).toBe(false);
   });
 });

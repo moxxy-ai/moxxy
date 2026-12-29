@@ -1,23 +1,44 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatMediaItem } from '@moxxy/desktop-ipc-contract';
 import { api } from './transport.js';
 import { toErrorMessage } from './errors.js';
 
 /** Events after which the library can hold something new. */
 const CHANGING_EVENTS = new Set(['user_prompt', 'assistant_message', 'tool_result']);
+/** An event is announced before the chat writes it down, with its pictures; this long after, it is in the log. */
+export const CHAT_WRITTEN_AFTER_MS = 200;
 
 export interface ChatMediaState {
   /** Newest first; empty until the chat's library is read. */
   readonly items: ReadonlyArray<ChatMediaItem>;
   readonly loading: boolean;
   readonly error: string | null;
+  /** Read the library again: it changed in a way no event of the chat tells. */
+  readonly reload: () => void;
+}
+
+/** Libraries as last read, by chat, the one read longest ago first: a pane opened again draws at once. */
+const lastRead = new Map<string, ReadonlyArray<ChatMediaItem>>();
+const MAX_KEPT_LIBRARIES = 10;
+
+function keep(workspaceId: string, items: ReadonlyArray<ChatMediaItem>): void {
+  lastRead.delete(workspaceId);
+  lastRead.set(workspaceId, items);
+  const [oldest] = lastRead.keys();
+  if (lastRead.size > MAX_KEPT_LIBRARIES && oldest !== undefined) lastRead.delete(oldest);
+}
+
+/** Test seam: forget the libraries read so far. */
+export function __forgetChatMedia(): void {
+  lastRead.clear();
 }
 
 /**
  * One chat's photos, files and links, read from its whole log by the host. It
  * is read again when the chat records something that can add to it (a prompt,
- * an answer, a tool's result, a finished turn, a cleared chat), never on a
- * timer; a burst of those while a read runs makes one more read after it.
+ * an answer, a tool's result, a finished turn, a cleared chat); a burst of
+ * those makes one more read. A library read before shows while it is read
+ * again.
  */
 export function useChatMedia(workspaceId: string | null): ChatMediaState {
   const [snapshot, setSnapshot] = useState<{
@@ -26,11 +47,13 @@ export function useChatMedia(workspaceId: string | null): ChatMediaState {
     readonly error: string | null;
     readonly loaded: boolean;
   }>({ workspaceId: null, items: [], error: null, loaded: false });
+  const readNow = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (!workspaceId) return undefined;
     let live = true;
     let inFlight = false;
     let again = false;
+    let due: ReturnType<typeof setTimeout> | undefined;
     const read = async (): Promise<void> => {
       if (inFlight) {
         again = true;
@@ -43,12 +66,14 @@ export function useChatMedia(workspaceId: string | null): ChatMediaState {
           try {
             const library = await api().invoke('chat.media', { workspaceId });
             if (!live) return;
-            setSnapshot({ workspaceId, items: library?.items ?? [], error: null, loaded: true });
+            const items = library?.items ?? [];
+            keep(workspaceId, items);
+            setSnapshot({ workspaceId, items, error: null, loaded: true });
           } catch (e) {
             if (!live) return;
             setSnapshot((prev) => ({
               workspaceId,
-              items: prev.workspaceId === workspaceId ? prev.items : [],
+              items: prev.workspaceId === workspaceId ? prev.items : (lastRead.get(workspaceId) ?? []),
               error: toErrorMessage(e),
               loaded: true,
             }));
@@ -61,98 +86,34 @@ export function useChatMedia(workspaceId: string | null): ChatMediaState {
     const mine = (payload: { workspaceId: string }): boolean => payload.workspaceId === workspaceId;
     const offs = [
       api().subscribe('runner.event', (payload) => {
-        if (mine(payload) && CHANGING_EVENTS.has(payload.event.type)) void read();
+        if (!mine(payload) || !CHANGING_EVENTS.has(payload.event.type)) return;
+        clearTimeout(due);
+        due = setTimeout(() => void read(), CHAT_WRITTEN_AFTER_MS);
       }),
       api().subscribe('runner.turn.complete', (payload) => {
         if (mine(payload)) void read();
       }),
       api().subscribe('chat.cleared', (payload) => {
         if (!mine(payload)) return;
-        __clearChatMediaThumbnails();
+        lastRead.delete(workspaceId);
         setSnapshot({ workspaceId, items: [], error: null, loaded: false });
         void read();
       }),
     ];
+    readNow.current = () => void read();
     void read();
     return () => {
       live = false;
+      clearTimeout(due);
+      readNow.current = () => undefined;
       offs.forEach((off) => off());
     };
   }, [workspaceId]);
 
-  const ours = snapshot.workspaceId === workspaceId;
-  return {
-    items: ours ? snapshot.items : [],
-    loading: Boolean(workspaceId) && !(ours && snapshot.loaded),
-    error: ours ? snapshot.error : null,
-  };
-}
-
-/** Thumbnails already read, by chat and item: scrolling back draws them at once. */
-const thumbnails = new Map<string, string>();
-let thumbnailGeneration = 0;
-/** Enough for a long scroll through one library; the oldest go first. */
-const MAX_THUMBNAILS = 400;
-
-/** Test seam: forget the thumbnails read so far. */
-export function __clearChatMediaThumbnails(): void {
-  thumbnails.clear();
-  thumbnailGeneration += 1;
-}
-
-/**
- * A library image's thumbnail as a data URL, asked for only once `shown` (the
- * tile scrolled into view) and kept for the next time. `null` until then, and
- * when the host has none.
- */
-export function useChatMediaThumbnail(workspaceId: string | null, id: string, shown: boolean): string | null {
-  const generation = thumbnailGeneration;
-  const key = `${generation}\u0000${workspaceId ?? ''}\u0000${id}`;
-  const [loaded, setLoaded] = useState<{ readonly key: string; readonly src: string } | null>(null);
-  const kept = thumbnails.get(key) ?? null;
-
-  useEffect(() => {
-    if (!shown) {
-      setLoaded(null);
-      return undefined;
-    }
-    if (!workspaceId || !shown || thumbnails.has(key)) return undefined;
-    let live = true;
-    api()
-      .invoke('chat.mediaThumbnail', { workspaceId, id })
-      .then(
-        (image) => {
-          if (!image || generation !== thumbnailGeneration) return;
-          const src = `data:${image.mediaType};base64,${image.base64}`;
-          thumbnails.set(key, src);
-          while (thumbnails.size > MAX_THUMBNAILS) {
-            const oldest = thumbnails.keys().next().value;
-            if (oldest === undefined) break;
-            thumbnails.delete(oldest);
-          }
-          if (live) setLoaded({ key, src });
-        },
-        () => undefined,
-      );
-    return () => {
-      live = false;
-    };
-  }, [workspaceId, id, key, shown, generation]);
-
-  return shown ? (kept ?? (loaded?.key === key ? loaded.src : null)) : null;
-}
-
-/** A library image whole, read slice by slice; null when the chat no longer has it. */
-export async function readChatMediaImage(
-  workspaceId: string,
-  id: string,
-): Promise<{ readonly mediaType: string; readonly base64: string } | null> {
-  let base64 = '';
-  for (;;) {
-    const chunk = await api().invoke('chat.readMediaImage', { workspaceId, id, offset: base64.length });
-    if (!chunk?.data) return null;
-    base64 += chunk.data;
-    if (base64.length === chunk.total) return { mediaType: chunk.mediaType, base64 };
-    if (base64.length > chunk.total) return null;
+  const reload = useCallback(() => readNow.current(), []);
+  if (snapshot.workspaceId === workspaceId) {
+    return { items: snapshot.items, loading: Boolean(workspaceId) && !snapshot.loaded, error: snapshot.error, reload };
   }
+  const known = workspaceId ? lastRead.get(workspaceId) : undefined;
+  return { items: known ?? [], loading: Boolean(workspaceId) && !known, error: null, reload };
 }

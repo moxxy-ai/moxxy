@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from '@moxxy/sdk';
+import { spawnElectronNode } from './cli-resolver.js';
 import {
   activateComputerUpdate, discardComputerUpdate, isBundledComputerCurrent, isInstalledNewerThanBundled, isLinkedInstall,
   prepareComputerUpdate, recoverComputerUpdates, type PreparedComputerUpdate,
@@ -27,10 +27,7 @@ if(!provider || typeof provider.createClient!=='function' || !Array.isArray(prov
 console.log('MOXXY_PROVIDER_UPDATE_VERIFIED');`;
 
 async function verifyProvider(directory: string, plugin: string): Promise<void> {
-  const child = spawn(process.execPath, ['--input-type=module', '-e', probe, directory, plugin], {
-    shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-  });
+  const child = spawnElectronNode(['--input-type=module', '-e', probe, directory, plugin]);
   await new Promise<void>((resolve, reject) => {
     let output = '', bytes = 0, expired = false;
     const timer = setTimeout(() => { expired = true; child.kill(); }, 15000);

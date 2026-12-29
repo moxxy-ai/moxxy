@@ -1,5 +1,12 @@
 # @moxxy/agent-connection-kit
 
+## 0.5.1
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+
 ## 0.5.0
 
 ### Minor Changes

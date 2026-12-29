@@ -1,6 +1,6 @@
 {
   "name": "@moxxy/plugin-provider-antigravity",
-  "version": "0.55.0",
+  "version": "0.55.1",
   "description": "Google Antigravity agent for Moxxy over the official agy ACP server.",
   "keywords": [
     "moxxy",

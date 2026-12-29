@@ -5,7 +5,6 @@
  * that is not this desktop's.
  */
 
-import { ATTACHMENT_READ_CHUNK_CHARS } from '@moxxy/sdk';
 import type { ChatMediaStore } from '../chat-media/store';
 import type { DeskStore } from '../desks';
 import { isReadableSession } from './chat';
@@ -33,20 +32,14 @@ export function registerChatMediaHandlers(
     return { items: entries.map((entry) => entry.item) };
   });
 
-  handle('chat.mediaThumbnail', async ({ workspaceId, id }) => {
+  handle('chat.mediaToDraw', async ({ workspaceId }) => {
     if (!(await isReadableSession(workspaceId, desks))) return null;
-    return store.thumbnail(workspaceId, id);
+    return store.toDraw(workspaceId);
   });
 
-  handle('chat.readMediaImage', async ({ workspaceId, id, offset }) => {
+  handle('chat.saveMediaThumbnail', async ({ workspaceId, id, base64, ...drawing }) => {
     if (!(await isReadableSession(workspaceId, desks))) return null;
-    const image = await store.image(workspaceId, id);
-    if (!image) return null;
-    return {
-      mediaType: image.mediaType,
-      data: image.base64.slice(offset, offset + ATTACHMENT_READ_CHUNK_CHARS),
-      total: image.base64.length,
-    };
+    return store.saveThumbnail(workspaceId, id, { ...drawing, bytes: Buffer.from(base64, 'base64') });
   });
 
   handle('chat.openMediaFile', async ({ workspaceId, id }) => {

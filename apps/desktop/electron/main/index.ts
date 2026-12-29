@@ -22,6 +22,7 @@ import {
   IdleChats,
   initialRunnerTarget,
   bindWindow,
+  chatMediaRequests,
   registerIpcHandlers,
   BrowserHost,
   BrowserBridge,
@@ -818,13 +819,6 @@ app.whenReady().then(async () => {
     loopbackOrigin: loopback?.origin ?? null,
   });
 
-  // Serve installed app assets (the anonymizer's NER model) over the confined,
-  // local-only `moxxy-app://` scheme registered privileged above. Rooted at
-  // `userData/moxxy-apps`; the installer creates that dir lazily on first
-  // install, and the handler 404s harmlessly until then. No network egress —
-  // it only reads files under that root (realpath-contained, GET/HEAD only).
-  installAppAssetProtocol(path.join(app.getPath('userData'), 'moxxy-apps'));
-
   // Allow the renderer's voice recorder to reach the microphone. Without this,
   // macOS hands getUserMedia a SILENT stream (no rejection), so voice
   // transcription comes back empty ("No speech detected"). The macOS OS-level
@@ -871,6 +865,14 @@ app.whenReady().then(async () => {
   // No boot-time import step: each runner writes its session's single metadata
   // file directly, and the registry derives the workspace list from those files.
   const desks = new DeskStore();
+  // Serve installed app assets (the anonymizer's NER model) and the pictures of
+  // this desktop's chats over the confined, local-only `moxxy-app://` scheme
+  // registered privileged above. Apps are rooted at `userData/moxxy-apps`; the
+  // installer creates that dir lazily on first install, and the handler 404s
+  // harmlessly until then. No network egress: GET/HEAD of local files only.
+  const devUrl = process.env['ELECTRON_RENDERER_URL'];
+  const appOrigin = devUrl ? new URL(devUrl).origin : (loopback?.origin ?? null);
+  installAppAssetProtocol(path.join(app.getPath('userData'), 'moxxy-apps'), chatMediaRequests(desks, appOrigin));
   // Push live workspace updates to every surface when a runner changes a session
   // file (e.g. the first prompt becomes the session's title).
   watchSessionsForChanges(desks);

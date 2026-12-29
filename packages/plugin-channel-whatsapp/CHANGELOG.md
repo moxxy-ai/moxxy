@@ -1,5 +1,15 @@
 # @moxxy/plugin-channel-whatsapp
 
+## 0.55.1
+
+### Patch Changes
+
+- Updated dependencies [54efba6]
+  - @moxxy/sdk@0.55.1
+  - @moxxy/core@0.55.1
+  - @moxxy/channel-kit@0.55.1
+  - @moxxy/plugin-vault@0.55.1
+
 ## 0.55.0
 
 ### Patch Changes

@@ -567,7 +567,7 @@ Json Session::act(const Json& params) {
   auto fresh = app_state(app, true);
   if (result.method == "ax" && before && state.pixels) {
     const auto was = scale(before->pixels, state.pixels->width, state.pixels->height);
-    if (was.rgb == state.pixels->rgb) state.last_soft = key;
+    if (looks_the_same(was, *state.pixels)) state.last_soft = key;
   }
   return Json::Object{{"result", result.json()}, {"state", std::move(fresh)}};
 }
