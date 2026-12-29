@@ -16,6 +16,7 @@ import { ActivityRow } from './ActivityRow';
 import { AnsweredQuestionBlock } from './blocks/AnsweredQuestionBlock';
 import { FileDiffBlock } from './blocks/FileDiffBlock';
 import { ToolImages } from './blocks/ToolImages';
+import { useRowImages } from './result-images/useResultImages';
 import { preStyle, pretty } from './blocks/block-shared';
 
 type SkillScope = Extract<FoldedBlock, { kind: 'skill-scope' }>;
@@ -267,6 +268,7 @@ function foldPreview(hidden: ReadonlyArray<ToolRowData>): string {
 
 export function ToolRow({ tool }: { readonly tool: ToolRowData }): JSX.Element {
   const [open, setOpen] = useState(false);
+  const images = useRowImages(tool.outcome);
   const call = describeToolCall(tool.name, tool.input);
   const duration = callDuration(tool);
   if (isFileDiffResult(tool.outcome)) {
@@ -302,7 +304,7 @@ export function ToolRow({ tool }: { readonly tool: ToolRowData }): JSX.Element {
         {status === 'error' ? <span className="activity-detail-row__error">failed</span> : null}
         {duration !== null && <span className="activity-detail-row__dur">{duration}</span>}
       </button>
-      {shown ? <ToolImages images={shown.images} tool={tool.name} /> : null}
+      <ToolImages images={images} tool={tool.name} />
       {open ? (
         <div className="activity-detail-row__body">
           <pre style={preStyle}>{pretty(tool.input)}</pre>

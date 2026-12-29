@@ -7,12 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ChatMediaItem, MoxxyApi } from '@moxxy/desktop-ipc-contract';
 import { __setApiOverride } from './transport.js';
-import {
-  readChatMediaImage,
-  useChatMedia,
-  useChatMediaThumbnail,
-  __clearChatMediaThumbnails,
-} from './useChatMedia.js';
+import { useChatMedia, __forgetChatMedia } from './useChatMedia.js';
 
 type Listener = (payload: unknown) => void;
 
@@ -51,7 +46,7 @@ const runnerEvent = (workspaceId: string, type: string) => ({ workspaceId, event
 
 afterEach(() => {
   __setApiOverride(null);
-  __clearChatMediaThumbnails();
+  __forgetChatMedia();
 });
 
 describe('useChatMedia', () => {
@@ -98,6 +93,21 @@ describe('useChatMedia', () => {
     await waitFor(() => expect(result.current.items).toEqual([link('v3')]));
   });
 
+  it('finds what an event tells of once the chat has written it down', async () => {
+    let written = [link('a')];
+    const { emit, calls } = host(() => ({ items: written }));
+    const { result } = renderHook(() => useChatMedia('w1'));
+    await waitFor(() => expect(result.current.items).toEqual([link('a')]));
+
+    // The chat announces a prompt first and writes its picture and its line after.
+    emit('runner.event', runnerEvent('w1', 'user_prompt'));
+    setTimeout(() => {
+      written = [link('b'), link('a')];
+    }, 60);
+    await waitFor(() => expect(result.current.items).toEqual([link('b'), link('a')]));
+    expect(calls('chat.media')).toHaveLength(2);
+  });
+
   it('folds a burst of events into one more read after the one in flight', async () => {
     const pending: Array<(value: unknown) => void> = [];
     const { emit, calls } = host(() => new Promise((resolve) => pending.push(resolve)));
@@ -125,6 +135,34 @@ describe('useChatMedia', () => {
     await waitFor(() => expect(result.current.items).toEqual([link('w2')]));
   });
 
+  it('shows a library it read before at once, then what is new in it', async () => {
+    let version = 0;
+    const { emit } = host(() => ({ items: [link(`v${version}`)] }));
+    const first = renderHook(() => useChatMedia('w1'));
+    await waitFor(() => expect(first.result.current.items).toEqual([link('v0')]));
+    first.unmount();
+
+    version = 1;
+    const again = renderHook(() => useChatMedia('w1'));
+    expect(again.result.current).toMatchObject({ items: [link('v0')], loading: false });
+    await waitFor(() => expect(again.result.current.items).toEqual([link('v1')]));
+
+    // A cleared chat has nothing to show from before.
+    emit('chat.cleared', { workspaceId: 'w1' });
+    expect(again.result.current).toMatchObject({ items: [], loading: true });
+    await waitFor(() => expect(again.result.current.loading).toBe(false));
+  });
+
+  it('reads the library again when asked to', async () => {
+    let version = 0;
+    host(() => ({ items: [link(`v${version}`)] }));
+    const { result } = renderHook(() => useChatMedia('w1'));
+    await waitFor(() => expect(result.current.items).toEqual([link('v0')]));
+    version = 1;
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.items).toEqual([link('v1')]));
+  });
+
   it('says when the library could not be read', async () => {
     host(() => {
       throw new Error('disk on fire');
@@ -132,51 +170,5 @@ describe('useChatMedia', () => {
     const { result } = renderHook(() => useChatMedia('w1'));
     await waitFor(() => expect(result.current.error).toBe('disk on fire'));
     expect(result.current.loading).toBe(false);
-  });
-});
-
-describe('useChatMediaThumbnail', () => {
-  it('releases a tile image when it leaves the visible area', async () => {
-    host(() => ({ mediaType: 'image/png', base64: 'AAAA' }));
-    const { result, rerender } = renderHook(({ shown }) => useChatMediaThumbnail('w1', 't:1:0', shown), {
-      initialProps: { shown: true },
-    });
-    await waitFor(() => expect(result.current).toBe('data:image/png;base64,AAAA'));
-    rerender({ shown: false });
-    expect(result.current).toBeNull();
-  });
-  it('asks only once the tile is shown, and once per image', async () => {
-    const { calls } = host(() => ({ mediaType: 'image/jpeg', base64: 'AAAA' }));
-    const { result, rerender } = renderHook(({ shown }) => useChatMediaThumbnail('w1', 't:1:0', shown), {
-      initialProps: { shown: false },
-    });
-    expect(result.current).toBeNull();
-    expect(calls('chat.mediaThumbnail')).toHaveLength(0);
-
-    rerender({ shown: true });
-    await waitFor(() => expect(result.current).toBe('data:image/jpeg;base64,AAAA'));
-
-    const again = renderHook(() => useChatMediaThumbnail('w1', 't:1:0', true));
-    expect(again.result.current).toBe('data:image/jpeg;base64,AAAA');
-    expect(calls('chat.mediaThumbnail')).toHaveLength(1);
-  });
-});
-
-describe('readChatMediaImage', () => {
-  it('reads an image slice by slice', async () => {
-    const whole = 'AAAABBBBCC';
-    const { calls } = host((_command, args) => {
-      const offset = Number(args.offset);
-      return { mediaType: 'image/png', data: whole.slice(offset, offset + 4), total: whole.length };
-    });
-    expect(await readChatMediaImage('w1', 'a:0:0')).toEqual({ mediaType: 'image/png', base64: whole });
-    expect(calls('chat.readMediaImage').map(([, args]) => (args as { offset: number }).offset)).toEqual([
-      0, 4, 8,
-    ]);
-  });
-
-  it('answers null for an image the chat no longer has', async () => {
-    host(() => null);
-    expect(await readChatMediaImage('w1', 'a:0:0')).toBeNull();
   });
 });

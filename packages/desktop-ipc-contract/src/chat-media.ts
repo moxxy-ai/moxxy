@@ -20,6 +20,19 @@ export interface ChatMediaImage extends ChatMediaItemBase {
   readonly mediaType: string;
   readonly name: string | null;
   readonly bytes: number;
+  /** For a picture shown from a file: which version of the file is on the
+   *  disk now. A rewritten file gets a new thumbnail. */
+  readonly version?: string;
+  /** Where the window draws the whole image from. */
+  readonly src: string;
+  /** Its small copy; null until the window has drawn one (`chat.saveMediaThumbnail`). */
+  readonly thumbnail: ChatMediaThumbnail | null;
+}
+
+export interface ChatMediaThumbnail {
+  readonly src: string;
+  /** The size of the whole image, so a preview has its shape before it is read. Absent when the image is its own thumbnail. */
+  readonly whole?: { readonly width: number; readonly height: number };
 }
 
 export interface ChatMediaFile extends ChatMediaItemBase {
@@ -46,15 +59,9 @@ export interface ChatMediaLibrary {
   readonly items: ReadonlyArray<ChatMediaItem>;
 }
 
-/** An image's bytes, small (a thumbnail) or one slice of the whole. */
-export interface ChatMediaImageData {
-  readonly mediaType: string;
-  readonly base64: string;
-}
-
-export interface ChatMediaImageChunk {
-  readonly mediaType: string;
-  readonly data: string;
-  /** The whole image's length in base64 characters. */
-  readonly total: number;
+/** A thumbnail the host kept. */
+export interface KeptChatMediaThumbnail {
+  readonly thumbnail: ChatMediaThumbnail;
+  /** The agent's screenshot shows a screen another one in the library shows too, so the library now holds one item less. */
+  readonly repeats: boolean;
 }

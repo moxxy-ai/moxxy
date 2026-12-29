@@ -234,7 +234,7 @@ visible when the group is collapsed.
 |---|---|
 | What the person said | A bubble on the right, filled with the action colour. A prompt over 12 lines opens clamped, with a control that says how many lines it holds. Attachments sit above the bubble. |
 | What the agent said | A bubble on the left, in its own neutral tone. Code, tables and quotes inside it are tinted against the bubble, and each has a copy control in its corner (shown for the block under the pointer or holding focus, always on a touch screen). A table copies as tab-separated rows. |
-| Tool calls, reasoning, sub-agents | Quiet lines down the left, no wider than a bubble. The ones with a body open in place. Thoughts one after another are one folded "Thinking" line with their count, opening to every thought in order (`groupThinkingNodes` in client-core, `ThinkingGroupView`), so an agent that thinks before every step does not stretch the conversation with a line per thought. The images a tool returned (screenshots an agent looked at, an image file it read) show under its line as a wrapping row of thumbnails drawn like attached images, every one of them, and each opens in the same preview; opening the line shows the text beside them, never an image as text (`chat/blocks/ToolImages.tsx`). |
+| Tool calls, reasoning, sub-agents | Quiet lines down the left, no wider than a bubble. The ones with a body open in place. Thoughts one after another are one folded "Thinking" line with their count, opening to every thought in order (`groupThinkingNodes` in client-core, `ThinkingGroupView`), so an agent that thinks before every step does not stretch the conversation with a line per thought. The images a tool returned (screenshots an agent looked at, an image file it read) show under its line as a wrapping row of thumbnails drawn like attached images, every one of them, and each opens in the same preview; opening the line shows the text beside them, never an image as text (`chat/blocks/ToolImages.tsx`). When those lines are folded into a closed row ("Worked for…", "Tool activity", a skill), the images that are a tool's result (a generated image, an image the agent looked at) show right under that closed row, each once, so a picture the person asked for never hides behind a disclosure. Screenshots a tool took only to see where to act next stay inside the details. Opened, the details show those working screenshots and leave out the results already shown above (`chat/result-images/`). That strip is memoised, so a streamed answer does not rebuild its pictures on every word. |
 | Reading earlier messages | Main chat and Mini Chat start fetching earlier messages within four viewport heights of the top. Older pages start at a prompt when one is within the bounded read, so the next page does not rearrange a partly loaded turn. Reserve a 160 × 112 px slot for each image on a user message so reading or decoding a thumbnail does not move the text below. A plan card and its preceding work row keep their identity as earlier updates of the same plan load. Once an answer is available, intermediate commentary stays in the work details even across plan cards. Anchor the message being read as rows above it are measured. Row positions and the total list height update immediately, including when the system requests reduced motion. Expanded work keeps its disclosure and keyboard focus when its original prompt arrives. A read that lasts over 150 ms shows “Loading earlier messages…” in a reserved 20 px strip above the messages. The strip keeps its height throughout the read, including when it clears. Consecutive reads share the same announcement across brief gaps. A short segment in the theme’s accent colour travels left to right on a 40 px track beside the label. It repeats while the history loads. With reduced motion the accent bar stays still. |
 | Work in the main chat | When reopening a long chat, work stays collapsed even before its original prompt loads. While a turn runs, one disclosure says what the agent does now, the way a person would tell it (`Running the tests`, `Reading cart.js`, `Searching for “total”`), beside a gently breathing Moxxy head with blinking eyes. Up to three things it did just before stand above it, a quiet line with a check for each (`Ran the tests`, `Looked through 4 files`): several steps of one kind in a row share a line that counts them, a failed step has none, and the list starts over after the agent's own words, which already tell what came before. The lines leave when the history is opened or the answer starts, and a new one fades in over 160 ms, 6 px from below. No line shows a raw command, a full path or a tool's internal name; those stay in the disclosure. Every agent and provider gets the same words from `chat/step-words/`, and `chat/work-trail.ts` picks the lines. The face stays in place as the caption changes, stays still with reduced motion, and disappears when the turn settles. Between steps, while the model thinks, prepares a tool call, searches, writes, waits for approval, tries a failed request again, or reconnects, the row says that instead (`Working out the next step…`, `Waiting for model…`, `Thinking…`, `Preparing a command…`, `Drafting an edit…`, `Searching the web…`, `Writing…`, `Waiting for approval…`, `No connection to the model. Retrying…`, `Model request failed. Retrying…`, `Reconnecting…`, `Connection lost`) and shows a quiet tabular-nums clock on the right, counting from the start of the work so a reloaded window or Mini Chat shows the same time. A running command or helper keeps its clock however long it is quiet, with the time of the last signal in the tooltip, and so does an open approval or question. Otherwise, after 60 seconds with no live signal, the clock switches to a calm `No update for Xm` notice without marking an error or cancelling the turn, and resumes as soon as the next signal arrives. A navigation names only the host. Detailed input stays inside the disclosure. Reasoning and tool calls stay inside it. One left-aligned bubble shows the latest progress comment. A newer comment replaces its text with a 120 ms fade and the earlier words remain in the disclosure in their original order. The latest comment stays visible until there is readable answer text. In that same update it joins the earlier steps inside the disclosure and the answer appears below. An interrupted turn keeps its last comment if no answer arrived. The gap to the action is 6 px. Hover and keyboard focus reveal its message actions above the bubble; touch keeps the controls in flow. Streamed text identified as commentary goes to the progress bubble. Other streamed words use the answer position below the disclosure from the first token. A direct reply needs no empty work row while its words are coming. When they stop for 5 seconds, or the agent goes on to a tool, a thought or a retry, the row comes back under them and says what is happening, and leaves again with the next words. When a reply breaks off and the agent writes it again, the new words take the place of the old ones, also in the terminal, on Telegram and Discord, and read out loud. Finishing a table keeps the same cells, reading position and selection. As an inline citation arrives, its label stays in place and becomes clickable once its destination is complete. Unfinished bold text and code spans show without their markers while they are written. In the foreground, text that arrives faster than about 1,500 characters a second types out at that pace, updating up to 60 times a second, including a burst that comes with the end of the message, and is all on screen within 150 ms of arriving. Text arriving at a model's usual pace shows as it comes. Reduced motion, a hidden window or an expensive parse skips this pacing, and a finished text that does not continue the streamed one shows at once. The action caption crossfades for 140 ms. Reduced motion makes both changes immediate. Expanding it keeps the history open as more steps arrive. Step totals, unsuccessful attempts and their individual outcomes appear when the person opens the disclosure. A retry updates the caption as soon as the next action starts. On completion the row shows “Worked” and the elapsed time, with the final answer below. User messages, approvals, questions, stop and error notices, plans and other interactive cards remain visible. Separate runs of work on either side of a card preserve its position. A single finished step uses its compact row if the history is closed. If the person is reading a retry or its output, that history and keyboard focus stay in place when the answer arrives. The chat keeps the newest text in view while it arrives, however much lands at once, until the person scrolls up; then it stays where they are. The jump-to-latest arrow, sending a message or scrolling back to the end follows again, and a reopened chat starts at the end of its last message. Scrolling up pages in older history until the first message, even when a page lands inside one long turn; a page starts loading four screens before the reader reaches the top, so it is laid out above them before they get there. A window reloaded while the answer is being written shows all of it at once, including what streamed before the reload. The main chat and Mini Chat share this behavior. |
 | A helper that outlives its turn | An agent's helper still working when its turn ends keeps its row there, saying "in the background" with the accent light held still (no breathing: that row no longer follows it). What it does after that, up to its answer, is a row of its own where it happens, marked "from the background"; the earlier row is left as it was, so a terminal that froze it and the desktop tell the same story (`chat/blocks/SubagentGroupView.tsx`). |
@@ -774,12 +774,39 @@ sections — Media, Files and Links — use the existing recessed segmented
 control. Search and the All / You / Agent sender filter sit below it; changing
 chats resets these controls. Typing and switching filters do not animate.
 
-Images form a responsive square grid under quiet month headings. Only visible
-tiles and their immediate neighbours request thumbnails. A small spark marks
-an agent image without making its tile a different colour. Clicking opens the
-existing image preview, with previous/next controls and arrow keys through the
-filtered images. If an image file is unavailable, the pane shows a notice. Clicking
-the tile again retries the read, so restoring the file makes it available immediately.
+Images form a responsive square grid under quiet month headings, and the
+gallery is ready before it is opened. Each image has one small copy (320 px on
+its shorter side, 640 px at most), drawn once by a worker of the window and
+kept by the host in the chat's cache (`shell/surfaces/media/thumbnails`,
+`chat-media/thumbnails.ts` in desktop-host). A copy is drawn right after an
+image comes into any chat, for the whole chat when it is opened, and, ten
+seconds after the start and while no chat works, for the ten chats used last.
+Copies are drawn one at a time; a tile in view that waits for its own goes
+first, two at a time. An opaque copy is a JPEG, one with transparency a PNG. A
+GIF, WebP or other image up to 1.5 MB is its own small copy. An image the
+window cannot draw keeps its icon.
+
+The list itself never opens an image: the size and the digest in the name of a
+stored picture's file are all it needs. It shows as it was last read at once,
+and is read again when the chat writes something that can add to it. Only
+tiles in view, or within 600 px of it, hold an image, so a quick scroll meets
+them drawn. A small spark marks an agent image without making its tile a
+different colour. Two pictures an agent took of one unchanged screen are one
+tile, the newer: they are compared when their copies are drawn, so the older
+one leaves the grid then.
+
+Clicking opens the existing image preview, with previous/next controls and
+arrow keys through the filtered images. The small copy fills the place of the
+image at once, in the image's own shape, and the image replaces it when it is
+drawn. If an image file is unavailable, the pane shows a notice. Clicking the
+tile again tries once more, so restoring the file makes it available
+immediately.
+
+A picture file that is rewritten gets a new small copy. Every chat's copies
+together are kept to about 500 MB: a copy is dated when it is shown, and the
+room is checked at start and every 32 copies written, when those shown longest
+ago are removed until the rest fit.
+
 File and link rows share one layout: a quiet icon, a truncated
 name, then size or host and date. Missing local files say so and cannot open.
 Links open through the same link menu as in the chat; the library never fetches a page preview.
@@ -789,6 +816,37 @@ The full log is indexed into a disposable cache per chat that holds no
 attachment bytes; an attached file is copied there only when it is opened. Completed messages supply links; code and pages merely visited
 by browser tools do not. Repeated images and links appear once. Rebuilding
 the cache never rewrites the conversation.
+
+A picture a message shows from a file on this computer (`![alt](/path/picture.png)`,
+also `%20`-escaped or as a `file://` address) is listed as an image too. The
+chat draws it by the address the message wrote (`p:<address>`), and the host
+serves only a picture file (PNG, JPEG, GIF, WebP, BMP, AVIF or SVG, up to
+32 MB) that this chat's own messages showed. It opens on a click in the same
+preview as every other picture in the chat. Until it is drawn the message says
+"loading image…"; a file that is gone, too large or not a picture shows its
+description with "image not available" instead of a broken image, and so does
+a relative address. A picture on the web is named with a link, "open image",
+that opens the link menu: the window never loads it itself, so reading a chat
+contacts no other site. Inside a link (`[![alt](picture)](page)`) it is the
+text of that link.
+
+The window draws these pictures from read-only addresses on the app's own
+scheme: `moxxy-app://chat-media/<chat>/whole/<image>` and
+`…/small/<copy>` (`chat-media-links.ts` in the IPC contract, `serve.ts` in
+desktop-host). The host sends the file in pieces, so a picture never passes
+through a message between the two processes. An address answers only one of the
+app's own pages, which the request names (the window's local server sends
+`Referrer-Policy: origin` for that), only for a picture the chat's log shows,
+and only as an image that cannot run anything.
+
+Every read (the list, each small copy, each image) first checks that the chat
+is one this desktop shows, and refuses any other.
+A plain chat is checked from its own description, its log and the desk file
+(`canReadSession` in workspace-registry), so the check does not grow with the
+number of chats on the computer; an older save, an unusual id, or a hidden or
+unknown chat gets the answer of the full chat listing, which is the same answer
+the desk list gives. Nothing about a chat is remembered between reads, so a
+removed chat stops being readable at once.
 
 ### Agents
 

@@ -22,6 +22,8 @@ import {
 import { offerBundledProviderUpdate } from './provider-update-runtime.js';
 import { fixtureProviderCode } from './provider-update.fixture.js';
 import { removeDirSync } from '@moxxy/vitest-preset/fs';
+import { posixShell } from '@moxxy/vitest-preset/platform';
+import { programsStartedFromAppBundle } from './app-bundle.test-support.js';
 
 const NPM_TIMEOUT = 120_000;
 const root = mkdtempSync(path.join(tmpdir(), 'component-update-'));
@@ -250,6 +252,23 @@ describe('applyComponentUpdate', () => {
 
     expect(installedVersion(path.join(userData, 'cli'), '@moxxy/cli')).toBe('0.1.0');
     expect(leftovers(userData)).toEqual([]);
+  }, NPM_TIMEOUT);
+
+  it.skipIf(!posixShell)('checks the runner and the plugins with the app helper on macOS, which has no Dock icon', async () => {
+    const { home, plugins, userData } = profile(['@moxxy/plugin-a']);
+    const plan: ComponentUpdatePlan = {
+      version: '0.2.0',
+      cli: { current: null },
+      plugins: [{ name: '@moxxy/plugin-a', current: '0.1.0' }],
+    };
+
+    const started = await programsStartedFromAppBundle(() =>
+      applyComponentUpdate({ plan, moxxyHome: home, userDataDir: userData, npm: npm(), spec }),
+    );
+
+    expect(started).toEqual(['helper', 'helper']);
+    expect(installedVersion(plugins, '@moxxy/plugin-a')).toBe('0.2.0');
+    expect(installedVersion(path.join(userData, 'cli'), '@moxxy/cli')).toBe('0.2.0');
   }, NPM_TIMEOUT);
 
   it('marks an updated OpenAI connection as a managed install, so the installer neither asks about it nor downgrades it', async () => {

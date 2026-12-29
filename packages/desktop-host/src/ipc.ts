@@ -68,10 +68,10 @@ import { registerPrefsHandlers } from './ipc/prefs';
 import { registerSettingsHandlers } from './ipc/settings';
 import { registerAgentsHandlers } from './ipc/agents';
 import { registerVaultHandlers } from './ipc/vault';
-import { registerChatHandlers } from './ipc/chat';
+import { isReadableSession, registerChatHandlers } from './ipc/chat';
 import { registerChatMediaHandlers, watchChatMediaCleanup } from './ipc/chat-media';
 import { ChatMediaStore } from './chat-media/store';
-import { electronFingerprint, electronThumbnail } from './chat-media/electron-images';
+import { serveChatMedia } from './chat-media/serve';
 import { registerChannelsHandlers } from './ipc/channels';
 import { electronFiles, registerFilesHandlers } from './ipc/files';
 import { registerBrowserLinkHandlers } from './ipc/browser-link';
@@ -86,12 +86,18 @@ let chatMedia: ChatMediaStore | null = null;
  *  keeps two readers of one chat from writing the index over each other. */
 function chatMediaStore(): ChatMediaStore {
   if (!chatMedia) {
-    chatMedia = new ChatMediaStore({ thumbnail: electronThumbnail, fingerprint: electronFingerprint });
+    chatMedia = new ChatMediaStore();
     watchChatMediaCleanup(chatMedia, desktopEventBus);
     // The index of a chat removed since (from any surface) goes at start.
     void chatMedia.sweep().catch(() => undefined);
   }
   return chatMedia;
+}
+
+/** Answers the window's requests for the pictures of this desktop's chats. */
+export function chatMediaRequests(desks: DeskStore, appOrigin: string | null): (request: Request) => Promise<Response> {
+  const canRead = (workspaceId: string) => isReadableSession(workspaceId, desks);
+  return (request) => serveChatMedia(request, { store: chatMediaStore(), canRead, appOrigin });
 }
 
 /** A bot's `/model` (run in its own process) shows in the desktop's chat with

@@ -488,6 +488,8 @@ describe('CSP injection gate', () => {
       // voice playback uses an app-created Blob URL. Keep this permission
       // media-only so Blob scripts, connections, and objects stay forbidden.
       expect(csp).toContain("media-src 'self' blob:");
+      // A chat's pictures come from the app's own read-only scheme.
+      expect(csp.split('; ').find(part => part.startsWith('img-src'))?.split(' ')).toContain('moxxy-app:');
       const scripts = csp.split('; ').find(part => part.startsWith('script-src'));
       expect(scripts).toContain('https://clerk.acme.com');
       expect(scripts?.split(' ').filter(source => source.includes('*'))).toEqual(['https://*.protect.clerk.com', 'https://*.js.stripe.com']);

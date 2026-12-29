@@ -8,6 +8,7 @@ import { preStyle, pretty } from './block-shared';
 import { AnsweredQuestionBlock } from './AnsweredQuestionBlock';
 import { FileDiffBlock } from './FileDiffBlock';
 import { ToolImages } from './ToolImages';
+import { useRowImages } from '../result-images/useResultImages';
 
 export function ToolBlock({ name, input, outcome }: {
   readonly name: string;
@@ -16,6 +17,7 @@ export function ToolBlock({ name, input, outcome }: {
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const declared = useToolIcon(name);
+  const images = useRowImages(outcome);
   if (isFileDiffResult(outcome)) {
     const display = (outcome.output as { display: FileDiffDisplay }).display;
     if (isFileDiffDisplay(display)) return <FileDiffBlock display={display} />;
@@ -37,7 +39,7 @@ export function ToolBlock({ name, input, outcome }: {
         open={open}
         onToggle={() => setOpen((value) => !value)}
       />
-      {shown ? <ToolImages images={shown.images} tool={name} /> : null}
+      <ToolImages images={images} tool={name} />
       {open ? (
         <div className="activity-detail-row__body activity-detail-row__body--root">
           <pre style={preStyle}>{pretty(input)}</pre>

@@ -8,7 +8,7 @@
 export { RunnerPool, UNBOUND_ID } from './runner-pool.js';
 export { initialRunnerTarget } from './initial-runner.js';
 export { IdleChats } from './idle-chats/idle-chats.js';
-export { bindWindow, registerIpcHandlers } from './ipc.js';
+export { bindWindow, chatMediaRequests, registerIpcHandlers } from './ipc.js';
 export { autostartConfiguredChannels } from './ipc/channels.js';
 export { sendEvent } from './send-event.js';
 export { ElectronCommandBus } from './bus/electron-bus.js';

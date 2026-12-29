@@ -139,13 +139,14 @@ export type {
 export type {
   ChatMediaFile,
   ChatMediaImage,
-  ChatMediaImageChunk,
-  ChatMediaImageData,
   ChatMediaItem,
   ChatMediaLibrary,
   ChatMediaLink,
   ChatMediaOwner,
+  ChatMediaThumbnail,
+  KeptChatMediaThumbnail,
 } from './chat-media.js';
+export { readChatMediaLink, smallPictureLink, wholePictureLink, type ChatMediaLinkTarget } from './chat-media-links.js';
 
 // ---------- Focus window layout ------------------------------------------
 export {

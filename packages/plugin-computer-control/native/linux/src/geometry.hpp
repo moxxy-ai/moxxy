@@ -49,6 +49,8 @@ struct Pixels {
 
 /// Whether the 9×9 pixels around a point differ between two pictures of the same window.
 bool patch_changed(const Pixels& before, const Pixels& after, int x, int y);
+/// Whether two pictures of a window show the same, apart from a text caret that blinks: one thin upright line.
+bool looks_the_same(const Pixels& before, const Pixels& after);
 /// The picture at another size, each new pixel the average of the ones it covers.
 Pixels scale(const Pixels& source, int width, int height);
 

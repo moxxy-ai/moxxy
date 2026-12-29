@@ -53,7 +53,7 @@ import type {
   UnsentMessages,
   WindowChats,
 } from './chat.js';
-import type { ChatMediaImageChunk, ChatMediaImageData, ChatMediaLibrary } from './chat-media.js';
+import type { ChatMediaImage, ChatMediaLibrary, KeptChatMediaThumbnail } from './chat-media.js';
 import type {
   AppUpdateInfo,
   AppUpdateCheck,
@@ -637,16 +637,23 @@ export interface IpcCommands {
    *  log (not just the loaded page) through an index the host keeps beside it.
    *  `null` for an unknown/unreadable session. */
   'chat.media': (args: { workspaceId: string }) => Promise<ChatMediaLibrary | null>;
-  /** A small copy of a library image, made once and kept. `null` when the
-   *  item is gone or cannot be drawn small. */
-  'chat.mediaThumbnail': (args: { workspaceId: string; id: string }) => Promise<ChatMediaImageData | null>;
-  /** One slice of a library image's bytes from `offset` characters; repeat
-   *  with `offset += data.length` until `total`. */
-  'chat.readMediaImage': (args: {
+  /** The library's images that have no thumbnail yet, newest first, without
+   *  the working screenshots of a turn still running. `null` as above. */
+  'chat.mediaToDraw': (args: { workspaceId: string }) => Promise<ReadonlyArray<ChatMediaImage> | null>;
+  /** Keep the thumbnail the window drew of a library image, so no look after
+   *  this one (also after a restart) reads the whole image for it. `look` is
+   *  a digest of the whole image's pixels: it tells the agent's screenshots
+   *  of one screen from different ones. A picture file's is kept only for the
+   *  `version` it was drawn from, still on the disk. `null` when not kept. */
+  'chat.saveMediaThumbnail': (args: {
     workspaceId: string;
     id: string;
-    offset: number;
-  }) => Promise<ChatMediaImageChunk | null>;
+    version?: string;
+    whole: { width: number; height: number };
+    look?: string;
+    mediaType: 'image/png' | 'image/jpeg';
+    base64: string;
+  }) => Promise<KeptChatMediaThumbnail | null>;
   /** Open a library file with its default app (only types that just view or
    *  play), or show it in the file manager. An attached copy is written out
    *  under the host's cache first. */

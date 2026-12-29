@@ -54,7 +54,8 @@ windows and send input.
   afterwards. Characters the keyboard layout lacks are typed through a spare
   key that is bound for the moment.
 - A control that accepts an accessibility press and leaves the window looking
-  the same gets a real click when the same click is asked for again.
+  the same gets a real click when the same click is asked for again. A text
+  caret that blinks in the window does not count as a change.
 - Every action returns `delivered | ineffective | unsupported | blocked` and
   the fresh state. `delivered` is not evidence that the task succeeded.
 - Escape stops the turn. Real input waits for a moment in which the user is

@@ -175,8 +175,12 @@ describe('stopping what OpenCode 2 runs', () => {
     const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()));
     const pid = Number(child.pid);
     cleanups.push(() => {
-      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F']);
-      else if (!gone(-pid)) process.kill(-pid, 'SIGKILL');
+      if (process.platform === 'win32') return void spawnSync('taskkill', ['/PID', String(pid), '/T', '/F']);
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        // It has ended by itself.
+      }
     });
     return { ended, pid };
   }
@@ -285,6 +289,8 @@ describe('stopping what OpenCode 2 runs', () => {
       const { feed, host, heard } = await older();
       await startOfASecond();
       const pair = [unnamedCommand('ses_1', 'sh_1'), unnamedCommand('ses_1', 'sh_2')];
+      // Within one millisecond the second would read as asked for once the first had begun.
+      await new Promise((resolve) => setTimeout(resolve, 5));
       for (const { info } of pair) host.emit('shell.created', { info });
       await vi.waitFor(() => expect(heard).toHaveLength(2));
 

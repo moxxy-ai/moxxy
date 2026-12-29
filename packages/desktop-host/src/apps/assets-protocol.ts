@@ -10,11 +10,15 @@
  * privileged (standard + secure + fetch + stream) by the Electron main so the
  * renderer's CSP `connect-src moxxy-app:` allows it.
  *
+ * Electron takes one handler per scheme, so this one also passes the addresses
+ * of a chat's pictures (host `chat-media`) on to {@link ../chat-media/serve.ts},
+ * which has its own checks.
+ *
  * Threat model: the renderer is untrusted (a single XSS would otherwise inherit
  * main-process authority). So this handler is deliberately strict — exactly the
  * same containment discipline as {@link ../loopback-server.ts}:
  *   - GET/HEAD only (405 otherwise);
- *   - host MUST be `assets`, the first path segment is a slug-validated appId,
+ *   - for an app's file the host MUST be `assets`, the first path segment is a slug-validated appId,
  *     the remainder is the file path (reject NUL / empty);
  *   - the resolved path is confirmed (lexically AND via realpath) to stay inside
  *     the app's own dir — no `..`, no symlink escape, nothing outside
@@ -24,15 +28,14 @@
  * guarantee holds even while the scheme is connectable.
  */
 
-import { createReadStream } from 'node:fs';
-import { closeSync, constants as fsConstants, fstatSync, openSync, realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 
 import { protocol } from 'electron';
 
 import { APP_ID_RE } from '@moxxy/desktop-app-sdk';
 
+import { fileResponse } from '../file-response.js';
 import { appDir } from './installer.js';
 
 /** The scheme this module serves. Registered privileged by the Electron main. */
@@ -124,61 +127,33 @@ export function resolveAssetRequest(appsRoot: string, requestUrl: string): strin
   return abs;
 }
 
+/** Host of the addresses a chat's pictures are drawn from (`desktop-ipc-contract/chat-media-links.ts`). */
+const CHAT_MEDIA_HOST = 'chat-media';
+
 /**
  * Install the `moxxy-app://` protocol handler on Electron's default `protocol`.
- * Confined to `appsRoot` (`userData/moxxy-apps`). Call once, after app ready.
+ * Apps are confined to `appsRoot` (`userData/moxxy-apps`); a chat's pictures
+ * (`moxxy-app://chat-media/…`) are answered by `chatMedia`. Call once, after
+ * app ready.
  */
-export function installAppAssetProtocol(appsRoot: string): void {
-  protocol.handle(APP_ASSET_SCHEME, (request) => {
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
-    }
-    const abs = resolveAssetRequest(appsRoot, request.url);
-    if (!abs) return new Response(null, { status: 404 });
+export function installAppAssetProtocol(
+  appsRoot: string,
+  chatMedia: (request: Request) => Promise<Response>,
+): void {
+  protocol.handle(APP_ASSET_SCHEME, (request) =>
+    URL.canParse(request.url) && new URL(request.url).hostname === CHAT_MEDIA_HOST
+      ? chatMedia(request)
+      : serveAppAsset(appsRoot, request),
+  );
+}
 
-    // Close the TOCTOU window between resolveAssetRequest's realpath check and
-    // serving: open ONCE, fstat + stream from that same descriptor so a symlink
-    // swapped in after resolution can't redirect the bytes we ship. O_NOFOLLOW
-    // (POSIX) also refuses a final-component symlink swapped in after the check.
-    const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
-    let fd: number;
-    try {
-      fd = openSync(abs, openFlags);
-    } catch {
-      return new Response(null, { status: 404 });
-    }
-    let size: number;
-    try {
-      const st = fstatSync(fd);
-      if (!st.isFile()) {
-        closeSync(fd);
-        return new Response(null, { status: 404 });
-      }
-      size = st.size;
-    } catch {
-      try {
-        closeSync(fd);
-      } catch {
-        /* ignore */
-      }
-      return new Response(null, { status: 404 });
-    }
-    const headers = {
-      'content-type': mimeFor(abs),
-      'content-length': String(size),
-    };
-    if (request.method === 'HEAD') {
-      try {
-        closeSync(fd);
-      } catch {
-        /* ignore */
-      }
-      return new Response(null, { status: 200, headers });
-    }
-    // createReadStream owns the fd (autoClose default) — it closes on end/error.
-    return new Response(Readable.toWeb(createReadStream('', { fd })) as ReadableStream, {
-      status: 200,
-      headers,
-    });
-  });
+async function serveAppAsset(appsRoot: string, request: Request): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+  }
+  const abs = resolveAssetRequest(appsRoot, request.url);
+  if (!abs) return new Response(null, { status: 404 });
+  // `refuseLink` closes the window between the realpath check above and the
+  // read: a symlink swapped in after it cannot redirect the bytes we ship.
+  return fileResponse(abs, { method: request.method, headers: { 'content-type': mimeFor(abs) }, refuseLink: true });
 }

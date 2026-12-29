@@ -2190,6 +2190,46 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   line-height: 0;
 }
 
+/* A picture a message shows from a file: as wide as the message, never taller than the view. */
+.markdown-picture {
+  --tallest: min(70vh, 640px);
+  display: block;
+  max-width: 100%;
+  max-height: var(--tallest);
+  margin: 0.4em 0;
+  border: 1px solid var(--color-card-border);
+  border-radius: var(--radius-card);
+  object-fit: contain;
+}
+/* Its size is known: the frame has the shape of the picture, also while the
+ * picture is still being read, so the conversation does not jump. */
+.markdown-picture[height] {
+  height: auto;
+  max-width: min(
+    100%,
+    calc(var(--tallest) * attr(width type(<number>)) / attr(height type(<number>)))
+  );
+}
+.markdown-picture-button {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+/* Still being read: its note stands in its place. */
+.markdown-picture[hidden],
+.markdown-picture-button[hidden] {
+  display: none;
+}
+.markdown-picture--placeholder {
+  display: inline-block;
+  padding: var(--space-4) var(--space-8);
+  color: var(--color-text-muted);
+  font-size: var(--type-meta);
+  border-style: dashed;
+}
+
 /* A moving luminance band reads as active work while keeping the row's muted
  * palette. `prefers-reduced-motion` below collapses it to a static color. */
 /* Two class names, so this wins on SPECIFICITY rather than on being declared

@@ -29,7 +29,6 @@ function ev<T extends MoxxyEvent['type']>(
 const PNG_A = Buffer.from('first image bytes').toString('base64');
 const PNG_B = Buffer.from('second image bytes').toString('base64');
 const PNG_C = Buffer.from('third image bytes').toString('base64');
-const PNG_D = Buffer.from('a photo like the first').toString('base64');
 
 function collect(events: ReadonlyArray<MoxxyEvent>): ChatMediaCollector {
   const collector = new ChatMediaCollector();
@@ -222,55 +221,6 @@ describe('ChatMediaCollector', () => {
       expect.objectContaining({ kind: 'image', owner: 'agent', id: 't:3:0', seq: 3 }),
     ]);
     expect(images[1]).toMatchObject({ caption: 'browser_capture' });
-  });
-
-  it('does not discard a distinct image just because its fingerprint differs in only one bit', () => {
-    const collector = new ChatMediaCollector(undefined, {
-      fingerprint: (base64) => (base64 === PNG_A ? '0'.repeat(64) : `${'0'.repeat(63)}1`),
-    });
-    [PNG_A, PNG_B].forEach((base64, seq) =>
-      collector.add(
-        ev('tool_result', {
-          callId: `c${seq}` as never,
-          ok: true,
-          output: { mediaType: 'image/png', base64 },
-        }),
-        { offset: seq, length: 1 },
-      ),
-    );
-    expect(items(collector)).toHaveLength(2);
-  });
-
-  it("shows identical rendered screenshots once, at the newest, but keeps the person's own photos", () => {
-    // Stands in for Electron's decoding: what each image looks like, as bits.
-    const looks: Record<string, string> = {
-      [PNG_A]: '0'.repeat(64),
-      [PNG_B]: '0'.repeat(64), // The same pixels in a different encoding.
-      [PNG_C]: 'f'.repeat(64), // another screen
-      [PNG_D]: '0'.repeat(64), // looks just like A
-    };
-    const collector = new ChatMediaCollector(undefined, { fingerprint: (base64) => looks[base64] ?? null });
-    const shot = (callId: string, base64: string): MoxxyEvent =>
-      ev('tool_result', { callId: callId as never, ok: true, output: { mediaType: 'image/png', base64 } });
-    [
-      shot('c1', PNG_A),
-      shot('c2', PNG_C),
-      shot('c3', PNG_B),
-      ev('user_prompt', {
-        text: '',
-        attachments: [{ kind: 'image', content: PNG_A, name: 'a.png', mediaType: 'image/png' }],
-      }),
-      ev('user_prompt', {
-        text: '',
-        attachments: [{ kind: 'image', content: PNG_D, name: 'd.png', mediaType: 'image/png' }],
-      }),
-    ].forEach((event, i) => collector.add(event, { offset: i, length: 1 }));
-    expect(items(collector).map((item) => [item.owner, item.id])).toEqual([
-      ['me', 'a:4:0'],
-      ['me', 'a:3:0'],
-      ['agent', 't:2:0'],
-      ['agent', 't:1:0'],
-    ]);
   });
 
   it('keeps the words of the call that made an image', () => {

@@ -10,6 +10,8 @@ import {
   removeProviderFixtures,
 } from './provider-update.fixture.js';
 import { removeDir } from '@moxxy/vitest-preset/fs';
+import { posixShell } from '@moxxy/vitest-preset/platform';
+import { programsStartedFromAppBundle } from './app-bundle.test-support.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -38,6 +40,13 @@ it('restores the old provider when isolated import fails, without attempting log
   await writeFile(join(options.source, 'dist/index.js'), 'throw Error("bad package");');
   await expect(offerBundledProviderUpdate({ ...options, confirm: async () => true })).rejects.toThrow(/verification/);
   expect(await readFile(join(options.target, 'dist/index.js'), 'utf8')).toContain('old locally');
+});
+
+it.skipIf(!posixShell)('checks the provider with the app helper on macOS, which has no Dock icon', async () => {
+  const options = await fixture();
+  const started = await programsStartedFromAppBundle(() => offerBundledProviderUpdate({ ...options, confirm: async () => true }));
+  expect(started).toEqual(['helper']);
+  expect(await readFile(join(options.target, 'dist/index.js'), 'utf8')).toContain('gpt-6-astra');
 });
 
 it('keeps a newer installed provider instead of offering the older bundled one', async () => {

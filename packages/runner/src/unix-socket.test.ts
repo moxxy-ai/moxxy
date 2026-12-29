@@ -206,6 +206,32 @@ describe('unix-socket transport (NDJSON framing)', () => {
     raw.destroy();
   });
 
+  it('searches each piece of a long frame for its end once', async () => {
+    const socketPath = tmpSocket();
+    const server = await createUnixSocketServer(socketPath);
+    servers.push(server);
+    const serverSide = new Promise<Transport>((resolve) => server.onConnection(resolve));
+    const client = await connectUnixSocket(socketPath);
+    transports.push(client);
+    const srv = await serverSide;
+    const picture = 'A'.repeat(4 * 1024 * 1024);
+    const got = nextFrame(client);
+    const search = vi.spyOn(String.prototype, 'indexOf');
+    let searched: number;
+    try {
+      srv.send({ picture });
+      await got;
+      searched = search.mock.calls.reduce(
+        (sum, [needle], i) => (needle === '\n' ? sum + String(search.mock.contexts[i]).length : sum),
+        0,
+      );
+    } finally {
+      search.mockRestore();
+    }
+    expect(await got).toEqual({ picture });
+    expect(searched).toBeLessThan(2 * picture.length);
+  });
+
   it('keeps a reader that is receiving one very large frame (a 20 MB history page)', async () => {
     const socketPath = tmpSocket();
     const server = await createUnixSocketServer(socketPath);
