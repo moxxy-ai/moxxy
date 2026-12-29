@@ -15,12 +15,11 @@
  * developer's own and are left alone, as is anything not under `@moxxy/`.
  */
 
-import { spawn } from 'node:child_process';
 import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { compareSemver, z } from '@moxxy/sdk';
 import { resolveExecutableTarget, spawnExecutableTarget } from '@moxxy/sdk/server';
-import { augmentedPaths, findExecutable, spawnPath } from './cli-resolver.js';
+import { augmentedPaths, findExecutable, spawnElectronNode, spawnPath } from './cli-resolver.js';
 import { isManagedPackage, recordManagedInstall } from './computer-update.js';
 import { chmodNodePtyHelpers } from './node-pty-helpers.js';
 
@@ -260,15 +259,10 @@ const mod=await import(pathToFileURL(process.argv[1]).href);
 if(Object.keys(mod).length===0) throw Error('the entry exports nothing');
 console.log('ok');`;
 
-/** Runs Node (Electron's own, as Node, inside the app) and returns its output. */
+/** Runs Node with `args` and returns its output. */
 function runProbe(args: ReadonlyArray<string>): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [...args], {
-      shell: false,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    });
+    const child = spawnElectronNode(args);
     let out = '';
     let err = '';
     const timer = setTimeout(() => child.kill(), PROBE_TIMEOUT_MS);

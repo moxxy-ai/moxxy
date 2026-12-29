@@ -198,6 +198,9 @@ its state when it loads, so a step that began earlier still shows:
   the version it has, and Settings → Update → details has **Bring it up to
   date** to try again. A crash mid-swap is finished or undone at the next start
   (`recoverComponentUpdates`). Without npm the step is skipped the same way.
+- A new package or runner is checked in a Node process of its own
+  (`spawnElectronNode`), so nothing of it stays loaded in the app. On macOS
+  that process runs from the app's Helper, which has no Dock icon.
 - Only registry-installed `@moxxy/*` packages move. The profile's data (vault,
   desks, sessions, config) lives outside these directories and is never
   touched. Development builds skip all of this.

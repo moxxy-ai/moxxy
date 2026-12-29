@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
 import * as path from 'node:path';
 import { acquireComputerMaintenance } from '@moxxy/plugin-computer-control/maintenance';
+import { spawnElectronNode } from './cli-resolver.js';
 import {
   activateComputerUpdate, discardComputerUpdate, prepareComputerUpdate, recoverComputerUpdates,
   isBundledComputerCurrent,
@@ -26,10 +26,7 @@ try {
 
 /** Isolated import avoids retaining old modules/DLLs in the desktop process. */
 export async function probeInstalledComputerPackage(directory:string):Promise<void> {
-  const child=spawn(process.execPath,['--input-type=module','-e',probe,directory],{
-    shell:false,windowsHide:true,stdio:['ignore','pipe','pipe'],
-    env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},
-  });
+  const child=spawnElectronNode(['--input-type=module','-e',probe,directory]);
   await new Promise<void>((resolve,reject)=>{
     let output='',bytes=0,expired=false;
     const timer=setTimeout(()=>{expired=true;child.kill();},15000);
