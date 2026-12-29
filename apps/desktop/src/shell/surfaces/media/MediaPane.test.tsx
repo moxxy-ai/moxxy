@@ -91,10 +91,64 @@ function host(items: ReadonlyArray<ChatMediaItem> = ITEMS) {
   return invoke;
 }
 
+/** What the window's one drawing worker was asked for, and what answers the last question. */
+const worker = { asked: [] as string[], answer: (): void => undefined };
+
+/** Stands in for the browser's worker, which the test DOM does not have. */
+class DrawingWorker {
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  postMessage({ id, src }: { id: number; src: string }): void {
+    worker.asked.push(src);
+    const drawing = { whole: { width: 9, height: 9 }, mediaType: 'image/jpeg', base64: 'AAAA' };
+    worker.answer = () => this.onmessage?.({ data: { id, drawing } });
+  }
+  terminate(): void {}
+}
+
+/**
+ * Stands in for the browser's layout: how far outside the visible part of the
+ * list each tile is, by its name. As in the browser, a list that scrolls inside
+ * the window is widened by `scrollMargin` only; `rootMargin` widens the window.
+ */
+function tilesAt(distances: Readonly<Record<string, number>>): void {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(
+        private readonly report: (entries: ReadonlyArray<{ isIntersecting: boolean }>) => void,
+        private readonly options: { readonly scrollMargin?: string } = {},
+      ) {}
+      observe(tile: Element): void {
+        const distance = distances[tile.getAttribute('aria-label') ?? ''] ?? 0;
+        this.report([{ isIntersecting: distance <= Number.parseInt(this.options.scrollMargin ?? '0', 10) }]);
+      }
+      disconnect(): void {}
+    },
+  );
+}
+
+/** Images of the library by name, the newest first. */
+function images(names: ReadonlyArray<string>, thumbnail: boolean): ChatMediaItem[] {
+  return names.map((name, at) => ({
+    kind: 'image',
+    id: `a:${at}:0`,
+    owner: 'me',
+    seq: names.length - at,
+    ts: OCT,
+    caption: '',
+    mediaType: 'image/png',
+    name,
+    bytes: 70,
+    src: `${WHOLE}${name}`,
+    thumbnail: thumbnail ? { src: `${SMALL}${name}`, whole: { width: 9, height: 9 } } : null,
+  }));
+}
+
 afterEach(() => {
   __setApiOverride(null);
   __forgetChatMedia();
   vi.unstubAllGlobals();
+  worker.asked.length = 0;
 });
 
 describe('MediaPane', () => {
@@ -109,30 +163,33 @@ describe('MediaPane', () => {
   });
 
   it('lists an image with no thumbnail at once, and draws one for it', async () => {
-    /** Stands in for the browser's worker, which the test DOM does not have. */
-    const asked: string[] = [];
-    let answer: () => void = () => undefined;
-    vi.stubGlobal(
-      'Worker',
-      class {
-        onmessage: ((event: { data: unknown }) => void) | null = null;
-        postMessage({ id, src }: { id: number; src: string }): void {
-          asked.push(src);
-          const drawing = { whole: { width: 9, height: 9 }, mediaType: 'image/jpeg', base64: 'AAAA' };
-          answer = () => this.onmessage?.({ data: { id, drawing } });
-        }
-        terminate(): void {}
-      },
-    );
+    vi.stubGlobal('Worker', DrawingWorker);
     const [shot] = ITEMS;
     if (shot?.kind !== 'image') throw new Error('the first item is an image');
     host([{ ...shot, src: `${WHOLE}new`, thumbnail: null }]);
     render(<MediaPane workspaceId="w1" />);
     const tile = within(await screen.findByRole('list', { name: 'October' })).getByRole('button');
-    await waitFor(() => expect(asked).toEqual([`${WHOLE}new`]));
+    await waitFor(() => expect(worker.asked).toEqual([`${WHOLE}new`]));
     expect(within(tile).queryByRole('img')).toBeNull();
-    answer();
+    worker.answer();
     await waitFor(() => expect(within(tile).getByRole('img')).toHaveAttribute('src', `${SMALL}drawn.jpg`));
+  });
+
+  it('has an image ready before its tile scrolls into view, and none far from it', async () => {
+    tilesAt({ 'seen.png': 0, 'next.png': 400, 'far.png': 5000 });
+    host(images(['seen.png', 'next.png', 'far.png'], true));
+    render(<MediaPane workspaceId="w1" />);
+    await waitFor(() => expect(screen.getAllByRole('img').map((image) => image.getAttribute('alt'))).toEqual(['seen.png', 'next.png']));
+  });
+
+  it('draws first for the tiles in view, not for those above them', async () => {
+    vi.stubGlobal('Worker', DrawingWorker);
+    tilesAt({ 'above.png': 400, 'seen.png': 0 });
+    host(images(['above.png', 'seen.png'], false));
+    render(<MediaPane workspaceId="w1" />);
+    await waitFor(() => expect(worker.asked).toEqual([`${WHOLE}seen.png`]));
+    worker.answer();
+    await waitFor(() => expect(screen.getByRole('img')).toHaveAttribute('src', `${SMALL}drawn.jpg`));
   });
 
   it('draws the image itself when its thumbnail is gone, and an icon when that is gone too', async () => {

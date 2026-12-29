@@ -789,10 +789,11 @@ window cannot draw keeps its icon.
 The list itself never opens an image: the size and the digest in the name of a
 stored picture's file are all it needs. It shows as it was last read at once,
 and is read again when the chat writes something that can add to it. Only
-tiles near the view hold an image. A small spark marks an agent image without
-making its tile a different colour. Two pictures an agent took of one
-unchanged screen are one tile, the newer: they are compared when their copies
-are drawn, so the older one leaves the grid then.
+tiles in view, or within 600 px of it, hold an image, so a quick scroll meets
+them drawn. A small spark marks an agent image without making its tile a
+different colour. Two pictures an agent took of one unchanged screen are one
+tile, the newer: they are compared when their copies are drawn, so the older
+one leaves the grid then.
 
 Clicking opens the existing image preview, with previous/next controls and
 arrow keys through the filtered images. The small copy fills the place of the
