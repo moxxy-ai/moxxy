@@ -824,8 +824,11 @@ serves only a picture file (PNG, JPEG, GIF, WebP, BMP, AVIF or SVG, up to
 32 MB) that this chat's own messages showed. It opens on a click in the same
 preview as every other picture in the chat. Until it is drawn the message says
 "loading image…"; a file that is gone, too large or not a picture shows its
-description with "image not available" instead of a broken image. A relative
-address and a picture from the web are drawn as the message wrote them.
+description with "image not available" instead of a broken image, and so does
+a relative address. A picture on the web is named with a link, "open image",
+that opens the link menu: the window never loads it itself, so reading a chat
+contacts no other site. Inside a link (`[![alt](picture)](page)`) it is the
+text of that link.
 
 The window draws these pictures from read-only addresses on the app's own
 scheme: `moxxy-app://chat-media/<chat>/whole/<image>` and

@@ -15,7 +15,9 @@ import { localFilePath, windowsLinkSlashes } from './local-file-link';
 import { linkTarget } from './link-menu';
 import { ChatLink } from './ChatLink';
 import { CopyBlock } from './markdown/CopyBlock';
+import { InsideLinkProvider } from './markdown/InsideLinkContext';
 import { MarkdownPicture } from './markdown/MarkdownPicture';
+import { WebPicture } from './markdown/WebPicture';
 import { useStreamingMarkdownText } from './useStreamingMarkdownText';
 import remarkGfm from 'remark-gfm';
 import { previewStreamingLink } from './markdown/preview-streaming-link';
@@ -44,14 +46,23 @@ const components: Components = {
   h3: (p) => (
     <h3 style={{ margin: '0.9em 0 0.25em' }} {...p} />
   ),
-  a: (p) => {
+  a: ({ children, ...p }) => {
     // Every link the app can open goes through the link menu, never by
     // navigating — see ChatLink. Anything else (`mailto:`) stays plain text.
     const link = linkTarget(p.href);
-    return link ? <ChatLink {...p} link={link} /> : <span>{p.children}</span>;
+    return link ? (
+      <ChatLink {...p} link={link}>
+        <InsideLinkProvider value>{children}</InsideLinkProvider>
+      </ChatLink>
+    ) : (
+      <span>{children}</span>
+    );
   },
-  // A picture from a file on this computer cannot be loaded by the window itself.
-  img: ({ src, alt }) => <MarkdownPicture src={src} alt={alt} />,
+  // The host serves a picture from a file on this computer; one on the web is a link to it.
+  img: ({ src, alt }) => {
+    const link = linkTarget(src);
+    return link?.kind === 'web' ? <WebPicture url={link.url} alt={alt} /> : <MarkdownPicture src={src} alt={alt} />;
+  },
   code: ({ className, children, ...rest }) => {
     const isBlock = /language-/.test(className ?? '');
     if (!isBlock) {

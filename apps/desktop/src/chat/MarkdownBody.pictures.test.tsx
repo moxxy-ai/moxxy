@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { __setApiOverride } from '@moxxy/client-core';
 import { wholePictureLink } from '@moxxy/desktop-ipc-contract';
 import { asEventId, asSessionId, asTurnId, type MoxxyEvent } from '@moxxy/sdk';
+import { MarkdownBody } from './MarkdownBody';
 import { withTranscriptLayout } from './transcript-test-layout';
 import { Transcript } from './Transcript';
 
@@ -67,10 +68,42 @@ describe('a picture a message shows from a file on this computer', () => {
     expect(screen.getByText('Group chat · image not available')).toBeVisible();
     expect(screen.queryByAltText('Group chat')).toBeNull();
   });
+});
 
-  it('leaves a picture from the web as the address it is', async () => {
+describe('a picture a message shows from anywhere else', () => {
+  const show = (content: string): void => {
     installHost();
-    render(chat('![Logo](https://example.com/logo.png)'));
-    expect((await screen.findByRole('img', { name: 'Logo' })).getAttribute('src')).toBe('https://example.com/logo.png');
+    render(<MarkdownBody text={content} />);
+  };
+
+  it('names a picture on the web and opens it from a link, loading nothing itself', () => {
+    show('![Logo](https://example.com/logo.png)');
+    const link = screen.getByRole('link', { name: 'Logo · open image' });
+    expect(link).toHaveAttribute('href', 'https://example.com/logo.png');
+    expect(document.querySelector('img')).toBeNull();
+
+    fireEvent.click(link);
+    expect(screen.getByRole('menuitem', { name: 'Open in browser' })).toBeVisible();
+  });
+
+  it('offers the link of a picture on the web that has no description', () => {
+    show('![](https://example.com/logo.png)');
+    expect(screen.getByRole('link', { name: 'open image' })).toBeVisible();
+  });
+
+  it.each([
+    ['its description', '[![Build](https://ci.example/badge.svg)](https://ci.example/runs)', 'Build'],
+    ['a plain word without one', '[![](https://ci.example/badge.svg)](https://ci.example/runs)', 'image'],
+  ])('makes a picture inside a link the text of that link: %s', (_what, content, name) => {
+    show(content);
+    const links = screen.getAllByRole('link');
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([[name, 'https://ci.example/runs']]);
+    expect(document.querySelector('img')).toBeNull();
+  });
+
+  it('says a picture at a relative address is not available', () => {
+    show('![Chart](images/chart.png)');
+    expect(screen.getByText('Chart · image not available')).toBeVisible();
+    expect(document.querySelector('img')).toBeNull();
   });
 });
