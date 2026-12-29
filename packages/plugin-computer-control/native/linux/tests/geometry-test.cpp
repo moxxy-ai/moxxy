@@ -50,6 +50,27 @@ TEST(a_patch_of_pixels_tells_whether_the_target_changed) {
   CHECK(patch_changed(before, Pixels{10, 10, std::vector<uint8_t>(300, 100)}, 5, 5));
 }
 
+TEST(a_window_looks_the_same_while_its_text_caret_blinks) {
+  const Pixels before{40, 40, std::vector<uint8_t>(40 * 40 * 3, 255)};
+  const auto drawn = [&](int left, int width, int height) {
+    Pixels after = before;
+    for (int y = 10; y < 10 + height; y++) for (int x = left; x < left + width; x++) after.rgb[(size_t(y) * 40 + x) * 3 + 1] = 0;
+    return after;
+  };
+  CHECK(looks_the_same(before, before));
+  CHECK(looks_the_same(before, drawn(5, 1, 17)));
+  CHECK(looks_the_same(drawn(5, 1, 17), before));
+  // A picture made smaller spreads the caret over the columns next to it.
+  CHECK(looks_the_same(before, drawn(5, 3, 17)));
+  // A digit that became another one is a change.
+  CHECK(!looks_the_same(before, drawn(5, 5, 9)));
+  // So are two thin lines apart from each other.
+  Pixels apart = drawn(5, 1, 17);
+  apart.rgb[(size_t(12) * 40 + 30) * 3] = 0;
+  CHECK(!looks_the_same(before, apart));
+  CHECK(!looks_the_same(before, Pixels{10, 10, std::vector<uint8_t>(300, 255)}));
+}
+
 TEST(a_picture_is_scaled_to_the_asked_size) {
   Pixels source{4, 2, {}};
   for (int index = 0; index < 8; index++) { const uint8_t shade = index < 4 ? 0 : 200; source.rgb.insert(source.rgb.end(), {shade, shade, shade}); }

@@ -67,6 +67,23 @@ bool patch_changed(const Pixels& before, const Pixels& after, int x, int y) {
   return false;
 }
 
+bool looks_the_same(const Pixels& before, const Pixels& after) {
+  if (before.width != after.width || before.height != after.height) return false;
+  constexpr int caret_width = 3;
+  int left = before.width, right = -1;
+  for (int y = 0; y < before.height; y++) {
+    const auto row = size_t(y) * before.width * 3;
+    for (int x = 0; x < before.width; x++) {
+      const auto pixel = before.rgb.begin() + row + size_t(x) * 3;
+      if (std::equal(pixel, pixel + 3, after.rgb.begin() + row + size_t(x) * 3)) continue;
+      left = std::min(left, x);
+      right = std::max(right, x);
+      if (right - left >= caret_width) return false;
+    }
+  }
+  return true;
+}
+
 Pixels scale(const Pixels& source, int width, int height) {
   if (width == source.width && height == source.height) return source;
   Pixels out{width, height, std::vector<uint8_t>(size_t(width) * height * 3)};

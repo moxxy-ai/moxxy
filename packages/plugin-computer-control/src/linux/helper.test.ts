@@ -317,7 +317,9 @@ describe.skipIf(!fixtureBuilt)('Linux Computer Use on the fixture app', () => {
   it('gives a control that ignores an accessibility press a real click when asked again', async () => {
     const transport = start();
     try {
-      const state = await observe(transport);
+      const field = centre(named(await observe(transport), 'text', 'Name'));
+      // Its caret now blinks in the window, which must not pass for an answer to the press.
+      const { state } = await act(transport, { action: 'click', ...field, mouse_button: 'left', click_count: 1 });
       const click = { action: 'click', element_index: named(state, 'push button', 'Stubborn 0').index, mouse_button: 'left', click_count: 1 };
       const first = await act(transport, click);
       expect(first.result).toEqual({ outcome: 'delivered', method: 'ax' });
