@@ -1,5 +1,21 @@
 # @moxxy/reflector-default
 
+## 0.27.54
+
+### Patch Changes
+
+- 658f3ef: A chat with nothing to do for 15 minutes gives its memory back and stays in the list. Open it or write to it, and it goes on in the same mode, on the same connection and with what you allowed.
+
+  For plugin authors: with the `onIdleCheck` hook of `@moxxy/sdk` a plugin says whether it still needs the process of its chat. A plugin with an `onShutdown` and without this hook keeps that process running.
+
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [658f3ef]
+- Updated dependencies [a7af989]
+  - @moxxy/sdk@0.55.0
+
 ## 0.27.53
 
 ### Patch Changes

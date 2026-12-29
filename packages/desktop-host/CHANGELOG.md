@@ -1,5 +1,45 @@
 # @moxxy/desktop-host
 
+## 0.18.16
+
+### Patch Changes
+
+- a7af989: The app, its chats and the terminal open sooner. You can write while a chat starts, and the message goes out by itself when the chat is ready.
+
+  For plugin authors: `loadOnce` from `@moxxy/sdk` loads a library on first use. `startSkillDiscovery` from `@moxxy/core` begins with the skill folders it knows and takes the plugins' folders later. Plugins stay separate packages, imports stay the same, and browser and mobile builds still get the separate files.
+
+- a7af989: Your skills reach Claude Code, Codex, OpenCode and Antigravity from `~/.moxxy/skills`, the project, the folders in `skills.extraDirs` and the plugins you installed. A skill you save or change counts from your next message.
+
+  For plugin authors: `Skill` says which `plugin` it came with, and `skillInstructions` gives the text of a skill with its folder. `discoverSkills` and `startSkillDiscovery` take `cwd`. `@moxxy/sdk/server` gains `projectFolder`, `repositoryRoot`, `isInsideFolder`, `leadsInto` and `staysInFolder`. An `McpToolHandler` can offer `skills` (`McpSkillSource`) to an agent that takes skills from an MCP server. `buildSynthesizeSkillPlugin` takes `rescanBeforeTurns` instead of `rescanBeforeAgentTurns`.
+
+- a7af989: Auto-approve is one switch for a conversation, in the desktop, the terminal, Telegram and Discord. With it off, OpenCode asks before it runs a command, changes a file or opens a web page.
+
+  For plugin authors: `waitUpTo` from `@moxxy/sdk` waits for a piece of work, but no longer than the time you give it.
+
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [658f3ef]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+  - @moxxy/sdk@0.55.0
+  - @moxxy/core@0.55.0
+  - @moxxy/agent-connection-kit@0.5.0
+  - @moxxy/config@0.55.0
+  - @moxxy/plugin-browser@0.55.0
+  - @moxxy/plugin-provider-openai@0.55.0
+  - @moxxy/plugin-stt-whisper@0.55.0
+  - @moxxy/runner@0.2.86
+  - @moxxy/plugin-computer-control@0.55.0
+  - @moxxy/desktop-ipc-contract@0.18.16
+  - @moxxy/plugin-provider-local@0.55.0
+  - @moxxy/plugin-scheduler@0.55.0
+  - @moxxy/plugin-tts-gemini@0.55.0
+  - @moxxy/plugin-vault@0.55.0
+  - @moxxy/plugin-webhooks@0.55.0
+  - @moxxy/workspace-registry@0.2.69
+
 ## 0.18.15
 
 ### Patch Changes

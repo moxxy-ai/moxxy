@@ -1,5 +1,18 @@
 # @moxxy/mode-plan
 
+## 0.55.0
+
+### Patch Changes
+
+- a7af989: The Agents pane shows what the background commands of Claude, Codex and OpenCode 2 print while they run, and you can stop them there.
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [658f3ef]
+- Updated dependencies [a7af989]
+  - @moxxy/sdk@0.55.0
+
 ## 0.54.1
 
 ### Patch Changes

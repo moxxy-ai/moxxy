@@ -1,5 +1,25 @@
 # @moxxy/plugin-channel-whatsapp
 
+## 0.55.0
+
+### Patch Changes
+
+- a7af989: The app, its chats and the terminal open sooner. You can write while a chat starts, and the message goes out by itself when the chat is ready.
+
+  For plugin authors: `loadOnce` from `@moxxy/sdk` loads a library on first use. `startSkillDiscovery` from `@moxxy/core` begins with the skill folders it knows and takes the plugins' folders later. Plugins stay separate packages, imports stay the same, and browser and mobile builds still get the separate files.
+
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [658f3ef]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+  - @moxxy/sdk@0.55.0
+  - @moxxy/core@0.55.0
+  - @moxxy/channel-kit@0.55.0
+  - @moxxy/plugin-vault@0.55.0
+
 ## 0.54.1
 
 ### Patch Changes

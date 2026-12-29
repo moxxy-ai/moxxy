@@ -1,5 +1,17 @@
 # @moxxy/desktop-ipc-contract
 
+## 0.18.16
+
+### Patch Changes
+
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [658f3ef]
+- Updated dependencies [a7af989]
+  - @moxxy/sdk@0.55.0
+
 ## 0.18.15
 
 ### Patch Changes

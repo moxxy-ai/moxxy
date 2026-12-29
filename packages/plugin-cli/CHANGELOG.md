@@ -1,5 +1,33 @@
 # @moxxy/plugin-cli
 
+## 0.55.0
+
+### Minor Changes
+
+- a7af989: In the terminal, `↑` opens a message waiting in the queue: Enter saves it in its place, Esc leaves it as it was. `/model` switches both the provider and the model.
+
+### Patch Changes
+
+- a7af989: The Agents pane shows what the background commands of Claude, Codex and OpenCode 2 print while they run, and you can stop them there.
+- a7af989: Auto-approve is one switch for a conversation, in the desktop, the terminal, Telegram and Discord. With it off, OpenCode asks before it runs a command, changes a file or opens a web page.
+
+  For plugin authors: `waitUpTo` from `@moxxy/sdk` waits for a piece of work, but no longer than the time you give it.
+
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [658f3ef]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+  - @moxxy/sdk@0.55.0
+  - @moxxy/core@0.55.0
+  - @moxxy/channel-kit@0.55.0
+  - @moxxy/chat-model@0.5.24
+  - @moxxy/config@0.55.0
+  - @moxxy/plugin-mcp@0.55.0
+  - @moxxy/plugin-plugins-admin@0.55.0
+
 ## 0.54.1
 
 ### Patch Changes
