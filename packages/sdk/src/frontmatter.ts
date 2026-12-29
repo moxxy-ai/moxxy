@@ -15,6 +15,9 @@
  *   - block-list arrays (`key:` followed by `  - item` lines)
  *   - block scalars (`key: >-` / `key: |` followed by indented lines), the
  *     form Claude Code and Codex skills often give a long `description`
+ *   - a plain or quoted value that goes on over indented lines
+ *   - a nested map (`metadata:` / `schedule:` followed by indented `key: value`
+ *     lines), whose fields stay inside it
  * Comments (`#`) and blank lines are skipped. Anything not recognized is left
  * out of the frontmatter object.
  */
@@ -35,7 +38,9 @@ const OPENING_FENCE_CRLF = FRONTMATTER_FENCE + '\r\n';
  * `---` is missing, returns `{ frontmatter: {}, body: <original content> }`
  * unchanged. The body excludes the closing fence and its trailing newline.
  */
-export function parseFrontmatterFile(content: string): ParsedFrontmatter {
+export function parseFrontmatterFile(raw: string): ParsedFrontmatter {
+  // PowerShell and some editors start a UTF-8 file with a byte order mark.
+  const content = raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
   if (!content.startsWith(OPENING_FENCE_LF) && !content.startsWith(OPENING_FENCE_CRLF)) {
     return { frontmatter: {}, body: content };
   }
@@ -73,19 +78,40 @@ export function parseFrontmatter(text: string): Record<string, unknown> {
       continue;
     }
 
-    if (raw === '' && i + 1 < lines.length && /^\s*-\s/.test(lines[i + 1] ?? '')) {
-      const items: unknown[] = [];
-      while (i + 1 < lines.length && /^\s*-\s/.test(lines[i + 1] ?? '')) {
-        i += 1;
-        items.push(parseScalar((lines[i] ?? '').replace(/^\s*-\s*/, '').trim()));
-      }
-      result[key] = items;
-      continue;
-    }
-
-    result[key] = parseScalar(raw);
+    const more = linesOfValue(lines, i, raw === '');
+    i += more.length;
+    result[key] = raw === '' ? parseBlock(more) : parseScalar([raw, ...more.map((line) => line.trim())].filter(Boolean).join(' '));
   }
   return result;
+}
+
+const LIST_ITEM = /^\s*-(?:\s|$)/;
+const MAP_ENTRY = /^\s*[\w-]+:(?:\s|$)/;
+
+/** The lines after line `at` that belong to its value: the deeper-indented ones, and a list written at the key's own indent. */
+function linesOfValue(lines: ReadonlyArray<string>, at: number, listAllowed: boolean): string[] {
+  const keyIndent = indentOf(lines[at] ?? '');
+  const out: string[] = [];
+  for (const line of lines.slice(at + 1)) {
+    const inside = line.trim() === '' || indentOf(line) > keyIndent || (listAllowed && indentOf(line) === keyIndent && LIST_ITEM.test(line));
+    if (!inside) break;
+    out.push(line);
+  }
+  return out;
+}
+
+/** What stands under a key with nothing after its colon: a list, a nested map, or text that starts on the next line. */
+function parseBlock(block: ReadonlyArray<string>): unknown {
+  const lines = block.filter((line) => line.trim() !== '' && !line.trim().startsWith('#'));
+  const first = lines[0];
+  if (first === undefined) return '';
+  if (LIST_ITEM.test(first)) {
+    // Only the items' own lines: a map in an item keeps its first field, the rest is not ours to read.
+    const items = lines.filter((line) => LIST_ITEM.test(line) && indentOf(line) === indentOf(first));
+    return items.map((line) => parseScalar(line.replace(/^\s*-\s*/, '').trim()));
+  }
+  if (MAP_ENTRY.test(first)) return parseFrontmatter(lines.join('\n'));
+  return parseScalar(lines.map((line) => line.trim()).join(' '));
 }
 
 /** `|` / `>` with an optional chomping (`-`, `+`) and indentation digit, in either order. */
@@ -159,7 +185,7 @@ function stripQuotes(s: string): string {
     }
   }
   if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
-    return s.slice(1, -1);
+    return s.slice(1, -1).replaceAll("''", "'");
   }
   return s;
 }

@@ -1,5 +1,4 @@
 import { log, outro, spinner } from '@clack/prompts';
-import QRCode from 'qrcode';
 import { finishPairing, type ChannelSubcommandContext } from '@moxxy/sdk';
 import type { VaultStore } from '@moxxy/plugin-vault';
 import { WhatsAppChannel } from './channel.js';
@@ -110,6 +109,8 @@ export async function runWhatsAppPairFlow(ctx: ChannelSubcommandContext): Promis
 async function printPairQr(payload: string): Promise<void> {
   let qr = '';
   try {
+    // Read when a code is drawn: every chat loads this plugin, and few pair a phone.
+    const { default: QRCode } = await import('qrcode');
     qr = await QRCode.toString(payload, { type: 'terminal', small: true });
   } catch {
     qr = '';

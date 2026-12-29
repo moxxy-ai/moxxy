@@ -13,10 +13,10 @@
  *   - The active pane is mounted only while the workbench is open, so a pane
  *     never mounts into a zero-width box.
  *
- * The browser is the exception: once opened it stays mounted, parked
- * off-screen while the workbench is closed or showing another pane. Unmounting
- * it destroys its pages (a `<webview>` dies with its element), so a tab would
- * vanish on a close.
+ * The browser is the exception: once opened, or once an agent asks for a tab,
+ * it stays mounted, parked off-screen while the workbench is closed or showing
+ * another pane. Unmounting it destroys its pages (a `<webview>` dies with its
+ * element), so a tab would vanish on a close.
  */
 
 import { useRef, useState } from 'react';
@@ -36,6 +36,7 @@ import { FilesExplorerPane } from './surfaces/FilesExplorerPane';
 import { BrowserPane } from './surfaces/BrowserPane';
 import { MediaPane } from './surfaces/media/MediaPane';
 import { AgentsPane } from './surfaces/agents/AgentsPane';
+import { useBrowserStarted } from './surfaces/useBrowserStarted';
 
 /** The workbench tabs. Names say what the pane IS: `diff` is the git-changed
  *  set with its diff (the old "Files changed"), `files` browses the workspace
@@ -70,8 +71,8 @@ const TOOL_TAB: Readonly<Record<string, WorkbenchTab>> = {
 
 /**
  * The workbench tab a given agent tool should reveal, or undefined if none.
- * Every `browser_*` tool reveals the browser: a tab the agent asks for is made
- * by the pane, so with the pane closed the request waits and times out.
+ * Every `browser_*` tool reveals the browser, so the person sees the page the
+ * agent works on from its first step.
  */
 export function workbenchTabForTool(toolName: string): WorkbenchTab | undefined {
   if (toolName.startsWith('browser_')) return 'browser';
@@ -107,10 +108,9 @@ export function Workbench({
   const ref = useRef<HTMLElement | null>(null);
   const open = tab !== null;
   const isFull = open && full;
-  const [browserStarted, setBrowserStarted] = useState(false);
+  const browserStarted = useBrowserStarted(tab === 'browser');
   // The widest the last drag could go; the separator reports it as its maximum.
   const [limit, setLimit] = useState<number | null>(null);
-  if (tab === 'browser' && !browserStarted) setBrowserStarted(true);
 
   // The widest the workbench can be: its own width plus what the chat beside it
   // (the element before it) can spare. Measured, because that depends on the

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { asToolCallId, autoApproveSwitch, type MoxxyEvent, type ProviderDef } from '@moxxy/sdk';
+import { asToolCallId, autoApproveFromEvents, autoApproveSwitch, defineMode, definePlugin, type MoxxyEvent, type ProviderDef } from '@moxxy/sdk';
 import { withPermissionScope } from './permissions/scope.js';
+import { collectTurn } from './run-turn.js';
 import { Session } from './session.js';
 
 const call = (name = 'Bash') => ({ callId: asToolCallId(`c-${name}`), name, input: {} });
@@ -99,8 +100,9 @@ describe('conversation auto-approve', () => {
 
   it('does not record a switch that changes nothing', async () => {
     const { s } = promptingSession();
-    await s.setAutoApprove(false);
-    expect(s.log.length).toBe(0);
+    await s.setAutoApprove(true);
+    await s.setAutoApprove(true);
+    expect(s.log.length).toBe(1);
   });
 });
 
@@ -134,6 +136,18 @@ describe("an agent connection's own setting", () => {
     expect(recorded).toMatchObject({ source: 'system', payload: { enabled: true } });
   });
 
+  /** `/new` keeps the person's switch, never the agent's: the new conversation may run on another connection. */
+  it("is told apart from the person's switch", async () => {
+    const { s } = agentSession(async () => true);
+    expect(s.getInfo().autoApproveFromAgent).toBe(false);
+    s.providers.setActive('claude-agent');
+    await vi.waitFor(() => expect(s.getInfo()).toMatchObject({ autoApprove: true, autoApproveFromAgent: true }));
+
+    await s.setAutoApprove(true);
+
+    expect(s.getInfo()).toMatchObject({ autoApprove: true, autoApproveFromAgent: false });
+  });
+
   it("never overrides a switch the conversation already recorded, even one the person made while it was read", async () => {
     let answer: (own: boolean) => void = () => undefined;
     const { s } = agentSession(() => new Promise((resolve) => (answer = resolve)));
@@ -147,6 +161,19 @@ describe("an agent connection's own setting", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(s.getInfo().autoApprove).toBe(false);
     expect(s.log.length).toBe(2);
+  });
+
+  /** Switched off before the agent's setting was read: the switch already said off, the choice was still made. */
+  it('does not override an off the person chose while it was still off', async () => {
+    let answer: (own: boolean) => void = () => undefined;
+    const { s } = agentSession(() => new Promise((resolve) => (answer = resolve)));
+    s.providers.setActive('claude-agent');
+
+    await s.setAutoApprove(false);
+    answer(true);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(s.getInfo().autoApprove).toBe(false);
   });
 
   it('reads it again for a new conversation, and records nothing when the agent asks anyway', async () => {
@@ -223,5 +250,47 @@ describe("an agent connection's own setting", () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(s.getInfo().autoApprove).toBe(false);
+  });
+
+  /** A chat on an agent whose settings take a moment to read; `worked` says what the switch said as the agent began. */
+  function chatWithSlowAgent() {
+    let answer: (own: boolean) => void = () => undefined;
+    const { s } = agentSession(() => new Promise((resolve) => (answer = resolve)));
+    const worked: boolean[] = [];
+    s.pluginHost.registerStatic(
+      definePlugin({
+        name: 'one-step',
+        version: '0.0.0',
+        modes: [defineMode({ name: 'one-step', run: async function* (ctx) { worked.push(autoApproveFromEvents(ctx.log.slice())); } })],
+      }),
+    );
+    s.modes.setActive('one-step');
+    s.providers.setActive('claude-agent');
+    return { s, worked, answer: (own: boolean) => answer(own) };
+  }
+
+  it('is on the switch before the agent begins, also for a message sent while it is still being read', async () => {
+    const { s, worked, answer } = chatWithSlowAgent();
+
+    const turn = collectTurn(s, 'hello', { model: 'claude' });
+    await vi.waitFor(() => expect(s.log.slice().map((e) => e.type)).toContain('user_prompt'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(worked).toEqual([]);
+    answer(true);
+    await turn;
+
+    expect(worked).toEqual([true]);
+  });
+
+  it('holds no message the person stops while it is being read', async () => {
+    const { s, worked } = chatWithSlowAgent();
+    const stop = new AbortController();
+
+    const turn = collectTurn(s, 'hello', { model: 'claude', signal: stop.signal });
+    await vi.waitFor(() => expect(s.log.slice().map((e) => e.type)).toContain('user_prompt'));
+    stop.abort();
+    await turn;
+
+    expect(worked).toEqual([false]);
   });
 });

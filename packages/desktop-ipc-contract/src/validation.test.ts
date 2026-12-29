@@ -410,6 +410,12 @@ describe('IPC payload validation', () => {
     expect(() => validateIpcInput('session.stopBackgroundWork', { workId: 'x'.repeat(257) })).toThrow();
   });
 
+  it('takes the id of one background command to read', () => {
+    expect(() => validateIpcInput('session.readBackgroundOutput', { workspaceId: 'ws', workId: 'b1' })).not.toThrow();
+    expect(() => validateIpcInput('session.readBackgroundOutput', { workId: '' })).toThrow();
+    expect(() => validateIpcInput('session.readBackgroundOutput', { workId: 'x'.repeat(257) })).toThrow();
+  });
+
   it('bounds local focus-window movement and resize payloads', () => {
     expect(() => validateIpcInput('focus.toggle', undefined)).not.toThrow();
     expect(() => validateIpcInput('focus.toggle', { sneaky: true })).toThrow();
@@ -477,6 +483,15 @@ describe('IPC payload validation', () => {
   it('takes no arguments for window.presence', () => {
     expect(() => validateIpcInput('window.presence', undefined)).not.toThrow();
     expect(() => validateIpcInput('window.presence', { sneaky: true })).toThrow();
+  });
+  it('takes what a window does with chats only in the shape the host decides by', () => {
+    const report = { window: 'focus', shown: 'a', waiting: ['a', 'b'] };
+    expect(() => validateIpcInput('window.chats', report)).not.toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, shown: null, waiting: [] })).not.toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, window: 'other' })).toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, shown: undefined })).toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, waiting: [''] })).toThrow();
+    expect(() => validateIpcInput('window.chats', { ...report, sneaky: true })).toThrow();
   });
 
   it('rejects the removed mobileGatewayEnabled in prefs.update', () => {

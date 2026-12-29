@@ -124,6 +124,7 @@ export function buildWorkflowsIntegration(args: {
     listTools: () =>
       session.tools.list().map((t) => ({ name: t.name, description: t.description ?? '' })),
     onChanged: triggers.syncSchedules,
+    inUse: triggers.inUse,
     runNow: runner.runNow,
     userDir: defaultUserWorkflowsDir(),
     onReady: async () => {

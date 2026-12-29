@@ -49,15 +49,19 @@ export async function* runTurn(
   const turnController = new AbortController();
   let strategyPromise: Promise<void> | null = null;
 
-  // A skill the user calls with an @ mention rides on the prompt itself, so every
-  // surface and every replay sees it; a prompt a trigger wrote calls nothing.
-  const called = opts.origin ? [] : mentionedSkills(prompt, session.skills.list());
-  const attachments = [...(opts.attachments ?? []), ...called.map(skillAttachment)];
-  const withheld = called.flatMap((skill) => skill.frontmatter['disallowed-tools'] ?? []);
-  // Sub-agents the turn starts get the same tools: a withheld one is off for the whole request.
-  const tools = withheld.length > 0 ? withoutTools(session.tools, withheld) : session.tools;
-
+  session.runningTurns?.add(turnId);
   try {
+    // Before the mentions are read: a skill saved while the chat was open counts already. If the folders cannot be read now, the known skills stay.
+    await session.refreshSkills?.().catch(() => undefined);
+
+    // A skill the user calls with an @ mention rides on the prompt itself, so every
+    // surface and every replay sees it; a prompt a trigger wrote calls nothing.
+    const called = opts.origin ? [] : mentionedSkills(prompt, session.skills.list());
+    const attachments = [...(opts.attachments ?? []), ...called.map(skillAttachment)];
+    const withheld = called.flatMap((skill) => skill.frontmatter['disallowed-tools'] ?? []);
+    // Sub-agents the turn starts get the same tools: a withheld one is off for the whole request.
+    const tools = withheld.length > 0 ? withoutTools(session.tools, withheld) : session.tools;
+
     await session.log.append({
       type: 'user_prompt',
       sessionId: session.id,
@@ -99,9 +103,13 @@ export async function* runTurn(
     }
     // Record the resolution so out-of-band spawns (workflow triggers) can
     // inherit the conversation's current model. Last-writer-wins when turns
-    // run concurrently — see the field's doc in SessionRuntime.
-    session.lastResolvedModel = model;
-    session.lastResolvedProvider = provider.name;
+    // run concurrently — see the field's doc in SessionRuntime. A model named
+    // for a trigger (a schedule, a webhook) is for its own turn: what the person
+    // writes next must not end up on it.
+    if (!(opts.origin && opts.model)) {
+      session.lastResolvedModel = model;
+      session.lastResolvedProvider = provider.name;
+    }
 
     // Combine the session's signal, the per-turn one (if provided), and the
     // generator-scoped abandonment signal so any of them firing cancels the turn.
@@ -110,6 +118,7 @@ export async function* runTurn(
         ? [session.signal, opts.signal, turnController.signal]
         : [session.signal, turnController.signal],
     );
+    await session.autoApproveSettled?.(effectiveSignal);
     // A provider with a runtime catalog (currently the local Ollama provider)
     // owns the trust-boundary fetch and updates its descriptor before the mode
     // sizes compaction/elision. Clients never get to assert a context window.
@@ -254,6 +263,7 @@ export async function* runTurn(
         /* unregistered target — leave the active mode unchanged */
       }
     }
+    session.runningTurns?.delete(turnId);
   }
 
   if (strategyError) throw strategyError;

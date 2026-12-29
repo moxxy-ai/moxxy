@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { MoxxyEvent } from '@moxxy/sdk';
+import { AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, type MoxxyEvent } from '@moxxy/sdk';
 import { pageEvents, readEventPage } from './persistence.js';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 
@@ -119,6 +119,28 @@ describe('readEventPage (paged JSONL reader)', () => {
     const page = await readEventPage(id, { before: null, limit: 3 }, dir);
     expect(page.events.map((e) => (e as { text?: string }).text)).toEqual(['m5', 'm6', 'm7']);
     expect(page.prevCursor).toBe(5);
+  });
+
+  /** A window shows whether tools ask before the chat's process is there to say so. */
+  it('tells the auto-approve in force, also when the switch is not on the page', async () => {
+    const dir = await makeTempDir();
+    const id = 'disk-approve';
+    const log = makeLog(8, id);
+    const flip = (seq: number, enabled: boolean): MoxxyEvent => ({
+      ...log[seq]!,
+      type: 'plugin_event',
+      pluginId: AUTO_APPROVE_PLUGIN_ID,
+      subtype: AUTO_APPROVE_SUBTYPE,
+      payload: { enabled },
+    }) as unknown as MoxxyEvent;
+    log[1] = flip(1, false);
+    log[2] = flip(2, true);
+    await writeLog(dir, id, log);
+    await writeLog(dir, 'disk-no-switch', makeLog(8, 'disk-no-switch'));
+
+    expect((await readEventPage(id, { before: null, limit: 3 }, dir)).autoApprove).toBe(true);
+    expect((await readEventPage(id, { before: 2, limit: 1 }, dir)).autoApprove).toBe(true);
+    expect(await readEventPage('disk-no-switch', { before: null, limit: 3 }, dir)).not.toHaveProperty('autoApprove');
   });
 
   it('steps to the older page via prevCursor', async () => {

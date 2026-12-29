@@ -13,7 +13,16 @@ export {
 export { OutboundBacklogGuard } from './backlog-guard.js';
 export { runnerSocketPath, isRunnerUp, platformSocket, isNamedPipe } from './socket-path.js';
 export { channelRunnerSocket, channelSessionId } from './channel-runner.js';
+export {
+  STANDBY_COMMAND,
+  STANDBY_OUTDATED_EXIT_CODE,
+  encodeStandbyAssignment,
+  readStandbyAssignment,
+  type StandbyAssignment,
+} from './standby.js';
+export { acceptRelease, askToEnd, tellToEnd, type AcceptReleaseOptions, type ReleaseAnswer } from './release.js';
 export { RunnerServer, startRunnerServer } from './server.js';
+export { providerSignIns, refreshProviderReadiness } from './provider-readiness.js';
 export {
   RemoteSession,
   connectRemoteSession,

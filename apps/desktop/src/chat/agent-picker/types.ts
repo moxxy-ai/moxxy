@@ -44,6 +44,8 @@ export interface SessionInfo {
   readonly providers: ReadonlyArray<ProviderInfo>;
   readonly modes: ReadonlyArray<string>;
   readonly activeProvider: string | null;
+  /** The providers known to be signed in. Absent from older runners. */
+  readonly readyProviders?: ReadonlyArray<string>;
   readonly activeMode: string | null;
   readonly activeModeBadge: ModeBadge | null;
   /** How deeply the model thinks in this conversation (`default`: on at the provider's default; null: off). Absent from older runners. */

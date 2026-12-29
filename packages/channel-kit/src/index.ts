@@ -67,6 +67,7 @@ export {
 } from './voice-reply.js';
 export {
   applyModelChoice,
+  switchProvider,
   findModelOptions,
   formatModelChoice,
   listModelOptions,

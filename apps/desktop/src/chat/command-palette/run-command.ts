@@ -4,7 +4,7 @@
  * composer's slash menu, so an action behaves the same wherever it is picked.
  */
 
-import { api, chatStore, toErrorMessage } from '@moxxy/client-core';
+import { api, chatStore, giveBackWaiting, keepAutoApprove, toErrorMessage } from '@moxxy/client-core';
 import type { CommandInfo } from './types';
 
 export async function runSessionCommand(
@@ -22,14 +22,15 @@ export async function runSessionCommand(
     // BEFORE dispatching the notice card below, otherwise it would land in
     // the cleared transcript and immediately disappear.
     if (result.kind === 'session-action' && result.action === 'clear') {
-      chatStore.clear(workspaceId);
+      clearConversation(workspaceId);
     } else if (result.kind === 'session-action' && result.action === 'new') {
       // `/new`: clear the transcript AND reset the runner to a fresh, empty
       // session — dropping the model's context and the persisted history so
       // it doesn't resurrect on the next launch. Without the runner reset,
       // clearing only the renderer would leave the model still primed with
       // the old conversation (and a restart would replay it back).
-      chatStore.clear(workspaceId);
+      clearConversation(workspaceId);
+      await keepAutoApprove(workspaceId);
       await api().invoke('session.newSession', { workspaceId });
     }
     // Don't render an action_result block for pure side-effects /
@@ -65,4 +66,10 @@ export async function runSessionCommand(
       text: toErrorMessage(e),
     });
   }
+}
+
+/** Messages still waiting were written for the conversation that ends, so they go back to the field. */
+function clearConversation(workspaceId: string): void {
+  giveBackWaiting(workspaceId);
+  chatStore.clear(workspaceId);
 }

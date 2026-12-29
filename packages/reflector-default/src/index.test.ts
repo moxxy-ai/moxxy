@@ -443,6 +443,8 @@ describe('reflector driver', () => {
     await plugin.hooks!.onTurnEnd!(ctx);
     await internals.settle(sid);
     expect(internals.pendingNudge(sid)).not.toBeNull();
+    // A suggestion that waits for the next message is worth less than a process: a restart drops it as well.
+    expect(plugin.hooks!.onIdleCheck!(ctx)).toBeUndefined();
     await plugin.hooks!.onShutdown!(ctx);
     expect(internals.pendingNudge(sid)).toBeNull();
     expect(internals.budget(sid)).toBeUndefined();

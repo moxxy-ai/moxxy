@@ -68,10 +68,15 @@ None of these are transmitted anywhere by moxxy. An audit **sink** other than th
 Opening or resuming a named conversation restores its model and provider by
 reading that conversation's log. It scans the small metadata files to preserve
 legacy filename and duplicate-resolution behavior, without reading other logs.
-The desktop sidebar continues to use the metadata-only listing.
+The desktop sidebar is built from the metadata files alone, except for a chat
+whose metadata never recorded its first message: that one is named from its log.
+Each process reads such a log once, and again only when its time or size
+changes, however often the list is asked for.
 
 JSONL readers decode one line at a time, including UTF-8 characters split across
-read buffers. Statistics are folded as events arrive; restoring a conversation
+reads. One buffer, no larger than the file needs, serves all the reads of a file,
+which keeps the start quick with hundreds of chats, above all on Windows, where
+reserving memory takes longest. Statistics are folded as events arrive; restoring a conversation
 and paging its history still retain the parsed events in memory. This removes
 the whole-file JavaScript string limit (about 512 MiB), but a single event must
 still fit in a string and a restored conversation must fit in process memory.

@@ -1,6 +1,6 @@
 import { EventEmitter, getEventListeners } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { waitFor, wakeAfter, type WakeSource } from './wait-for.js';
+import { waitFor, waitUpTo, wakeAfter, type WakeSource } from './wait-for.js';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -113,6 +113,23 @@ describe('waitFor', () => {
 
     await expect(waiting).rejects.toThrow('status read failed');
     expect(j.listeners()).toBe(0);
+  });
+});
+
+describe('waitUpTo', () => {
+  it('waits for work to settle, and says nothing of how it ended', async () => {
+    await expect(waitUpTo(1_000, Promise.resolve('done'))).resolves.toBe('ready');
+    await expect(waitUpTo(1_000, Promise.reject(new Error('failed')))).resolves.toBe('ready');
+  });
+
+  it('lets go of work that takes longer than the limit, or than the caller waits', async () => {
+    const hangs = new Promise(() => undefined);
+    const stop = new AbortController();
+    const waiting = waitUpTo(60_000, hangs, stop.signal);
+
+    await expect(waitUpTo(5, hangs, stop.signal)).resolves.toBe('timeout');
+    stop.abort();
+    await expect(waiting).resolves.toBe('aborted');
   });
 });
 

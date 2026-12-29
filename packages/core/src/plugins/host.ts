@@ -17,6 +17,7 @@ import { REGISTRY_KINDS, type RegistryNameRecord } from './registry-kinds.js';
 // re-exported so existing `import { PluginHostOptions } from './host.js'` call
 // sites keep working.
 import type { PluginHostOptions, PluginLoader } from './host-options.js';
+import type { PluginSkillDir } from '../skills/loader.js';
 export type { PluginHostOptions, PluginLoader };
 
 export interface RegisterStaticOptions {
@@ -95,10 +96,10 @@ export class PluginHost implements PluginHostHandle {
    * (against the package's own folder) or the plugin's `skillsDir`. The skill
    * loader reads them between the builtin skills and the user's own.
    */
-  skillDirs(): string[] {
-    return [...this.loaded.values()].flatMap((r) => {
-      if (r.manifest?.skills) return [path.resolve(r.manifest.packagePath, r.manifest.skills)];
-      return r.plugin.skillsDir ? [r.plugin.skillsDir] : [];
+  skillDirs(): PluginSkillDir[] {
+    return [...this.loaded.values()].flatMap(({ manifest, plugin }) => {
+      if (manifest?.skills) return [{ dir: path.resolve(manifest.packagePath, manifest.skills), plugin: manifest.packageName }];
+      return plugin.skillsDir ? [{ dir: plugin.skillsDir, plugin: manifest?.packageName ?? plugin.name }] : [];
     });
   }
 

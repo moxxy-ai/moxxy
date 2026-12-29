@@ -65,6 +65,23 @@ describe('UpdateFlow', () => {
     expect(await screen.findByRole('dialog', { name: 'Updating Moxxy' })).toBeTruthy();
   });
 
+  /** What is behind the screen must not take keystrokes meant for nobody. */
+  it('says when it covers the window and when it is gone', async () => {
+    host(settingUp);
+    const covers: boolean[] = [];
+    const onCover = (covering: boolean): void => void covers.push(covering);
+    const { rerender } = render(<UpdateFlow runner="starting" onboarded onCover={onCover} />);
+    const dialog = await screen.findByRole('dialog', { name: 'Finishing the update' });
+    await waitFor(() => expect(covers.at(-1)).toBe(true));
+
+    emit('app.setup.changed', setUp);
+    rerender(<UpdateFlow runner="ready" onboarded onCover={onCover} />);
+    expect(covers.at(-1)).toBe(true);
+    fireEvent.animationEnd(dialog);
+
+    expect(covers.at(-1)).toBe(false);
+  });
+
   it('finishes the update after the restart and leaves once Moxxy is ready', async () => {
     host(settingUp);
     const { rerender } = render(<UpdateFlow runner="starting" onboarded />);

@@ -430,6 +430,7 @@ export {
   estimateTextTokens,
   type StopReason,
 } from './provider-utils.js';
+export { loadOnce } from './load-once.js';
 export {
   resolveProviderTools,
   type ResolvedProviderTools,
@@ -448,7 +449,7 @@ export type {
 export type { ChannelRunStatus } from './channel-status.js';
 export type { CrossProcessFireLock, CrossProcessFireLockOptions } from './cross-process-lock.js';
 export { createMutex, type Mutex } from './mutex.js';
-export { waitFor, wakeAfter, type WaitForOptions, type WaitOutcome, type WakeSource } from './wait-for.js';
+export { waitFor, waitUpTo, wakeAfter, type WaitForOptions, type WaitOutcome, type WakeSource } from './wait-for.js';
 export {
   createJsonFileStore,
   type JsonFileStore,
@@ -625,6 +626,7 @@ export {
   type MentionOption,
   type MentionQuery,
 } from './skill-mentions.js';
+export { skillFolder, skillInstructions } from './skill-instructions.js';
 export { toolsForMode } from './tool-modes.js';
 
 export type {

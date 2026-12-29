@@ -98,4 +98,30 @@ describe('ConnectionBridge', () => {
 
     await waitFor(() => expect(connectionStore.active$()).toBe('__unbound__'), { timeout: 3_000 });
   });
+
+  it('forgets how a chat that gave its process back was connected, so it opens like one never opened', async () => {
+    const before = { phase: { phase: 'attaching', socket: 's' }, cliPath: '/moxxy', attempts: 2, log: [{ stream: 'stderr', line: 'x' }] };
+    let report: (event: unknown) => void = () => undefined;
+    const invoke = vi.fn(async (cmd: string) => (cmd === 'connection.snapshotAll' ? [{ workspaceId: SESSION, ...before }] : null));
+    const subscribe = (channel: string, listener: (event: unknown) => void) => {
+      if (channel === 'connection.changed') report = listener;
+      return () => undefined;
+    };
+    __setApiOverride({ invoke, subscribe } as unknown as MoxxyApi);
+    const connected = vi.fn();
+    const stop = connectionStore.onConnected(connected);
+    render(<ConnectionBridge />);
+    await waitFor(() => expect(connectionStore.get(SESSION)?.attempts).toBe(2));
+    const there = { phase: 'connected', socket: 's', sessionId: SESSION, activeProvider: 'p', activeMode: 'default' };
+    act(() => report({ workspaceId: SESSION, phase: there }));
+
+    act(() => report({ workspaceId: SESSION, phase: { phase: 'idle' } }));
+    expect(connectionStore.get(SESSION)).toEqual({ phase: { phase: 'idle' }, cliPath: null, attempts: 0, log: [] });
+
+    act(() => report({ workspaceId: SESSION, phase: { phase: 'resolving-cli' } }));
+    expect(connectionStore.get(SESSION)?.attempts).toBe(0);
+    act(() => report({ workspaceId: SESSION, phase: there }));
+    expect(connected.mock.calls).toEqual([[SESSION, false], [SESSION, false]]);
+    stop();
+  });
 });

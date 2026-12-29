@@ -1,5 +1,19 @@
 # @moxxy/plugin-channel-web
 
+## 0.55.0
+
+### Patch Changes
+
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [a7af989]
+- Updated dependencies [658f3ef]
+- Updated dependencies [a7af989]
+  - @moxxy/sdk@0.55.0
+  - @moxxy/chat-model@0.5.24
+  - @moxxy/plugin-tunnel-proxy@0.55.0
+
 ## 0.54.1
 
 ### Patch Changes

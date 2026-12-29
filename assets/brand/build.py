@@ -47,11 +47,16 @@ EYE_HALO_FADE = 0.6
 
 MARK_SIZES = (1024, 512, 256, 128, 64, 48, 32, 16)
 EYELESS_SIZES = (512, 256)
-ICON_SIZES = (1024, 512, 256, 128)
+ICON_SIZES = (1024, 512, 256, 128, 64, 48, 32, 16)
 TEMPLATE_SIZES = (22, 44)
 TERMINAL_COLUMNS = {'LOGO_ART_RAW': 46, 'COMPACT_LOGO_ART_RAW': 24}
 # A terminal cell is about twice as tall as it is wide.
 TERMINAL_CELL_ASPECT = 2.1
+# The eyes are whole blocks, so each reads as one lit shape. Terminals may leave
+# a gap between lines, and it would cut an eye this short into two eyes, one
+# above the other: an eye under this many rows is drawn in a single one.
+TERMINAL_EYE = '\u2588'
+TERMINAL_EYE_MIN_ROWS = 3
 
 
 # ---- PNG -----------------------------------------------------------------
@@ -387,29 +392,39 @@ def eye_layout(box, eyes):
                      for x0, y0, x1, y1 in eyes]}
 
 
-def terminal_art(mark, side, face, cols):
+def terminal_eye_cells(side, eyes, rows, cols):
+    """The cells the eyes fill: two equal rectangles, level with each other."""
+    def mean(values):
+        return sum(values) / len(eyes)
+
+    cell_w, cell_h = side / cols, side / rows
+    wide = max(1, round(mean(x1 - x0 + 1 for x0, _, x1, _ in eyes) / cell_w))
+    tall = round(mean(y1 - y0 + 1 for _, y0, _, y1 in eyes) / cell_h)
+    if tall < TERMINAL_EYE_MIN_ROWS:
+        tall = 1
+    first_row = round(mean((y0 + y1 + 1) / 2 for _, y0, _, y1 in eyes) / cell_h - tall / 2)
+    first_cols = [round((x0 + x1 + 1) / 2 / cell_w - wide / 2) for x0, _, x1, _ in eyes]
+    return {(first_row + r, first + c)
+            for first in first_cols for r in range(tall) for c in range(wide)}
+
+
+def terminal_art(mark, side, face, eyes, cols):
     """The mark as character art: ribbon by coverage, visor blank, eyes solid."""
     ramp = ' .:-=+*#%@'
     rows = round(cols / TERMINAL_CELL_ASPECT)
+    eye_cells = terminal_eye_cells(side, eyes, rows, cols)
     lines = []
     for r in range(rows):
         y0, y1 = r * side // rows, (r + 1) * side // rows
         line = ''
         for c in range(cols):
+            if (r, c) in eye_cells:
+                line += TERMINAL_EYE
+                continue
             x0, x1 = c * side // cols, (c + 1) * side // cols
-            cells = (y1 - y0) * (x1 - x0)
-            ribbon = eye = 0.0
-            for y in range(y0, y1):
-                for x in range(x0, x1):
-                    i = y * side + x
-                    if face[i] == 2:
-                        eye += 1
-                    elif not face[i]:
-                        ribbon += mark[i * 4 + 3] / 255
-            if eye / cells > 0.4:
-                line += '@'
-            else:
-                line += ramp[round(ribbon / cells * (len(ramp) - 1))]
+            ribbon = sum(mark[(y * side + x) * 4 + 3] / 255
+                         for y in range(y0, y1) for x in range(x0, x1) if not face[y * side + x])
+            line += ramp[round(ribbon / ((y1 - y0) * (x1 - x0)) * (len(ramp) - 1))]
         lines.append(line.rstrip())
     # Rows holding nothing but a dotted fringe only cost the terminal height.
     while lines and not lines[0].strip(' .'):
@@ -457,13 +472,10 @@ def main():
             sx, sy = left + x, top + y
             if 0 <= sx < w and 0 <= sy < h and visor[sy * w + sx]:
                 face[y * side + x] = 1
-    for x0, y0, x1, y1 in eyes:
-        for y in range(y0 - top, y1 - top + 1):
-            for x in range(x0 - left, x1 - left + 1):
-                face[y * side + x] = 2
+    mark_eyes = [(x0 - left, y0 - top, x1 - left, y1 - top) for x0, y0, x1, y1 in eyes]
     for name, cols in TERMINAL_COLUMNS.items():
         print(f'const {name}: ReadonlyArray<string> = [')
-        for line in terminal_art(mark, side, face, cols):
+        for line in terminal_art(mark, side, face, mark_eyes, cols):
             print(f"  '{line}',")
         print('];')
 

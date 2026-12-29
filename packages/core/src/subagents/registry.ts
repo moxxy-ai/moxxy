@@ -117,6 +117,12 @@ export function releaseRetainedChild(childSessionId: SessionId): void {
   busy.delete(id);
 }
 
+/** Whether a sub-agent this session started waits for a `continue()`. */
+export function hasRetainedChildren(parentSessionId: SessionId): boolean {
+  const parent = String(parentSessionId);
+  return [...retained.values()].some((entry) => String(entry.parentSession.id) === parent);
+}
+
 /**
  * Drop retained children. With a `parentSessionId`, drop ONLY the children
  * whose `parentSession` is that session — so one session's `close()` can't wipe

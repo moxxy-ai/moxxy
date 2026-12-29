@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { assertDefined, type AppContext } from '@moxxy/sdk';
 import type { ensureModel } from '@moxxy/model-fetch';
 
 import {
@@ -218,6 +219,13 @@ describe('buildLocalTtsPlugin', () => {
     await inst.synthesize('cześć');
     expect(host.reqs[0]!.sid).toBe(1);
     expect(host.reqs[0]!.numThreads).toBe(3);
+  });
+
+  it('does not keep a chat in use: whoever waits for speech does', () => {
+    const { hooks } = buildLocalTtsPlugin();
+    assertDefined(hooks, 'the plugin has hooks');
+    assertDefined(hooks.onIdleCheck, 'the plugin says whether it is in use');
+    expect(hooks.onIdleCheck({} as AppContext)).toBeUndefined();
   });
 
   it('exposes an onShutdown hook', () => {

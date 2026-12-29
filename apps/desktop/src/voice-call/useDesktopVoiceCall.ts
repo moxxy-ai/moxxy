@@ -1,5 +1,5 @@
 import {
-  chatStore,
+  dropQueuedMessage,
   useQueuedTurns,
   useVoiceCall,
   type UseVoiceCallOptions,
@@ -40,7 +40,7 @@ export function useDesktopVoiceCall(
   const idleCall = engine === 'gpt-live' ? localCall : liveCall;
   const queuedTurns = useQueuedTurns(callOptions.workspaceId);
   const dropQueuedTurn = useCallback((id: string): void => {
-    chatStore.dropFromQueue(callOptions.workspaceId, id);
+    dropQueuedMessage(callOptions.workspaceId, id);
   }, [callOptions.workspaceId]);
   useRealtimeVoiceCaptureLease(call.active, surface);
 

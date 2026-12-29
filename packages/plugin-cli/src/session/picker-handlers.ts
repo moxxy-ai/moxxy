@@ -1,3 +1,4 @@
+import { switchProvider } from '@moxxy/channel-kit';
 import {
   isFirstPartyPackage,
   type ClientSession as Session,
@@ -622,8 +623,8 @@ function handleModelSelected(id: string, deps: PickerHandlerDeps): void {
 }
 
 /**
- * The provider+model switch tail — credential resolution, instance replace,
- * setActive, model override, persistence. Shared by the ready-provider path
+ * The provider+model switch tail — provider switch, model override,
+ * persistence. Shared by the ready-provider path
  * and the post-connect continuation (the connect dialog's onSuccess), so a
  * freshly-connected provider switches through EXACTLY the same code.
  */
@@ -635,22 +636,8 @@ export async function applyProviderModelSwitch(
   providerId: string,
   modelId: string,
 ): Promise<void> {
-  // Provider switches must resolve credentials (vault tokens for
-  // OAuth providers, API keys for the rest) before setActive — the
-  // registry caches the instance on first activation, so passing
-  // empty config strands the new provider without auth. The CLI
-  // stashes a credentialResolver on the session at boot.
   try {
-    if (providerId !== deps.providerName) {
-      const resolver = deps.session.credentialResolver;
-      const cfg = resolver ? await resolver(providerId) : {};
-      // Drop any previously-cached instance for this provider so the
-      // freshly-resolved credentials actually take effect — setActive
-      // alone keeps the first-cached instance.
-      const def = deps.session.providers.list().find((p) => p.name === providerId);
-      if (def) deps.session.providers.replace(def);
-      deps.session.providers.setActive(providerId, cfg);
-    }
+    if (providerId !== deps.providerName) await switchProvider(deps.session, providerId);
     deps.setActiveModelOverride(modelId);
     deps.setSystemNotice(`switched to ${providerId}:${modelId}`);
     // Persist to the unified manifest so the next boot keeps this pick.

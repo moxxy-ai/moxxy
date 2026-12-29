@@ -235,6 +235,8 @@ function buildMcpAdminPluginInternal(
         }
         runtime.runtimes.clear();
       },
+      // A connected server only waits for calls; the next one connects it again.
+      onIdleCheck: () => undefined,
     },
   });
   return { plugin, api };

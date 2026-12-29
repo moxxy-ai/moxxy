@@ -12,23 +12,23 @@ import { AnthropicProvider } from './provider.js';
  *
  * Harness notes
  * -------------
- * `refreshOauthNow()` rebuilds `this.client` via the PRIVATE `makeOauthClient`,
+ * `refreshOauthNow()` rebuilds the client via the PRIVATE `connectWithToken`,
  * which constructs a REAL `Anthropic` SDK client. To keep every attempt routed
- * at our fake (and off the network) across a refresh, we stub `makeOauthClient`
- * on the instance so it returns the fake — faithfully exercising the real
+ * at our fake (and off the network) across a refresh, we stub `connectWithToken`
+ * on the instance so it hands out the fake — faithfully exercising the real
  * "refresh -> rebuild client -> replay" flow while staying offline. Reaching
  * into a private member for TEST SETUP mirrors the existing oauth-mode.test.ts
- * pattern (which casts to read `client`); production code is never touched.
+ * pattern (which casts to call `connect`); production code is never touched.
  */
 
 /** Install the fake on a provider, including across refresh-driven client rebuilds. */
 function pinClient(p: AnthropicProvider, client: Anthropic): void {
   const internals = p as unknown as {
-    client: Anthropic;
-    makeOauthClient: (token: string) => Anthropic;
+    connect: () => Promise<Anthropic>;
+    connectWithToken: (token: string) => () => Promise<Anthropic>;
   };
-  internals.client = client;
-  internals.makeOauthClient = () => client;
+  internals.connect = async () => client;
+  internals.connectWithToken = () => async () => client;
 }
 
 const DONE_EVENTS = [

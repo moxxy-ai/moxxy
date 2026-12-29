@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { AgentStepEvent, AgentToolOutcome, ContentBlock, FileDiffDisplay, TokenUsage, ToolImage } from '@moxxy/sdk';
+import type { AgentStepEvent, AgentToolCall, AgentToolOutcome, ContentBlock, FileDiffDisplay, TokenUsage, ToolImage } from '@moxxy/sdk';
 import { diffPathIn, fileDiffFromPatch, fileDiffFromText, imageToolOutput, parseUnifiedDiff, restoredAttachmentRef, stepListOutput, stepsFromTodos, toolImagesOf, WORKING_RETENTION } from '@moxxy/sdk';
 import type { LentWorkingPictures } from '@moxxy/agent-connection-kit';
 import type { AcpContentBlock, AcpSessionUpdate, AcpToolCall, AcpToolKind, AcpUsage } from './protocol.js';
@@ -17,6 +17,9 @@ interface CallState {
   input: Record<string, unknown>;
   shown: AcpShownCall | undefined;
   ended: boolean;
+  /** The agent reported the call itself; one it only asked about is a subagent's own. */
+  reported: boolean;
+  decided?: 'allowed' | 'declined';
   recalled?: Set<string>;
 }
 
@@ -34,19 +37,28 @@ export class AcpTurnTranslator {
   /** Plans the agent reported this prompt; each is shown as a call of its own. */
   private plans = 0;
   private readonly planPrefix = randomUUID().slice(0, 8);
+  /** The skills the agent asked Moxxy for and has not said it opened, and whether it got them. */
+  private readonly skillsAsked = new Map<string, boolean>();
 
   /**
    * `cwd`: the project folder, which the paths of file diffs are shown relative to.
    * `lent`: the working screenshots Moxxy's tools lent the agent, so a copy its own tool reports is working too.
+   * `leftWorking`: gets the call of each subagent the agent started in the background.
+   * `hearsBackground`: whether OpenCode 2 tells what works there, so the subagent's end comes later.
    */
   constructor(
     private readonly moxxyToolPrefix: string,
     private readonly cwd = '',
     private readonly lent?: LentWorkingPictures,
+    private readonly leftWorking?: Set<string>,
+    private readonly hearsBackground: () => boolean = () => false,
   ) {}
 
-  /** An enclosing execute may echo pixels after recall already recorded their reference. */
-  noteToolResult(name: string, outcome: AgentToolOutcome): void {
+  /** What Moxxy recorded itself, so the agent's own report of it is not shown again. */
+  noteToolResult({ name, input }: Pick<AgentToolCall, 'name' | 'input'>, outcome: AgentToolOutcome): void {
+    const skill = asRecord(input).name;
+    if (name === 'load_skill' && typeof skill === 'string') this.skillsAsked.set(skill, outcome.ok);
+    // An enclosing execute may echo pixels after recall already recorded their reference.
     if (name !== 'recall' || !outcome.ok || !restoredAttachmentRef(outcome.output)) return;
     const image = toolImagesOf(outcome.output)?.images[0];
     if (!image) return;
@@ -93,15 +105,31 @@ export class AcpTurnTranslator {
 
   /** The prompt ended: what the agent said last is its final message. */
   finish(): AgentStepEvent[] {
-    return [...this.flushThought(), ...this.flushText('end_turn')];
+    return [...this.flushThought(), ...this.flushText('end_turn'), ...this.closeUnreported()];
+  }
+
+  /** What the person decided about a call. One the agent has not reported by the end of the prompt is closed with it. */
+  decided(callId: string, allowed: boolean): void {
+    const state = this.calls.get(callId);
+    if (state) state.decided = allowed ? 'allowed' : 'declined';
+  }
+
+  private closeUnreported(): AgentStepEvent[] {
+    return [...this.calls].flatMap(([callId, state]): AgentStepEvent[] => {
+      if (state.reported || !state.shown || !state.decided) return [];
+      state.reported = true;
+      return state.decided === 'allowed'
+        ? [{ type: 'tool_result', callId, ok: true, output: ALLOWED_UNSEEN }]
+        : [{ type: 'tool_result', callId, ok: false, error: DECLINED_UNSEEN }];
+    });
   }
 
   /** The call a permission ask is about, shown first if it is not yet. */
   callFor(toolCall: AcpToolCall): { readonly call: AcpShownCall; readonly events: AgentStepEvent[] } {
     const state = this.calls.get(toolCall.toolCallId);
     if (state?.shown) return { call: state.shown, events: [] };
-    const tool = state?.tool ?? toolCall.title ?? 'tool';
-    const fresh: CallState = state ?? { tool, kind: toolCall.kind, input: {}, shown: undefined, ended: false };
+    const tool = state?.tool ?? toolCall.name ?? toolCall.title ?? 'tool';
+    const fresh: CallState = state ?? { tool, kind: toolCall.kind, input: {}, shown: undefined, ended: false, reported: false };
     fresh.input = { ...fresh.input, ...asRecord(toolCall.rawInput) };
     this.calls.set(toolCall.toolCallId, fresh);
     const events = [...this.flushThought(), ...this.flushText('tool_use'), ...this.show(toolCall.toolCallId, fresh)];
@@ -117,9 +145,10 @@ export class AcpTurnTranslator {
     let state = this.calls.get(update.toolCallId);
     if (!state) {
       if (!first && update.title === undefined) return [];
-      state = { tool: update.title ?? 'tool', kind: update.kind, input: {}, shown: undefined, ended: false };
+      state = { tool: update.title ?? 'tool', kind: update.kind, input: {}, shown: undefined, ended: false, reported: true };
       this.calls.set(update.toolCallId, state);
     }
+    state.reported = true;
     if (update.kind) state.kind = update.kind;
     const raw = asRecord(update.rawInput);
     if (Object.keys(raw).length > 0) state.input = { ...state.input, ...raw };
@@ -134,6 +163,18 @@ export class AcpTurnTranslator {
     }
 
     const events: AgentStepEvent[] = [];
+    const lentSkill = state.shown ? undefined : lentSkillOf(state);
+    if (lentSkill !== undefined && started) {
+      // Whether Moxxy shows this use is known once the call is over: the agent asks Moxxy only for a text it does not have.
+      events.push(...this.flushThought(), ...this.flushText('tool_use'));
+      if (!done || state.ended) return events;
+      const given = this.skillsAsked.get(lentSkill);
+      this.skillsAsked.delete(lentSkill);
+      if (given === (update.status === 'completed')) {
+        state.ended = true;
+        return events;
+      }
+    }
     if (!state.shown && !started) {
       const preview = shownCall(state.tool, state.kind, state.input);
       return [{ type: 'activity', phase: preview.name === 'web_search' ? 'searching' : 'preparing_tool', toolName: preview.name }];
@@ -146,10 +187,14 @@ export class AcpTurnTranslator {
       const output = toolOutput(update);
       if (SUBAGENT_TOOLS.has(state.tool)) {
         // A subagent started in the background works on: its end comes later, from OpenCode's HTTP API.
-        if (update.status === 'completed' && BACKGROUND_TASK.test(output)) return events;
-        // OpenCode 2's `acp` serves no such API: nothing else would ever close it.
+        if (update.status === 'completed' && BACKGROUND_TASK.test(output)) {
+          this.leftWorking?.add(update.toolCallId);
+          return events;
+        }
         if (update.status === 'completed' && BACKGROUND_TASK_V2.test(output)) {
-          events.push({ type: 'subagent_completed', id: update.toolCallId, text: BACKGROUND_UNSEEN });
+          this.leftWorking?.add(update.toolCallId);
+          // With Moxxy's plugin in OpenCode 2 its end comes later too; without it nothing else would ever close it.
+          if (!this.hearsBackground()) events.push({ type: 'subagent_completed', id: update.toolCallId, text: BACKGROUND_UNSEEN });
           return events;
         }
         events.push(
@@ -235,13 +280,21 @@ export class AcpTurnTranslator {
   }
 }
 
+/** How OpenCode 2 names a skill it took from Moxxy's MCP server. */
+const LENT_SKILL = 'moxxy:';
+const lentSkillName = (id: unknown): string | undefined => (typeof id === 'string' && id.startsWith(LENT_SKILL) ? id.slice(LENT_SKILL.length) : undefined);
+const lentSkillOf = ({ tool, input }: CallState): string | undefined => (tool === 'skill' ? lentSkillName(input.id) : undefined);
+
 /** OpenCode's tool that hands a task to a subagent (`task` in OpenCode 1, `subagent` in 2); ACP reports the task and its answer, not the subagent's own calls. */
 const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['task', 'subagent']);
 /** OpenCode 1.19's answer to a `task` call with `background: true`: the subagent's session, still running. */
 const BACKGROUND_TASK = /^<task id="[^"]+" state="running">/;
-/** OpenCode 2's answer to a `subagent` call with `background: true` (2.1.4). */
+/** OpenCode 2's answer to a `subagent` call whose subagent works on in the background (2.1.4–2.6.7). */
 const BACKGROUND_TASK_V2 = /^The subagent is working in the background \(sessionID: /;
-const BACKGROUND_UNSEEN = 'Started in the background. OpenCode 2 does not report what it does there or when it ends.';
+const BACKGROUND_UNSEEN = 'Started in the background. It works on there.';
+/** What a call shows that the agent only asked about, once its turn is over. */
+const ALLOWED_UNSEEN = 'Allowed. It goes on in the background.';
+const DECLINED_UNSEEN = 'Not allowed, so it did not run.';
 
 function subagentStarted(callId: string, input: Record<string, unknown>): AgentStepEvent {
   const text = (key: string): string | undefined => (typeof input[key] === 'string' && input[key] ? (input[key] as string) : undefined);
@@ -275,7 +328,7 @@ export function shownCall(tool: string, kind: AcpToolKind | undefined, input: Re
     // OpenCode 2 calls its shell tool `shell`.
     case 'bash':
     case 'shell':
-      return { name: 'Bash', input: pick([['command', 'command'], ['description', 'description'], ['timeout', 'timeout']]) };
+      return { name: 'Bash', input: pick([['command', 'command'], ['description', 'description'], ['timeout', 'timeout'], ['background', 'background']]) };
     case 'read':
       return { name: 'Read', input: pick([['path', 'file_path'], ['filePath', 'file_path'], ['offset', 'offset'], ['limit', 'limit']]) };
     // OpenCode 2 names the file `path`; an ask about a change names it `filepath` and carries its diff.
@@ -299,8 +352,9 @@ export function shownCall(tool: string, kind: AcpToolKind | undefined, input: Re
     case 'task':
     case 'subagent':
       return { name: 'Task', input: input };
+    // OpenCode 2 names the skill `id`, and one it took from an MCP server by that server too.
     case 'skill':
-      return { name: 'Skill', input: input };
+      return { name: 'Skill', input: typeof input.id === 'string' ? { name: lentSkillName(input.id) ?? input.id } : input };
     case 'apply_patch':
     case 'patch':
       return { name: 'apply_patch', input: input };

@@ -113,9 +113,13 @@ import {
   createSlot,
   EMPTY_QUEUE,
   INITIAL_LOADING_SNAPSHOT,
+  turnContent,
+  withEdit,
   type ChatSnapshot,
+  type QueuedEdit,
   type QueuedTurn,
   type Slot,
+  type TurnContent,
 } from './state.js';
 import { EMPTY_USAGE, formatTokensShort, recordUsage, type UsageSnapshot } from './usage.js';
 
@@ -130,6 +134,8 @@ class ChatStore {
    *  background generations (e.g. AI skill drafting) that run as a real
    *  runner turn but should never show up in the chat. */
   private hiddenTurns = new Set<string>();
+  /** Chats whose queue waits for the chat itself, not for a turn to end. */
+  private held: ReadonlyArray<string> = [];
 
   /** Wire the durable backend (called once at boot by ChatStoreBridge). */
   setPersistence(p: ChatPersistence): void {
@@ -210,17 +216,6 @@ class ChatStore {
     this.emit();
   }
 
-  getAutoApprove(workspaceId: string): boolean {
-    return this.slots.get(workspaceId)?.autoApprove ?? false;
-  }
-
-  setAutoApprove(workspaceId: string, value: boolean): void {
-    const slot = this.ensure(workspaceId);
-    if (slot.autoApprove === value) return;
-    slot.autoApprove = value;
-    this.emit();
-  }
-
   getQueue(workspaceId: string): ReadonlyArray<QueuedTurn> {
     return this.slots.get(workspaceId)?.queue ?? EMPTY_QUEUE;
   }
@@ -242,35 +237,125 @@ class ChatStore {
     inlineAttachments?: ReadonlyArray<UserPromptAttachment>,
   ): string {
     const slot = this.ensure(workspaceId);
-    // Monotonic id — deriving it from rev+length collides after a shiftQueue
-    // (length shrinks while rev is unchanged), which would make dropFromQueue
-    // silently drop a colliding twin and collide React keys.
-    slot.queueSeq += 1;
-    const id = `q-${slot.queueSeq}`;
-    const queued: QueuedTurn = {
-      id,
-      prompt,
-      ...(attachments && attachments.length > 0 ? { attachments } : {}),
-      ...(inlineAttachments && inlineAttachments.length > 0 ? { inlineAttachments } : {}),
-    };
+    const queued = this.queuedTurn(slot, turnContent(prompt, attachments, inlineAttachments));
     slot.queue = [...slot.queue, queued];
     this.emit();
-    return id;
+    return queued.id;
   }
 
+  /** Monotonic id — deriving it from rev+length collides after a shiftQueue
+   *  (length shrinks while rev is unchanged), which would make dropFromQueue
+   *  silently drop a colliding twin and collide React keys. */
+  private queuedTurn(slot: Slot, turn: TurnContent): QueuedTurn {
+    slot.queueSeq += 1;
+    return { ...turn, id: `q-${slot.queueSeq}` };
+  }
+
+  /** Take the first turn out to be sent. One that is being edited stays, and
+   *  the queue waits for it: nothing goes out half written or overtakes it. */
   shiftQueue(workspaceId: string): QueuedTurn | null {
     const slot = this.slots.get(workspaceId);
     if (!slot || slot.queue.length === 0) return null;
     const [head, ...rest] = slot.queue;
+    if (slot.edit && slot.edit.id === head?.id) {
+      slot.edit = { ...slot.edit, due: true };
+      this.emit();
+      return null;
+    }
     slot.queue = rest;
     this.emit();
     return head ?? null;
   }
 
+  /** The waiting turn that is open for editing, as written so far. */
+  getEdit(workspaceId: string): QueuedEdit | null {
+    return this.slots.get(workspaceId)?.edit ?? null;
+  }
+
+  /** Whether the queue stands still until the edit of its first turn ends. */
+  waitsForEdit(workspaceId: string): boolean {
+    return this.getEdit(workspaceId)?.due === true;
+  }
+
+  startEdit(workspaceId: string, id: string): void {
+    const slot = this.slots.get(workspaceId);
+    const turn = slot?.queue.find((q) => q.id === id);
+    if (!slot || !turn) return;
+    slot.edit = { ...turn, due: false };
+    this.emit();
+  }
+
+  writeEdit(
+    workspaceId: string,
+    prompt: string,
+    attachments?: ReadonlyArray<{ path: string; name: string }>,
+  ): void {
+    const slot = this.slots.get(workspaceId);
+    if (!slot?.edit) return;
+    const { id, due, inlineAttachments } = slot.edit;
+    slot.edit = { ...turnContent(prompt, attachments, inlineAttachments), id, due };
+    this.emit();
+  }
+
+  /** Close the edit. `endQueuedEdit` is what the app calls: it also lets the queue move on. */
+  endEdit(workspaceId: string, outcome: 'save' | 'cancel'): void {
+    const slot = this.slots.get(workspaceId);
+    if (!slot?.edit) return;
+    if (outcome === 'save') slot.queue = withEdit(slot.queue, slot.edit);
+    slot.edit = null;
+    this.emit();
+  }
+
+  /** Put a turn that was never sent at the head of the queue. */
+  returnToQueue(workspaceId: string, turn: TurnContent): void {
+    const slot = this.ensure(workspaceId);
+    slot.queue = [this.queuedTurn(slot, turn), ...slot.queue];
+    this.emit();
+  }
+
+  /** The chats that have turns waiting. */
+  waitingChats(): ReadonlyArray<string> {
+    return [...this.slots].filter(([, slot]) => slot.queue.length > 0).map(([workspaceId]) => workspaceId);
+  }
+
+  /** Take every waiting turn out, one that is being edited as written so far.
+   *  Nothing is left to hold back, so the queue is free again. */
+  takeQueue(workspaceId: string): ReadonlyArray<QueuedTurn> {
+    this.endEdit(workspaceId, 'save');
+    const waiting = this.getQueue(workspaceId);
+    this.resumeQueue(workspaceId);
+    const slot = this.slots.get(workspaceId);
+    if (!slot || waiting.length === 0) return waiting;
+    slot.queue = EMPTY_QUEUE;
+    this.emit();
+    return waiting;
+  }
+
+  /** Keep the queue from being sent until {@link resumeQueue}: the chat is not ready to take a turn. */
+  holdQueue(workspaceId: string): void {
+    if (this.isQueueHeld(workspaceId)) return;
+    this.held = [...this.held, workspaceId];
+    this.emit();
+  }
+
+  resumeQueue(workspaceId: string): void {
+    if (!this.isQueueHeld(workspaceId)) return;
+    this.held = this.held.filter((id) => id !== workspaceId);
+    this.emit();
+  }
+
+  isQueueHeld(workspaceId: string): boolean {
+    return this.held.includes(workspaceId);
+  }
+
+  /** Reference-stable until a chat is held or resumed (safe for useSyncExternalStore). */
+  heldQueues = (): ReadonlyArray<string> => this.held;
+
   dropFromQueue(workspaceId: string, id: string): void {
     const slot = this.slots.get(workspaceId);
     if (!slot) return;
     slot.queue = slot.queue.filter((q) => q.id !== id);
+    if (slot.edit?.id === id) slot.edit = null;
     this.emit();
   }
 
@@ -414,6 +499,8 @@ class ChatStore {
     const epoch = slot.resetEpoch;
     const runner = await this.collectRunnerInitial(workspaceId);
     if (slot.resetEpoch !== epoch || !runner) return;
+    // A turn that began or ended during the read is newer than `liveTurnId`.
+    const turnMoved = slot.rt.activeTurnId !== previousTurnId;
 
     let changed = this.appendFreshTail(slot, runner.events);
     const previousTerminal = previousTurnId
@@ -430,7 +517,7 @@ class ChatStore {
 
     const liveTerminal = liveTurnId ? terminalEventForTurn(runner.events, liveTurnId) : null;
     const desiredTurnId = liveTerminal ? null : liveTurnId;
-    if (slot.rt.activeTurnId !== desiredTurnId) {
+    if (!turnMoved && slot.rt.activeTurnId !== desiredTurnId) {
       if (slot.rt.activeTurnId !== null) {
         changed = applyAction(slot.rt, { type: 'turn_reconciled_idle' }) || changed;
       }
@@ -615,6 +702,7 @@ class ChatStore {
   /** Drop one workspace's in-memory state. The runner owns the durable log;
    *  erasing it is the session-removal flow's job (`sessions.remove`). */
   drop(workspaceId: string): void {
+    this.resumeQueue(workspaceId);
     if (this.slots.delete(workspaceId)) {
       this.unreadDirty = true;
       this.emit();

@@ -23,6 +23,7 @@ import { ArgsForm } from './ArgsForm';
 import { runSessionCommand } from './run-command';
 import { humanize, quote, stepsForCommand, subcommandForCommand } from './steppers';
 import type { ArgStep, CommandInfo } from './types';
+import { windowCommands } from './window-commands';
 
 /** A place the palette can go to, as the shell offers it right now. */
 export interface PalettePlace extends Place {
@@ -69,7 +70,7 @@ export function CommandPalette({
       .invoke('session.info', { workspaceId })
       .then((info) => {
         if (cancelled) return;
-        if (info?.commands) setCommands(info.commands);
+        if (info?.commands) setCommands(windowCommands(info.commands));
       })
       .catch(() => {});
     return () => {

@@ -41,6 +41,8 @@ export {
   redactProxyUrl,
   hasProxy,
 } from './egress.js';
+// Where a project ends on the disk, and whether a path leads out of it.
+export { isInsideFolder, leadsInto, projectFolder, repositoryRoot, staysInFolder } from './project-folder.js';
 // The UTF-8 character type a GUI-launched process lacks (read from process.env).
 export { utf8Locale } from './locale.js';
 // Cross-process "fire exactly once" lock (node:fs). Value lives here; its

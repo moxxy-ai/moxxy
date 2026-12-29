@@ -557,7 +557,7 @@ export class TelegramChannel implements Channel<TelegramStartOpts> {
       chatId: this.currentChatId,
       session: this.session,
       resolver: this.permissionResolver,
-      yolo: this.autoApprove.enabled,
+      autoApprove: this.autoApprove,
       ...(this.opts.logger ? { logger: this.opts.logger } : {}),
     });
   }

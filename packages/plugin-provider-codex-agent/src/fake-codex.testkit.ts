@@ -68,9 +68,17 @@ export interface FakeThread {
    * completed. Like Codex 0.155–0.163, interrupting a turn leaves its commands
    * running; only `thread/backgroundTerminals/terminate` (or closing) ends them.
    */
-  readonly terminals: Map<string, { readonly processId: string; readonly command: string }>;
+  readonly terminals: Map<string, FakeTerminal>;
   /** What the model said in the thread's turns; `thread/resume` sends it all back unless asked not to (`excludeTurns`), as Codex 0.155.1–0.172 do. */
   readonly history: string[];
+}
+
+/** A command Codex runs: the item that started it, where, and what it printed so far. */
+interface FakeTerminal {
+  readonly processId: string;
+  readonly item: Readonly<Record<string, unknown>>;
+  readonly turnId: unknown;
+  printed: string;
 }
 
 export interface FakeCodexDefaults {
@@ -88,6 +96,8 @@ export interface FakeCodexDefaults {
   readonly resumeFailures?: number;
   /** Refuse `turn/steer`, as Codex does for a turn that cannot take more input. */
   readonly refuseSteer?: boolean;
+  /** Refuse to end background commands and subagents' turns, or only the commands. */
+  readonly refuseStop?: boolean | 'commands';
   /** Approval policies `thread/settings/update` refuses, as a later Codex that dropped one would. */
   readonly refusedApprovalPolicies?: ReadonlyArray<string>;
   /** Names of the person's own Codex skills, as `skills/list` reports them. */
@@ -135,6 +145,7 @@ export class FakeCodexServer {
   readonly answers: Array<{ readonly method: string; readonly line: string }> = [];
   readonly notifications: string[] = [];
   readonly threads = new Map<string, FakeThread>();
+  private readonly subagents = new Map<string, FakeSubagent>();
   readonly connection: CodexConnection;
   closed = false;
   private readonly toMoxxy = new PassThrough();
@@ -197,8 +208,44 @@ export class FakeCodexServer {
   }
 
   notify(method: string, params: Record<string, unknown>): void {
+    this.noteTerminal(method, params);
     this.notifications.push(method);
     this.write({ method, params });
+  }
+
+  /** A subagent named `name` starts in this turn, the conversation's or another subagent's. */
+  startSubagent(by: { readonly threadId: string; readonly id: string }, name: string): FakeSubagent {
+    const subagent = new FakeSubagent(this, by, name, `thread-of-${name}`);
+    this.subagents.set(subagent.threadId, subagent);
+    subagent.start();
+    return subagent;
+  }
+
+  subagent(name: string): FakeSubagent {
+    const subagent = this.subagents.get(`thread-of-${name}`);
+    if (!subagent) throw new Error(`Codex started no subagent ${name}`);
+    return subagent;
+  }
+
+  newTurnId(): string {
+    return `turn-${++this.codex.turnCount}`;
+  }
+
+  private terminalsOf(threadId: string): Map<string, FakeTerminal> | undefined {
+    return (this.threads.get(threadId) ?? this.subagents.get(threadId))?.terminals;
+  }
+
+  private noteTerminal(method: string, params: Record<string, unknown>): void {
+    const terminals = this.terminalsOf(String(params.threadId));
+    if (!terminals) return;
+    const item = params.item as { readonly type?: unknown; readonly id?: unknown } | undefined;
+    if (method === 'item/commandExecution/outputDelta') {
+      const terminal = terminals.get(String(params.itemId));
+      if (terminal) terminal.printed += String(params.delta);
+    } else if (item?.type === 'commandExecution' && typeof item.id === 'string') {
+      if (method === 'item/started') terminals.set(item.id, { processId: String(++this.codex.processCount), item, turnId: params.turnId, printed: '' });
+      else if (method === 'item/completed') terminals.delete(item.id);
+    }
   }
 
   request(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -315,6 +362,10 @@ export class FakeCodexServer {
         return { result: { turnId: active.id } };
       }
       case 'turn/interrupt': {
+        const subagent = this.subagents.get(String(params.threadId));
+        if (subagent && subagent.id === params.turnId && this.codex.defaults.refuseStop !== true) return { result: {}, after: () => subagent.end('interrupted') };
+        // A turn of a subagent, which a scene plays out itself.
+        if (!subagent && !this.threads.has(String(params.threadId)) && !this.codex.defaults.refuseStop) return { result: {} };
         if (!this.active || this.active.id !== params.turnId) throw new Error('no active turn to interrupt');
         this.active.stop.abort();
         return { result: {} };
@@ -355,10 +406,10 @@ export class FakeCodexServer {
       case 'thread/goal/get':
         return { result: { goal: this.threadOf(params).goal ?? null } };
       case 'thread/backgroundTerminals/list': {
-        const terminals = [...this.threadOf(params).terminals].map(([itemId, { processId, command }]) => ({
+        const terminals = [...this.terminalsAt(params)].map(([itemId, { processId, item }]) => ({
           itemId,
           processId,
-          command,
+          command: item.command,
           cwd: this.cwd,
           osPid: null,
           cpuPercent: null,
@@ -367,10 +418,12 @@ export class FakeCodexServer {
         return { result: { data: terminals, nextCursor: null } };
       }
       case 'thread/backgroundTerminals/terminate': {
-        const { terminals } = this.threadOf(params);
-        const running = [...terminals].find(([, terminal]) => terminal.processId === params.processId);
-        if (running) terminals.delete(running[0]);
-        return { result: { terminated: running !== undefined } };
+        if (this.codex.defaults.refuseStop) return { result: { terminated: false } };
+        const running = [...this.terminalsAt(params).values()].find((terminal) => terminal.processId === params.processId);
+        if (!running) return { result: { terminated: false } };
+        const { item, turnId, printed } = running;
+        const ended = { ...item, status: 'failed', aggregatedOutput: printed, exitCode: -1 };
+        return { result: { terminated: true }, after: () => this.notify('item/completed', { threadId: params.threadId, turnId, item: ended }) };
       }
       default:
         throw new Error(`Method not found: ${method}`);
@@ -402,6 +455,10 @@ export class FakeCodexServer {
     this.threads.set(id, thread);
     if (!thread.ephemeral) this.codex.saved.set(id, thread);
     return { result: threadResponse(thread), after: () => this.notify('thread/started', { thread: { id } }) };
+  }
+
+  private terminalsAt(params: Record<string, unknown>): Map<string, FakeTerminal> {
+    return this.terminalsOf(String(params.threadId)) ?? this.threadOf(params).terminals;
   }
 
   private threadOf(params: Record<string, unknown>): FakeThread {
@@ -444,13 +501,7 @@ export class FakeCodexServer {
   ): FakeCodexTurn {
     const base = { threadId: thread.id, turnId: id };
     const text = input.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n');
-    const item = (method: 'item/started' | 'item/completed', it: Record<string, unknown>) => {
-      if (it.type === 'commandExecution' && typeof it.id === 'string') {
-        if (method === 'item/started') thread.terminals.set(it.id, { processId: String(++this.codex.processCount), command: String(it.command) });
-        else thread.terminals.delete(it.id);
-      }
-      this.notify(method, { ...base, item: it });
-    };
+    const item = (method: 'item/started' | 'item/completed', it: Record<string, unknown>) => this.notify(method, { ...base, item: it });
     return {
       id,
       threadId: thread.id,
@@ -531,6 +582,72 @@ export class FakeCodexServer {
     await client.connect(new StreamableHTTPClientTransport(new URL(thread.mcp.url), { requestInit: { headers: thread.mcp.headers } }));
     this.mcpClients.push(client);
     return client;
+  }
+}
+
+/**
+ * A subagent, shaped after recorded 0.180.0 sessions: it works in a thread of its own, and its start, more
+ * work and end are activity items in the turn that started it. A command it leaves running goes on once it is done or
+ * interrupted: Codex lists it, ends it and reports its output and end in the subagent's thread.
+ */
+export class FakeSubagent {
+  /** The turn it works in, or worked in last. */
+  id = '';
+  readonly terminals = new Map<string, FakeTerminal>();
+
+  constructor(
+    private readonly server: FakeCodexServer,
+    private readonly by: { readonly threadId: string; readonly id: string },
+    private readonly name: string,
+    readonly threadId: string,
+  ) {}
+
+  start(kind: 'started' | 'interacted' = 'started'): void {
+    this.activity(kind);
+    this.id = this.server.newTurnId();
+    this.server.notify('turn/started', { threadId: this.threadId, turn: { id: this.id, items: [], status: 'inProgress', error: null } });
+  }
+
+  /** It runs a command, which goes on until it ends by itself (`ends`) or Codex is asked to end it. */
+  runs(itemId: string, command: string): void {
+    this.item('item/started', { type: 'commandExecution', id: itemId, command: `/bin/zsh -lc '${command}'`, cwd: this.server.cwd, status: 'inProgress', aggregatedOutput: null, exitCode: null });
+  }
+
+  prints(itemId: string, delta: string): void {
+    const { turnId } = this.terminal(itemId);
+    this.server.notify('item/commandExecution/outputDelta', { threadId: this.threadId, turnId, itemId, delta });
+  }
+
+  ends(itemId: string): void {
+    const { item, turnId, printed } = this.terminal(itemId);
+    this.server.notify('item/completed', { threadId: this.threadId, turnId, item: { ...item, status: 'completed', aggregatedOutput: printed, exitCode: 0 } });
+  }
+
+  /** Its answer, and the end of its turn. */
+  answers(text: string): void {
+    this.item('item/completed', { type: 'agentMessage', id: `msg-${this.id}`, text, phase: 'final_answer', delivery: null, questions: null });
+    this.activity('completed');
+    this.end('completed');
+  }
+
+  end(status: 'completed' | 'interrupted'): void {
+    this.server.notify('turn/completed', { threadId: this.threadId, turn: { id: this.id, items: [], status, error: null } });
+  }
+
+  private terminal(itemId: string): FakeTerminal {
+    const terminal = this.terminals.get(itemId);
+    if (!terminal) throw new Error(`${this.name} runs no ${itemId}`);
+    return terminal;
+  }
+
+  private item(method: 'item/started' | 'item/completed', item: Record<string, unknown>): void {
+    this.server.notify(method, { threadId: this.threadId, turnId: this.id, item });
+  }
+
+  private activity(kind: string): void {
+    const item = { type: 'subAgentActivity', id: `act-${this.name}-${kind}-${this.id}`, kind, agentThreadId: this.threadId, agentPath: `/root/${this.name}` };
+    this.server.notify('item/started', { threadId: this.by.threadId, turnId: this.by.id, item });
+    this.server.notify('item/completed', { threadId: this.by.threadId, turnId: this.by.id, item });
   }
 }
 

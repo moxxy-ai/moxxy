@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { hasBrowserRequests, onBrowserRequest, takeBrowserRequests } from './browser-link-requests';
+import { hasBrowserRequests, onBrowserRequest, takeBrowserRequests } from './browser-requests';
 import type { BrowserTabInfo } from '@moxxy/desktop-ipc-contract';
 
 /**
@@ -17,8 +17,8 @@ export function useBrowserPanes() {
   // One entry per <webview> this pane renders. The first is the user's home
   // tab; the rest arrive because the agent asked for them — main cannot create
   // the element itself, so it sends `browser.openTab` and we oblige. A pane
-  // opened for a chat link starts at the link alone: with a home tab beside
-  // it, whichever page loaded last would end up in front.
+  // opened for a chat link or an agent's tab starts at that page alone: with a
+  // home tab beside it, whichever page loaded last would end up in front.
   const [panes, setPanes] = useState<ReadonlyArray<{ key: string; initialUrl: string; requestId?: string }>>(() =>
     hasBrowserRequests() ? [] : [{ key: 'home', initialUrl: HOME_URL }],
   );
@@ -28,16 +28,6 @@ export function useBrowserPanes() {
     const pane = { key: `p${++paneSeq.current}`, initialUrl: url };
     setPanes((prev) => [...prev, pane]);
   }, []);
-
-  // A chat link asked for an address in the Moxxy browser: each becomes a new
-  // tab. Before paint, so a pane started without its home tab is never drawn
-  // empty; and should another pane have taken the links first, it gets one.
-  useLayoutEffect(() => {
-    const take = (): void => takeBrowserRequests().forEach(openPane);
-    take();
-    setPanes((prev) => (prev.length > 0 ? prev : [{ key: 'home', initialUrl: HOME_URL }]));
-    return onBrowserRequest(take);
-  }, [openPane]);
 
   const closeHostedTab = useCallback((tabId: string): boolean => {
     const key = [...adoptedByPane.current].find(([, id]) => id === tabId)?.[0];
@@ -56,6 +46,21 @@ export function useBrowserPanes() {
   const openAgentPane = useCallback((requestId: string, url: string) => {
     setPanes((prev) => [...prev, { key: `agent-${requestId}`, initialUrl: url, requestId }]);
   }, []);
+
+  // Every page asked for in the Moxxy browser becomes a new tab. Before paint,
+  // so a pane started without its home tab is never drawn empty; and should
+  // another pane have taken the requests first, it gets one.
+  useLayoutEffect(() => {
+    const take = (): void => {
+      for (const { url, requestId } of takeBrowserRequests()) {
+        if (requestId === undefined) openPane(url);
+        else openAgentPane(requestId, url);
+      }
+    };
+    take();
+    setPanes((prev) => (prev.length > 0 ? prev : [{ key: 'home', initialUrl: HOME_URL }]));
+    return onBrowserRequest(take);
+  }, [openPane, openAgentPane]);
 
   const reconcile = useCallback((next: ReadonlyArray<BrowserTabInfo>) => {
     const live = new Set(next.map((t) => t.tabId));

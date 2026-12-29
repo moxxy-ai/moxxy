@@ -398,13 +398,13 @@ describe('OpenAIProvider Chat Completions compatibility', () => {
     expect(n).toBeLessThan(10_000);
   });
 
-  it('configures an explicit timeout on the default client (no SDK 10-minute default)', () => {
+  it('configures an explicit timeout on the default client (no SDK 10-minute default)', async () => {
     // No injected client → real OpenAI ctor; assert the timeout is bounded.
     const p = new OpenAIProvider({ api: 'chat-completions', apiKey: 'sk-test', timeoutMs: 5_000 });
-    const client = (p as unknown as { client: { timeout?: number } }).client;
+    const client = await (p as unknown as { connect: () => Promise<{ timeout?: number }> }).connect();
     expect(client.timeout).toBe(5_000);
     const dflt = new OpenAIProvider({ api: 'chat-completions', apiKey: 'sk-test' });
-    const dfltClient = (dflt as unknown as { client: { timeout?: number } }).client;
+    const dfltClient = await (dflt as unknown as { connect: () => Promise<{ timeout?: number }> }).connect();
     expect(dfltClient.timeout).toBeLessThan(600_000);
   });
 

@@ -3,7 +3,6 @@ import {
   InteractiveSession,
   type InteractiveBootStep,
 } from '@moxxy/plugin-cli';
-import { loadActiveModel } from '@moxxy/config';
 import { render } from 'ink';
 import React from 'react';
 import type {
@@ -17,7 +16,6 @@ import { loadConfig } from '@moxxy/config';
 import {
   connectRemoteSession,
   isRunnerUp,
-  startRunnerServer,
   runnerSocketPath,
   type RemoteSession,
   type RunnerServer,
@@ -25,7 +23,7 @@ import {
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import type { ClientSession } from '@moxxy/sdk';
-import { probeSession, setupSessionWithConfig, type BootStep } from '../setup.js';
+import type { BootStep } from '../setup.js';
 
 /** Best-effort recovery for "I had an older `moxxy serve` running
  *  at v1 and the new client is v2" scenarios. Kill whatever PID is
@@ -142,12 +140,13 @@ export async function looksLikeMoxxyRunner(pid: number): Promise<boolean> {
 }
 import { argvToSetupOptions, hasBoolFlag, stringFlag } from '../argv-helpers.js';
 import { chooseClientMode } from './client-mode.js';
+import { hasWorkingProvider, startOwnSession } from './own-session.js';
 import type { ParsedArgv } from '../argv.js';
 import { cliVersion } from '../version.js';
 import { readCachedCheck, refreshCheck } from '../update/check.js';
 import { detectInstall } from '../update/detect-install.js';
 import { runInitCommand } from './init.js';
-import { readSessionIndex, type Session } from '@moxxy/core';
+import { hasConversations, type Session } from '@moxxy/core';
 
 /**
  * Cheap, non-blocking "is there a newer @moxxy/cli?" for the TUI banner.
@@ -259,7 +258,7 @@ async function runAttachedTui(argv: ParsedArgv, tuiOpts: RunTuiOpts): Promise<nu
   // Register as the resolver for the turns this client starts.
   remote.setPermissionResolver(resolver);
 
-  const effectiveModel = stringFlag(argv, 'model') ?? (await loadActiveModel());
+  const model = stringFlag(argv, 'model');
   const version = cliVersion();
   const updateNotice = resolveUpdateNotice(version);
 
@@ -278,7 +277,7 @@ async function runAttachedTui(argv: ParsedArgv, tuiOpts: RunTuiOpts): Promise<nu
       registerInteractiveResolver: (handler) => {
         promptHandler = handler;
       },
-      ...(effectiveModel ? { model: effectiveModel } : {}),
+      ...(model ? { model } : {}),
       ...(version ? { version } : {}),
       ...(updateNotice ? { updateAvailable: updateNotice } : {}),
       // Land directly in the (replayed) conversation rather than the splash.
@@ -328,12 +327,8 @@ async function runSelfHostedTui(
   // A welcome is useful once, when it teaches the product contract. Repeating
   // it on every fresh run turns the same screen into friction. Empty records
   // do not count as prior use (older builds could leave them behind on probes).
-  // A resumed run never shows it, so it does not need the whole index.
-  const firstRun = tuiOpts.resumeSessionId
-    ? false
-    : await readSessionIndex()
-        .then((runs) => shouldShowFirstRunWelcome(runs, false))
-        .catch(() => false);
+  // A resumed run never shows it.
+  const firstRun = !tuiOpts.resumeSessionId && !(await hasConversations());
 
   if (process.stdin.isTTY) {
     const { sources } = await loadConfig({
@@ -343,19 +338,9 @@ async function runSelfHostedTui(
     let needsInit = sources.length === 0;
     if (!needsInit) {
       try {
-        // Throwaway probe: "does a provider activate with the current
-        // config?". probeSession skips init hooks (no daemons) and closes
-        // the session before returning — the REAL session boots below with
-        // full init hooks.
-        const hasProvider = await probeSession(
-          {
-            ...argvToSetupOptions(argv),
-            tolerateNoProvider: true,
-            skipKeyPrompt: true,
-          },
-          ({ session }) => Boolean(session.providers.getActiveName()),
-        );
-        if (!hasProvider) needsInit = true;
+        // A throwaway session without init hooks (no daemons); the REAL one
+        // boots below with them.
+        if (!(await hasWorkingProvider(argvToSetupOptions(argv)))) needsInit = true;
       } catch {
         needsInit = true;
       }
@@ -377,7 +362,7 @@ async function runSelfHostedTui(
     },
   });
 
-  const effectiveModel = stringFlag(argv, 'model') ?? (await loadActiveModel());
+  const model = stringFlag(argv, 'model');
   const version = cliVersion();
   const updateNotice = resolveUpdateNotice(version);
 
@@ -431,28 +416,23 @@ async function runSelfHostedTui(
     opts: { resumeSessionId?: string; freshSessionId?: string },
     progress?: (step: InteractiveBootStep) => void,
   ): Promise<Session> => {
-    const result = await setupSessionWithConfig({
-      ...argvToSetupOptions(argv, tuiOpts.cwd ? { cwd: tuiOpts.cwd } : {}),
-      resolver,
-      ...(progress ? { onProgress: (step: BootStep) => progress(toInteractiveStep(step)) } : {}),
-      ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
-      ...(opts.freshSessionId ? { sessionId: opts.freshSessionId } : {}),
-    });
+    // Option A: unless standalone, it opens the socket so other clients can
+    // attach while this TUI is open.
+    const own = await startOwnSession(
+      {
+        ...argvToSetupOptions(argv, tuiOpts.cwd ? { cwd: tuiOpts.cwd } : {}),
+        resolver,
+        ...(progress ? { onProgress: (step: BootStep) => progress(toInteractiveStep(step)) } : {}),
+        ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
+        ...(opts.freshSessionId ? { sessionId: opts.freshSessionId } : {}),
+      },
+      { standalone },
+    );
+    const { result } = own;
+    runnerServer = own.runnerServer;
     bootedSession = result.session;
     bootedVault = result.vault;
     bootedChannels = result.session.channels.list();
-    // Agent connections' CLIs: checked now and every hour; the status line reads the result.
-    result.session.agentClis.start();
-    // Option A: open the socket so other clients can attach while this TUI is
-    // open. A lost race (someone else bound first) just means we run without
-    // sharing — not an error.
-    if (!standalone) {
-      try {
-        runnerServer = await startRunnerServer(result.session);
-      } catch {
-        runnerServer = null;
-      }
-    }
     // Co-attach the web surface to THIS session so `present_view` returns a real
     // URL (local by default — no public tunnel for the TUI). `write` is
     // suppressed: the URL flows back through present_view → the agent's reply,
@@ -470,16 +450,14 @@ async function runSelfHostedTui(
   const shutdown = async (signal: NodeJS.Signals | 'normal'): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
-    // Force-exit guard for signal-driven shutdown: never hang holding the port /
-    // a tunnel child if a stop() stalls. (Harmless on the normal-exit path, where
-    // the process exits on its own and this unref'd timer is moot.)
-    if (signal !== 'normal') {
-      const force = setTimeout(() => process.exit(0), 4000);
-      force.unref?.();
-    }
+    // Force-exit guard: never hang holding the port / a tunnel child, or the
+    // person's terminal, if a stop() stalls.
+    const force = setTimeout(() => process.exit(0), 4000);
+    force.unref?.();
     // Let an in-flight switch settle so we never close a half-booted session.
     await switching.catch(() => undefined);
     await teardownCurrent(signal);
+    clearTimeout(force);
   };
 
   const onSignal = (signal: NodeJS.Signals): void => {
@@ -528,7 +506,7 @@ async function runSelfHostedTui(
       getVault: () => bootedVault,
       getChannels: () => bootedChannels,
       switchSession,
-      ...(effectiveModel ? { model: effectiveModel } : {}),
+      ...(model ? { model } : {}),
       ...(version ? { version } : {}),
       ...(updateNotice ? { updateAvailable: updateNotice } : {}),
       firstRun,
@@ -542,13 +520,6 @@ async function runSelfHostedTui(
     await shutdown('normal');
   }
   return 0;
-}
-
-export function shouldShowFirstRunWelcome(
-  runs: ReadonlyArray<{ readonly eventCount: number }>,
-  resumed: boolean,
-): boolean {
-  return !resumed && runs.every((run) => run.eventCount === 0);
 }
 
 function errMsg(err: unknown): string {

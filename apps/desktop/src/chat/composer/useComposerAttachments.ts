@@ -1,8 +1,8 @@
 /**
  * Composer attachment handling as a focused hook.
  *
- * Owns the list of files staged for the next send (de-duplicated by path) plus
- * every way one gets added: a file picked in the rail, the native file picker,
+ * Holds the files staged for the chat's next send (de-duplicated by path, kept
+ * in `sessionDrafts`) and every way one gets added: a file picked in the rail, the native file picker,
  * and a file dropped on the chat or pasted into the field. A file named by its
  * path is asked of the host first (`session.checkAttachment`); a file that
  * arrives as bytes is sized here and then written to a temp file by the host.
@@ -16,12 +16,9 @@ import { useCallback, useEffect, useState, type ClipboardEvent } from 'react';
 import { api, toErrorMessage } from '@moxxy/client-core';
 import { attachmentSizeProblem, isImageFileName } from '@moxxy/desktop-ipc-contract';
 import { FILE_INSERT_EVENT, type FileInsertDetail } from '@/shell/WorkspaceFiles';
+import type { ComposerAttachment } from './composer-attachment';
 import { FILES_DROP_EVENT, type DroppedFiles } from './dropped-files';
-
-export interface ComposerAttachment {
-  readonly path: string;
-  readonly name: string;
-}
+import { useSessionFiles } from './sessionDrafts';
 
 export type ComposerPasteTarget = HTMLInputElement | HTMLTextAreaElement;
 
@@ -66,23 +63,23 @@ export interface ComposerAttachments {
   readonly onPaste: (e: ClipboardEvent<ComposerPasteTarget>) => void;
 }
 
-export function useComposerAttachments(focusInput: () => void): ComposerAttachments {
+export function useComposerAttachments(workspaceId: string, focusInput: () => void): ComposerAttachments {
   /** Each one ships as a UserPromptAttachment with kind: 'file' + content:
    *  absolute path so the agent's read_file / cat tools find it. */
-  const [attachments, setAttachments] = useState<ReadonlyArray<ComposerAttachment>>([]);
+  const [attachments, setAttachments] = useSessionFiles(workspaceId);
   const [problems, setProblems] = useState<ReadonlyArray<string>>([]);
 
   const addAttachment = useCallback((att: ComposerAttachment): void => {
     setAttachments((cur) => (cur.some((a) => a.path === att.path) ? cur : [...cur, att]));
-  }, []);
+  }, [setAttachments]);
   const removeAttachment = useCallback((path: string): void => {
     setAttachments((cur) => cur.filter((a) => a.path !== path));
-  }, []);
+  }, [setAttachments]);
   const clearAttachments = useCallback((): void => {
     setAttachments([]);
     // The prompt has gone: what was said about its files is said.
     setProblems([]);
-  }, []);
+  }, [setAttachments]);
   const dismissAttachError = useCallback((): void => setProblems([]), []);
   const refuse = useCallback((problem: string): void => setProblems((cur) => [...cur, problem]), []);
 

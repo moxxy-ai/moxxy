@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { terminalPlugin } from './index.js';
-import { buildTerminalSurface, closeAllTerminals, getSharedTerminal } from './terminal.js';
+import { buildTerminalSurface, buildTerminalTool, closeAllTerminals, getSharedTerminal } from './terminal.js';
 import type { TerminalProcess } from './pty.js';
-import { assertDefined } from '@moxxy/sdk';
+import { assertDefined, type AppContext, type ToolContext } from '@moxxy/sdk';
 
 describe('plugin-terminal', () => {
   it('contributes a terminal surface and a terminal tool', () => {
@@ -86,6 +86,69 @@ describe('plugin-terminal', () => {
 
     expect(killed).toBe(true);
     expect(proc.kill).toBeDefined();
+  });
+
+  describe('a chat is in use', () => {
+    const { onIdleCheck } = terminalPlugin.hooks ?? {};
+    assertDefined(onIdleCheck, 'the plugin says whether it is in use');
+    const inUse = () => onIdleCheck({} as AppContext);
+
+    async function shell() {
+      closeAllTerminals();
+      let alive = true;
+      let exit: (code: number) => void = () => {};
+      const proc: TerminalProcess = {
+        backend: 'pipe',
+        ptyError: null,
+        onData: () => () => {},
+        onExit: (cb) => {
+          exit = cb;
+          return () => {};
+        },
+        scrollback: () => '',
+        write: () => {},
+        resize: () => {},
+        kill: () => {},
+        get alive() {
+          return alive;
+        },
+      };
+      const cwd = `/tmp/in-use-${Math.random()}`;
+      await getSharedTerminal(cwd, async () => proc);
+      const end = () => {
+        alive = false;
+        exit(0);
+      };
+      return { cwd, end };
+    }
+
+    it('as long as a shell somebody typed into runs, also with the pane closed', async () => {
+      const { cwd, end } = await shell();
+      const pane = await buildTerminalSurface().open({ cwd });
+      await pane.input({ type: 'data', data: 'npm run dev\r' });
+      await pane.close();
+      expect(inUse()).toBe('a terminal runs');
+
+      end();
+      expect(inUse()).toBeUndefined();
+    });
+
+    it('as long as a shell the agent ran a command in runs', async () => {
+      const { cwd, end } = await shell();
+      await buildTerminalTool().handler({ command: 'npm run dev', timeoutMs: 1 }, { cwd } as ToolContext);
+      expect(inUse()).toBe('a terminal runs');
+
+      end();
+      expect(inUse()).toBeUndefined();
+    });
+
+    // With the Terminal tab left open, every chat the person looks at gets a shell.
+    it('not for a shell nobody typed into', async () => {
+      const { cwd } = await shell();
+      const pane = await buildTerminalSurface().open({ cwd });
+      await pane.close();
+      expect(inUse()).toBeUndefined();
+    });
   });
 
   // u112-5: the surface's viewer fan-out must isolate a throwing viewer so it

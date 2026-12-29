@@ -1,6 +1,6 @@
 {
   "name": "@moxxy/channel-kit",
-  "version": "0.54.1",
+  "version": "0.55.0",
   "description": "Shared channel-building machinery for moxxy messaging channels: throttled send-once-then-edit frame pump, turnId-filtered turn running with single-flight coordination, pairing state machines (host-issued code + TOFU), vault-backed secret resolution, audited allow-list permissions, and an inbound-webhook ingest scaffold.",
   "keywords": [
     "moxxy",
@@ -28,6 +28,10 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "module": "./dist/index.js",
+      "node": {
+        "import": "./dist/node/index.js"
+      },
       "import": "./dist/index.js"
     }
   },
@@ -36,7 +40,7 @@
     "src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node ../../scripts/bundle-for-node.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "clean": "rm -rf dist .turbo"

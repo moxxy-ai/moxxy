@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '@moxxy/client-core';
-import type { ComposerAttachment } from '../composer/useComposerAttachments';
+import type { ComposerAttachment } from '../composer/composer-attachment';
 import type { ImagePreviewItem } from './types';
 
 function samePreview(a: ImagePreviewItem | undefined, b: ImagePreviewItem): boolean {

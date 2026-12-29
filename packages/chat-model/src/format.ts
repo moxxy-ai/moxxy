@@ -79,10 +79,13 @@ function stringField(input: unknown, key: string): string | null {
   return typeof value === 'string' && value.trim() ? oneLine(value) : null;
 }
 
-/** A Bash call started as a background job (`background: true`): it returns at
- *  once while the command keeps running, so it must not read as finished. */
+/** A Bash call started as a background job (`background: true`, Claude's
+ *  `run_in_background: true`): it returns at once while the command keeps
+ *  running, so it must not read as finished. */
 function isBackgroundJob(input: unknown): boolean {
-  return typeof input === 'object' && input !== null && (input as Record<string, unknown>)['background'] === true;
+  if (typeof input !== 'object' || input === null) return false;
+  const { background, run_in_background: claudes } = input as Record<string, unknown>;
+  return background === true || claudes === true;
 }
 
 /**

@@ -71,6 +71,12 @@ export interface EventPage {
    * `null` once the start of history is included (no older page).
    */
   readonly prevCursor: number | null;
+  /**
+   * The last auto-approve switch in the WHOLE log, on this page or not, so a
+   * client can show it before the runner is there. Absent when none is recorded
+   * or the store does not tell.
+   */
+  readonly autoApprove?: boolean;
 }
 
 /**

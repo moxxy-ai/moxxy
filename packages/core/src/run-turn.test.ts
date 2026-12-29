@@ -276,6 +276,16 @@ describe('runTurn turnId filtering', () => {
       expect(await ranOn(session, 'noop-first')).toMatchObject({ text: 'noop-first' });
     });
 
+    it('is not the model a schedule or a webhook named for its own turn', async () => {
+      const session = modelEcho();
+      session.defaultModels = { noop: 'noop-chosen' };
+      const fired = await collectTurn(session, 'go', { model: 'noop-first', origin: { kind: 'schedule', name: 'nightly' } });
+      expect(fired.find((e) => e.type === 'assistant_message')).toMatchObject({ text: 'noop-first' });
+
+      expect(session.getInfo().defaultModel).toBe('noop-chosen');
+      expect(await ranOn(session)).toMatchObject({ text: 'noop-chosen' });
+    });
+
     it("is the provider's first model when no default is set, and a default for another provider is not used", async () => {
       const session = modelEcho();
       session.defaultModels = { other: 'elsewhere' };
@@ -722,6 +732,28 @@ describe('runTurn with a skill called by an @ mention', () => {
       text: '@computer_use otwórz Canvę w Arc',
       attachments: [{ kind: 'file', name: 'computer-control skill' }],
     });
+  });
+
+  it('reads the skill folders again first, so a skill saved while the chat is open can be called at once', async () => {
+    const seen: { tools?: string[]; reached?: string; prompt?: MoxxyEvent } = {};
+    const session = buildMentionSession(seen);
+    session.refreshSkills = async () => {
+      session.skills.replaceAll([
+        { id: asSkillId('user/fresh'), path: '/skills/fresh.md', scope: 'user', frontmatter: { name: 'fresh', description: 'd' }, body: 'Just saved.' },
+      ]);
+    };
+    await collectTurn(session, '@fresh do it');
+
+    expect(seen.prompt).toMatchObject({ attachments: [{ name: 'fresh skill', content: expect.stringContaining('Just saved.') }] });
+  });
+
+  it('goes on with the skills it has when the folders cannot be read again', async () => {
+    const seen: { tools?: string[]; reached?: string; prompt?: MoxxyEvent } = {};
+    const session = buildMentionSession(seen);
+    session.refreshSkills = () => Promise.reject(new Error('disk gone'));
+    await collectTurn(session, '@computer_use open Arc');
+
+    expect(seen.prompt).toMatchObject({ attachments: [{ name: 'computer-control skill' }] });
   });
 
   it('leaves a prompt without the mention, and the next turn, as they were', async () => {

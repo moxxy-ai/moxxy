@@ -22,6 +22,7 @@ import { ClientHistory } from './history-replay.js';
 import { JsonRpcPeer } from './jsonrpc.js';
 import type { Transport, TransportServer } from './transport.js';
 import { createUnixSocketServer } from './unix-socket.js';
+import { SIGN_IN_CHECK_LIMIT_MS, providerSignIns } from './provider-readiness.js';
 import { SpokenExchanges } from './spoken-exchanges.js';
 import { runnerSocketPath } from './socket-path.js';
 import { handleComputerApprovalFocus, handleComputerControl, handleComputerSnapshot } from './handlers/computer-handlers.js';
@@ -79,6 +80,7 @@ import {
   handleSessionRecordExchange,
   handleSessionSetAutoApprove,
   handleSessionStopBackgroundWork,
+  handleSessionReadBackgroundOutput,
   handlePermissionAddAllow,
   handleCommandRun,
   type HandlerContext,
@@ -92,6 +94,9 @@ import {
  * indefinitely. The turn's own abort signal also rejects the request early.
  */
 const CLIENT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** The role the desktop app attaches with. */
+const DESKTOP_ROLE = 'desktop';
 
 /** How long an approval stays unanswered before the turn is said to wait for the person. */
 const WAIT_NOTICE_DELAY_MS = 150;
@@ -123,6 +128,8 @@ interface TurnScope {
 interface TurnEntry {
   readonly controller: AbortController;
   readonly owner: ConnectedClient | null;
+  /** The vendor's agent started this turn by itself. */
+  readonly byAgent: boolean;
 }
 
 /**
@@ -139,6 +146,8 @@ interface TurnEntry {
  */
 export class RunnerServer {
   private readonly clients = new Set<ConnectedClient>();
+  /** The client whose turn ran last, or null once the runner ran one itself. Turns the agent starts do not count. */
+  private lastTurnOwner: ConnectedClient | null = null;
   private readonly turnControllers = new Map<TurnId, TurnEntry>();
   private readonly scope = new AsyncLocalStorage<TurnScope>();
   private readonly logUnsub: () => void;
@@ -147,6 +156,7 @@ export class RunnerServer {
   private readonly infoUnsub: () => void;
   private readonly activityUnsub: () => void;
   private readonly surfacesUnsub: () => void;
+  private readonly signInsUnsub: () => void;
   /** The Computer Use service this runner pushes changes from; a plugin reload may replace it. */
   private computerService: ComputerControlService | undefined;
   private computerUnsub: () => void = () => undefined;
@@ -159,21 +169,12 @@ export class RunnerServer {
   private fallbackPermission: PermissionResolver;
   private fallbackApproval: ApprovalResolver | null;
   private closed = false;
-  /**
-   * Serializes this runner's multi-await readiness recompute
-   * ({@link handleProviderRefreshReady}): it sequentially probes each
-   * provider's credentials then assigns `session.readyProviders` in one shot,
-   * so without a per-instance mutex two overlapping refreshes (or a setActive
-   * landing mid-probe) could let the slower one's stale set clobber the newer
-   * state. Provider/mode persistence now writes single fields through
-   * @moxxy/config's own mutexed writers (no whole-file RMW), so it no longer
-   * needs this lock.
-   */
-  private readonly prefsMutex = createMutex();
+  /** The first look at every provider's sign-in, while it runs (see {@link checkProviders}). */
+  private checkingProviders: Promise<void> = Promise.resolve();
   /**
    * The shared context handed to every per-domain handler module under
    * `handlers/`. The handlers used to be private methods on this class closing
-   * over `this`; they now take this slice (session + prefs mutex + the
+   * over `this`; they now take this slice (session + the
    * broadcast-snapshot helper) so each domain lives in its own file while this
    * class keeps the dispatch wiring + turn/attach/resolver logic.
    */
@@ -182,10 +183,11 @@ export class RunnerServer {
   constructor(
     private readonly session: Session,
     private readonly transport: TransportServer,
+    signInCheckLimitMs = SIGN_IN_CHECK_LIMIT_MS,
   ) {
     this.handlerCtx = {
       session,
-      prefsMutex: this.prefsMutex,
+      signInCheckLimitMs,
       broadcastInfo: () => this.broadcastInfo(),
       spokenExchanges: new SpokenExchanges(session, () => this.turnControllers.size > 0),
     };
@@ -230,6 +232,8 @@ export class RunnerServer {
     this.surfacesUnsub = session.surfaces.onData((data) =>
       this.broadcast(RunnerNotification.SurfaceData, { data }),
     );
+    // What a provider says about its sign-in reaches every client when it says it.
+    this.signInsUnsub = providerSignIns(session).onChange(() => this.broadcastInfo());
     this.watchComputerControl();
   }
 
@@ -250,6 +254,37 @@ export class RunnerServer {
     return this.transport.address;
   }
 
+  /**
+   * Check every provider's sign-in with the socket already open, for a host
+   * that did not wait for it while booting. Until a provider has answered, it
+   * does not count as ready; each answer that changes something reaches every
+   * client as `info.changed`.
+   */
+  async checkProviders(): Promise<void> {
+    this.checkingProviders = handleProviderRefreshReady(this.handlerCtx).then(() => undefined);
+    await this.checkingProviders;
+  }
+
+  /** Tell every attached client what this process offers by now, such as a command registered since they attached. */
+  announce(): void {
+    this.broadcastInfo();
+  }
+
+  /**
+   * What only the server sees still needs this process, when a client asks
+   * whether it may end (see `release.ts`): clients besides the one that asks,
+   * and calls besides the question itself. A connection that only looks whether
+   * the process is there attaches to nothing and is no client.
+   */
+  inUse(): ReadonlyArray<string> {
+    const attached = [...this.clients].filter((client) => client.attached).length;
+    const answering = [...this.clients].reduce((sum, client) => sum + client.peer.answering, 0);
+    return [
+      ...(attached > 1 ? ['another client is attached'] : []),
+      ...(answering > 1 ? ['a call is being answered'] : []),
+    ];
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -259,6 +294,7 @@ export class RunnerServer {
     this.infoUnsub();
     this.activityUnsub();
     this.surfacesUnsub();
+    this.signInsUnsub();
     this.computerUnsub();
     abortActiveSyntheses();
     void this.session.surfaces.closeAll();
@@ -300,6 +336,7 @@ export class RunnerServer {
     peer.handle(RunnerMethod.SessionRecordExchange, (raw) => handleSessionRecordExchange(ctx, raw));
     peer.handle(RunnerMethod.SessionSetAutoApprove, (raw) => handleSessionSetAutoApprove(ctx, raw));
     peer.handle(RunnerMethod.SessionStopBackgroundWork, (raw) => handleSessionStopBackgroundWork(ctx, raw));
+    peer.handle(RunnerMethod.SessionReadBackgroundOutput, (raw) => handleSessionReadBackgroundOutput(ctx, raw));
     peer.handle(RunnerMethod.SetResolver, (raw) => this.handleSetResolver(client, raw));
     peer.handle(RunnerMethod.QuestionShareEnv, async (raw) => {
       const { questionId, value } = shareEnvParamsSchema.parse(raw);
@@ -364,7 +401,7 @@ export class RunnerServer {
 
   // --- request handlers ----------------------------------------------------
 
-  private handleAttach(client: ConnectedClient, raw: unknown, reply: (result: AttachResult) => void): Promise<void> {
+  private async handleAttach(client: ConnectedClient, raw: unknown, reply: (result: AttachResult) => void): Promise<void> {
     const params = attachParamsSchema.parse(raw);
     // Tolerant negotiation: accept any client whose version is compatible with
     // our core session protocol (>= MIN_COMPATIBLE). All skew through v4 is
@@ -379,6 +416,11 @@ export class RunnerServer {
         `runner protocol mismatch: server v${RUNNER_PROTOCOL_VERSION}, client v${params.protocolVersion}`,
       );
     }
+    // The desktop reads the sign-ins again on every `info.changed`, so it may
+    // come in before they are known. Others wait for them, up to the limit, as
+    // they decide on what they get here: a bot told "not connected" would answer
+    // on the default model instead of its own.
+    if (params.role !== DESKTOP_ROLE) await this.checkingProviders.catch(() => undefined);
     if (client.peer.isClosed) throw new Error('connection closed');
     client.role = params.role;
     client.attached = true;
@@ -413,7 +455,8 @@ export class RunnerServer {
       );
     }
     const controller = new AbortController();
-    this.turnControllers.set(turnId, { controller, owner: client });
+    this.turnControllers.set(turnId, { controller, owner: client, byAgent: false });
+    this.lastTurnOwner = client;
     client.turns.add(turnId);
     this.broadcastInfo();
 
@@ -637,7 +680,9 @@ export class RunnerServer {
     const turnId = opts.turnId ?? newTurnId();
     const controller = new AbortController();
     const signal = opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal;
-    this.turnControllers.set(turnId, { controller, owner: null });
+    const byAgent = opts.origin?.kind === 'agent';
+    this.turnControllers.set(turnId, { controller, owner: null, byAgent });
+    if (!byAgent) this.lastTurnOwner = null;
     this.broadcastInfo();
     try {
       yield* runTurn(prompt, { ...opts, turnId, signal });
@@ -694,6 +739,20 @@ export class RunnerServer {
   }
 
   /**
+   * Where the questions of a turn the agent started by itself go: to the client that gave the agent its
+   * work, the one whose turn ran last, or to another that answers them once that one is gone. Undefined
+   * for any other turn, and when the work came from the host.
+   */
+  private agentTurnScope(turnId: string | undefined): TurnScope | undefined {
+    const id = turnId === undefined ? undefined : asTurnId(turnId);
+    if (!id || !this.lastTurnOwner || !this.turnControllers.get(id)?.byAgent) return undefined;
+    const client = this.lastTurnOwner.peer.isClosed
+      ? [...this.clients].find((other) => other.handlesPermission && !other.peer.isClosed)
+      : this.lastTurnOwner;
+    return client && { client, turnId: id };
+  }
+
+  /**
    * Tell every client the turn waits for the person, once it does: a client answers a call its session
    * grant covers at once, and that is no wait. Call the returned function when the answer is in.
    */
@@ -714,7 +773,7 @@ export class RunnerServer {
     call: PendingToolCall,
     ctx: PermissionContext,
   ): Promise<PermissionDecision> {
-    const scope = this.liveScope();
+    const scope = this.liveScope() ?? this.agentTurnScope(ctx.turnId);
     if (scope && scope.client.handlesPermission && !scope.client.peer.isClosed) {
       const answered = this.noteWaitForPerson(scope.turnId, call.name);
       try {
@@ -727,6 +786,8 @@ export class RunnerServer {
           { signal: this.turnControllers.get(scope.turnId)?.controller.signal, timeoutMs: CLIENT_REQUEST_TIMEOUT_MS },
         );
       } catch {
+        // It left while it was asked: a question the agent has of its own goes on to the next client.
+        if (scope.client.peer.isClosed && this.agentTurnScope(ctx.turnId)) return this.resolvePermission(call, ctx);
         return { mode: 'deny', reason: 'permission client unavailable' };
       } finally {
         answered();
@@ -781,7 +842,11 @@ function defaultApproval(request: ApprovalRequest): ApprovalDecision {
  */
 export async function startRunnerServer(
   session: Session,
-  opts: { readonly socketPath?: string; readonly transport?: TransportServer } = {},
+  opts: {
+    readonly socketPath?: string;
+    readonly transport?: TransportServer;
+    readonly signInCheckLimitMs?: number;
+  } = {},
 ): Promise<RunnerServer> {
   const transport =
     opts.transport ??
@@ -792,5 +857,5 @@ export async function startRunnerServer(
   // first. Active-transcriber selection is a per-client / per-flow
   // concern; the runner's handleTranscribe handles fallback at
   // request time instead.
-  return new RunnerServer(session, transport);
+  return new RunnerServer(session, transport, opts.signInCheckLimitMs);
 }

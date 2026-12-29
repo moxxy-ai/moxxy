@@ -181,6 +181,8 @@ export function Modal({
         inset: 0,
         background: 'var(--color-overlay)',
         display: 'grid',
+        // One column no wider than the window, whatever width the dialog asks for.
+        gridTemplateColumns: 'minmax(0, 1fr)',
         placeItems: 'center',
         boxSizing: 'border-box',
         padding: 'var(--space-16)',

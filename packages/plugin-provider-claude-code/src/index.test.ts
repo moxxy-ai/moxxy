@@ -26,6 +26,30 @@ describe('the Claude plugin', () => {
     await session.close();
   });
 
+  it('says what the conversation running Claude is needed for, before the chat gives its process back', async () => {
+    const { onIdleCheck } = claudeCodePlugin.hooks ?? {};
+    assertDefined(onIdleCheck, 'the plugin says whether it is in use');
+    let asked: string | undefined;
+    const session = createFakeSession({
+      provider: new ClaudeAgentProvider({
+        executable: '/usr/local/bin/claude',
+        loadSdk: async () =>
+          new FakeClaude(async function* () {
+            asked = onIdleCheck(session.appContext());
+            yield assistantText('hi');
+          }),
+      }),
+      plugins: [defaultModePlugin],
+    });
+
+    await collectTurn(session, 'hello');
+
+    expect(asked).toBe('its agent is in a turn');
+    expect(onIdleCheck(session.appContext())).toBeUndefined();
+    await claudeSessions().close(String(session.id));
+    await session.close();
+  });
+
   it('starts a new conversation on Haiku 5.5 while the person chose no default model', async () => {
     const { claudeCodeProviderDef } = await import('./index.js');
     const provider = new ClaudeAgentProvider({

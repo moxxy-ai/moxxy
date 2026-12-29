@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import type { LookupFunction } from 'node:net';
-import { Agent } from 'undici';
+import type { Agent } from 'undici';
 import { MoxxyError, assertDefined, defineTool, z, type ToolContext } from '@moxxy/sdk';
 import { htmlToMarkdown, htmlToPlainText } from './html-extract.js';
 import {
@@ -98,8 +98,10 @@ export function createPinnedLookup(addresses: ReadonlyArray<string>): LookupFunc
 }
 
 /** Per-hop undici dispatcher whose connections resolve via the pinned lookup. */
-function createPinnedDispatcher(addresses: ReadonlyArray<string>): Agent {
-  return new Agent({ connect: { lookup: createPinnedLookup(addresses) } });
+async function createPinnedDispatcher(addresses: ReadonlyArray<string>): Promise<Agent> {
+  // About 110 files, so they are read with the first page and not with the plugin.
+  const { Agent: PinnedAgent } = await import('undici');
+  return new PinnedAgent({ connect: { lookup: createPinnedLookup(addresses) } });
 }
 
 export const webFetchTool = defineTool({
@@ -290,7 +292,7 @@ async function fetchFollowRedirects(
     // validation) is untouched — only name resolution is overridden. When
     // there is nothing to pin (IP-literal host already vetted, or fail-open
     // resolution error where the real fetch fails identically), plain fetch.
-    const dispatcher = vettedAddrs && vettedAddrs.length > 0 ? createPinnedDispatcher(vettedAddrs) : null;
+    const dispatcher = vettedAddrs && vettedAddrs.length > 0 ? await createPinnedDispatcher(vettedAddrs) : null;
     const closeDispatcher = async (): Promise<void> => {
       if (dispatcher) {
         try { await dispatcher.close(); } catch { /* ignore */ }

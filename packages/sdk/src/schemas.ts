@@ -85,17 +85,22 @@ function toolList(value: unknown): unknown {
   return tools;
 }
 
+/** `ship it, deploy now`: a list a person wrote as text. */
+const textList = (value: unknown): unknown =>
+  typeof value === 'string' ? value.split(',').map((item) => item.trim()).filter(Boolean) : value;
+
 export const skillFrontmatterSchema = z.object({
   name: z.string().min(1).max(120).regex(/^[a-z0-9][a-z0-9-]*$/, 'name must be slug-like'),
   // 1024 is the Agent Skills limit; installers like `npx skills` ship skills written to it.
   description: z.string().min(1).max(1024),
-  triggers: z.array(z.string().min(1)).optional(),
+  triggers: z.preprocess(textList, z.array(z.string().min(1)).optional()),
   'allowed-tools': z.preprocess(toolList, z.array(z.string().min(1)).optional()),
   aliases: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, 'alias must be slug-like')).optional(),
   'disallowed-tools': z.array(z.string().min(1)).optional(),
   label: z.string().min(1).max(40).optional(),
-  version: z.string().optional(),
-  tags: z.array(z.string().min(1)).optional(),
+  // `version: 1.0` is a number in YAML.
+  version: z.preprocess((value) => (typeof value === 'number' ? String(value) : value), z.string().optional()),
+  tags: z.preprocess(textList, z.array(z.string().min(1)).optional()),
   /** Opt the skill into automatic recurring/one-shot execution. */
   schedule: skillScheduleSchema.optional(),
 });

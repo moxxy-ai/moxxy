@@ -56,4 +56,10 @@ export class FakeAgentProvider extends FakeProvider {
     this.stopped.push({ sessionId, workId });
     return this.running.delete(workId);
   }
+
+  /** What each command the scripted agent runs in the background has printed, by its id. */
+  readonly printed = new Map<string, string>();
+  async readBackgroundOutput(_sessionId: string, workId: string): Promise<string | null> {
+    return this.printed.get(workId) ?? null;
+  }
 }

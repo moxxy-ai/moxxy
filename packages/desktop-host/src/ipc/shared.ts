@@ -35,8 +35,10 @@ import type { SessionLike } from '@moxxy/sdk';
 // guards below) keep working after the class moved into the contract's shared
 // dispatch core. One class, referenced by both the host guards and `dispatch`.
 export { IpcError };
+export { waitForSessionState };
 
 import type { RunnerSupervisor } from '../runner-supervisor';
+import { waitForSessionState } from '../session-state';
 import type { RunnerPool } from '../runner-pool';
 import type { SessionDriver } from '../session-driver';
 import type { DeskStore } from '../desks';
@@ -310,31 +312,6 @@ export function resolveCtx(
     throw new IpcError('not-connected', 'not connected to a runner');
   }
   return { workspaceId, supervisor, session };
-}
-
-/**
- * Poll `session.getInfo()` until `predicate` holds or `timeoutMs` elapses.
- * Registry notifications update RemoteSession's local cache independently of
- * the mutation reply; this settles that mirror before a renderer follow-up
- * `session.info` fetch so the picker cannot visibly snap back. Mode activation
- * still uses the synchronous SDK facade, while provider activation has an
- * awaited RemoteSession command that also surfaces runner errors.
- */
-export async function waitForSessionState(
-  session: NonNullable<ReturnType<RunnerSupervisor['remote']>>,
-  predicate: (info: ReturnType<typeof session.getInfo>) => boolean,
-  timeoutMs = 1500,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      if (predicate(session.getInfo())) return;
-    } catch {
-      /* getInfo throws before attach — bail */
-      return;
-    }
-    await new Promise((r) => setTimeout(r, 40));
-  }
 }
 
 export function mustDriver(workspaceId: string): SessionDriver {

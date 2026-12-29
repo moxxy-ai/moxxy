@@ -18,6 +18,10 @@ export interface AcpAgentSpec {
    * that does not put the instructions of an MCP server in its prompt.
    */
   readonly rulesWithFirstMessage?: boolean;
+  /** The agent reaches the tools of an MCP server through its own `execute`, so the server's instructions say how and name the Moxxy skills. */
+  readonly toolsThroughExecute?: boolean;
+  /** The agent can leave commands running and never lists them, so its chat counts as in use as long as it runs. */
+  readonly hidesBackgroundWork?: boolean;
   /** A mode in which the agent delegates permissions to its ACP client. */
   readonly interactiveMode?: string;
   /** Moxxy tools the agent has its own of, so they are not lent over MCP; the person's Moxxy skills come as a `load_skill` of their own. */
@@ -46,6 +50,8 @@ export const OPENCODE_AGENT: AcpAgentSpec = {
     'load_skill', 'reload_skills', 'synthesize_skill', 'load_tool',
   ]),
   loginCommand: 'opencode auth login',
+  // opencode.ai/docs/tools: OpenCode 2 reaches MCP tools through its `execute`; only the server's instructions are in the prompt.
+  toolsThroughExecute: true,
   // opencode.ai/docs/skills: `.claude/skills` and `.agents/skills`, global and project.
   skillFolders: ['claude', 'agents'],
 };

@@ -4,8 +4,9 @@
  * connections expect? Checked with no account and no key, so it runs on CI:
  * each CLI starts in a home of its own, answers the handshake its connection
  * opens with, Codex's protocol kinds are compared with the fixture the
- * connection was written against, and OpenCode 1's HTTP API, which Moxxy reads
- * background subagents from, must be behind Moxxy's password and offer them.
+ * connection was written against, and what Moxxy hears of OpenCode's background
+ * work through must answer: OpenCode 1's HTTP API, behind Moxxy's password and
+ * with background subagents on, and Moxxy's plugin inside OpenCode 2.
  * No model is called.
  *
  *   pnpm build
@@ -23,7 +24,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkGoogleHandshake, codexKindsFromGenerated, diffKinds, newestFixture, npmInstallSpec, parseAgentArgs, renderReport, summarize, taskRunsInBackground } from './agent-checks.mjs';
-import { findTarget, gitState, isolatedEnv, runTarget, startRpc } from './agent-cli-env.mjs';
+import { findTarget, gitState, isolatedEnv, runTarget, startRpc, until } from './agent-cli-env.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = (pkg, file) => pathToFileURL(path.join(repoRoot, 'packages', pkg, 'dist', file)).href;
@@ -34,6 +35,7 @@ const { CLIENT_CAPABILITIES } = await import(dist('plugin-provider-acp', 'acp-se
 const { agentArguments } = await import(dist('plugin-provider-antigravity', 'connection.js'));
 const { OPENCODE_FREE_MODELS } = await import(dist('plugin-provider-acp', 'constants.js'));
 const { opencodeAcpLaunch, opencodeServesApiBesideAcp } = await import(dist('plugin-provider-acp', 'executable.js'));
+const { openCodeFeed } = await import(dist('plugin-provider-acp', 'opencode-feed.js'));
 
 const AGENTS = { claude: CLAUDE_CLI, codex: CODEX_CLI, opencode: OPENCODE_CLI, agy: ANTIGRAVITY_CLI };
 const root = mkdtempSync(path.join(tmpdir(), 'moxxy-agent-compat-'));
@@ -193,10 +195,11 @@ async function checkOpenCodeApi(api, home) {
 }
 
 async function checkOpenCode(target, env, home, version) {
-  // Started as Moxxy starts it: OpenCode 1 with its HTTP API on a port of Moxxy's, behind a password;
-  // OpenCode 2 with no port, which it refuses. Background subagents on.
+  // Started as Moxxy starts it: OpenCode 1 with its HTTP API on a port of Moxxy's, behind a password, and
+  // background subagents on; OpenCode 2, whose server takes no port, with Moxxy's plugin inside.
   const server = opencodeServesApiBesideAcp(version) ? { port: await freePort(), password: randomBytes(24).toString('base64url') } : undefined;
-  const launch = opencodeAcpLaunch({ ...(server ? { server } : {}), inherited: {} });
+  const plugged = server ? undefined : await openCodeFeed({ pluginHome: path.join(home, 'moxxy-plugin') });
+  const launch = opencodeAcpLaunch({ ...(server ? { server } : { plugin: plugged.plugin }), inherited: {} });
   const rpc = startRpc(target, launch.args, { env: { ...env, ...launch.env }, cwd: home });
   try {
     const init = await rpc.request('initialize', { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: CLIENT_CAPABILITIES });
@@ -204,13 +207,15 @@ async function checkOpenCode(target, env, home, version) {
     const session = await rpc.request('session/new', { cwd: home, mcpServers: [] });
     if (typeof session.sessionId !== 'string') throw new Error('session/new answered without a sessionId');
     record('opencode', 'ACP handshake', 'pass', `ACP ${ACP_PROTOCOL_VERSION}: initialize and session/new answered`);
-    // OpenCode 1 serves its HTTP API once it answered `initialize`; OpenCode 2 serves none beside ACP.
+    // OpenCode 1 serves its HTTP API once it answered `initialize`; OpenCode 2 loads its plugins with the first session.
     if (launch.api) await checkOpenCodeApi(launch.api, home);
-    else record('opencode', 'HTTP API', 'na', `OpenCode ${version} serves no HTTP API beside ACP, so Moxxy shows no background subagents`);
+    else if (await until(() => plugged.feed.connected, 20_000)) record('opencode', "Moxxy's plugin", 'pass', 'loaded, and reports to Moxxy');
+    else record('opencode', "Moxxy's plugin", 'fail', 'did not report within 20s: Moxxy would show no background work');
   } catch (error) {
     record('opencode', 'ACP handshake', 'fail', message(error));
   } finally {
     await rpc.close();
+    plugged?.close();
   }
 
   const listed = await runTarget(target, ['models'], { env, cwd: home });

@@ -75,6 +75,8 @@ export type AcpToolCallContent =
 /** A `tool_call` or `tool_call_update`: each update carries only what changed. */
 export interface AcpToolCall {
   readonly toolCallId: string;
+  /** The agent's own name of the tool, where it gives one beside the title (OpenCode 2). */
+  readonly name?: string;
   readonly title?: string;
   readonly kind?: AcpToolKind;
   readonly status?: AcpToolStatus;

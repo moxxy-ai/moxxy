@@ -116,6 +116,11 @@ export class ProviderRegistry {
     return this.active;
   }
 
+  /** Whether `client` is what the active provider runs on now. */
+  isActiveClient(client: LLMProvider): boolean {
+    return this.active !== null && this.instances.get(this.active) === client;
+  }
+
   /** A turn the active provider's agent started by itself (see `LLMProvider.onAgentTurn`). Returns the unsubscribe. */
   onAgentTurn(listener: (start: AgentTurnStart) => void): () => void {
     this.agentTurnListeners.add(listener);

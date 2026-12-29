@@ -23,6 +23,10 @@ ship() { # ship <png/ file> <repo path>
 # installers, favicon, Windows/Linux tray) and the macOS menu-bar template.
 ship moxxy-mark-512.png          apps/desktop/public/moxxy-mark.png
 ship moxxy-icon-1024.png         apps/desktop/public/logo.png
+# Linux menus and docks pick the app icon by size, up to 512.
+for n in 16 32 48 64 128 256 512; do
+  ship "moxxy-icon-$n.png" "apps/desktop/build/icons/${n}x${n}.png"
+done
 ship moxxy-mark-template-22.png  apps/desktop/public/trayTemplate.png
 ship moxxy-mark-template-44.png  apps/desktop/public/trayTemplate@2x.png
 # The blink: the menu bar's closed-eyes frame, and for the sidebar masthead the

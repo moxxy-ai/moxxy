@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { TurnContent } from './chatStore.js';
 import { createListenerSet } from './externalStore.js';
 import { connectionStore } from './useConnection.js';
 
@@ -12,6 +13,9 @@ import { connectionStore } from './useConnection.js';
  * session's composer and the chat view is shown, so the user reviews/edits it
  * and presses Send. Nothing reaches the model until the user sends — that
  * review step is the consent gate.
+ *
+ * Messages a chat did not take come back the same way ({@link
+ * ComposerDraftStore.giveBack}), so an unsent text is never lost.
  *
  * This is a hand-rolled module store (mirrors {@link ./askStore}) backing
  * React's `useSyncExternalStore`: a per-workspace pending draft plus a transient
@@ -31,9 +35,15 @@ export interface SendToSessionPayload {
   readonly submit?: boolean;
 }
 
+/** What waits to be put in a chat's field, for the person to review and send. */
+export interface ComposerDraft {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+}
+
 class ComposerDraftStore {
-  /** workspaceId -> text waiting to be drained into that composer. */
-  private drafts = new Map<string, string>();
+  /** workspaceId -> what waits to be drained into that composer. */
+  private drafts = new Map<string, ComposerDraft>();
   /** Transient "bring the chat view forward" request, consumed by the shell. */
   private wantChatView = false;
   private readonly listeners = createListenerSet();
@@ -44,25 +54,55 @@ class ComposerDraftStore {
    *  Always emits — even for an identical re-send — because the consumer clears
    *  its snapshot on drain, so the next identical prefill is still observed. */
   prefill(workspaceId: string, text: string): void {
-    this.drafts.set(workspaceId, text);
+    this.stage(workspaceId, { text, attachments: [] });
     this.wantChatView = true;
     this.listeners.emit();
   }
 
+  /** Stage messages the chat did not take, texts and files, for its composer. */
+  giveBack(workspaceId: string, turns: ReadonlyArray<Pick<TurnContent, 'prompt' | 'attachments'>>): void {
+    if (turns.length === 0) return;
+    this.stage(workspaceId, {
+      text: joinTexts(turns.map((turn) => turn.prompt)),
+      attachments: turns.flatMap((turn) => turn.attachments ?? []),
+    });
+    this.listeners.emit();
+  }
+
+  /** Behind what already waits, so neither replaces the other. */
+  private stage(workspaceId: string, draft: ComposerDraft): void {
+    const waiting = this.drafts.get(workspaceId);
+    this.drafts.set(
+      workspaceId,
+      waiting
+        ? { text: joinTexts([waiting.text, draft.text]), attachments: [...waiting.attachments, ...draft.attachments] }
+        : draft,
+    );
+  }
+
   /** Pending draft for a workspace, or null. PURE — safe as a
-   *  `useSyncExternalStore` snapshot getter (returns a primitive). */
-  peekDraft(workspaceId: string): string | null {
+   *  `useSyncExternalStore` snapshot getter (the same object until it changes). */
+  peekDraft(workspaceId: string): ComposerDraft | null {
     return this.drafts.get(workspaceId) ?? null;
   }
 
   /** Drain a workspace's pending draft (returns it, then clears). Emits so the
    *  snapshot returns to null — idempotent: a second call returns null. */
-  takeDraft(workspaceId: string): string | null {
-    const text = this.drafts.get(workspaceId) ?? null;
-    if (text == null) return null;
+  takeDraft(workspaceId: string): ComposerDraft | null {
+    const draft = this.drafts.get(workspaceId) ?? null;
+    if (!draft) return null;
     this.drafts.delete(workspaceId);
     this.listeners.emit();
-    return text;
+    return draft;
+  }
+
+  /** Drain the pending drafts of every workspace. */
+  takeAll(): ReadonlyArray<readonly [workspaceId: string, draft: ComposerDraft]> {
+    const all = [...this.drafts];
+    if (all.length === 0) return all;
+    this.drafts.clear();
+    this.listeners.emit();
+    return all;
   }
 
   /** Forget any pending draft for a removed workspace. Called from the
@@ -83,6 +123,11 @@ class ComposerDraftStore {
     this.wantChatView = false;
     this.listeners.emit();
   }
+}
+
+/** Texts one after another, each its own paragraph. */
+export function joinTexts(texts: ReadonlyArray<string>): string {
+  return texts.map((text) => text.trimEnd()).filter(Boolean).join('\n\n');
 }
 
 export const composerDraftStore = new ComposerDraftStore();
@@ -111,7 +156,7 @@ export function sendToSession(payload: SendToSessionPayload): boolean {
 
 /** The pending composer prefill for `workspaceId` (null when none). The Composer
  *  subscribes to this and drains it via {@link composerDraftStore.takeDraft}. */
-export function usePendingComposerDraft(workspaceId: string | null): string | null {
+export function usePendingComposerDraft(workspaceId: string | null): ComposerDraft | null {
   return useSyncExternalStore(composerDraftStore.subscribe, () =>
     workspaceId ? composerDraftStore.peekDraft(workspaceId) : null,
   );

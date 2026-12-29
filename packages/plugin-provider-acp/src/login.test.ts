@@ -126,22 +126,53 @@ describe('signing OpenCode in to a model provider', () => {
 describe('how the person OpenCode runs', () => {
   it('reads an agent rules in the conversation folder, where project config applies', async () => {
     const agent = { name: 'build', mode: 'primary', permission: [{ permission: '*', action: 'allow', pattern: '*' }, { permission: 'bash', pattern: 'git push *', action: 'deny' }] };
-    answer({ 'debug agent build': ok(JSON.stringify(agent, null, 2)) });
+    answer({ 'debug agent build': ok(JSON.stringify(agent, null, 2)), 'debug agents': { code: 1, stdout: '', stderr: 'opencode debug' } });
 
-    const rules = await readOpenCodeRules('opencode')({ cwd: '/work/app', agent: 'build' });
+    const rules = await readOpenCodeRules('opencode')({ cwd: '/work/app', agents: ['build'] });
 
-    expect(rules).toEqual([
-      { permission: '*', pattern: '*', action: 'allow' },
-      { permission: 'bash', pattern: 'git push *', action: 'deny' },
-    ]);
-    expect(calls[0]).toMatchObject({ args: ['debug', 'agent', 'build'], cwd: '/work/app' });
+    expect(rules).toEqual(
+      new Map([
+        [
+          'build',
+          [
+            { permission: '*', pattern: '*', action: 'allow' },
+            { permission: 'bash', pattern: 'git push *', action: 'deny' },
+          ],
+        ],
+      ]),
+    );
+    expect(calls).toContainEqual(expect.objectContaining({ args: ['debug', 'agent', 'build'], cwd: '/work/app' }));
+  });
+
+  // OpenCode 2 has no `debug agent <name>`: `debug agents` prints every agent, its rules in other words (checked with 2.6.7).
+  it('reads the rules of every agent from OpenCode 2, a command by the name the rest of Moxxy uses', async () => {
+    const agents = [
+      { id: 'build', mode: 'primary', permissions: [{ action: '*', resource: '*', effect: 'allow' }, { action: 'shell', resource: 'git push *', effect: 'deny' }] },
+      { id: 'general', mode: 'subagent', permissions: [{ action: 'read', resource: '*.env', effect: 'ask' }, { action: 'read', resource: '*', effect: 'later' }] },
+    ];
+    answer({ 'debug agent build': { code: 1, stdout: '', stderr: 'Unknown subcommand "agent" for "opencode debug"' }, 'debug agents': ok(JSON.stringify(agents, null, 2)) });
+
+    const rules = await readOpenCodeRules('opencode')({ cwd: '/work/app', agents: ['build'] });
+
+    expect(rules).toEqual(
+      new Map([
+        [
+          'build',
+          [
+            { permission: '*', pattern: '*', action: 'allow' },
+            { permission: 'bash', pattern: 'git push *', action: 'deny' },
+          ],
+        ],
+        ['general', [{ permission: 'read', pattern: '*.env', action: 'ask' }]],
+      ]),
+    );
+    expect(calls).toContainEqual(expect.objectContaining({ args: ['debug', 'agents'], cwd: '/work/app' }));
   });
 
   it('cannot say when OpenCode fails or prints something else', async () => {
-    answer({ 'debug agent build': { code: 1, stdout: '', stderr: 'Error: Configuration is invalid' }, 'debug agent plan': ok('not json') });
+    answer({ 'debug agent build': { code: 1, stdout: '', stderr: 'Error: Configuration is invalid' }, 'debug agent plan': ok('not json'), 'debug agents': ok('not json') });
 
-    expect(await readOpenCodeRules('opencode')({ cwd: '/w', agent: 'build' })).toBeUndefined();
-    expect(await readOpenCodeRules('opencode')({ cwd: '/w', agent: 'plan' })).toBeUndefined();
+    expect(await readOpenCodeRules('opencode')({ cwd: '/w', agents: ['build', 'plan'] })).toEqual(new Map());
   });
 });
 

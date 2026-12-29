@@ -324,10 +324,10 @@ export async function applyInitConfig(
 }
 
 /**
- * The persisted active model — the default provider's `model` item option
- * (`plugins.provider.items.<default>.model`). The user-level equivalent of the
- * old `preferences.model`; used by the TUI as the effective model when no
- * `--model` flag is passed. Returns undefined when unset.
+ * The model saved for the default provider of this file
+ * (`plugins.provider.items.<default>.model`), or undefined when unset. Not what
+ * a session runs on: that may be another provider, and the session picks the
+ * model for it.
  */
 export async function loadActiveModel(opts: UserConfigOptions = {}): Promise<string | undefined> {
   return (await loadModelDefaults(opts)).model ?? undefined;

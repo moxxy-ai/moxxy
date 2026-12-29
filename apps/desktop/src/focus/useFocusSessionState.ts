@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { api, chatStore } from '@moxxy/client-core';
+import { useCallback, useEffect, useState } from 'react';
+import { api, switchAutoApprove, useAutoApprove } from '@moxxy/client-core';
 import type { SkillInfo } from '@moxxy/sdk';
 import type { CommandInfo } from '@/chat/command-palette/types';
 import { DEFAULT_MODE } from '@/chat/modes/mode-meta';
@@ -21,13 +21,12 @@ export interface FocusSessionState {
 
 interface SessionTurnInfo {
   readonly mode: string | null;
-  readonly autoApprove: boolean | undefined;
   readonly modes: ReadonlyArray<string>;
   readonly skills: ReadonlyArray<SkillInfo>;
   readonly commands: ReadonlyArray<CommandInfo>;
 }
 
-const UNKNOWN: SessionTurnInfo = { mode: null, autoApprove: undefined, modes: [], skills: [], commands: [] };
+const UNKNOWN: SessionTurnInfo = { mode: null, modes: [], skills: [], commands: [] };
 
 /**
  * What the next turn will do, read from the session itself so the focus
@@ -36,11 +35,7 @@ const UNKNOWN: SessionTurnInfo = { mode: null, autoApprove: undefined, modes: []
  */
 export function useFocusSessionState(workspaceId: string | null): FocusSessionState {
   const [info, setInfo] = useState<SessionTurnInfo>(UNKNOWN);
-  // A runner without the shared switch reports no auto-approve; the host's
-  // push, mirrored into the chat store, is the state there.
-  const pushedAutoApprove = useSyncExternalStore(chatStore.subscribe, () =>
-    workspaceId ? chatStore.getAutoApprove(workspaceId) : false,
-  );
+  const autoApprove = useAutoApprove(workspaceId) === true;
 
   useEffect(() => {
     setInfo(UNKNOWN);
@@ -53,7 +48,6 @@ export function useFocusSessionState(workspaceId: string | null): FocusSessionSt
           if (cancelled || !raw) return;
           setInfo({
             mode: raw.activeMode ?? null,
-            autoApprove: raw.autoApprove,
             modes: raw.modes ?? [],
             skills: raw.skills ?? [],
             commands: raw.commands ?? [],
@@ -66,11 +60,9 @@ export function useFocusSessionState(workspaceId: string | null): FocusSessionSt
     };
     read();
     const offInfo = api().subscribe('session.info.changed', onPush);
-    const offAutoApprove = api().subscribe('session.autoApprove.changed', onPush);
     return () => {
       cancelled = true;
       offInfo();
-      offAutoApprove();
     };
   }, [workspaceId]);
 
@@ -87,12 +79,7 @@ export function useFocusSessionState(workspaceId: string | null): FocusSessionSt
 
   const setAutoApprove = useCallback(
     (enabled: boolean): void => {
-      if (!workspaceId) return;
-      setInfo((current) => ({ ...current, autoApprove: enabled }));
-      chatStore.setAutoApprove(workspaceId, enabled);
-      void api()
-        .invoke('session.setAutoApprove', { workspaceId, enabled })
-        .catch(() => undefined);
+      if (workspaceId) void switchAutoApprove(workspaceId, enabled);
     },
     [workspaceId],
   );
@@ -101,7 +88,7 @@ export function useFocusSessionState(workspaceId: string | null): FocusSessionSt
 
   return {
     mode: info.mode,
-    autoApprove: info.autoApprove ?? pushedAutoApprove,
+    autoApprove,
     modes: info.modes,
     skills: info.skills,
     commands: info.commands,

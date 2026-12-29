@@ -1,5 +1,11 @@
 # @moxxy/desktop-ui
 
+## 0.3.5
+
+### Patch Changes
+
+- a7af989: Unsent text and files stay with their chat, in the main window and in the Mini Chat. A message waiting in the queue can be edited together with its files.
+
 ## 0.3.4
 
 ### Patch Changes

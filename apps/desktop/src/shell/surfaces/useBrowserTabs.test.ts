@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { __setApiOverride } from '@moxxy/client-core';
 import { HOME_URL, normalizeAddress, useBrowserTabs } from './useBrowserTabs.js';
-import { askBrowserFor } from './browser-link-requests.js';
+import { askBrowserFor, askBrowserForAgent } from './browser-requests.js';
 
 /**
  * The address bar accepts what people actually type. Getting this wrong is
@@ -83,6 +83,16 @@ describe('a chat link opened in the Moxxy browser', () => {
     const { result } = renderHook(() => useBrowserTabs());
 
     expect(result.current.panes.map((p) => p.initialUrl)).toEqual(['https://first.example']);
+  });
+
+  it('starts the pane at the tab an agent asked for, and answers for that request when the tab is there', () => {
+    installApi();
+    askBrowserForAgent({ requestId: 'open1', url: 'https://agent.example' });
+    const { result } = renderHook(() => useBrowserTabs());
+    expect(result.current.panes).toEqual([{ key: 'agent-open1', initialUrl: 'https://agent.example', requestId: 'open1' }]);
+
+    act(() => askBrowserForAgent({ requestId: 'open2', url: 'https://second.example' }));
+    expect(result.current.panes.map((p) => p.requestId)).toEqual(['open1', 'open2']);
   });
 
   it('starts at the home page when no link is waiting', () => {

@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { MOXXY_PCM16_24KHZ_MIME } from '@moxxy/sdk';
+import { assertDefined, MOXXY_PCM16_24KHZ_MIME, type AppContext } from '@moxxy/sdk';
 import type { ensureModelFiles } from '@moxxy/model-fetch';
 
 import {
@@ -275,6 +275,13 @@ describe('buildLocalSttPlugin', () => {
   it('createClient() rejects an unknown model in config at construction', () => {
     const plugin = buildLocalSttPlugin();
     expect(() => plugin.transcribers![0]!.createClient({ model: 'bad-id' })).toThrow();
+  });
+
+  it('does not keep a chat in use: whoever waits for a transcript does', () => {
+    const { hooks } = buildLocalSttPlugin();
+    assertDefined(hooks, 'the plugin has hooks');
+    assertDefined(hooks.onIdleCheck, 'the plugin says whether it is in use');
+    expect(hooks.onIdleCheck({} as AppContext)).toBeUndefined();
   });
 
   it('exposes an onShutdown hook', () => {

@@ -10,7 +10,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { deleteSkill, listSkills, readSkill, writeSkill } from './skills';
@@ -138,6 +138,15 @@ describe('skills', () => {
       expect(list[0]?.problem).toBeUndefined();
     });
 
+    it.skipIf(process.platform === 'win32')('lists a skill file that is a link, as the agent loads it', async () => {
+      const elsewhere = path.join(tmpHome, 'elsewhere.md');
+      writeFileSync(elsewhere, '---\nname: elsewhere\ndescription: d\n---\nbody');
+      mkdirSync(skillsRoot(), { recursive: true });
+      symlinkSync(elsewhere, path.join(skillsRoot(), 'elsewhere.md'));
+
+      expect((await listSkills()).map((skill) => skill.name)).toContain('elsewhere.md');
+    });
+
     it('marks a skill the agent cannot load and says why', async () => {
       writeFolderSkill('broken', 'description: No name here.');
       await writeSkill('Bad Name.md', '---\nname: Bad Name\ndescription: x\n---\n');
@@ -209,6 +218,34 @@ describe('skills', () => {
     expect(await readSkill('ws-agents/SKILL.md', { source: 'agents', workspaceCwd: ws })).toContain('body ws-agents');
     await expect(readSkill('../own.md', { workspaceCwd: ws })).rejects.toThrow(/invalid/);
   });
+  it("says why a workspace skill is not loaded when it is a link out of the workspace, and shows nothing of its text", async () => {
+    const put = (dir: string, name: string) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: d ${name}\n---\nbody`);
+    };
+    const ws = path.join(tmpHome, 'project');
+    put(path.join(ws, '.moxxy', 'skills', 'own'), 'own');
+    put(path.join(ws, 'team', 'near'), 'near');
+    put(path.join(tmpHome, 'private', 'mine'), 'mine');
+    symlinkSync(path.join(ws, 'team', 'near'), path.join(ws, '.moxxy', 'skills', 'near'), 'junction');
+    symlinkSync(path.join(tmpHome, 'private', 'mine'), path.join(ws, '.moxxy', 'skills', 'out'), 'junction');
+    mkdirSync(path.join(ws, '.agents'), { recursive: true });
+    symlinkSync(path.join(tmpHome, 'private'), path.join(ws, '.agents', 'skills'), 'junction');
+    await writeSkill('home.md', '---\nname: home\ndescription: d home\n---\n');
+    put(path.join(tmpHome, 'dotfiles', 'linked'), 'linked');
+    symlinkSync(path.join(tmpHome, 'dotfiles', 'linked'), path.join(tmpHome, '.moxxy', 'skills', 'linked'), 'junction');
+    const problem = expect.stringContaining('outside the workspace');
+
+    expect(await listSkills({ workspaceCwd: ws })).toEqual([
+      { name: 'near/SKILL.md', editable: false, scope: 'workspace', description: 'd near' },
+      { name: 'out/SKILL.md', editable: false, scope: 'workspace', problem },
+      { name: 'own/SKILL.md', editable: false, scope: 'workspace', description: 'd own' },
+      { name: 'mine/SKILL.md', editable: false, scope: 'workspace', source: 'agents', problem },
+      { name: 'home.md', editable: true, description: 'd home' },
+      { name: 'linked/SKILL.md', editable: true, description: 'd linked' },
+    ]);
+  });
+
   describe('a skill saved in more than one folder', () => {
     const put = (dir: string, folder: string, name: string, description = `in ${dir}`) => {
       mkdirSync(path.join(dir, folder), { recursive: true });

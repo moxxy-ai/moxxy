@@ -343,9 +343,14 @@ matches, and gets that skill's instructions. With many skills the description
 lists as many as fit and the agent can ask for the full list. Reading a skill
 never asks you for permission.
 
+A newer OpenCode 2 lists them among its own skills, as `moxxy:<name>`, and opens
+them with its own `skill` tool. For that a skill's name is made of small letters,
+digits and single hyphens (`monthly-invoices`); one named otherwise is opened
+through `load_skill`.
+
 - Moxxy's own built-in skills stay out: the agent has its own. The skill of a
   Moxxy feature whose tools the agent is lent comes along (Moxxy Browser,
-  Computer Use).
+  Computer Use), also when the agent has a skill of that name itself.
 - When the agent has a skill of the same name itself, Moxxy leaves yours out
   and the agent uses its own.
 - A skill saved during the conversation reaches the agent at its next message,
@@ -380,7 +385,7 @@ with the task, the tools the helper ran, its answer and the tokens it used.
 |---|---|
 | Claude | its `Agent` tool (`Task` on older Claude Code), the helper's tool calls and its answer |
 | Codex | a subagent working in a thread of its own: its tool calls, its answer and its tokens |
-| OpenCode | its `task` tool and the helper's answer; OpenCode does not report the helper's own tool calls, so the row does not count them |
+| OpenCode | its `task` tool (`subagent` in OpenCode 2), the helper's tool calls and its answer |
 
 A helper still working when its turn ends shows "in the background" on its row.
 What it does after that, up to its answer, shows in a row of its own at the
@@ -399,11 +404,18 @@ opens the same "Agent continued" turn to show it, for example "check later
 finished in the background" with the helper's tool calls and answer, or "A
 command Codex left running finished" with the command's output. Codex is sent
 nothing, and reads that output itself when you write next. If you write
-first, it shows at the top of your turn. OpenCode waits for its helpers and
-commands before it ends its turn, so nothing of its work comes later.
+first, it shows at the top of your turn.
+
+OpenCode goes on by itself like Claude: when a helper it left in the
+background finishes, or in OpenCode 2 also a command, Moxxy opens the "Agent
+continued" turn and shows what OpenCode says about the result.
 
 Telegram, Discord and Slack show such a turn too:
 "agent continued: …", the helper's answer, then what the agent said.
+
+In the desktop, the Agents pane shows the work while it runs: a helper's steps
+as it takes them, and what a command, such as a dev server or a build, prints.
+Stop there ends one helper or one command.
 
 Moxxy's rules (`~/.moxxy/permissions.json` and plugins that refuse calls) apply
 to a helper's commands between turns too. A command no rule settles is not

@@ -28,6 +28,7 @@
     "@moxxy/config": "workspace:*",
     "@types/node": "catalog:",
     "dependency-cruiser": "^18.9.1",
+    "esbuild": "catalog:",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "tsx": "catalog:",

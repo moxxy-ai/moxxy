@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { __setApiOverride, chatStore } from '@moxxy/client-core';
 import type { MoxxyEvent } from '@moxxy/sdk';
@@ -134,6 +134,80 @@ describe('Telemetry model name', () => {
     render(<Telemetry workspaceId="ws-old" info={info} selectedModel={null} disabled={false} onPick={() => {}} />);
     expect(screen.getByTestId('instrument-telemetry')).toHaveTextContent('codex-agent');
     __setApiOverride(null);
+  });
+});
+
+describe('Telemetry while a switch waits', () => {
+  const info = {
+    sessionId: 's1',
+    providers: [
+      { name: 'openai', models: [{ id: 'gpt-6-luna' }] },
+      { name: 'claude-code', agentName: 'Claude', models: [{ id: 'claude-haiku-5-5' }] },
+    ],
+    modes: [], activeProvider: 'openai', activeMode: null, activeModeBadge: null,
+  };
+
+  it('keeps the model the chat runs on and says whom Moxxy is checking', () => {
+    __setApiOverride({ invoke: vi.fn(async () => {}), subscribe: () => () => {} } as unknown as MoxxyApi);
+    render(
+      <Telemetry workspaceId="ws-wait" info={info} selectedModel="gpt-6-luna" awaitedProvider="claude-code" disabled={false} onPick={() => {}} />,
+    );
+    const cell = screen.getByTestId('instrument-telemetry');
+    expect(cell).toHaveTextContent('gpt-6-luna');
+    expect(cell).toHaveTextContent('Checking Claude…');
+    expect(cell).toHaveAccessibleName(/model gpt-6-luna, checking Claude/i);
+  });
+
+  it('says nothing about it the rest of the time', () => {
+    __setApiOverride({ invoke: vi.fn(async () => {}), subscribe: () => () => {} } as unknown as MoxxyApi);
+    render(<Telemetry workspaceId="ws-idle" info={info} selectedModel="gpt-6-luna" disabled={false} onPick={() => {}} />);
+    expect(screen.getByTestId('instrument-telemetry')).not.toHaveTextContent('Checking');
+  });
+});
+
+describe("Telemetry while the chat's own agent has not answered", () => {
+  const info = {
+    sessionId: 's1',
+    providers: [{ name: 'claude-code', agentName: 'Claude', models: [{ id: 'claude-haiku-5-5' }] }],
+    modes: [], activeProvider: 'claude-code', activeMode: null, activeModeBadge: null,
+  };
+
+  afterEach(() => {
+    __setApiOverride(null);
+  });
+
+  function renderWaiting(ownAgentAnswer: 'checking' | 'silent') {
+    const invoke = async (command: string) => (command === 'session.info' ? info : []);
+    __setApiOverride({ invoke, subscribe: () => () => {} } as unknown as MoxxyApi);
+    const { container } = render(
+      <Telemetry workspaceId="ws-own" info={info} selectedModel="claude-haiku-5-5" ownAgentAnswer={ownAgentAnswer} disabled={false} onPick={() => {}} />,
+    );
+    return { cell: screen.getByTestId('instrument-telemetry'), wait: () => container.querySelector('[data-cell="wait"]') };
+  }
+
+  it('says that it is being checked and that a message waits for it', () => {
+    const { cell, wait } = renderWaiting('checking');
+
+    expect(cell).toHaveTextContent('Checking Claude…');
+    expect(cell).toHaveAccessibleName(/checking Claude/i);
+    expect(wait()).toHaveAttribute('data-tip', 'Checking whether Claude is signed in. A message you send now waits for the answer.');
+    expect(wait()?.querySelector('.wait-ring')).not.toBeNull();
+  });
+
+  it('says that there is no answer, without a loader, and still opens the models to pick another', () => {
+    const { cell, wait } = renderWaiting('silent');
+
+    expect(cell).toHaveTextContent('No answer from Claude');
+    expect(cell).toHaveAccessibleName(/no answer from Claude/i);
+    expect(wait()).toHaveAttribute('data-tip', 'Claude has not said yet whether it is signed in. You can pick another model meanwhile.');
+    expect(wait()?.querySelector('.wait-ring')).toBeNull();
+
+    fireEvent.click(cell);
+
+    const own = screen.getByRole('option', { name: /claude-code/ });
+    expect(own).toHaveTextContent('no answer');
+    expect(own).toBeEnabled();
+    expect(screen.queryByTitle('Active provider')).toBeNull();
   });
 });
 

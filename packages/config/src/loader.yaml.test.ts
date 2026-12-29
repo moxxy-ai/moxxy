@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -134,6 +134,58 @@ channels:
     const result = await loadConfig({ cwd: tmp, skipUser: true });
     expect(result.config.plugins?.embedder?.items?.openai?.model).toBe('text-embedding-3-small');
     expect(result.config.plugins?.embedder?.default).toBeUndefined();
+  });
+
+  describe('skill folders', () => {
+    const put = async (file: string, text: string) => {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, text);
+    };
+    const load = async (cwd: string) => {
+      const warnings: string[] = [];
+      const { config } = await loadConfig({ cwd, warn: (message) => warnings.push(message) });
+      return { skills: config.skills, warnings };
+    };
+    let repo: string;
+
+    beforeEach(async () => {
+      vi.stubEnv('HOME', path.join(tmp, 'home'));
+      vi.stubEnv('USERPROFILE', path.join(tmp, 'home'));
+      vi.stubEnv('MOXXY_HOME', path.join(tmp, 'home', '.moxxy'));
+      repo = path.join(tmp, 'home', 'repo');
+      await fs.mkdir(path.join(repo, '.git'), { recursive: true });
+      await fs.mkdir(path.join(repo, 'team'), { recursive: true });
+      await fs.mkdir(path.join(tmp, 'home', 'private'), { recursive: true });
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('of a project are the ones inside it, and the person hears about the rest', async () => {
+      await fs.symlink(path.join(tmp, 'home', 'private'), path.join(repo, 'linked'), 'junction');
+      await put(
+        path.join(repo, 'moxxy.config.yaml'),
+        ['skills:', '  extraDirs:', '    - ./team', '    - ./later', '    - ../private', '    - ~/private', '    - ./linked', '    - ./linked/new', '  projectDir: ./linked/new', '  userDir: ../private', '  includeHomeFolders: true', ''].join('\n'),
+      );
+
+      const { skills, warnings } = await load(repo);
+
+      expect(skills).toEqual({ extraDirs: ['./team', './later'], includeHomeFolders: true });
+      expect(warnings).toHaveLength(6);
+      expect(warnings[0]).toContain('../private');
+      expect(warnings[0]).toContain(path.join(tmp, 'home', '.moxxy', 'config.yaml'));
+    });
+
+    it("of the person's own settings can be anywhere", async () => {
+      await put(path.join(tmp, 'home', '.moxxy', 'config.yaml'), 'skills:\n  extraDirs: [~/private]\n  projectDir: /elsewhere\n');
+      await put(path.join(repo, 'moxxy.config.yaml'), 'skills:\n  extraDirs: [./team]\n');
+
+      expect(await load(repo)).toEqual({ skills: { extraDirs: ['~/private', './team'], projectDir: '/elsewhere' }, warnings: [] });
+    });
+
+    it('can be anywhere for a settings file the person keeps in the home folder', async () => {
+      await put(path.join(tmp, 'home', 'moxxy.config.yaml'), 'skills:\n  extraDirs: [~/private]\n');
+
+      expect(await load(repo)).toEqual({ skills: { extraDirs: ['~/private'] }, warnings: [] });
+    });
   });
 
   it('YAML at project level is overridden by .ts at same level (loader precedence)', async () => {

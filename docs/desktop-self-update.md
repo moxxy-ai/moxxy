@@ -152,7 +152,9 @@ plan** — the version the update ends at, the route and the steps in order:
 #### Setup after the restart (before the first runner)
 
 A packaged app prepares itself in `prepareInstalledApp`
-(`packages/desktop-host/src/startup-setup/`) before any runner is spawned:
+(`packages/desktop-host/src/startup-setup/`) before any runner is spawned. It
+runs beside the window (`apps/desktop/electron/main/launch.ts`), which asks for
+its state when it loads, so a step that began earlier still shows:
 
 | Step | What it does | Shown as |
 |---|---|---|
@@ -164,6 +166,18 @@ A packaged app prepares itself in `prepareInstalledApp`
   it was done for (app version + seed fingerprints) and the components version
   it tried. An ordinary launch matches the stamp and shows nothing; the seed
   check still runs and takes a few milliseconds when nothing changed.
+- A setup the person cuts short by closing the app goes on where it stopped.
+  `extensions` notes each package once it is in place
+  (`~/.moxxy/plugins/.moxxy-seed-progress.jsonl`, removed at the end), so the
+  next launch copies only the rest, and the backups of both launches are kept.
+  A package that has another version by then, because the person updated it from
+  npm in between, is judged as on any launch: a newer one stays, an older one is
+  replaced.
+  `connections` starts its package again.
+- `connections` checks the whole package before the copy, after it, before the
+  swap and after it. A file that has not changed is read once (`FileDigests`):
+  the later checks compare its size, its times and its place on the disk, so an
+  antivirus goes through each file once.
 - `connections` runs before `components`, so npm is never asked for a package
   the installer is about to put in place.
 - The app-managed packages install without a question. The previous copy is

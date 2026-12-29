@@ -9,9 +9,10 @@ import type { QueuedMessage } from '../session/use-turn-runner.js';
  * chrome rather than message content.
  *
  *   ──────────────────────────────────────────────────────────────────
- *   ▲ next: triage the failed CI run · +2 more · ⌃t send · ⌃b drop
+ *   ↑ next: triage the failed CI run · +2 more · ↑ edit · ⌃t send · ⌃b drop
  *
- * Users can review the full backlog via the `/queue` slash command.
+ * While a message is edited in the input box, the strip says which one and how
+ * the edit ends. Users can review the full backlog via the `/queue` slash command.
  */
 
 const PREVIEW_MAX = 60;
@@ -21,28 +22,34 @@ function oneLinePreview(s: string): string {
   return flat.length <= PREVIEW_MAX ? flat : flat.slice(0, PREVIEW_MAX) + '…';
 }
 
+/** What the strip says: the part that gives way on a narrow terminal, and the part that stays. */
+function stripText({ messages, priority, editing }: QueueViewProps): { about: string; keys: string } | null {
+  const waiting = priority ? [priority, ...messages] : messages;
+  const [first] = waiting;
+  if (!first) return null;
+  if (editing) {
+    const several = waiting.length > 1;
+    return {
+      about: several ? `editing ${waiting.indexOf(editing) + 1} of ${waiting.length}` : 'editing the queued message',
+      keys: ` · Enter save · Esc cancel${several ? ' · ↑ next message' : ''}`,
+    };
+  }
+  return {
+    about: `${priority ? 'next' : 'queued'}: ${oneLinePreview(first.text)}`,
+    keys: `${waiting.length > 1 ? ` · +${waiting.length - 1} more` : ''} · ↑ edit · ⌃t send · ⌃b drop`,
+  };
+}
+
 export interface QueueViewProps {
   readonly messages: ReadonlyArray<QueuedMessage>;
   readonly priority: QueuedMessage | null;
+  /** The one of them that is open in the input box. */
+  readonly editing: QueuedMessage | null;
 }
 
-export const QueueView: React.FC<QueueViewProps> = ({ messages, priority }) => {
-  if (!priority && messages.length === 0) return null;
-
-  let headLabel: string;
-  let headText: string;
-  let restCount: number;
-  if (priority) {
-    headLabel = 'next';
-    headText = priority.text;
-    restCount = messages.length;
-  } else {
-    headLabel = 'queued';
-    headText = messages[0]!.text;
-    restCount = messages.length - 1;
-  }
-
-  const restPart = restCount > 0 ? ` · +${restCount} more` : '';
+export const QueueView: React.FC<QueueViewProps> = (props) => {
+  const text = stripText(props);
+  if (!text) return null;
 
   return (
     <Box
@@ -55,10 +62,13 @@ export const QueueView: React.FC<QueueViewProps> = ({ messages, priority }) => {
       borderDimColor
     >
       <Box>
-        <Text color="blackBright" dimColor>{Glyphs.contextUp} </Text>
-        <Text dimColor>
-          {headLabel}: {oneLinePreview(headText)}{restPart} · ⌃t send · ⌃b drop
-        </Text>
+        <Box flexShrink={0}>
+          <Text color="blackBright" dimColor>{Glyphs.contextUp} </Text>
+        </Box>
+        <Text dimColor wrap="truncate-end">{text.about}</Text>
+        <Box flexShrink={0}>
+          <Text dimColor>{text.keys}</Text>
+        </Box>
       </Box>
     </Box>
   );

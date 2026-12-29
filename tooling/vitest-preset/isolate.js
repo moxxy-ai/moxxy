@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterAll } from 'vitest';
 
 // Runs before every test file. Tests exercise code that reads and writes
 // ~/.moxxy and the OS keychain; without this they would do it to the
@@ -18,4 +19,12 @@ process.env.USERPROFILE = home;
 delete process.env.MOXXY_HOME;
 process.env.MOXXY_NO_KEYCHAIN = '1';
 
-process.on('exit', () => rmSync(home, { recursive: true, force: true }));
+// Not at the worker's exit: vitest ends it with a signal, and nothing runs then.
+// This hook is the first one set, so it runs after those of the test file.
+afterAll(() => {
+  try {
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // Held by a process the test started (Windows): not a failure of the test.
+  }
+});

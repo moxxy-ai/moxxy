@@ -5,17 +5,7 @@ import { spawn } from 'node:child_process';
 import {
   looksLikeMoxxyRunner,
   readSocketHolderPid,
-  shouldShowFirstRunWelcome,
 } from './run-tui.js';
-
-describe('first-run welcome', () => {
-  it('shows only before the first meaningful run', () => {
-    expect(shouldShowFirstRunWelcome([], false)).toBe(true);
-    expect(shouldShowFirstRunWelcome([{ eventCount: 0 }], false)).toBe(true);
-    expect(shouldShowFirstRunWelcome([{ eventCount: 1 }], false)).toBe(false);
-    expect(shouldShowFirstRunWelcome([], true)).toBe(false);
-  });
-});
 
 describe('looksLikeMoxxyRunner (kill guard)', () => {
   it('refuses non-positive / non-integer PIDs', async () => {

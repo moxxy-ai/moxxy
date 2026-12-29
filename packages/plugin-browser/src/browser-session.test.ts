@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PassThrough } from 'node:stream';
 import { asSessionId, asToolCallId, asTurnId, assertDefined } from '@moxxy/sdk';
-import type { ToolContext } from '@moxxy/sdk';
+import type { AppContext, ToolContext } from '@moxxy/sdk';
+import { browserPlugin } from './index.js';
 import {
   browserSidecarCall,
   buildBrowserSessionTool,
@@ -103,6 +104,21 @@ describe('browser_session tool (sidecar protocol)', () => {
     } finally {
       await closeBrowserSidecar();
     }
+  });
+
+  it('a chat is in use while its browser runs', async () => {
+    const { spawn } = makeFakeSpawn(() => 'https://example.com');
+    const { onIdleCheck } = browserPlugin.hooks ?? {};
+    assertDefined(onIdleCheck, 'the plugin says whether it is in use');
+    const inUse = () => onIdleCheck({} as AppContext);
+    expect(inUse()).toBeUndefined();
+    try {
+      await browserSidecarCall('url', {}, { sidecarPath: '/fake.js', spawnFn: spawn });
+      expect(inUse()).toBe('a browser session is open');
+    } finally {
+      await closeBrowserSidecar();
+    }
+    expect(inUse()).toBeUndefined();
   });
 
   it('carries the real caller turn so legacy reads end a previous diagnostic recording', async () => {

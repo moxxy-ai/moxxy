@@ -66,8 +66,8 @@ describe('SessionPersistence one-time setup (no per-flush open/close)', () => {
     detach();
     await persistence.flush();
 
-    // Exactly one open (the initial ensureLogFile) — not one per flush.
-    expect(openSpy).toHaveBeenCalledTimes(1);
+    // Exactly one open for writing (the initial ensureLogFile) — not one per flush.
+    expect(openSpy.mock.calls.filter(([, flags]) => flags !== 'r')).toHaveLength(1);
 
     // Sidecar still written correctly.
     const raw = await fs.readFile(path.join(dir, `${id}.json`), 'utf8');

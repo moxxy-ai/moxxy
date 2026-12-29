@@ -182,6 +182,8 @@ export function buildUsageStatsPlugin(opts: BuildUsageStatsPluginOptions = {}): 
           // best-effort trade-off as the token fold above.
         }
       },
+      // Counted from the conversation as the process ends: nothing goes on before that.
+      onIdleCheck: () => undefined,
     },
   });
 }

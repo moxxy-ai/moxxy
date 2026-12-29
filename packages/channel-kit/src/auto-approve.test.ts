@@ -39,6 +39,27 @@ describe('a channel bot\'s /auto-approve switch', () => {
     expect(autoApprove.enabled).toBe(false);
   });
 
+  it('keeps a flag of its own on a runner that reports the state but cannot switch it', async () => {
+    const readOnly = { getInfo: () => ({ autoApprove: false }) } as unknown as ClientSession;
+    const autoApprove = new AutoApproveSwitch(() => readOnly);
+
+    expect(await autoApprove.toggle()).toBe(true);
+    expect(autoApprove.enabled).toBe(true);
+  });
+
+  it('has the channel allow calls itself only on its own flag, never on the shared switch', async () => {
+    const session = conversation();
+    const shared = new AutoApproveSwitch(() => session);
+    await shared.toggle();
+    expect(shared.enabledLocally).toBe(false);
+
+    const oldRunner = { getInfo: () => ({}) } as unknown as ClientSession;
+    const own = new AutoApproveSwitch(() => oldRunner);
+    expect(own.enabledLocally).toBe(false);
+    await own.toggle();
+    expect(own.enabledLocally).toBe(true);
+  });
+
   it('is off before the bot has a session', async () => {
     const autoApprove = new AutoApproveSwitch(() => null);
     expect(autoApprove.enabled).toBe(false);
