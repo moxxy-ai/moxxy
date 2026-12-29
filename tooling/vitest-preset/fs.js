@@ -11,6 +11,7 @@ import { rm } from 'node:fs/promises';
 // end first; this covers what the test cannot wait for. The backoff is linear,
 // so the last try comes about 5.5 s after the first refusal.
 const options = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
+const REFUSALS = new Set(['EBUSY', 'ENOTEMPTY', 'EPERM', 'EMFILE', 'ENFILE']);
 
 /** Removes a path and everything under it; a missing path is fine. */
 export function removeDir(path) {
@@ -19,5 +20,19 @@ export function removeDir(path) {
 
 /** `removeDir` for synchronous cleanup (an `exit` handler, a sync `afterEach`). */
 export function removeDirSync(path) {
-  rmSync(path, options);
+  // On Node 22 the synchronous removal repeats only the last step, the folder
+  // itself, so a file that landed meanwhile stays. Each try starts over here.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt > options.maxRetries || !REFUSALS.has(error.code)) throw error;
+      pause(attempt * options.retryDelay);
+    }
+  }
+}
+
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
