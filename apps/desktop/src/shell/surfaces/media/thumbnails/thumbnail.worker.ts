@@ -4,6 +4,7 @@
  * on a slow computer. The image is read from its address, so its bytes never
  * pass through the window.
  */
+import { readChatMediaLink, wholePictureLink } from '@moxxy/desktop-ipc-contract';
 import { hasTransparency, lookOf, thumbnailSize, toBase64, type Drawing, type DrawRequest, type PictureSize } from './drawing';
 
 const JPEG_QUALITY = 0.82;
@@ -15,15 +16,21 @@ const ctx = self as unknown as {
   onmessage: ((event: MessageEvent<DrawRequest & { readonly id: number }>) => void) | null;
 };
 
-ctx.onmessage = ({ data: { id, ...request } }) => {
+ctx.onmessage = (event) => {
+  // A worker's own window sends no origin; a message that names another one is not from it.
+  if (event.origin !== '' && event.origin !== self.location.origin) return;
+  const { id, ...request } = event.data;
   void draw(request)
     .catch(() => null)
     .then((drawing) => ctx.postMessage({ id, drawing }));
 };
 
-/** Null for an image that is gone, or of a type only a page can draw (an SVG). */
+/** Null for an image that is gone, of a type only a page can draw (an SVG), or no chat's picture. */
 async function draw({ src, compare }: DrawRequest): Promise<Drawing | null> {
-  const response = await fetch(src);
+  const picture = readChatMediaLink(src);
+  if (picture?.part !== 'whole') return null;
+  // Made anew from the chat and the picture it names, so nothing but a chat's picture is ever read.
+  const response = await fetch(wholePictureLink(picture.workspaceId, picture.id));
   if (!response.ok) return null;
   const image = await createImageBitmap(await response.blob());
   try {

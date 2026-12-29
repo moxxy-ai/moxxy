@@ -568,13 +568,14 @@ export async function readOwnSessionMeta(
   if (!PLAIN_SESSION_ID.test(sessionId) || sessionId === 'index') return null;
   const metaFile = path.join(dir, `${sessionId}.json`);
   try {
-    // Regular files only, as the listing counts them (a link is not one).
-    const [metaStat, logStat] = await Promise.all([
+    const [text, metaStat, logStat] = await Promise.all([
+      fs.readFile(metaFile, 'utf8'),
       fs.lstat(metaFile),
       fs.lstat(path.join(dir, `${sessionId}.jsonl`)),
     ]);
+    // Regular files only, as the listing counts them (a link is not one).
     if (!metaStat.isFile() || !logStat.isFile()) return null;
-    const raw = JSON.parse(await fs.readFile(metaFile, 'utf8')) as unknown;
+    const raw = JSON.parse(text) as unknown;
     if (!isSessionMeta(raw) || raw.id !== sessionId) return null;
     return shouldHydrateMeta(raw) ? await hydrateMetaFirstPrompt(raw, dir) : raw;
   } catch {
