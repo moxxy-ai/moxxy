@@ -31,7 +31,7 @@ The Claude Agent SDK is not part of Moxxy. The first time the Claude connection 
 ```sh
 moxxy agents status              # each agent: installed version, the latest, what to do next
 moxxy agents install codex       # the vendor's installer
-moxxy agents update claude       # the agent's own update command
+moxxy agents update claude       # the way it was installed
 moxxy login claude-code          # the vendor's own sign-in (also codex-agent, opencode)
 moxxy doctor                     # includes the agent CLIs
 ```
@@ -57,7 +57,7 @@ Antigravity owns the sign-in. Signing out here also signs the CLI out of that pr
 
 A new setup leaves the model unset until Google reports its selection. The TUI, runner and desktop interpret a previous `antigravity` configuration of `model: default` the same way. An explicit model stays selected. Signing out clears the account's model list.
 
-For the standard Google installer, use **Update** in the notification or Providers. Both run `agy update`. If Moxxy cannot identify the installer, both surfaces show manual instructions. A custom `AGY_EXECUTABLE` can be a launcher script that must be updated separately from the program it starts.
+For the standard Google installer, use **Update** in the notification or Providers. Both run `agy update`. A copy installed by hand gets advice in both places instead. A custom `AGY_EXECUTABLE` can be a launcher script that must be updated separately from the program it starts.
 
 `pnpm test:agents:live` includes Google by default. Run `pnpm test:agents:live --agent agy` to test only Google with the signed-in account. The check uses quota. It verifies two separate Moxxy children through `dispatch_agent`, the answers they return to the parent, file approval and refusal, recall, Stop and resume. Native background job management is reported separately. Use `MOXXY_LIVE_AGY_MODEL` for another available model. The compatibility check `pnpm test:agents:compat --agent agy` needs no sign-in.
 
@@ -81,14 +81,15 @@ A CLI older than the version Moxxy was checked against must be updated before th
 
 | The copy | Update |
 |---|---|
-| Google Antigravity installed with Google's standard installer | **Update** in the notification or Providers runs `agy update`. |
-| Antigravity with an unrecognized installer or custom launcher | Moxxy shows manual instructions. Update the CLI through its original installer and check any launcher set in `AGY_EXECUTABLE` separately. |
-| Claude Code, Codex or OpenCode installed by the vendor or globally via npm without a known prefix | The agent's own command (`claude update`, `codex update` or `opencode upgrade`) |
+| Claude Code, Codex, OpenCode or Antigravity where the vendor's installer puts it | The agent's own command (`claude update`, `codex update`, `opencode upgrade` or `agy update`) |
 | Homebrew (`Caskroom` or `Cellar`) | `brew upgrade [--cask] <name>` with the Homebrew it belongs to; the agent's own command when that `brew` is not there |
 | winget (`Microsoft\WinGet\Packages`, Windows) | `winget upgrade --id <package> --exact` |
-| A global install of bun, pnpm, yarn, Volta or Vite+, or npm with a proven prefix | that tool, for example `pnpm add -g <package>@latest` or `npm install -g --prefix <prefix> <package>@latest`. On Windows Moxxy starts bun and Volta directly and pnpm, npm and yarn through their own script; a tool it cannot start without a shell gets the command to run instead. On Windows the tool is told from what its shim runs, not from the folder's name, so a copy in folders of its own (`PNPM_HOME`, `yarn --global-folder`, `VOLTA_HOME`) is updated in them. Codex itself is started as its own `codex.exe`, also from pnpm's store or any `node_modules` folder above the install where `codex.js` would find it, never through `codex.js`, which would open a console window for it |
-| mise, or a `node_modules` copy no tool above owns | none: an update could land on another install, so Moxxy says what to do |
+| A global install of npm, pnpm, yarn, bun, Volta or Vite+ | that tool, told to update this copy in the folders it is in: `npm install --global --prefix <prefix> <package>@latest`, `pnpm add --global <package>@latest` with this copy's `PNPM_HOME`, `yarn global add` with `--global-folder` and `--prefix`, `bun add --global` with `BUN_INSTALL_GLOBAL_DIR` and `BUN_INSTALL_BIN`, `volta install` with `VOLTA_HOME`. A second copy beside it stays as it is. On Windows Moxxy starts bun and Volta directly and pnpm, npm and yarn through their own script; a tool it cannot start without a shell gets the command to run instead. Codex itself is started as its own `codex.exe`, also from pnpm's store or any `node_modules` folder above the install where `codex.js` would find it, never through `codex.js`, which would open a console window for it |
+| mise, asdf, proto, a project's `node_modules`, or a working folder linked with `npm link` | none: the update belongs to that tool or folder, and Moxxy names it |
 | Inside a macOS app (`*.app/Contents/`, e.g. the Codex in ChatGPT.app) | none: the app updates it, so Moxxy offers no **Update** and runs nothing |
+| Anywhere else, with no trace of what put it there | none: it was installed by hand, and Moxxy says so and what to do. A launcher set in `AGY_EXECUTABLE` is updated separately from the program it starts |
+
+`agentCliOrigin` in `packages/agent-connection-kit/src/cli-owner.ts` tells whose a copy is, and `agentCliUpdatePlan` how it is updated. Both only read the disk and start nothing. The origin comes from the traces the tool leaves (its lock file, its store, its start script), so a copy in a folder of its own is recognised too; a folder's name counts only at the very end. pnpm runs a package's install script only when told to: `--allow-build=<package>` names the one package, and a pnpm older than 10.4, which does not know the option, is asked again without it.
 
 Moxxy offers only versions available through the installation's update source. It checks Google's manifest for Antigravity, Anthropic's release channel (`autoUpdatesChannel`, default `latest`) for Claude's installer, the Homebrew or winget catalogue for those installations, and npm otherwise. After every update Moxxy reads the copy's version again, with a few tries, since an antivirus can hold a new file for a moment: an update that exits cleanly proves nothing. A new version is success. The same version, or a copy that no longer says its version, is a calm note on the card, and that version is not offered again. A copy that no longer runs is a failure, and the card offers an install. How an update ended stays on the card until you close it, also when the offer is gone, and Settings tells the same story. An OpenCode below the minimum takes the plain `opencode upgrade` first, since `--major` needs 1.19. An install or update that asks a yes-or-no question, or prints nothing for ten minutes, is stopped with a message saying so.
 

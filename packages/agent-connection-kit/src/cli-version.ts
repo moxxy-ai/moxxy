@@ -60,26 +60,38 @@ function splitPre(version: string): [string, string | undefined] {
   return at === -1 ? [version, undefined] : [version.slice(0, at), version.slice(at + 1)];
 }
 
-/** What the CLI says its version is, or null when it prints none within `timeoutMs`. */
-export async function readCliVersion(target: ExecutableTarget, timeoutMs = 10_000): Promise<string | null> {
-  return parseVersion(await printedVersion(target, timeoutMs));
+/** What a CLI answered when asked its version. */
+export interface CliAnswer {
+  readonly version: string | null;
+  /** It is there and ended with an error of its own, so it does not work; one that is slow or says nothing may. */
+  readonly failed: boolean;
 }
 
-function printedVersion(target: ExecutableTarget, timeoutMs: number): Promise<string> {
+/** What the CLI says its version is, or null when it prints none within `timeoutMs`. */
+export async function readCliVersion(target: ExecutableTarget, timeoutMs?: number): Promise<string | null> {
+  return (await askCliVersion(target, timeoutMs)).version;
+}
+
+export function askCliVersion(target: ExecutableTarget, timeoutMs = 10_000): Promise<CliAnswer> {
   return new Promise((resolve) => {
     const child = spawnExecutableTarget(target, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     let out = '';
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    let tooSlow = false;
+    const timer = setTimeout(() => {
+      tooSlow = true;
+      child.kill();
+    }, timeoutMs);
     child.stdout?.on('data', (chunk: Buffer) => {
       out += chunk.toString('utf8');
     });
     child.once('error', () => {
       clearTimeout(timer);
-      resolve('');
+      resolve({ version: null, failed: false });
     });
-    child.once('close', () => {
+    child.once('close', (code) => {
       clearTimeout(timer);
-      resolve(out);
+      const version = parseVersion(out);
+      resolve({ version, failed: version === null && !tooSlow && code !== 0 });
     });
   });
 }

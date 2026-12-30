@@ -208,14 +208,17 @@ in one line above the prompt, and `moxxy doctor` lists it.
 ```sh
 moxxy agents status            # installed, latest, what to do next
 moxxy agents install opencode  # the vendor's installer
-moxxy agents update codex      # the agent's own update command
+moxxy agents update codex      # the way it was installed
 ```
 
 Install runs the vendor's own installer (on Windows its PowerShell installer,
-and npm for OpenCode); update runs the agent's own command (`claude update`,
-`codex update`, `opencode upgrade`), which knows how it was installed. Moxxy
-never updates a CLI by itself, and the desktop does not update one while a
-turn runs. A version Moxxy knows breaks with it is held back: Moxxy does not
+and npm for OpenCode). Update goes the way the CLI was installed: the agent's
+own command (`claude update`, `codex update`, `opencode upgrade`) after the
+vendor's installer, or npm, pnpm, yarn, bun, Volta, Homebrew or winget when one
+of them installed it. If you have two copies, only the one Moxxy uses changes.
+A CLI you put in place by hand has no Update button; Moxxy says why and what to
+do. Moxxy never updates a CLI by itself, and the desktop does not update one
+while a turn runs. A version Moxxy knows breaks with it is held back: Moxxy does not
 offer it as an update. If your agent already has such a version, Moxxy says
 once that it may not work well, and offers the fixed one when it is out.
 

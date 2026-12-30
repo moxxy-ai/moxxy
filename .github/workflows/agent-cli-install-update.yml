@@ -58,6 +58,7 @@ on:
     branches: [development]
     paths:
       - 'packages/agent-connection-kit/src/agent-cli.ts'
+      - 'packages/agent-connection-kit/src/cli-owner.ts'
       - 'packages/agent-connection-kit/src/cli-version.ts'
       - 'packages/agent-connection-kit/src/agent-versions-blocked.*'
       - 'scripts/agent-cli-install-update.mjs'

@@ -40,9 +40,7 @@ export {
   ANTIGRAVITY_CLI,
   agentCliTargetAt,
   checkAgentCli,
-  agentCliOrigin,
   agentCliToolTarget,
-  agentCliUpdatePlan,
   agentVersionSource,
   defaultCacheFile,
   findAgentCli,
@@ -58,12 +56,11 @@ export {
   type AgentSignIn,
   type AgentCliDescriptor,
   type AgentCliSearch,
-  type AgentCliSource,
-  type AgentCliOriginOptions,
   type AgentCliTargetOptions,
   type WindowsNativeProgram,
   type LatestVersionOptions,
 } from './agent-cli.js';
+export { agentCliOrigin, agentCliUpdatePlan, type AgentCliOriginOptions, type AgentCliSource } from './cli-owner.js';
 export { BLOCKED_AGENT_VERSIONS_URL, type BlockedAgentVersion, type BlockedAgentVersions } from './agent-versions-blocked.js';
 export { Inbox, untilStopped } from './inbox.js';
 export { oneOffPrompt, type OneOffPrompt } from './one-off-prompt.js';

@@ -29,7 +29,7 @@ export function writeFakeCli(file, script, { windowsEntry, platform = process.pl
     mkdirSync(dirname(entry), { recursive: true });
     writeFileSync(entry, body);
     const shim = `${file}.cmd`;
-    writeFileSync(shim, `@node "%~dp0\\${windowsEntry.replaceAll('/', '\\')}" %*\r\n`);
+    writeFileSync(shim, `@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nnode "%dp0%\\${windowsEntry.replaceAll('/', '\\')}" %*\r\n`);
     return shim;
   }
   const entry = join(dir, `.${basename(file)}.fake.cjs`);
