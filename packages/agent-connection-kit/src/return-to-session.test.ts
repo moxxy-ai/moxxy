@@ -368,11 +368,18 @@ describe('the question what to do', () => {
     expect(question.header?.length).toBeLessThanOrEqual(12);
   });
 
+  it('keeps the reason that stands behind a long file path', () => {
+    const file = String.raw`C:\Users\a-person-with-a-long-name\.codex\sessions\2026\12\30\rollout-2026-12-30T10-00-00-01a00000-0000-7000-8000-000000000000.jsonl`;
+    const { question } = sessionQuestion(new SessionUnclearError('Codex', `failed to read session metadata ${file}: rollout at ${file} is empty`));
+
+    expect(question).toContain(`rollout at ${file} is empty”.`);
+  });
+
   it('quotes only the end of long words', () => {
     const { question } = sessionQuestion(new SessionUnclearError('Codex', `${'word '.repeat(100)}Permission denied`));
 
     expect(question).toContain('word Permission denied”.');
-    expect(question.length).toBeLessThan(260);
+    expect(question.length).toBeLessThan(340);
   });
 
   it('does not quote an agent that gave no reason', () => {

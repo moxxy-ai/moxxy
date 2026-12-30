@@ -62,12 +62,17 @@ export async function checkCodexAuth(executable = resolveCodexExecutable()): Pro
   if (/not logged in/i.test(text)) {
     return { state: 'signed-out', executable, message: `Codex is installed but signed out. Run \`moxxy login ${CODEX_AGENT_PROVIDER_ID}\`.` };
   }
-  const using = /logged in using (.+)/i.exec(text);
-  if (using?.[1] && result.code === 0) {
-    const accountId = using[1].trim();
+  const accountId = signedInUsing(text);
+  if (accountId && result.code === 0) {
     return { state: 'signed-in', executable, accountId, message: `Codex is signed in using ${accountId}.` };
   }
   return { state: 'error', executable, message: `Codex login status failed${text ? `: ${text}` : ` with exit code ${result.code}`}.` };
+}
+
+/** How Codex says it is signed in. It prints a masked API key as well, which stays out of what Moxxy shows. */
+function signedInUsing(text: string): string | undefined {
+  if (/api key configured|logged in using an api key/i.test(text)) return 'an API key';
+  return /logged in using (.+)/i.exec(text)?.[1]?.trim();
 }
 
 /** Who Codex is signed in as, for the connection's row. */

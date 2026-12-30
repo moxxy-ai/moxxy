@@ -10,7 +10,8 @@ export type NewSessionBecause = 'missing' | 'unusable' | 'other-folder' | 'chose
 const PAUSES_MS = [500, 2000, 5000];
 
 const LONGEST_DETAIL = 300;
-const LONGEST_QUOTE_IN_QUESTION = 120;
+/** Room for the path of a saved session and the reason that stands behind it. */
+const LONGEST_QUOTE_IN_QUESTION = 200;
 const NO_REASON = 'no reason was given';
 
 /** One field of a value of unknown shape; `undefined` when it has none or it cannot be read. */
