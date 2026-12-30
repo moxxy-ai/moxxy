@@ -258,6 +258,26 @@ describe('a turn on the Claude agent connection', () => {
     expect(after).toEqual([{ type: 'text', text: 'thanks' }]);
   });
 
+  it('hears the messages that wait in order and once when the person changes the effort, so that Claude starts again between them', async () => {
+    let finish: () => void = () => undefined;
+    const working = new Promise<void>((resolve) => (finish = resolve));
+    const { claude, session } = connect(async function* (turn) {
+      yield assistantText('ok');
+      if (turn.text === 'use port 5433') await working;
+    });
+
+    const first = collectTurn(session, 'use port 5433');
+    await expect.poll(() => claude.queries[0]?.received.length).toBe(1);
+    session.reasoning = { effort: 'high' };
+    const waiting = ['add an index', 'rename the table'].map((prompt) => collectTurn(session, prompt));
+    await expect.poll(() => session.log.ofType('provider_request')).toHaveLength(3);
+    finish();
+    await Promise.all([first, ...waiting]);
+
+    const heard = claude.queries.map((query) => query.received.map(({ message }) => (message.content as ReadonlyArray<{ readonly text: string }>).map(({ text }) => text)));
+    expect(heard).toEqual([[['use port 5433']], [['add an index'], ['rename the table']]]);
+  });
+
   it('hands the conversation so far over before a goal, since /goal must start its own message', async () => {
     const { claude, session, pool } = connect(async function* (turn) {
       if (turn.text === '/goal') {

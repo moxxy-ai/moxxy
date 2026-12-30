@@ -7,9 +7,9 @@ import type { AgentStepEvent, AgentStepRequest, QuestionItem, QuestionOutcome } 
 import { describe, expect, it } from 'vitest';
 import { runAgentTurn, type AgentTurnTaker } from './agent-turn.js';
 import { SessionUnclearError } from './return-to-session.js';
-import { AgentSessionPool } from './session-pool.js';
+import { AgentSessionPool, type AgentSessionLease } from './session-pool.js';
 
-type Start = 'opens' | 'unclear' | 'fails' | 'unclear in its turn' | 'breaks in its turn';
+type Start = 'opens' | 'unclear' | 'fails' | 'cannot begin' | 'unclear in its turn' | 'breaks in its turn';
 
 class Agent implements AgentTurnTaker {
   isAlive = true;
@@ -51,9 +51,13 @@ function conversation(starts: ReadonlyArray<Start>, answers: ReadonlyArray<Quest
     if (how === 'fails') throw new Error('Codex is not installed.');
     return new Agent(how, startOver);
   };
+  const takeAgent = async (startOver: boolean, held?: AgentSessionLease<Agent>) => {
+    if (starts[startedOver.length] === 'cannot begin') throw new Error('The library is gone.');
+    return held ? held.replace(create(startOver), stop.signal) : sessions.acquire('conv', { signal: stop.signal, create: create(startOver) });
+  };
   const run = async () => {
     const events: AgentStepEvent[] = [];
-    for await (const event of runAgentTurn(req, (startOver) => sessions.acquire('conv', { signal: stop.signal, create: create(startOver) }))) events.push(event);
+    for await (const event of runAgentTurn(req, takeAgent)) events.push(event);
     return events;
   };
   return { run, stop, sessions, asked, startedOver };
@@ -140,6 +144,25 @@ describe('a turn on the conversation’s agent', () => {
     expect(await twice.run()).toEqual([{ type: 'message', text: 'from a new session' }]);
     expect(twice.asked).toHaveLength(1);
     expect(twice.asked[0]?.running).toBe(0);
+  });
+
+  it('stays ahead of a message that waits while the agent starts once more', async () => {
+    const { run, sessions } = conversation(['unclear in its turn', 'opens']);
+    let startedForTheOther = false;
+    const first = run();
+    const waiting = sessions.acquire('conv', { create: async () => ((startedForTheOther = true), new Agent('opens', false)) });
+
+    expect(await first).toEqual([{ type: 'message', text: 'from the saved session' }]);
+    (await waiting).release();
+
+    expect(startedForTheOther).toBe(false);
+  });
+
+  it('leaves the place free when the agent could not even begin to start once more', async () => {
+    const { run, sessions } = conversation(['unclear in its turn', 'cannot begin']);
+
+    expect(await run()).toEqual([{ type: 'error', message: 'The library is gone.', retryable: false }]);
+    expect(sessions.size).toBe(0);
   });
 
   it('ends without a word when the person stops at the question', async () => {

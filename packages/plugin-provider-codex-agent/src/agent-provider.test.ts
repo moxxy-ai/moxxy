@@ -379,6 +379,26 @@ describe('a turn on the Codex agent connection', () => {
     expect(inputs).toEqual([['use port 5433'], ['add an index'], ['rename the table']]);
   });
 
+  it('hears the messages that wait in order and once when Moxxy has a new tool, so that Codex starts again between them', async () => {
+    let finish: () => void = () => undefined;
+    const working = new Promise<void>((resolve) => (finish = resolve));
+    const { codex, session } = connect(async (turn) => {
+      turn.say('ok');
+      if (turn.text === 'use port 5433') await working;
+    });
+
+    const first = collectTurn(session, 'use port 5433');
+    await expect.poll(() => said(session.log.slice())).toEqual(['ok']);
+    session.pluginHost.registerStatic(definePlugin({ name: 'test-notes', tools: [defineTool({ name: 'note', description: 'Notes a line.', inputSchema: z.object({}), handler: () => 'noted' })] }));
+    const waiting = ['add an index', 'rename the table'].map((prompt) => collectTurn(session, prompt));
+    await expect.poll(() => session.log.ofType('provider_request')).toHaveLength(3);
+    finish();
+    await Promise.all([first, ...waiting]);
+
+    const inputs = codex.servers.map((server) => server.sent('turn/start').map(({ input }) => (input as Array<{ text: string }>).map(({ text }) => text)));
+    expect(inputs).toEqual([[['use port 5433']], [['add an index'], ['rename the table']]]);
+  });
+
   it('gets the conversation in a new Codex when it was stopped before its first word', async () => {
     const controller = new AbortController();
     const { codex, session, pool } = connect(async (turn) => {

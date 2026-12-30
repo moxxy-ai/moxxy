@@ -18,19 +18,27 @@ export interface AgentTurnTaker extends LiveSession {
  */
 export async function* runAgentTurn<T extends AgentTurnTaker>(
   req: AgentStepRequest,
-  /** Takes the running agent, or starts one: in its saved session, or in a new one in its place. */
-  lease: (startOver: boolean) => Promise<AgentSessionLease<T>>,
+  /**
+   * Takes the running agent, or starts one: in its saved session, or in a new one in its place. With `held`, the
+   * agent this turn still has, another starts in its place, so no message that waits comes before this one.
+   */
+  lease: (startOver: boolean, held?: AgentSessionLease<T>) => Promise<AgentSessionLease<T>>,
 ): AsyncGenerator<AgentStepEvent> {
   let startOver = false;
+  let held: AgentSessionLease<T> | undefined;
   let startedAgain = false;
   for (;;) {
-    const unclear = yield* attempt(req, () => lease(startOver));
-    if (unclear === undefined || req.signal.aborted) return;
+    const unclear = yield* attempt(req, () => lease(startOver, held), held);
+    if (unclear === undefined) return;
+    held = unclear.held;
     // A start tries for a while by itself; a session that got unclear only in the turn has not been tried again yet.
-    if (unclear.during === 'turn' && !startedAgain) {
+    if (held && !startedAgain && !req.signal.aborted) {
       startedAgain = true;
       continue;
     }
+    if (held) await giveBack(held);
+    held = undefined;
+    if (req.signal.aborted) return;
     const answer = await answerOf(unclear.error, req);
     if (req.signal.aborted) return;
     if (answer === 'none') {
@@ -42,30 +50,39 @@ export async function* runAgentTurn<T extends AgentTurnTaker>(
   }
 }
 
-interface Unclear {
+interface Unclear<T extends AgentTurnTaker> {
   readonly error: SessionUnclearError;
-  readonly during: 'start' | 'turn';
+  /** The agent whose session got unclear in the turn, with its place; none when it did not start. */
+  readonly held?: AgentSessionLease<T>;
 }
 
-async function* attempt<T extends AgentTurnTaker>(req: AgentStepRequest, take: () => Promise<AgentSessionLease<T>>): AsyncGenerator<AgentStepEvent, Unclear | undefined> {
+async function* attempt<T extends AgentTurnTaker>(req: AgentStepRequest, take: () => Promise<AgentSessionLease<T>>, held?: AgentSessionLease<T>): AsyncGenerator<AgentStepEvent, Unclear<T> | undefined> {
   let lease: AgentSessionLease<T>;
   try {
     lease = await take();
   } catch (error) {
-    if (error instanceof SessionUnclearError) return { error, during: 'start' };
+    // Given up for good, unless another agent already took its place.
+    if (held) await giveBack(held);
+    if (error instanceof SessionUnclearError) return { error };
     if (!req.signal.aborted) yield failed(error);
     return undefined;
   }
+  let unclear: SessionUnclearError | undefined;
   try {
     yield* lease.session.turn(req);
     return undefined;
   } catch (error) {
-    if (error instanceof SessionUnclearError) return { error, during: 'turn' };
-    throw error;
+    if (!(error instanceof SessionUnclearError)) throw error;
+    unclear = error;
+    return { error, held: lease };
   } finally {
-    if (lease.session.isAlive) lease.release();
-    else await lease.discard();
+    if (!unclear) await giveBack(lease);
   }
+}
+
+async function giveBack<T extends AgentTurnTaker>(lease: AgentSessionLease<T>): Promise<void> {
+  if (lease.session.isAlive) lease.release();
+  else await lease.discard();
 }
 
 async function answerOf(error: SessionUnclearError, req: AgentStepRequest): Promise<ReturnType<typeof sessionAnswer>> {

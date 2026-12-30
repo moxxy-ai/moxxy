@@ -33,6 +33,8 @@ export interface AgentSessionLease<T extends LiveSession> {
   release(): void;
   /** The agent is broken or out of date: close it; the next turn starts a new one. */
   discard(): Promise<void>;
+  /** The agent will not do for this turn: close it and start another in its place, before the turns that wait. */
+  replace(create: StartAgentSession<T>, signal?: AbortSignal): Promise<AgentSessionLease<T>>;
 }
 
 interface Entry<T> {
@@ -230,6 +232,16 @@ export class AgentSessionPool<T extends LiveSession> {
         done = true;
         this.drop(conversation, entry);
         await session.close();
+      },
+      replace: async (create, stop) => {
+        done = true;
+        entry.session = undefined;
+        const startAnother: StartAgentSession<T> = async (name, signal) => {
+          await session.close();
+          return create(name, signal);
+        };
+        await this.start(conversation, entry, startAnother, stop);
+        return this.lease(conversation, entry);
       },
     };
   }

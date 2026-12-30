@@ -90,7 +90,7 @@ export class CodexAgentProvider implements LLMProvider {
   }
 
   async *agentStep(req: AgentStepRequest): AsyncIterable<AgentStepEvent> {
-    yield* runAgentTurn(req, (startOver) => this.lease(req, startOver));
+    yield* runAgentTurn<CodexAgentSession>(req, (startOver, held) => this.lease(req, startOver, held));
   }
 
   /**
@@ -198,7 +198,7 @@ export class CodexAgentProvider implements LLMProvider {
   }
 
   /** The conversation's running Codex, or a new one (resuming its thread) when there is none that fits. */
-  private async lease(req: AgentStepRequest, startOver: boolean): Promise<AgentSessionLease<CodexAgentSession>> {
+  private async lease(req: AgentStepRequest, startOver: boolean, held?: AgentSessionLease<CodexAgentSession>): Promise<AgentSessionLease<CodexAgentSession>> {
     const settings = {
       start: this.start,
       cwd: req.cwd,
@@ -212,10 +212,9 @@ export class CodexAgentProvider implements LLMProvider {
     };
     const sessions = this.sessions();
     const create = (_conversation: string, signal: AbortSignal) => returnToSession({ signal, start: () => CodexAgentSession.start(settings, signal) });
-    const lease = await sessions.acquire(req.sessionId, { signal: req.signal, create });
+    const lease = held ?? (await sessions.acquire(req.sessionId, { signal: req.signal, create }));
     if (lease.session.isAlive && lease.session.fits(settings)) return lease;
-    await lease.discard();
-    return sessions.acquire(req.sessionId, { signal: req.signal, create });
+    return lease.replace(create, req.signal);
   }
 }
 

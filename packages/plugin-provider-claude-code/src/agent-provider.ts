@@ -86,7 +86,7 @@ export class ClaudeAgentProvider implements LLMProvider {
   }
 
   async *agentStep(req: AgentStepRequest): AsyncIterable<AgentStepEvent> {
-    yield* runAgentTurn(req, (startOver) => this.lease(req, startOver));
+    yield* runAgentTurn<ClaudeAgentSession>(req, (startOver, held) => this.lease(req, startOver, held));
   }
 
   /** Claude takes up a turn by itself once a task it ran in the background finished. */
@@ -171,17 +171,16 @@ export class ClaudeAgentProvider implements LLMProvider {
   }
 
   /** The conversation's running Claude, or a new one (resuming Claude's own session) when there is none that fits. */
-  private async lease(req: AgentStepRequest, startOver: boolean): Promise<AgentSessionLease<ClaudeAgentSession>> {
+  private async lease(req: AgentStepRequest, startOver: boolean, held?: AgentSessionLease<ClaudeAgentSession>): Promise<AgentSessionLease<ClaudeAgentSession>> {
     const sdk = await unlessStopped(req.signal, () => this.loadSdk());
     // The person's own Claude is asked only when their recorded switch is off: then a default that acts without asking must not win.
     const ownMode = req.autoApproveRecorded && !req.autoApprove ? await unlessStopped(req.signal, () => ownPermissionMode(sdk, req.cwd)) : undefined;
     const settings = this.settingsFor(req, sdk, ownMode, startOver);
     const sessions = this.sessions();
     const create = (_conversation: string, signal: AbortSignal) => returnToSession({ signal, start: () => ClaudeAgentSession.start(settings, signal) });
-    const lease = await sessions.acquire(req.sessionId, { signal: req.signal, create });
+    const lease = held ?? (await sessions.acquire(req.sessionId, { signal: req.signal, create }));
     if (lease.session.isAlive && lease.session.fits(settings)) return lease;
-    await lease.discard();
-    return sessions.acquire(req.sessionId, { signal: req.signal, create });
+    return lease.replace(create, req.signal);
   }
 
   private settingsFor(req: AgentStepRequest, sdk: ClaudeAgentSdk, ownMode: ClaudePermissionMode | undefined, startOver: boolean): ClaudeSessionSettings {

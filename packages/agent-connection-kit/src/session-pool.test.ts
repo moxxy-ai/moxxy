@@ -109,6 +109,23 @@ describe('the live agent sessions', () => {
     expect(fresh.session).not.toBe(started[0]);
   });
 
+  it('starts another agent in the place of one that will not do, before the turns that wait', async () => {
+    const { sessions, started } = pool();
+    const outdated = await sessions.acquire('conv-a');
+    const order: string[] = [];
+    const waiting = sessions.acquire('conv-a').then((lease) => (order.push('the turn that waited'), lease));
+
+    const renewed = await outdated.replace(async (conversation) => new LiveAgent(`${conversation}, up to date`));
+    order.push('the turn that had the agent');
+    expect(started[0]?.closed).toBe(true);
+    expect(sessions.size).toBe(1);
+    renewed.release();
+
+    expect((await waiting).session).toBe(renewed.session);
+    expect(renewed.session.conversation).toBe('conv-a, up to date');
+    expect(order).toEqual(['the turn that had the agent', 'the turn that waited']);
+  });
+
   it('frees the place when an agent fails to start', async () => {
     let attempts = 0;
     const sessions = new AgentSessionPool<LiveAgent>({
@@ -233,15 +250,12 @@ describe('an agent stopped while it starts', () => {
   /** A pool whose agents start when the test says so. */
   function slowPool(limit = 1) {
     const starts: Array<{ readonly agent: LiveAgent; readonly signal: AbortSignal; ready(): void; fail(reason: string): void }> = [];
-    const sessions = new AgentSessionPool<LiveAgent>({
-      limit,
-      create: (conversation, signal) =>
-        new Promise((resolve, reject) => {
-          const agent = new LiveAgent(conversation);
-          starts.push({ agent, signal, ready: () => resolve(agent), fail: (reason) => reject(new Error(reason)) });
-        }),
-    });
-    return { sessions, starts };
+    const create = (conversation: string, signal: AbortSignal) =>
+      new Promise<LiveAgent>((resolve, reject) => {
+        const agent = new LiveAgent(conversation);
+        starts.push({ agent, signal, ready: () => resolve(agent), fail: (reason) => reject(new Error(reason)) });
+      });
+    return { sessions: new AgentSessionPool<LiveAgent>({ limit, create }), starts, create };
   }
 
   it('ends the turn at once on Stop, tells the start to end, and closes the agent that still arrives', async () => {
@@ -331,6 +345,49 @@ describe('an agent stopped while it starts', () => {
       await pool.closeAll();
     }
     expect(left).toEqual([]);
+  });
+
+  it.each([
+    ['is stopped', (stop: AbortController) => stop.abort()],
+    ['cannot start one', (_stop: AbortController, starts: ReadonlyArray<{ fail(reason: string): void }>) => starts[1]?.fail('codex is gone')],
+  ])('hands the place on when the turn that needs another agent %s', async (_what, end) => {
+    const { sessions, starts, create } = slowPool();
+    const first = sessions.acquire('conv-a');
+    await expect.poll(() => starts.length).toBe(1);
+    starts[0]?.ready();
+    const outdated = await first;
+    const next = sessions.acquire('conv-a');
+    const stop = new AbortController();
+
+    const renewed = outdated.replace(create, stop.signal);
+    await expect.poll(() => starts.length).toBe(2);
+    end(stop, starts);
+
+    await expect(renewed).rejects.toThrow();
+    await expect.poll(() => starts.length).toBe(3);
+    starts[2]?.ready();
+    expect((await next).session).toBe(starts[2]?.agent);
+  });
+
+  it('waits for the old agent to be gone when the conversation is cleared while it makes room for another', async () => {
+    let gone = (): void => undefined;
+    const old = { closed: false, close: () => new Promise<void>((resolve) => (gone = () => ((old.closed = true), resolve()))) };
+    const sessions = new AgentSessionPool<{ closed: boolean; close(): void | Promise<void> }>({ limit: 1, create: async () => old });
+    const outdated = await sessions.acquire('conv-a');
+    let startedAnother = false;
+    const renewed = outdated.replace(async (_conversation, signal) => {
+      signal.throwIfAborted();
+      startedAnother = true;
+      return old;
+    });
+    renewed.catch(() => undefined);
+
+    const cleared = sessions.close('conv-a').then(() => old.closed);
+    gone();
+
+    expect(await cleared).toBe(true);
+    await expect(renewed).rejects.toThrow('was stopped while it started');
+    expect(startedAnother).toBe(false);
   });
 
   it('does not touch an agent that already runs: Stop there is the turn\'s own', async () => {

@@ -242,6 +242,17 @@ describe('a turn on the OpenCode agent connection', () => {
     expect(after?.prompt).toEqual([{ type: 'text', text: 'thanks' }]);
   });
 
+  it('hears two messages sent at once in order and once, also when OpenCode ended in the meantime', async () => {
+    const { opencode, session, pool } = connect(async (turn) => turn.say('ok'));
+    await collectTurn(session, 'use port 5433');
+    opencode.last.crash();
+    await expect.poll(() => pool.running(String(session.id))?.isAlive).toBe(false);
+
+    await Promise.all(['add an index', 'rename the table'].map((prompt) => collectTurn(session, prompt)));
+
+    expect(opencode.servers.map((server) => server.sent('session/prompt').map(texts))).toEqual([[['use port 5433']], [['add an index'], ['rename the table']]]);
+  });
+
   it('starts a new session with the conversation so far when OpenCode no longer has the old one', async () => {
     const { opencode, session, pool } = connect(async (turn) => turn.say('port 5433 it is'), { api: true });
     await collectTurn(session, 'use port 5433');

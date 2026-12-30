@@ -121,7 +121,7 @@ export class AcpAgentProvider implements LLMProvider {
   }
 
   async *agentStep(req: AgentStepRequest): AsyncIterable<AgentStepEvent> {
-    yield* runAgentTurn(req, (startOver) => this.lease(req, startOver));
+    yield* runAgentTurn<AcpAgentSession>(req, (startOver, held) => this.lease(req, startOver, held));
   }
 
   /**
@@ -214,7 +214,7 @@ export class AcpAgentProvider implements LLMProvider {
   }
 
   /** The conversation's running agent, or a new one (loading its session) when there is none that fits. */
-  private async lease(req: AgentStepRequest, startOver: boolean): Promise<AgentSessionLease<AcpAgentSession>> {
+  private async lease(req: AgentStepRequest, startOver: boolean, held?: AgentSessionLease<AcpAgentSession>): Promise<AgentSessionLease<AcpAgentSession>> {
     const settings = {
       agent: this.agent,
       start: this.start,
@@ -231,10 +231,9 @@ export class AcpAgentProvider implements LLMProvider {
     };
     const sessions = this.sessions();
     const create = (_conversation: string, signal: AbortSignal) => returnToSession({ signal, start: () => AcpAgentSession.start(settings, signal) });
-    const lease = await sessions.acquire(req.sessionId, { signal: req.signal, create });
+    const lease = held ?? (await sessions.acquire(req.sessionId, { signal: req.signal, create }));
     if (lease.session.isAlive && lease.session.fits(settings)) return lease;
-    await lease.discard();
-    return sessions.acquire(req.sessionId, { signal: req.signal, create });
+    return lease.replace(create, req.signal);
   }
 }
 
