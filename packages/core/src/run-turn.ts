@@ -62,7 +62,12 @@ export async function* runTurn(
     // Sub-agents the turn starts get the same tools: a withheld one is off for the whole request.
     const tools = withheld.length > 0 ? withoutTools(session.tools, withheld) : session.tools;
 
-    if (session.clearing) await session.clearing;
+    if (session.clearing) {
+      // Stopped before the conversation is cleared, it is part of the old one and must not open the new one.
+      const isOld = opts.signal?.aborted === true;
+      await session.clearing;
+      if (isOld) return;
+    }
     await session.log.append({
       type: 'user_prompt',
       sessionId: session.id,

@@ -2116,6 +2116,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.3
         version: 1.32.3(zod@4.6.7)
+      '@moxxy/channel-kit':
+        specifier: workspace:*
+        version: link:../channel-kit
       '@moxxy/core':
         specifier: workspace:*
         version: link:../core

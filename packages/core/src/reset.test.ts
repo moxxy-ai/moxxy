@@ -85,6 +85,26 @@ describe('clearing a conversation', () => {
     expect(said(session)).toEqual(['which port?']);
   });
 
+  it('does not open the new one with a message that was stopped to clear it', async () => {
+    let ended: () => void = () => undefined;
+    const { session } = build({ onReset: () => new Promise<void>((resolve) => (ended = resolve)) });
+    const stop = new AbortController();
+
+    const old = collectTurn(session, 'use port 5433', { signal: stop.signal });
+    stop.abort();
+    const reset = session.reset();
+    const later = new AbortController();
+    const next = collectTurn(session, 'which port?', { signal: later.signal });
+    await new Promise((resolve) => setImmediate(resolve));
+    later.abort();
+    ended();
+
+    expect(await old).toEqual([]);
+    await Promise.all([reset, next]);
+    // One stopped only once the conversation was being cleared is the new one's, as after any Stop.
+    expect(said(session)).toEqual(['which port?']);
+  });
+
   it('empties it also when a plugin fails to end its part', async () => {
     const { session } = build({
       onReset: () => {

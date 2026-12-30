@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v3';
-import { AGENT_CONNECTION_PLUGIN_ID, defineTool, type AgentStepEvent, type AgentStepRequest, type AgentTurnStart, type PermissionResolver } from '@moxxy/sdk';
+import { AGENT_CONNECTION_PLUGIN_ID, definePlugin, defineTool, type AgentStepEvent, type AgentStepRequest, type AgentTurnStart, type PermissionResolver } from '@moxxy/sdk';
 import { collectTurn, newTurnId, type Session } from '@moxxy/core';
 import { createFakeSession, hurryPauses } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
@@ -388,6 +388,20 @@ describe('a turn the agent starts by itself', () => {
 
     expect((await turn).filter((event) => event.type === 'message')).toEqual([expect.objectContaining({ text: 'Checking it' })]);
     expect(program.last.sent('session/cancel')).toHaveLength(1);
+  });
+
+  it('ends when the conversation is cleared in the middle of it', async () => {
+    const { program, session, pool } = connect(async ({ server }) => says(server, 1, 'I will check back.'));
+    session.pluginHost.registerStatic(definePlugin({ name: 'agent-hooks', hooks: { onReset: (ctx) => pool.close(String(ctx.sessionId)) } }));
+    await collectTurn(session, 'Check back in a minute');
+    says(program.last, 3, 'Checking');
+    await vi.waitFor(() => expect(ownTurns(session)).toHaveLength(1));
+    await vi.waitFor(() => expect(session.runningTurns.size).toBe(1));
+
+    await session.reset();
+
+    await vi.waitFor(() => expect(session.runningTurns.size).toBe(0));
+    expect(saidIn(session, (await collectTurn(session, 'Hello'))[0]?.turnId)).toEqual(['I will check back.']);
   });
 
   it('is over when the agent falls silent in the middle of it', async () => {

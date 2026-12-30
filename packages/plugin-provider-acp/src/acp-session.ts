@@ -625,6 +625,8 @@ export class AcpAgentSession implements LiveSession {
     this.client.close();
     this.connection.close();
     this.dismissQueued();
+    // A turn still reading ends too: nothing comes any more.
+    this.inbox.push({ kind: 'ended' });
     await this.mcp.close();
   }
 
@@ -1295,11 +1297,11 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The names in an `available_commands_update`, the agent's commands and skills; `undefined` for any other update. */
 function needsSignIn(error: unknown): boolean {
   return error instanceof JsonRpcError && error.code === SIGN_IN_REQUIRED;
 }
 
+/** The names in an `available_commands_update`, the agent's commands and skills; `undefined` for any other update. */
 function announcedCommands(params: unknown): string[] | undefined {
   const update = (params as { update?: { sessionUpdate?: unknown; availableCommands?: unknown } } | null)?.update;
   if (!update || update.sessionUpdate !== 'available_commands_update' || !Array.isArray(update.availableCommands)) return undefined;

@@ -15,6 +15,9 @@ import { Inbox, readLines } from '@moxxy/agent-connection-kit';
 import type { CodexConnection } from './codex-session.js';
 import type { CodexApprovalPolicy, CodexApprovalsReviewer, CodexGoal, CodexGoalStatus, CodexSandboxPolicy, CodexUserInput } from './protocol.js';
 
+/** Codex is a process of its own: it ends an interrupted turn a moment after Moxxy asked (0.180.0 took 6 ms). */
+const ENDS_TURN_AFTER_MS = 6;
+
 export interface FakeCodexTurn {
   readonly id: string;
   readonly threadId: string;
@@ -372,8 +375,10 @@ export class FakeCodexServer {
         if (subagent && subagent.id === params.turnId && this.codex.defaults.refuseStop !== true) return { result: {}, after: () => subagent.end('interrupted') };
         // A turn of a subagent, which a scene plays out itself.
         if (!subagent && !this.threads.has(String(params.threadId)) && !this.codex.defaults.refuseStop) return { result: {} };
-        if (!this.active || this.active.id !== params.turnId) throw new Error('no active turn to interrupt');
-        this.active.stop.abort();
+        const interrupted = this.active;
+        if (!interrupted || interrupted.id !== params.turnId) throw new Error('no active turn to interrupt');
+        await new Promise((resolve) => setTimeout(resolve, ENDS_TURN_AFTER_MS));
+        interrupted.stop.abort();
         return { result: {} };
       }
       case 'thread/goal/set': {

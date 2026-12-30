@@ -594,6 +594,8 @@ export class CodexAgentSession implements LiveSession {
     this.client.close();
     this.connection.close();
     this.dismissQueued();
+    // A turn still reading ends too: nothing comes any more.
+    this.inbox.push({ kind: 'ended' });
     await this.mcp.close();
   }
 

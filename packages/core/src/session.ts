@@ -555,8 +555,7 @@ export class Session implements ClientSession, SessionRuntime {
   /**
    * `SessionLike.reset` — the authoritative `/new`. The plugins first end
    * what belongs to the old conversation (`onReset`), then the event log is
-   * cleared;
-   * the log's clear listeners propagate the wipe to whatever observes it
+   * cleared; the log's clear listeners propagate the wipe to whatever observes it
    * (the persistence sidecar truncates its JSONL so `--resume` sees an
    * empty session; a wrapping RunnerServer broadcasts a reset so attached
    * mirrors clear in lockstep). Registries, resolvers, and the active
