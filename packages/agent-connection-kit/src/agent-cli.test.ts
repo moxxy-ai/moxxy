@@ -444,7 +444,8 @@ describe('where a copy of a known agent came from', () => {
   it('reads the newest version of a Homebrew copy from Homebrew', () => {
     newHome();
     const cask = cli(CLAUDE_CLI, 'brew/Caskroom/claude-code/2.1.63/claude', '2.1.63 (Claude Code)');
-    writeFakeCli(path.join(home!, 'brew/bin/brew'), '', { windowsEntry: 'brew.js' });
+    mkdirSync(path.join(home!, 'brew/bin'));
+    writeFileSync(path.join(home!, 'brew/bin/brew'), '');
 
     expect(agentVersionSource(CLAUDE_CLI, agentCliOrigin(CLAUDE_CLI, cask, { home })).key).toBe('homebrew:cask:claude-code');
   });
@@ -774,6 +775,23 @@ describe('installing and updating a CLI', () => {
 
       expect(result).toMatchObject({ ok: true });
       expect(realpathSync(readFileSync(ranIn, 'utf8'))).toBe(realpathSync(bin));
+    });
+
+    it('runs yarn above the packages it rewrites: Windows keeps the folder a program works in', async () => {
+      newHome();
+      const packages = path.join(home!, '.config', 'yarn', 'global');
+      const ranIn = path.join(home!, 'yarn-cwd');
+      const command = linked(
+        '.config/yarn/global/node_modules/.bin/codex',
+        cli(CODEX_CLI, '.config/yarn/global/node_modules/@openai/codex/bin/codex.js', 'codex-cli 0.160.0'),
+      );
+      linked(process.platform === 'win32' ? 'AppData/Local/Yarn/bin/codex' : '.yarn/bin/codex', command);
+      writeFakeCli(path.join(home!, 'tools', 'yarn'), `require('fs').writeFileSync(${JSON.stringify(ranIn)}, process.cwd()); console.log('installed');`);
+
+      const result = await runAgentCliAction(CODEX_CLI, 'update', { home, pathEnv: [path.dirname(command), path.join(home!, 'tools')].join(path.delimiter) });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(realpathSync(readFileSync(ranIn, 'utf8'))).toBe(realpathSync(packages));
     });
 
     it('checks the version after Homebrew too', async () => {

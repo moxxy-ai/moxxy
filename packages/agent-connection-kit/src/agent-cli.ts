@@ -1001,9 +1001,8 @@ async function startUpdater(
     const command = [plan.command, ...plan.args].join(' ');
     const tool = agentCliToolTarget(plan, found, opts);
     if (!tool) return { refused: { ok: false, message: `Moxxy cannot update the ${desc.name} at ${found}: run ${commandToType(plan, platform)}.` } };
-    // From the copy's folder: in a project with `packageManager`, Corepack would take over yarn or pnpm.
     const child = spawnExecutableTarget(tool, plan.args, {
-      cwd: path.dirname(found),
+      cwd: folderToUpdateFrom(found),
       ...(plan.env ? { env: plan.env } : {}),
       stdio: UPDATER_STDIO,
       detached: platform !== 'win32',
@@ -1025,6 +1024,15 @@ async function startUpdater(
     windowsHide: true,
   });
   return { child, command: [desc.command, ...args].join(' ') };
+}
+
+/**
+ * Beside the copy: in a project with `packageManager`, Corepack would take over yarn or pnpm. But never among the
+ * packages: the tool rewrites those folders, and Windows does not let it remove the one it works in.
+ */
+function folderToUpdateFrom(found: string): string {
+  const folder = path.dirname(found);
+  return /^(.+?)[\\/]node_modules(?:[\\/]|$)/i.exec(folder)?.[1] ?? folder;
 }
 
 /** The copy an update was for: what its version is remembered under, that version, and its file when it stays where it was. */
