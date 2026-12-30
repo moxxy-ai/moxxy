@@ -178,7 +178,7 @@ between yet. It is one form on the sidebar's ground: the mark and a card
 programmed: no screen says provider, CLI, npm, PATH, vault, OAuth or SDK, and
 `StartStep.test.tsx` holds that.
 
-Most people see one screen, the question "How do you want to start?"
+Most people see one screen, the question "How would you like to begin?"
 (`onboarding/steps/StartStep.tsx`). Its answers are whole-row buttons
 (`onboarding/chrome/ChoiceRow.tsx`):
 
@@ -186,7 +186,7 @@ Most people see one screen, the question "How do you want to start?"
 |---|---|
 | Continue with Claude / ChatGPT / Google | Appears first in the accent color when the agent is installed and signed in. One press selects it and opens the chat. |
 | Use an existing account | Offers Claude, ChatGPT and Google (including free Google accounts). Each row shows the next step. Moxxy installs the selected CLI if needed and guides the user through sign-in. For Google Antigravity, paste the one-time code or return URL into the masked field to finish. |
-| Start free | Installs OpenCode's free model if needed, then opens the chat. One press shows “Preparing…” while the installer waits for the bundled tools, then starts the installation automatically. |
+| Start with a free model | Installs OpenCode's free model if needed, then opens the chat. One press shows “Preparing…” while the installer waits for the bundled tools, then starts the installation automatically. |
 | I have an API key | A quiet link to the key form: the service, the key, a link to where keys are made, Connect. |
 
 The chain lives in `onboarding/useStartStep.ts`; what each agent state means to

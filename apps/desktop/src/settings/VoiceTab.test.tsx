@@ -105,10 +105,10 @@ describe('VoiceTab', () => {
     expect(screen.getByTestId('voice-engine-gpt-live')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Dictation model' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Reading replies aloud' })).toBeTruthy();
-    expect(row('parakeet').textContent).toContain('Fast. Detects the spoken language itself, in 25 languages. Download size: 670 MB.');
-    expect(row('turbo').textContent).toContain('Slower. Works in about 100 languages. Download size: 1.0 GB.');
+    expect(row('parakeet').textContent).toContain('Quick, and works out by itself which of 25 languages you\'re speaking. Download size: 670 MB.');
+    expect(row('turbo').textContent).toContain('Takes longer, but understands about 100 languages. Download size: 1.0 GB.');
     expect(row('cloud').textContent).toContain('Runs in the cloud on your OpenAI API key.');
-    expect(row('supertonic').textContent).toContain('Reads replies aloud on this computer, in Polish and English.');
+    expect(row('supertonic').textContent).toContain('Runs on this computer and speaks Polish and English.');
     expect(row('gemini').textContent).toContain('Gemini Flash-Lite');
   });
 

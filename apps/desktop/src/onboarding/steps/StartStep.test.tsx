@@ -83,7 +83,7 @@ describe('StartStep', () => {
 
     expect(screen.getByRole('heading', { name: /Hi, I’m Moxxy/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Use an existing account.*Claude, ChatGPT or Google/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Start free/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Start with a free model/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'I have an API key' })).toBeTruthy();
     await waitFor(() => expect(document.body.textContent).not.toMatch(/\b(provider|CLI|npm|PATH|vault|OAuth|SDK)\b/i));
   });
@@ -135,17 +135,19 @@ describe('StartStep', () => {
     renderStep();
 
     fireEvent.click(screen.getByRole('button', { name: /Use an existing account.*Claude, ChatGPT or Google/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('button', { name: 'Switch to the free model' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 
-    expect(screen.getByRole('button', { name: /Start free/ })).toBeTruthy();
+    expect(screen.getByText('How would you like to begin? You can always change your mind.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Start with a free model/ })).toBeTruthy();
   });
 
   it('starts free with no account', async () => {
     const calls = host([claudeMissing, codexMissing, agent('opencode', 'OpenCode', report())]);
     const { onDone } = renderStep();
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /Start free/ })).toHaveTextContent('No account needed.'));
-    fireEvent.click(screen.getByRole('button', { name: /Start free/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Start with a free model/ })).toHaveTextContent('nothing to sign up for'));
+    fireEvent.click(screen.getByRole('button', { name: /Start with a free model/ }));
 
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(calls).toContainEqual(['onboarding.provisionProvider', { provider: 'opencode' }]);
@@ -155,9 +157,9 @@ describe('StartStep', () => {
     const calls = host([claudeMissing, codexMissing, agent('opencode', 'OpenCode', report({ signedIn: undefined }))]);
     const { onDone } = renderStep();
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /Start free/ })).toHaveTextContent('No account needed.'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Start with a free model/ })).toHaveTextContent('nothing to sign up for'));
     expect(document.body.textContent).not.toMatch(/Free model account/);
-    fireEvent.click(screen.getByRole('button', { name: /Start free/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Start with a free model/ }));
 
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(calls).toContainEqual(['onboarding.provisionProvider', { provider: 'opencode' }]);
