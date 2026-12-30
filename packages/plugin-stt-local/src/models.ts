@@ -3,6 +3,7 @@
  *
  * Files are read straight from the repository at one commit, so there is no archive to unpack: unpacking took 67 s, the download 9 s.
  * Whisper turbo knows about 100 languages, Polish among them. Parakeet finds out by itself which of 25 is spoken and takes no hint.
+ * Parakeet TDT 0.6B v3 is by NVIDIA, under CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/).
  */
 import path from 'node:path';
 
