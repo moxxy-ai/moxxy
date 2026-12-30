@@ -29,7 +29,7 @@ import {
   type BlockedAgentVersions,
 } from './agent-versions-blocked.js';
 import { wingetShowArgs, wholeProgramUpdate } from './whole-program-update.js';
-import { windowsFileKind } from './windows-file.js';
+import { windowsFileKind, windowsPowerShell } from './windows-file.js';
 
 /**
  * The agent CLIs Moxxy connects to, and how each one is found, checked,
@@ -766,9 +766,8 @@ export function installInvocation(
   platform: NodeJS.Platform = process.platform,
 ): { readonly command: string; readonly args: ReadonlyArray<string> } {
   if (platform !== 'win32') return { command: '/bin/sh', args: ['-c', desc.install.posix] };
-  const root = process.env.SystemRoot ?? 'C:\\Windows';
   return {
-    command: path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    command: windowsPowerShell(),
     args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', desc.install.windows],
   };
 }

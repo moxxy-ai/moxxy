@@ -9,9 +9,9 @@ import type { AgentStepEvent, AgentStepRequest, AgentTurnStart } from '@moxxy/sd
 import { removeDirSync } from '@moxxy/vitest-preset/fs';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { findProcess, findLog, windowsProcesses, type CommandProcess } from './command-access.js';
+import { commandAccess, findProcess, findLog, listOfProcesses, windowsProcesses, type CommandProcess } from './command-access.js';
 import { startAgent } from './connection.js';
 import { installFakeAgy, type FakeAgy } from './fake-agy.testkit.js';
 import { agent } from './index.js';
@@ -201,6 +201,21 @@ describe('the process of a command', () => {
     const before = performance.now();
     expect(await find([running(7, `zsh -c ${script}`), running(8, 'node server.js')], script, 'node server.js')).toBe(7);
     expect(performance.now() - before).toBeLessThan(1_500);
+  });
+
+  it('is asked of the PowerShell of Windows itself, not of a program of that name in the folder of a project', () => {
+    vi.stubEnv('SystemRoot', 'D:\\Windows');
+    const { program } = listOfProcesses(4711, true);
+    vi.unstubAllEnvs();
+    expect(program).toBe('D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    expect(win32.isAbsolute(program)).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('is nobody, and Stop says so, when the system starts no program to ask', async () => {
+    const command: LeftCommand = { session: 'chat', command: 'npm run dev', folder: tmpdir(), since: 0, until: 1, ended: false };
+    vi.stubEnv('MORE_THAN_A_PROGRAM_MAY_BE_GIVEN', 'x'.repeat(4_000_000));
+    const stopped = await commandAccess(process.pid, tmpdir()).stop(command, [command]).finally(() => vi.unstubAllEnvs());
+    expect(stopped).toBe(false);
   });
 
   it('is read from what Windows says', () => {

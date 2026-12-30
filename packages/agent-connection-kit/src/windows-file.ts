@@ -14,3 +14,8 @@ export function windowsFileKind(path: string): 'program' | 'script' | 'other' {
       return 'other';
   }
 }
+
+/** Windows' own PowerShell. By its bare name Windows takes a file called so in the folder a program works in first, such as a project's. */
+export function windowsPowerShell(): string {
+  return win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFile, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import { readOutputEnd } from '@moxxy/agent-connection-kit';
+import { readOutputEnd, windowsPowerShell } from '@moxxy/agent-connection-kit';
 import type { CommandAccess, LeftCommand } from '@moxxy/plugin-provider-acp';
 
 /** A process agy started itself. */
@@ -214,21 +214,29 @@ async function folderOf(pid: number): Promise<string | undefined> {
   return /^n(.*)$/m.exec(await printedBy('/usr/sbin/lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], { LC_ALL: 'en_US.UTF-8' }))?.[1];
 }
 
-/** The processes this agy started itself; elsewhere than on Windows only those at the head of a group of their own, as its commands are. */
+/** The processes this agy started itself. */
 async function startedBy(parent: number): Promise<CommandProcess[]> {
-  if (!WINDOWS) return unixProcesses(await printedBy('ps', ['-axww', '-o', 'pid=,ppid=,pgid=,lstart=,args='], { LC_ALL: 'C', TZ: 'UTC' }), parent);
+  const { program, args } = listOfProcesses(parent, WINDOWS);
+  const printed = await printedBy(program, args, { LC_ALL: 'C', TZ: 'UTC' });
+  return WINDOWS ? windowsProcesses(printed) : unixProcesses(printed, parent);
+}
+
+/** What asks the system for them; elsewhere than on Windows it lists every process, and `unixProcesses` picks. */
+export function listOfProcesses(parent: number, windows: boolean): { readonly program: string; readonly args: ReadonlyArray<string> } {
+  if (!windows) return { program: 'ps', args: ['-axww', '-o', 'pid=,ppid=,pgid=,lstart=,args='] };
   // [wmisearcher] is part of PowerShell itself; a module's cmdlet first looks through every module on the disk.
   const look = `([wmisearcher]"SELECT ProcessId, CreationDate, CommandLine FROM Win32_Process WHERE ParentProcessId=${parent}").Get() | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset][Management.ManagementDateTimeConverter]::ToDateTime($_.CreationDate)).ToUnixTimeMilliseconds()) $($_.CommandLine -replace '\\s+', ' ')" }`;
-  return windowsProcesses(await printedBy('powershell', ['-NoProfile', '-NonInteractive', '-Command', look]));
+  return { program: windowsPowerShell(), args: ['-NoProfile', '-NonInteractive', '-Command', look] };
 }
 
-/** What a program of the system printed; nothing when it failed. */
-function printedBy(program: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}): Promise<string> {
-  return new Promise((resolve) => {
+/** What a program of the system printed; nothing when it failed or did not start. */
+function printedBy(program: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv): Promise<string> {
+  return new Promise<string>((resolve) => {
     execFile(program, args, { env: { ...process.env, ...env }, timeout: LOOK_FOR_MS, maxBuffer: Infinity, windowsHide: true }, (error, printed) => resolve(error ? '' : printed));
-  });
+  }).catch(() => '');
 }
 
+/** Only those at the head of a group of their own, as agy's commands are. */
 function unixProcesses(printed: string, parent: number): CommandProcess[] {
   return printed.split('\n').flatMap((line) => {
     const [, pid, ppid, pgid, started, args] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d{4})\s(.*)$/.exec(line) ?? [];
