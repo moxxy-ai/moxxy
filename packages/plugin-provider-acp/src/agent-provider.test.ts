@@ -327,6 +327,24 @@ describe('a turn on the OpenCode agent connection', () => {
       expect(after).toEqual(['thanks']);
     });
 
+    it.each([
+      ['is told again when it was stopped before OpenCode did anything', false, [expect.stringContaining('Person: use port 5433\n'), 'which port?']],
+      ['is not told again once OpenCode was at work on it', true, ['which port?']],
+    ])('%s', async (_what, atWork, next) => {
+      const controller = new AbortController();
+      const { opencode, session } = connect(async (turn) => {
+        if (turn.text !== 'use port 5433') return turn.say('ok');
+        if (atWork) turn.think('A port.');
+        controller.abort();
+        await new Promise(() => undefined);
+      });
+      await collectTurn(session, 'use port 5433', { signal: controller.signal });
+
+      await collectTurn(session, 'which port?');
+
+      expect(texts(opencode.last.sent('session/prompt')[1])).toEqual(next);
+    });
+
     it('leaves the conversation for a new OpenCode when the first one was stopped before its first word', async () => {
       const controller = new AbortController();
       const { opencode, session, pool } = connect(async (turn) => {
@@ -1330,6 +1348,18 @@ describe('auto-approve shows how OpenCode really runs', () => {
     expect(opencode.servers.flatMap((server) => server.sent('session/new'))).toHaveLength(1);
   });
 
+  it('leaves no OpenCode running when the conversation lets go of it while it starts again to ask', async () => {
+    const { session, opencode, pool } = connect(async (turn) => turn.say('ok'), { rules: { build: OPENCODE_DEFAULT_RULES } });
+    await collectTurn(session, 'hello');
+    await session.setAutoApprove(false);
+    opencode.whileStarting = async () => void pool.close(String(session.id));
+
+    await collectTurn(session, 'hello again');
+
+    expect(opencode.servers.length).toBeGreaterThan(1);
+    expect(opencode.servers.filter((server) => !server.closed)).toEqual([]);
+  });
+
   it('ends the turn on Stop while the asking OpenCode still loads the session, and loads it and hands over what was said for the next message', async () => {
     const { session, opencode } = connect(async (turn) => turn.say('ok'), { rules: { build: OPENCODE_DEFAULT_RULES } });
     await collectTurn(session, 'hello');
@@ -2048,7 +2078,7 @@ describe("OpenCode's account limit", () => {
   it('shows the limit as reached when OpenCode stops to wait for it, and ends the turn instead of letting it wait for hours', async () => {
     const { opencode, session } = connect(
       async (turn) => {
-        if (turn.text === '2+2?') return turn.say('4');
+        if (turn.text.endsWith('2+2?')) return turn.say('4');
         turn.server.emit('session.status', {
           sessionID: turn.session.id,
           status: {

@@ -556,7 +556,7 @@ export class AcpAgentSession implements LiveSession {
     }
   }
 
-  /** Once the agent works on the prompt, or answered it, it has what went with it. */
+  /** Once the agent works on the prompt, or ended its turn by itself, it has what went with it. */
   private noteTaken(): void {
     this.onTaken?.();
     this.onTaken = undefined;
@@ -699,6 +699,11 @@ export class AcpAgentSession implements LiveSession {
       this.unwatch();
       this.connection = next.connection;
       this.client = next.client;
+      if (this.closed) {
+        next.client.close();
+        next.connection.close();
+        throw new Error(this.endedMessage());
+      }
       this.listen(next);
       replaced.client.close();
       replaced.connection.close();
@@ -851,7 +856,8 @@ export class AcpAgentSession implements LiveSession {
           yield* this.shown(item, translator, req);
           continue;
         case 'done':
-          this.noteTaken();
+          // Cancelled before it did anything, it may not have read the message.
+          if (item.result.stopReason !== 'cancelled') this.noteTaken();
           if (item.result.stopReason !== 'cancelled') yield* this.leaveCommands(translator, { ended: true });
           yield* translator.finish();
           if (item.result.usage) yield { type: 'usage', usage: toTokenUsage(item.result.usage) };
@@ -1275,9 +1281,11 @@ function sameWork(a: ReadonlyArray<AgentBackgroundWork>, b: ReadonlyArray<AgentB
  * "always" for the project, for every later chat, also outside Moxxy.
  */
 function permissionOutcome(decision: AgentApprovalDecision, options: AcpPermissionRequest['options']): AcpPermissionOutcome {
-  const find = (...kinds: ReadonlyArray<string>) => kinds.flatMap((kind) => options.filter((option) => option.kind === kind))[0];
-  const chosen = decision.allow ? find('allow_once', 'allow_always') : find('reject_once', 'reject_always');
-  return chosen ? { outcome: { outcome: 'selected', optionId: chosen.optionId } } : CANCELLED;
+  for (const kind of decision.allow ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always']) {
+    const answer = options.find((option) => option.kind === kind);
+    if (answer) return { outcome: { outcome: 'selected', optionId: answer.optionId } };
+  }
+  return CANCELLED;
 }
 
 function offers(option: AcpConfigOption, value: string): boolean {

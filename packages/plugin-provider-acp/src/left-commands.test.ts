@@ -359,7 +359,7 @@ describe('a turn the agent starts by itself', () => {
     });
     const stop = new AbortController();
     const first = collect(provider.agentStep(request({ signal: stop.signal })));
-    await pause(30);
+    await vi.waitFor(() => expect(program.last.sent('session/prompt')).toHaveLength(1));
     stop.abort();
     await first;
     const began = new Promise((resolve) => provider.onAgentTurn(resolve));
