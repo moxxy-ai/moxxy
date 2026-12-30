@@ -156,6 +156,7 @@ describe('clearing a conversation', () => {
 
   it.each([
     ['before it is cleared', 'before'],
+    ['just before, while its report is still being written', 'just before'],
     ['while it is cleared', 'meanwhile'],
   ] as const)('does not open the new one with a turn the agent took up by itself %s', async (_when, when) => {
     const { session, takesUpATurn } = build({
@@ -165,8 +166,8 @@ describe('clearing a conversation', () => {
     });
     const skillsRead = slowSkills(session);
 
-    if (when === 'before') takesUpATurn();
-    await settled();
+    if (when !== 'meanwhile') takesUpATurn();
+    if (when !== 'just before') await settled();
     await session.reset();
     skillsRead();
     await settled();

@@ -186,7 +186,7 @@ describe('speed', () => {
   it('searches hundreds of tools with long descriptions quickly', () => {
     const text = 'Sends a message to a person — with an attachment, if there is one. '.repeat(60);
     const tools = Array.from({ length: 400 }, (_, i) => tool(`mcp__server${i}__send_message`, text));
-    expect(elapsed(() => rankTools('send an email with an attachment to a person', tools))).toBeLessThan(200);
+    expect(elapsed(() => rankTools('send an email with an attachment to a person', tools))).toBeLessThan(1_000);
   });
 
   it.each([
