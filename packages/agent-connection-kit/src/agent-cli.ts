@@ -29,7 +29,7 @@ import {
   type BlockedAgentVersions,
 } from './agent-versions-blocked.js';
 import { wingetShowArgs, wholeProgramUpdate } from './whole-program-update.js';
-import { windowsFileKind, windowsPowerShell } from './windows-file.js';
+import { windowsFileKind, windowsPowerShell, windowsWinget } from './windows-file.js';
 
 /**
  * The agent CLIs Moxxy connects to, and how each one is found, checked,
@@ -464,7 +464,7 @@ export function agentVersionSource(
     return {
       key: `winget:${id}`,
       fetch: async () => {
-        const output = await run('winget', wingetShowArgs(id)).catch(() => '');
+        const output = await run(windowsWinget(), wingetShowArgs(id)).catch(() => '');
         // The labels follow the system's language; only the version line is a label and a bare version.
         return /^[^:\r\n]+:\s*v?(\d+(?:\.\d+)+)\s*$/m.exec(output)?.[1] ?? null;
       },
@@ -754,9 +754,9 @@ export interface AgentCliActionResult {
   readonly ok: boolean;
   /** The line that says how it went: the last thing printed, or the error. */
   readonly message: string;
-  /** One diagnostic from a failed install, shown on request. */
+  /** One diagnostic from a failed install or update, shown on request. */
   readonly details?: string;
-  /** Set on an update that ended with an exit code of 0. */
+  /** What became of the copy; left out when a failed update changed nothing, or nobody could tell. */
   readonly outcome?: AgentCliOutcome;
 }
 
@@ -958,9 +958,11 @@ async function updateAgentCli(
   }
   const before = opts.cacheFile ? (await installedVersion(desc, opts)).version : null;
   const printed: string[] = [];
+  let ran = false;
   const run = async (how: typeof plan): Promise<AgentCliActionResult> => {
     const updater = await startUpdater(desc, found, source, how, opts, platform);
     if ('refused' in updater) return updater.refused;
+    ran = true;
     const onLine = (line: string): void => {
       printed.push(line);
       opts.onLine?.(line);
@@ -973,7 +975,7 @@ async function updateAgentCli(
   }
   // A package tool writes to the folders it was given. The agent's own update may put the program somewhere else.
   const updated = plan.kind === 'run' ? found : undefined;
-  return result.ok && before ? whatTheUpdateLeft(desc, { key, before, updated }, result, opts) : result;
+  return ran && before && result.message !== STOPPED ? whatTheUpdateLeft(desc, { key, before, updated }, result, opts) : result;
 }
 
 /** Whether an older package tool stopped at the option, before it changed anything. */
@@ -1002,7 +1004,8 @@ async function startUpdater(
     const tool = agentCliToolTarget(plan, found, opts);
     if (!tool) return { refused: { ok: false, message: `Moxxy cannot update the ${desc.name} at ${found}: run ${commandToType(plan, platform)}.` } };
     const child = spawnExecutableTarget(tool, plan.args, {
-      cwd: folderToUpdateFrom(found),
+      // In a project with `packageManager`, Corepack would take over yarn or pnpm.
+      cwd: plan.startIn ?? path.dirname(found),
       ...(plan.env ? { env: plan.env } : {}),
       stdio: UPDATER_STDIO,
       detached: platform !== 'win32',
@@ -1026,15 +1029,6 @@ async function startUpdater(
   return { child, command: [desc.command, ...args].join(' ') };
 }
 
-/**
- * Beside the copy: in a project with `packageManager`, Corepack would take over yarn or pnpm. But never among the
- * packages: the tool rewrites those folders, and Windows does not let it remove the one it works in.
- */
-function folderToUpdateFrom(found: string): string {
-  const folder = path.dirname(found);
-  return /^(.+?)[\\/]node_modules(?:[\\/]|$)/i.exec(folder)?.[1] ?? folder;
-}
-
 /** The copy an update was for: what its version is remembered under, that version, and its file when it stays where it was. */
 interface UpdatedCopy {
   readonly key: string;
@@ -1042,12 +1036,12 @@ interface UpdatedCopy {
   readonly updated: string | undefined;
 }
 
-/** The version a finished update left; `gone` when no copy works, `silent` when one is there and does not say. */
+/** The version an update left; `gone` when the copy does not work, whatever others there are, `silent` when it does not say. */
 async function versionAfterUpdate(desc: AgentCliDescriptor, updated: string | undefined, opts: AgentCliActionOptions): Promise<string | 'gone' | 'silent'> {
   for (let attempt = 1; ; attempt += 1) {
-    const file = updated !== undefined && existsSync(updated) ? updated : findAgentCli(desc, opts);
+    const file = updated ?? findAgentCli(desc, opts);
     let runs = false;
-    if (file) {
+    if (file && existsSync(file)) {
       try {
         const target = agentCliTargetAt(desc, file, { platform: opts.platform ?? process.platform });
         const answer = await askCliVersion(target);
@@ -1069,7 +1063,13 @@ async function whatTheUpdateLeft(
   opts: AgentCliActionOptions,
 ): Promise<AgentCliActionResult> {
   const after = await versionAfterUpdate(desc, updated, opts);
-  if (after === 'gone') return { ok: false, outcome: 'gone', message: `${desc.name} no longer runs after the update; install it again.` };
+  const { ok, message } = result;
+  if (after === 'gone') {
+    return { ok: false, outcome: 'gone', message: `${desc.name} no longer runs after the update; install it again.`, ...(ok ? {} : { details: message }) };
+  }
+  if (!ok && after === 'silent') return result;
+  if (!ok && after === before) return { ok, message: `${desc.name} ${before} still works. The update ended with: ${message}` };
+  if (!ok) return { ok: true, outcome: 'updated', message: `${desc.name} is ${after} now, though the update ended with: ${message}` };
   if (after === 'silent') return { ok: true, outcome: 'unverified', message: `The update ended, but ${desc.name} did not say its version. It may need a restart.` };
   if (after !== before) return { ...result, outcome: 'updated' };
   if (opts.cacheFile) await rememberNotBrought(opts.cacheFile, key);

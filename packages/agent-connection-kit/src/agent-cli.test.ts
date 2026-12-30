@@ -4,7 +4,7 @@
  * CLIs here are real executables in a temporary home; only the npm registry
  * is stood in for.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -270,6 +270,15 @@ describe('checking a CLI', () => {
   it('says it is missing when it is not installed', async () => {
     newHome();
     expect(await at('0.162.1')).toEqual({ state: 'missing', command: 'codex', installed: null, latest: '0.162.1', minimum: '0.155.1', checkedAt: 42 });
+  });
+
+  it('goes on when the system cannot start the file at all, so that an update can put it right', async () => {
+    newHome();
+    const file = path.join(home!, 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex');
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'not a program', { mode: 0o755 });
+
+    expect(await checkAgentCli(CODEX_CLI, { home, pathEnv: path.dirname(file) }, { latest: noRegistry })).toMatchObject({ state: 'unknown', installed: null });
   });
 
   it('asks for an update below the oldest version Moxxy works with', async () => {
@@ -977,11 +986,16 @@ describe('the source of the newest version an install can get', () => {
   });
 
   it('asks winget for a winget copy, in any language', async () => {
-    const run = async () => 'Znaleziono Anthropic Claude Code [Anthropic.ClaudeCode]\nWersja: 2.1.302\nWydawca: Anthropic\n';
+    const asked: string[] = [];
+    const run = async (command: string) => {
+      asked.push(command);
+      return 'Znaleziono Anthropic Claude Code [Anthropic.ClaudeCode]\nWersja: 2.1.302\nWydawca: Anthropic\n';
+    };
 
     const source = agentVersionSource(CLAUDE_CLI, { origin: 'winget', winget: { id: 'Anthropic.ClaudeCode' } }, { run });
 
     expect(await source.fetch()).toBe('2.1.302');
+    expect(asked).toEqual([expect.stringMatching(/\\Microsoft\\WindowsApps\\winget\.exe$/)]);
   });
 
   it('keeps npm for an npm copy', () => {
@@ -1096,6 +1110,36 @@ ${script}`,
       ok: false,
       outcome: 'gone',
       message: 'Codex no longer runs after the update; install it again.',
+    });
+  });
+
+  it('says of a failed update that the old version still works', async () => {
+    const file = answering(['0.166.0'], "console.log('no space left'); process.exit(1);");
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toEqual({
+      ok: false,
+      message: 'Codex 0.166.0 still works. The update ended with: no space left',
+    });
+  });
+
+  it('calls an agent updated when its new version works, also when the updater ended with an error', async () => {
+    const file = answering(['0.166.0', '0.167.0'], "console.log('could not clean up'); process.exit(1);");
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toEqual({
+      ok: true,
+      outcome: 'updated',
+      message: 'Codex is 0.167.0 now, though the update ended with: could not clean up',
+    });
+  });
+
+  it('says that a failed update left no agent that works, and shows how it ended', async () => {
+    const file = answering(['0.166.0', null], "console.log('could not link'); process.exit(1);");
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toEqual({
+      ok: false,
+      outcome: 'gone',
+      message: 'Codex no longer runs after the update; install it again.',
+      details: 'could not link',
     });
   });
 });
@@ -1301,6 +1345,34 @@ console.log(args.join(' '));`,
 
     expect(existsSync(front)).toBe(true);
     expect(result).toMatchObject({ ok: true, outcome: 'unchanged', message: expect.stringContaining('still 2.1.300') });
+  });
+
+  it('says the copy is gone when the tool removed it, whatever other copy stands behind it', async () => {
+    const bin = pnpmCopy('2.1.300', "const fs = require('fs'); for (const name of ['claude', 'claude.cmd']) fs.rmSync(require('path').join(process.env.PNPM_HOME, name), { force: true });");
+    const other = cli(CLAUDE_CLI, 'other/claude', '2.1.400');
+
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', {
+      home,
+      pathEnv: [pathWithNode(bin), path.dirname(other)].join(path.delimiter),
+      cacheFile: path.join(home!, 'latest.json'),
+      versionRetryMs: 1,
+    });
+
+    expect(result).toMatchObject({ ok: false, outcome: 'gone' });
+  });
+
+  it('starts pnpm in PNPM_HOME, as it can remove its folder of commands and then finds no way on', async () => {
+    const bin = path.join(pnpmCopy('2.1.300', "console.log(process.cwd());"), 'bin');
+    mkdirSync(bin);
+    for (const name of readdirSync(path.dirname(bin)).filter((name) => name.startsWith('claude'))) {
+      const script = readFileSync(path.join(path.dirname(bin), name), 'utf8').replace('/global/', '/../global/').replace('\\global\\', '\\..\\global\\');
+      writeFileSync(path.join(bin, name), script, { mode: 0o755 });
+      rmSync(path.join(path.dirname(bin), name));
+    }
+
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: [bin, pathWithNode(path.dirname(bin))].join(path.delimiter) });
+
+    expect(realpathSync(result.message)).toBe(realpathSync(path.dirname(bin)));
   });
 
   it('gives the command to type, with the folder it is for, when the tool cannot be started', async () => {

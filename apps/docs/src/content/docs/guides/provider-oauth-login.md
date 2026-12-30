@@ -215,7 +215,8 @@ Install runs the vendor's own installer (on Windows its PowerShell installer,
 and npm for OpenCode). Update goes the way the CLI was installed: the agent's
 own command (`claude update`, `codex update`, `opencode upgrade`) after the
 vendor's installer, or npm, pnpm, yarn, bun, Volta, Homebrew or winget when one
-of them installed it. If you have two copies, only the one Moxxy uses changes.
+of them installed it. If you have two copies, only the one Moxxy uses changes;
+two that pnpm 11 or newer keeps in the same `PNPM_HOME` change together.
 A CLI you put in place by hand has no Update button; Moxxy says why and what to
 do. Moxxy never updates a CLI by itself, and the desktop does not update one
 while a turn runs. A version Moxxy knows breaks with it is held back: Moxxy does not

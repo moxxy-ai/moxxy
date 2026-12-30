@@ -273,6 +273,7 @@ const pnpmInto = (home: string, commands = home, name = '@antfu/ni'): AgentCliUp
   command: 'pnpm',
   args: ['add', '--global', `--config.global-bin-dir=${commands}`, `--allow-build=${name}`, `${name}@latest`],
   env: { PNPM_HOME: home },
+  startIn: home,
   optional: `--allow-build=${name}`,
 });
 
@@ -364,6 +365,7 @@ const yarnInto = (packages: string, prefix: string): AgentCliUpdatePlan => ({
   kind: 'run',
   command: 'yarn',
   args: ['global', 'add', '@antfu/ni@latest', '--global-folder', packages, '--prefix', prefix],
+  startIn: packages,
 });
 
 const bunInto = (packages: string, commands: string): AgentCliUpdatePlan => ({

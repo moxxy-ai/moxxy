@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { spawnExecutableTarget, type ExecutableTarget } from '@moxxy/sdk/server';
 
 const isDigit = (char: string | undefined): boolean => char !== undefined && char >= '0' && char <= '9';
@@ -63,7 +64,7 @@ function splitPre(version: string): [string, string | undefined] {
 /** What a CLI answered when asked its version. */
 export interface CliAnswer {
   readonly version: string | null;
-  /** It is there and ended with an error of its own, so it does not work; one that is slow or says nothing may. */
+  /** It ended with an error of its own, or the system cannot start such a file, so it does not work; one that is slow or says nothing may. */
   readonly failed: boolean;
 }
 
@@ -73,8 +74,13 @@ export async function readCliVersion(target: ExecutableTarget, timeoutMs?: numbe
 }
 
 export function askCliVersion(target: ExecutableTarget, timeoutMs = 10_000): Promise<CliAnswer> {
+  let child: ChildProcess;
+  try {
+    child = spawnExecutableTarget(target, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  } catch {
+    return Promise.resolve({ version: null, failed: true });
+  }
   return new Promise((resolve) => {
-    const child = spawnExecutableTarget(target, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     let out = '';
     let tooSlow = false;
     const timer = setTimeout(() => {

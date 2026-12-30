@@ -30,7 +30,7 @@ export interface AgentCliSource {
   readonly toolFolders?: ToolFolders;
   /** The npm package the command comes from, where the disk shows it. */
   readonly package?: string;
-  /** The folder yarn keeps the packages in, when its folder of commands is not known. */
+  /** The folder yarn keeps the packages in. */
   readonly globalFolder?: string;
   /** The version manager that has the copy, where it has no origin of its own. */
   readonly keptBy?: 'asdf' | 'proto';
@@ -51,9 +51,19 @@ export interface CliFiles {
 
 export interface AgentCliOriginOptions { readonly home?: string; readonly platform?: NodeJS.Platform; readonly files?: CliFiles }
 
+interface RunPlan {
+  readonly kind: 'run';
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env?: Readonly<Record<string, string>>;
+  /** Where the tool is started when it must not be beside the copy: some remove that folder on the way, and then stand nowhere. */
+  readonly startIn?: string;
+  readonly optional?: string;
+}
+
 export type AgentCliUpdatePlan =
   | { readonly kind: 'own' }
-  | { readonly kind: 'run'; readonly command: string; readonly args: ReadonlyArray<string>; readonly env?: Readonly<Record<string, string>>; readonly optional?: string }
+  | RunPlan
   | { readonly kind: 'manual'; readonly hint: string };
 
 // ---------------------------------------------------------------- the disk
@@ -808,8 +818,6 @@ const PLAIN_ARGUMENT_ON_UNIX = /^[a-z\d@-][\w/.@-]*(?:=[\w/.@-]*)?$/i;
 /** PowerShell takes "@" in front for a list of its own, a digit for a number, and cuts "-a.b" in two. */
 const PLAIN_ARGUMENT_IN_POWERSHELL = /^(?:(?:--)?[a-z][\w/.@=-]*|-[a-z]+)$/i;
 
-type RunPlan = Extract<AgentCliUpdatePlan, { readonly kind: 'run' }>;
-
 /**
  * The plan as one line for the usual shell of the platform. Unlike a hint it is for one known shell: on Windows it sets
  * variables in the way of PowerShell, which cmd cannot read anyway, so it needs no quotes that suit cmd.
@@ -916,7 +924,7 @@ function vitePlusPlan(name: string, folders: ToolFolders | undefined): AgentCliU
 function pnpmPlan(name: string, folders: ToolFolders | undefined): AgentCliUpdatePlan {
   if (folders === undefined) return withTool('pnpm');
   const allowScripts = `--allow-build=${name}`;
-  return { kind: 'run', command: 'pnpm', args: ['add', '--global', ...(folders.args ?? []), allowScripts, `${name}@latest`], env: folders.env, optional: allowScripts };
+  return { kind: 'run', command: 'pnpm', args: ['add', '--global', ...(folders.args ?? []), allowScripts, `${name}@latest`], env: folders.env, startIn: folders.env?.PNPM_HOME, optional: allowScripts };
 }
 
 function bunPlan(name: string, folders: ToolFolders | undefined): AgentCliUpdatePlan {
@@ -926,7 +934,7 @@ function bunPlan(name: string, folders: ToolFolders | undefined): AgentCliUpdate
 
 function yarnPlan(name: string, { toolFolders, globalFolder }: AgentCliSource): AgentCliUpdatePlan {
   const args = ['global', 'add', `${name}@latest`];
-  if (toolFolders?.args !== undefined) return { kind: 'run', command: 'yarn', args: [...args, ...toolFolders.args] };
+  if (toolFolders?.args !== undefined) return { kind: 'run', command: 'yarn', args: [...args, ...toolFolders.args], startIn: globalFolder };
   if (globalFolder === undefined) return withTool('yarn');
   return manual(`it was installed with yarn, but Moxxy cannot tell where yarn keeps its commands; update it with: yarn ${args.join(' ')} --global-folder ${pathInHint(globalFolder)}`);
 }
