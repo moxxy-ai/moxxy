@@ -38,6 +38,7 @@ function cli(command: 'claude' | 'codex' | 'opencode', relative: string, version
   const file = path.join(home ?? newHome(), ...relative.split('/'));
   return writeFakeCli(file, `if (args[0] === '--version') { console.log(${JSON.stringify(version)}); process.exit(0); }\n${script}`, {
     windowsEntry: desc.windowsShim.entry,
+    standalone: true,
   });
 }
 

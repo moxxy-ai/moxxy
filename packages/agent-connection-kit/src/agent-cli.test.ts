@@ -46,13 +46,15 @@ function newHome(): string {
 
 /**
  * `desc`'s CLI at `relative` under the home: it prints `version` for
- * `--version` and runs `script` (Node, `args` in scope) otherwise. On Windows
- * it is an npm install's `.cmd` shim with the script where `desc` says it is.
+ * `--version` and runs `script` (Node, `args` in scope) otherwise. Only the
+ * folder it lies in says who installed it, on Windows too, where it is a
+ * `.cmd` with the script where `desc` says it is.
  */
 function cli(desc: AgentCliDescriptor, relative: string, version: string, script = ''): string {
   const file = path.join(home ?? newHome(), ...relative.split('/'));
   return writeFakeCli(file, `if (args[0] === '--version') { console.log(${JSON.stringify(version)}); process.exit(0); }\n${script}`, {
     windowsEntry: desc.windowsShim.entry,
+    standalone: true,
   });
 }
 
@@ -1018,7 +1020,7 @@ if (args[0] === '--version') {
   process.exit(0);
 }
 ${script}`,
-      { windowsEntry: CODEX_CLI.windowsShim.entry },
+      { windowsEntry: CODEX_CLI.windowsShim.entry, standalone: true },
     );
   }
   const searchFor = (file: string) => ({ home, pathEnv: path.dirname(file), cacheFile: path.join(home!, 'latest.json'), versionRetryMs: 1 });
@@ -1273,11 +1275,15 @@ console.log(args.join(' '));`,
 
   it('gives the command to type, with the folder it is for, when the tool cannot be started', async () => {
     const bin = pnpmCopy('2.1.300');
-    const command = 'pnpm add --global --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest';
+    const command = 'pnpm add --global --allow-build=@anthropic-ai/claude-code';
+    const name = '@anthropic-ai/claude-code@latest';
 
     const report = await checkAgentCli(CLAUDE_CLI, { home, pathEnv: pathWithOnlyNode(bin), latest: noRegistry });
 
-    expect(report.manualUpdate).toBe(process.platform === 'win32' ? `run $env:PNPM_HOME='${bin}'; ${command}` : `run PNPM_HOME=${bin} ${command}`);
+    // A word that begins with "@" means something else to PowerShell, so it is in quotes there.
+    expect(report.manualUpdate).toBe(
+      process.platform === 'win32' ? `run $env:PNPM_HOME='${bin}'; ${command} '${name}'` : `run PNPM_HOME=${bin} ${command} ${name}`,
+    );
   });
 
   it('starts nothing for a copy someone put there by hand, and says that this is why', async () => {

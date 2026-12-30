@@ -15,11 +15,14 @@ const ps = (s) => `'${s.replaceAll("'", "''")}'`;
  * POSIX: an executable file at `file` that runs the script with this Node.
  * Windows: what a global npm install leaves, `<file>.cmd` with the script at
  * `windowsEntry` (relative to the shim's folder, `/`-separated) — a shim only
- * a shell runs, so the code under test must run what it points at.
+ * a shell runs, so the code under test must run what it points at. With
+ * `standalone` the shim names its script by its full path, as the POSIX file
+ * does and no package tool would, so the copy belongs to whoever owns the
+ * folder it lies in.
  *
  * Returns the path a lookup on PATH or in the folder finds.
  */
-export function writeFakeCli(file, script, { windowsEntry, platform = process.platform } = {}) {
+export function writeFakeCli(file, script, { windowsEntry, standalone = false, platform = process.platform } = {}) {
   const body = `'use strict';\nconst args = process.argv.slice(2);\n${script}\n`;
   const dir = dirname(file);
   mkdirSync(dir, { recursive: true });
@@ -29,7 +32,8 @@ export function writeFakeCli(file, script, { windowsEntry, platform = process.pl
     mkdirSync(dirname(entry), { recursive: true });
     writeFileSync(entry, body);
     const shim = `${file}.cmd`;
-    writeFileSync(shim, `@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nnode "%dp0%\\${windowsEntry.replaceAll('/', '\\')}" %*\r\n`);
+    const target = standalone ? entry : `%dp0%\\${windowsEntry.replaceAll('/', '\\')}`;
+    writeFileSync(shim, `@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\nnode "${target}" %*\r\n`);
     return shim;
   }
   const entry = join(dir, `.${basename(file)}.fake.cjs`);
