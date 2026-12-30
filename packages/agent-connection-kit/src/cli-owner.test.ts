@@ -151,7 +151,7 @@ function hintOf(copy: Asked, program: CliProgram = NI): string {
   return plan.hint;
 }
 
-const BY_HAND = 'it was installed by hand, which is why Moxxy cannot update it; update it the same way you installed it, or remove it and install Ni from Moxxy';
+const BY_HAND = 'it was installed by hand or with a tool Moxxy does not know, which is why Moxxy cannot update it; update it the same way you installed it, or remove it and install Ni from Moxxy';
 
 const cannotReach = (tool: string): string => `it was installed with ${tool}, but Moxxy cannot tell how to reach exactly this copy; update it with ${tool}`;
 const managedBy = (tool: string): string => `it is managed by ${tool}; update it with ${tool}`;
@@ -221,6 +221,13 @@ onRealDisk('a copy from npm of a Node that another tool keeps is updated by npm'
     expect(planOf({ ...pc, file: npmPackage(prefix) })).toEqual(npmInto(prefix));
   });
 
+  it('in a folder where someone once installed something without "--global", which leaves a package.json', () => {
+    const pc = computer();
+    const prefix = join(pc.home, '.npm-global');
+    write(join(prefix, 'lib/package.json'), '{ "dependencies": { "left-pad": "^1.3.0" } }');
+    expect(planOf({ ...pc, file: npmPackage(prefix) })).toEqual(npmInto(prefix));
+  });
+
   it('in the Node that proto keeps', () => {
     const pc = computer();
     const node = join(pc.home, '.proto/tools/node/22.0.0');
@@ -260,10 +267,11 @@ onRealDisk('a copy nobody can vouch for is left alone', () => {
   });
 });
 
-const pnpmInto = (home: string, name = '@antfu/ni'): AgentCliUpdatePlan => ({
+/** `commands` is where this copy's command lies: PNPM_HOME, or its "bin" since version 11. */
+const pnpmInto = (home: string, commands = home, name = '@antfu/ni'): AgentCliUpdatePlan => ({
   kind: 'run',
   command: 'pnpm',
-  args: ['add', '--global', `--allow-build=${name}`, `${name}@latest`],
+  args: ['add', '--global', `--config.global-bin-dir=${commands}`, `--allow-build=${name}`, `${name}@latest`],
   env: { PNPM_HOME: home },
   optional: `--allow-build=${name}`,
 });
@@ -285,13 +293,13 @@ const PNPM_TARGET = 'global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/
 
 onRealDisk.each(UNIX)('a copy from pnpm on %s is updated by pnpm in the same PNPM_HOME', (platform) => {
   it.each([
-    ['pnpm, usual folder', platform === 'darwin' ? '<HOME>/Library/pnpm' : '<HOME>/.local/share/pnpm'],
-    ['pnpm, own folder', '<WORK>/inne/pn'],
-    ['newest pnpm, own folder', '<WORK>/inne/pn11'],
-  ])('%s', (label, home) => {
+    ['pnpm, usual folder', platform === 'darwin' ? '<HOME>/Library/pnpm' : '<HOME>/.local/share/pnpm', ''],
+    ['pnpm, own folder', '<WORK>/inne/pn', ''],
+    ['newest pnpm, own folder', '<WORK>/inne/pn11', 'bin'],
+  ])('%s', (label, home, commands) => {
     const copy = install(label, platform);
     expect(originOf(copy)).toMatchObject({ origin: 'pnpm', package: '@antfu/ni' });
-    expect(planOf(copy)).toEqual(pnpmInto(copy.at(home)));
+    expect(planOf(copy)).toEqual(pnpmInto(copy.at(home), join(copy.at(home), commands)));
   });
 });
 
@@ -302,14 +310,14 @@ onRealDisk.each(UNIX)('a program that is a binary, from pnpm on %s, is updated b
   const NEW_PACKAGES = 'global/v11/3111fef87e941e471bcc6687110383058e154fef0e476eb15783389638fccfe9/node_modules';
 
   it.each([
-    ['OpenCode by pnpm 10, usual folder', platform === 'darwin' ? '<HOME>/Library/pnpm' : '<HOME>/.local/share/pnpm', OLD_PACKAGES],
-    ['OpenCode by pnpm 10, own folder', '<WORK>/inne/pn', OLD_PACKAGES],
-    ['OpenCode by pnpm 12, own folder', '<WORK>/inne/pn11', NEW_PACKAGES],
-  ])('%s', (label, home, packages) => {
+    ['OpenCode by pnpm 10, usual folder', platform === 'darwin' ? '<HOME>/Library/pnpm' : '<HOME>/.local/share/pnpm', '', OLD_PACKAGES],
+    ['OpenCode by pnpm 10, own folder', '<WORK>/inne/pn', '', OLD_PACKAGES],
+    ['OpenCode by pnpm 12, own folder', '<WORK>/inne/pn11', 'bin', NEW_PACKAGES],
+  ])('%s', (label, home, commands, packages) => {
     const copy = install(label, platform);
     write(join(copy.at(home), packages, '@opencode/cli/bin/opencode.exe'), '\u007fELF\u0000');
     expect(originOf(copy, OPENCODE)).toMatchObject({ origin: 'pnpm', package: '@opencode/cli' });
-    expect(planOf(copy, OPENCODE)).toEqual(pnpmInto(copy.at(home), '@opencode/cli'));
+    expect(planOf(copy, OPENCODE)).toEqual(pnpmInto(copy.at(home), join(copy.at(home), commands), '@opencode/cli'));
   });
 });
 
@@ -338,7 +346,7 @@ onRealDisk('a copy from pnpm', () => {
     const home = join(pc.home, 'Library/pnpm');
     write(join(home, 'bin/ni'), startScript('../global/v11/3a60/node_modules/@antfu/ni/bin/ni.mjs'));
     const file = link(join(pc.home, '.local/bin/ni'), '../../Library/pnpm/bin/ni');
-    expect(planOf({ ...pc, file })).toEqual(pnpmInto(home));
+    expect(planOf({ ...pc, file })).toEqual(pnpmInto(home, join(home, 'bin')));
   });
 
   it('in folders set one by one is left alone, because PNPM_HOME would lead to another copy', () => {
@@ -754,13 +762,20 @@ onRealDisk('a start script that runs the program through a version manager is le
   });
 });
 
+/** A Homebrew under the base folder of this computer. */
+function homebrewOn(pc: { readonly base: string }): string {
+  const prefix = join(pc.base, 'homebrew');
+  write(join(prefix, 'bin/brew'), '#!/bin/bash\n');
+  return prefix;
+}
+
 onRealDisk('a copy from Homebrew is updated by Homebrew', () => {
   it.each([
     ['a formula', 'Cellar/ni-cli/1.2.0/bin/ni', false],
     ['a cask', 'Caskroom/ni-cli/1.2.0/ni-darwin-arm64', true],
   ])('%s', (_, path, cask) => {
     const pc = computer();
-    const prefix = join(pc.base, 'homebrew');
+    const prefix = homebrewOn(pc);
     write(join(prefix, path), '\u0000');
     const file = link(join(prefix, 'bin/ni'), `../${path}`);
     expect(originOf({ ...pc, file })).toEqual({ origin: 'homebrew', homebrew: { prefix, name: 'ni-cli', cask } });
@@ -769,7 +784,7 @@ onRealDisk('a copy from Homebrew is updated by Homebrew', () => {
 
   it('a version manager itself, which is not kept by itself', () => {
     const pc = computer();
-    const prefix = join(pc.base, 'homebrew');
+    const prefix = homebrewOn(pc);
     write(join(prefix, 'Cellar/mise/2026.12.1/bin/mise'), '\u0000');
     const file = link(join(prefix, 'bin/mise'), '../Cellar/mise/2026.12.1/bin/mise');
     expect(originOf({ ...pc, file }, { name: 'mise', command: 'mise', installDirs: [] }).origin).toBe('homebrew');
@@ -777,11 +792,31 @@ onRealDisk('a copy from Homebrew is updated by Homebrew', () => {
 
   it('a formula that was built with npm, although it looks like an npm folder', () => {
     const pc = computer();
-    const prefix = join(pc.base, 'homebrew');
+    const prefix = homebrewOn(pc);
     npmPackage(join(prefix, 'Cellar/ni-cli/1.2.0/libexec'));
     link(join(prefix, 'Cellar/ni-cli/1.2.0/bin/ni'), '../libexec/bin/ni');
     const file = link(join(prefix, 'bin/ni'), '../Cellar/ni-cli/1.2.0/bin/ni');
     expect(originOf({ ...pc, file })).toMatchObject({ origin: 'homebrew', homebrew: { prefix, name: 'ni-cli', cask: false } });
+  });
+
+  it('also when its brew is a link, as on a Mac with Intel', () => {
+    const pc = computer();
+    const prefix = join(pc.base, 'homebrew');
+    write(join(prefix, 'Homebrew/bin/brew'), '#!/bin/bash\n');
+    link(join(prefix, 'bin/brew'), '../Homebrew/bin/brew');
+    write(join(prefix, 'Cellar/ni-cli/1.2.0/bin/ni'), '\u0000');
+    const file = link(join(prefix, 'bin/ni'), '../Cellar/ni-cli/1.2.0/bin/ni');
+    expect(originOf({ ...pc, file })).toMatchObject({ homebrew: { prefix, name: 'ni-cli' } });
+  });
+
+  it('but not when that Homebrew is gone: its files alone cannot update it', () => {
+    const pc = computer();
+    const prefix = join(pc.base, 'homebrew');
+    write(join(prefix, 'Cellar/ni-cli/1.2.0/bin/ni'), '\u0000');
+    const file = link(join(prefix, 'bin/ni'), '../Cellar/ni-cli/1.2.0/bin/ni');
+    link(join(prefix, 'bin/brew'), '../nowhere');
+    expect(originOf({ ...pc, file })).toEqual({ origin: 'homebrew' });
+    expect(hintOf({ ...pc, file })).toBe(cannotReach('Homebrew'));
   });
 });
 
@@ -1074,7 +1109,7 @@ onRealDisk('a whole command to type does what the plan says', () => {
 
   it.each([
     ['npm', '@openai/codex', { origin: 'npm', npmPrefix: '/home/kim/.npm-global' }, 'npm install @openai/codex@latest --global --prefix /home/kim/.npm-global --allow-scripts=@openai/codex'],
-    ['pnpm', 'opencode-ai', { origin: 'pnpm', toolFolders: { env: { PNPM_HOME: '/home/kim/pnpm' } } }, 'PNPM_HOME=/home/kim/pnpm pnpm add --global --allow-build=opencode-ai opencode-ai@latest'],
+    ['pnpm', 'opencode-ai', { origin: 'pnpm', toolFolders: { env: { PNPM_HOME: '/home/kim/pnpm' }, args: ['--config.global-bin-dir=/home/kim/pnpm/bin'] } }, 'PNPM_HOME=/home/kim/pnpm pnpm add --global --config.global-bin-dir=/home/kim/pnpm/bin --allow-build=opencode-ai opencode-ai@latest'],
     ['yarn', '@antfu/ni', { origin: 'yarn', toolFolders: { args: ['--global-folder', '/w/yg', '--prefix', '/w/my yp'] } }, "yarn global add @antfu/ni@latest --global-folder /w/yg --prefix '/w/my yp'"],
     ['bun', '@antfu/ni', { origin: 'bun', toolFolders: { env: { BUN_INSTALL_GLOBAL_DIR: '/w/b/install/global', BUN_INSTALL_BIN: '/w/b/bin' } } }, 'BUN_INSTALL_GLOBAL_DIR=/w/b/install/global BUN_INSTALL_BIN=/w/b/bin bun add --global @antfu/ni@latest'],
     ['Volta', '@antfu/ni', { origin: 'volta', toolFolders: { env: { VOLTA_HOME: '/home/kim/.volta' } } }, 'VOLTA_HOME=/home/kim/.volta volta install @antfu/ni@latest'],
@@ -1085,7 +1120,7 @@ onRealDisk('a whole command to type does what the plan says', () => {
 
   it.each([
     ['npm', '@openai/codex', { origin: 'npm', npmPrefix: 'C:\\node22' }, "npm install '@openai/codex@latest' --global --prefix 'C:\\node22' --allow-scripts=@openai/codex"],
-    ['pnpm', 'opencode-ai', { origin: 'pnpm', toolFolders: { env: { PNPM_HOME: 'C:\\my pn' } } }, "$env:PNPM_HOME='C:\\my pn'; pnpm add --global --allow-build=opencode-ai opencode-ai@latest"],
+    ['pnpm', 'opencode-ai', { origin: 'pnpm', toolFolders: { env: { PNPM_HOME: 'C:\\my pn' }, args: ['--config.global-bin-dir=C:\\my pn'] } }, "$env:PNPM_HOME='C:\\my pn'; pnpm add --global '--config.global-bin-dir=C:\\my pn' --allow-build=opencode-ai opencode-ai@latest"],
     ['yarn', 'ni', { origin: 'yarn', toolFolders: { args: ['--global-folder', 'C:\\yg', '--prefix', "C:\\Kim's"] } }, "yarn global add ni@latest --global-folder 'C:\\yg' --prefix 'C:\\Kim''s'"],
     ['bun', 'ni', { origin: 'bun', toolFolders: { env: { BUN_INSTALL_GLOBAL_DIR: 'C:\\b\\global', BUN_INSTALL_BIN: 'C:\\b\\bin' } } }, "$env:BUN_INSTALL_GLOBAL_DIR='C:\\b\\global'; $env:BUN_INSTALL_BIN='C:\\b\\bin'; bun add --global ni@latest"],
     ['Volta', 'ni', { origin: 'volta', toolFolders: { env: { VOLTA_HOME: 'C:\\volta' } } }, "$env:VOLTA_HOME='C:\\volta'; volta install ni@latest"],
@@ -1164,7 +1199,7 @@ onRealDisk('a program without an npm package', () => {
 
   it.each(['Cellar/ni-cli/1.2.0/bin/ni', 'Caskroom/ni-cli/1.2.0/ni-darwin-arm64'])('is updated by Homebrew when it came from there: %s', (path) => {
     const pc = computer();
-    const prefix = join(pc.base, 'homebrew');
+    const prefix = homebrewOn(pc);
     write(join(prefix, path), '\u0000');
     expect(planOf({ ...pc, file: link(join(prefix, 'bin/ni'), `../${path}`) }, WITHOUT)).toEqual({ kind: 'own' });
   });
@@ -1290,7 +1325,7 @@ const ON_WINDOWS: ReadonlyArray<readonly [string, AgentCliUpdatePlan]> = [
   ['copy of a project', { kind: 'manual', hint: inProject('C:\\projekt') }],
   ['pnpm 10, usual folder', pnpmInto(`${LOCAL}\\pnpm`)],
   ['pnpm 10, own folder', pnpmInto('C:\\inne\\pn')],
-  ['pnpm 12, own folder', pnpmInto('C:\\inne\\pn12')],
+  ['pnpm 12, own folder', pnpmInto('C:\\inne\\pn12', 'C:\\inne\\pn12\\bin')],
   ['mise (npm backend)', { kind: 'manual', hint: managedBy('mise') }],
   ['yarn 1, usual folder, the command on PATH', yarnInto(YARN_USUAL, `${KIM}\\AppData\\Roaming\\npm`)],
   ['yarn 1, own folder, the command on PATH', yarnInto('C:\\inne\\yg', 'C:\\inne\\yp')],
@@ -1322,6 +1357,14 @@ describe('on Windows each copy is updated by the tool that installed it, in its 
     expect(planOnWindows(file, { [file]: startScript('node_modules/@antfu/ni/bin/ni.mjs') })).toEqual(npmInto(`${KIM}\\AppData\\Roaming\\npm`));
   });
 
+  it('from npm also where a package.json lies in its usual folder, unless that is a project', () => {
+    const prefix = `${KIM}\\AppData\\Roaming\\npm`;
+    const command = { [`${prefix}\\ni`]: startScript('node_modules/@antfu/ni/bin/ni.mjs') };
+    const withManifest = (manifest: object) => planOnWindows(`${prefix}\\ni`, { ...command, [`${prefix}\\package.json`]: JSON.stringify(manifest) });
+    expect(withManifest({ dependencies: { 'left-pad': '^1.3.0' } })).toEqual(npmInto(prefix));
+    expect(withManifest({ name: 'site', dependencies: {} })).toEqual({ kind: 'manual', hint: inProject(prefix) });
+  });
+
   it('with "/" between the folders', () => {
     const file = 'C:/node22/ni.cmd';
     const row = recordedOnWindows().find(({ found }) => found === 'C:\\node22\\ni.cmd');
@@ -1340,6 +1383,12 @@ describe('a yarn command found among its packages on Windows', () => {
     const inside = row('yarn 1, usual folder, the shim inside its global folder', extension);
     const entries = { ...onDisk(inside), ...onDisk(row('yarn 1, usual folder, the command on PATH', extension)) };
     expect(planOnWindows(inside.found, entries)).toEqual(yarnInto(YARN_USUAL, `${KIM}\\AppData\\Roaming\\npm`));
+  });
+
+  it('is updated when its twin lies where yarn puts commands unless npm is set to another folder', () => {
+    const inside = row('yarn 1, usual folder, the shim inside its global folder', '.cmd');
+    const twin = { [`${LOCAL}\\Yarn\\bin\\ni.cmd`]: '@"%~dp0\\..\\Data\\global\\node_modules\\.bin\\ni.cmd" %*\r\n' };
+    expect(planOnWindows(inside.found, { ...onDisk(inside), ...twin })).toEqual(yarnInto(YARN_USUAL, `${LOCAL}\\Yarn`));
   });
 
   it('gets a command to type when no command on PATH leads to it', () => {

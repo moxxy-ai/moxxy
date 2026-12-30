@@ -444,6 +444,7 @@ describe('where a copy of a known agent came from', () => {
   it('reads the newest version of a Homebrew copy from Homebrew', () => {
     newHome();
     const cask = cli(CLAUDE_CLI, 'brew/Caskroom/claude-code/2.1.63/claude', '2.1.63 (Claude Code)');
+    writeFakeCli(path.join(home!, 'brew/bin/brew'), '', { windowsEntry: 'brew.js' });
 
     expect(agentVersionSource(CLAUDE_CLI, agentCliOrigin(CLAUDE_CLI, cask, { home })).key).toBe('homebrew:cask:claude-code');
   });
@@ -787,13 +788,13 @@ describe('installing and updating a CLI', () => {
       expect(result).toMatchObject({ ok: true, outcome: 'unchanged' });
     });
 
-    it("uses the agent's own update when that Homebrew is not there", async () => {
+    it('runs nothing when that Homebrew is not there: the own update of the agent would leave a second copy', async () => {
       const { updated } = brewClaude(false);
 
       const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: path.join(home!, 'brew', 'bin') });
 
-      expect(result).toEqual({ ok: true, message: 'Updated' });
-      expect(existsSync(updated)).toBe(true);
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining('update it with Homebrew') });
+      expect(existsSync(updated)).toBe(false);
     });
 
     it('runs nothing for a copy inside an app, which updates with that app', async () => {
@@ -1237,7 +1238,7 @@ describe('the way a copy is updated', () => {
 
     const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: pathWithNode(bin) });
 
-    expect(result).toEqual({ ok: true, message: `${bin} add --global --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest` });
+    expect(result).toEqual({ ok: true, message: `${bin} add --global --config.global-bin-dir=${bin} --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest` });
   });
 
   it('runs an older tool again without the option it does not know', async () => {
@@ -1253,7 +1254,7 @@ console.log(args.join(' '));`,
 
     const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: pathWithNode(bin) });
 
-    expect(result).toEqual({ ok: true, message: 'add --global @anthropic-ai/claude-code@latest' });
+    expect(result).toEqual({ ok: true, message: `add --global --config.global-bin-dir=${bin} @anthropic-ai/claude-code@latest` });
   });
 
   it('does not run a tool again that failed for another reason', async () => {
@@ -1273,16 +1274,30 @@ console.log(args.join(' '));`,
     expect(result).toMatchObject({ ok: true, outcome: 'unchanged' });
   });
 
+  it('checks the copy it set out to update, also when the tool put a new one in front of it', async () => {
+    const bin = pnpmCopy('2.1.300', "const at = require('path').dirname(process.env.PNPM_HOME); require('fs').symlinkSync(at + '/newer', at + '/front', 'junction');");
+    const front = path.join(path.dirname(bin), 'front');
+    cli(CLAUDE_CLI, 'Tools/newer/claude', '2.1.400');
+
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: [front, pathWithNode(bin)].join(path.delimiter), cacheFile: path.join(home!, 'latest.json') });
+
+    expect(existsSync(front)).toBe(true);
+    expect(result).toMatchObject({ ok: true, outcome: 'unchanged', message: expect.stringContaining('still 2.1.300') });
+  });
+
   it('gives the command to type, with the folder it is for, when the tool cannot be started', async () => {
     const bin = pnpmCopy('2.1.300');
-    const command = 'pnpm add --global --allow-build=@anthropic-ai/claude-code';
     const name = '@anthropic-ai/claude-code@latest';
+    const commands = `--config.global-bin-dir=${bin}`;
+    const allowed = '--allow-build=@anthropic-ai/claude-code';
 
     const report = await checkAgentCli(CLAUDE_CLI, { home, pathEnv: pathWithOnlyNode(bin), latest: noRegistry });
 
     // A word that begins with "@" means something else to PowerShell, so it is in quotes there.
     expect(report.manualUpdate).toBe(
-      process.platform === 'win32' ? `run $env:PNPM_HOME='${bin}'; ${command} '${name}'` : `run PNPM_HOME=${bin} ${command} ${name}`,
+      process.platform === 'win32'
+        ? `run $env:PNPM_HOME='${bin}'; pnpm add --global '${commands}' ${allowed} '${name}'`
+        : `run PNPM_HOME=${bin} pnpm add --global ${commands} ${allowed} ${name}`,
     );
   });
 

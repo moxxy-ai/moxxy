@@ -971,7 +971,9 @@ async function updateAgentCli(
   if (!result.ok && plan.kind === 'run' && plan.optional && saysItDoesNotKnow(printed, plan.optional)) {
     result = await run({ ...plan, args: plan.args.filter((arg) => arg !== plan.optional) });
   }
-  return result.ok && before ? whatTheUpdateLeft(desc, key, before, result, opts) : result;
+  // A package tool writes to the folders it was given. The agent's own update may put the program somewhere else.
+  const updated = plan.kind === 'run' ? found : undefined;
+  return result.ok && before ? whatTheUpdateLeft(desc, { key, before, updated }, result, opts) : result;
 }
 
 /** Whether an older package tool stopped at the option, before it changed anything. */
@@ -1025,10 +1027,17 @@ async function startUpdater(
   return { child, command: [desc.command, ...args].join(' ') };
 }
 
+/** The copy an update was for: what its version is remembered under, that version, and its file when it stays where it was. */
+interface UpdatedCopy {
+  readonly key: string;
+  readonly before: string;
+  readonly updated: string | undefined;
+}
+
 /** The version a finished update left; `gone` when no copy works, `silent` when one is there and does not say. */
-async function versionAfterUpdate(desc: AgentCliDescriptor, opts: AgentCliActionOptions): Promise<string | 'gone' | 'silent'> {
+async function versionAfterUpdate(desc: AgentCliDescriptor, updated: string | undefined, opts: AgentCliActionOptions): Promise<string | 'gone' | 'silent'> {
   for (let attempt = 1; ; attempt += 1) {
-    const file = findAgentCli(desc, opts);
+    const file = updated !== undefined && existsSync(updated) ? updated : findAgentCli(desc, opts);
     let runs = false;
     if (file) {
       try {
@@ -1047,12 +1056,11 @@ async function versionAfterUpdate(desc: AgentCliDescriptor, opts: AgentCliAction
 
 async function whatTheUpdateLeft(
   desc: AgentCliDescriptor,
-  key: string,
-  before: string,
+  { key, before, updated }: UpdatedCopy,
   result: AgentCliActionResult,
   opts: AgentCliActionOptions,
 ): Promise<AgentCliActionResult> {
-  const after = await versionAfterUpdate(desc, opts);
+  const after = await versionAfterUpdate(desc, updated, opts);
   if (after === 'gone') return { ok: false, outcome: 'gone', message: `${desc.name} no longer runs after the update; install it again.` };
   if (after === 'silent') return { ok: true, outcome: 'unverified', message: `The update ended, but ${desc.name} did not say its version. It may need a restart.` };
   if (after !== before) return { ...result, outcome: 'updated' };

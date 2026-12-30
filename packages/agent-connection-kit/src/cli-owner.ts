@@ -507,6 +507,8 @@ function homebrew(copy: Copy): AgentCliSource | undefined {
     const [, prefix, kind, name, version] = match(copy.disk, end, /^(.+)\/(Cellar|Caskroom)\/([^/]+)\/([^/]+)\//) ?? [];
     if (prefix === undefined || kind === undefined || name === undefined || version === undefined) continue;
     if (isNpmOfFormula(copy, name, `${prefix}/${kind}/${name}/${version}`)) return undefined;
+    // Its programs can outlive a Homebrew that was removed.
+    if (!exists(copy.disk, `${prefix}/bin/brew`)) return { origin: 'homebrew' };
     return { origin: 'homebrew', homebrew: { prefix, name, cask: kind === 'Caskroom' } };
   }
   return undefined;
@@ -557,10 +559,13 @@ function pnpm(copy: Copy): AgentCliSource | undefined {
   return undefined;
 }
 
-/** pnpm puts commands into PNPM_HOME, and since version 11 into its "bin". Any other folder was set apart from it. */
+/**
+ * pnpm puts commands into PNPM_HOME, and since version 11 into its "bin". Any other folder was set apart from it.
+ * The pnpm that updates may be older or newer than the one that brought the copy, so it is told which of the two to use.
+ */
 function pnpmFolders(disk: Disk, home: string, commands: string): Pick<AgentCliSource, 'toolFolders'> {
   const usual = [home, `${home}/bin`].some((folder) => samePlace(disk, folder, commands));
-  return usual ? { toolFolders: { env: { PNPM_HOME: home } } } : {};
+  return usual ? { toolFolders: { env: { PNPM_HOME: home }, args: [`--config.global-bin-dir=${commands}`] } } : {};
 }
 
 /** The folder that holds the "node_modules" the command leads to. */
@@ -635,7 +640,7 @@ function isYarnFolder({ disk, steps }: Copy, packages: string): boolean {
 
 /** yarn writes commands to "bin" of its prefix. A command found among the packages has its twin in a usual prefix. */
 function yarnPrefix({ disk, home, steps, places }: Copy, packages: string): string | undefined {
-  const usual = disk.windows ? [`${home}/AppData/Roaming/npm`] : [`${home}/.yarn`, `${home}/.local`, '/usr/local'];
+  const usual = disk.windows ? [`${home}/AppData/Local/Yarn`, `${home}/AppData/Roaming/npm`] : [`${home}/.yarn`, `${home}/.local`, '/usr/local'];
   const twins = usual.map((prefix) => `${prefix}/bin/${posix.basename(places[0] ?? '')}`);
   for (const way of [steps, ...twins.map((twin) => stepsFrom(disk, twin))]) {
     const command = leadsInto(disk, way, `${packages}/node_modules/.bin`)?.from;
@@ -661,10 +666,18 @@ function folderBehind(disk: Disk, folder: string): string {
   return stepsFrom(disk, folder).at(-1)?.to ?? folder;
 }
 
+/**
+ * A folder with a `package.json` is a project. Only in a folder that is surely npm's own does it have to say more than
+ * which packages it needs: npm leaves such a file there when someone installs a package without "--global".
+ */
+function isProject(disk: Disk, folder: string, surelyNpm: boolean): boolean {
+  return surelyNpm ? describesProject(disk, folder) : exists(disk, `${folder}/package.json`);
+}
+
 /** On Windows npm keeps "node_modules" beside the commands. */
 function npmOnWindows(copy: Copy): AgentCliSource | undefined {
   const prefix = packagesFolder(copy);
-  if (prefix === undefined || exists(copy.disk, `${prefix}/package.json`)) return undefined;
+  if (prefix === undefined || isProject(copy.disk, prefix, match(copy.disk, prefix, /\/AppData\/Roaming\/npm$/) !== undefined)) return undefined;
   const command = leadsInto(copy.disk, copy.steps, `${prefix}/node_modules`)?.from;
   if (command === undefined || !samePlace(copy.disk, folderOf(command), prefix)) return undefined;
   return { origin: 'npm', npmPrefix: folderBehind(copy.disk, prefix), package: packageName(copy) };
@@ -673,7 +686,9 @@ function npmOnWindows(copy: Copy): AgentCliSource | undefined {
 function npm(copy: Copy): AgentCliSource | undefined {
   if (copy.disk.windows) return npmOnWindows(copy);
   const [, prefix, name] = firstMatch(copy, new RegExp(`^(.+?)/lib/node_modules/${PACKAGE}/`)) ?? [];
-  if (prefix === undefined || name === undefined || exists(copy.disk, `${prefix}/lib/package.json`)) return undefined;
+  if (prefix === undefined || name === undefined) return undefined;
+  const surelyNpm = copy.steps.some(({ from }) => samePlace(copy.disk, folderOf(from), `${prefix}/bin`));
+  if (isProject(copy.disk, `${prefix}/lib`, surelyNpm)) return undefined;
   return { origin: 'npm', npmPrefix: folderBehind(copy.disk, prefix), package: name };
 }
 
@@ -851,7 +866,7 @@ function manual(hint: string): AgentCliUpdatePlan {
 }
 
 function byHand(program: CliProgram): AgentCliUpdatePlan {
-  return manual(`it was installed by hand, which is why Moxxy cannot update it; update it the same way you installed it, or remove it and install ${program.name} from Moxxy`);
+  return manual(`it was installed by hand or with a tool Moxxy does not know, which is why Moxxy cannot update it; update it the same way you installed it, or remove it and install ${program.name} from Moxxy`);
 }
 
 function npmCommand(name: string, prefix: string): string {
@@ -865,10 +880,10 @@ function fromAnotherPackage(ours: string, theirs: string, { origin, npmPrefix }:
 }
 
 /** What the person does with a tool of packages. npm and yarn take their folders in the command, so it can be typed as it is. */
-function updateWith(tool: string, { package: name, npmPrefix, toolFolders }: AgentCliSource): string {
+function updateWith(tool: string, { origin, package: name, npmPrefix, toolFolders }: AgentCliSource): string {
   if (name === undefined) return `update it with ${tool}`;
   if (npmPrefix !== undefined) return `update it with: ${npmCommand(name, npmPrefix)}`;
-  if (toolFolders?.args !== undefined) return `update it with: yarn global add ${name}@latest ${toolFolders.args.map(pathInHint).join(' ')}`;
+  if (origin === 'yarn' && toolFolders?.args !== undefined) return `update it with: yarn global add ${name}@latest ${toolFolders.args.map(pathInHint).join(' ')}`;
   return `update the package ${name} with ${tool}`;
 }
 
@@ -901,7 +916,7 @@ function vitePlusPlan(name: string, folders: ToolFolders | undefined): AgentCliU
 function pnpmPlan(name: string, folders: ToolFolders | undefined): AgentCliUpdatePlan {
   if (folders === undefined) return withTool('pnpm');
   const allowScripts = `--allow-build=${name}`;
-  return { kind: 'run', command: 'pnpm', args: ['add', '--global', allowScripts, `${name}@latest`], env: folders.env, optional: allowScripts };
+  return { kind: 'run', command: 'pnpm', args: ['add', '--global', ...(folders.args ?? []), allowScripts, `${name}@latest`], env: folders.env, optional: allowScripts };
 }
 
 function bunPlan(name: string, folders: ToolFolders | undefined): AgentCliUpdatePlan {
