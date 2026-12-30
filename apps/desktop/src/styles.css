@@ -166,19 +166,19 @@
  * flips from white to ink with it.
  */
 [data-theme="dark"] {
-  --color-app-bg: #1a1a1a;
-  --color-main-bg: #1a1a1a;
+  --color-app-bg: #181818;
+  --color-main-bg: #181818;
   --color-surface: #262626;
-  --color-input-soft: #242424;
-  --color-card-bg: #212121;
+  --color-input-soft: #232323;
+  --color-card-bg: #202020;
   --color-card-border: #2c2c2c;
   --color-card-border-strong: #3a3a3a;
   --color-text: #f5f5f5;
   --color-text-muted: #a6a6a6;
   --color-text-dim: #858585;
-  --color-sidebar-bg: #1a1a1a;
+  --color-sidebar-bg: #181818;
   --color-sidebar-bg-hover: #232323;
-  --color-sidebar-bg-active: #2a2a2a;
+  --color-sidebar-bg-active: #292929;
   --color-sidebar-text: #f5f5f5;
   --color-sidebar-text-dim: #858585;
   --color-sidebar-border: #2c2c2c;
@@ -222,7 +222,7 @@
   --color-amber-border:  #514009;
   --color-amber-text:    #e8a33d;
   /* Inline code pops a step LIGHTER than the card it sits on. */
-  --color-code-bg:       #2a2a2a;
+  --color-code-bg:       #292929;
   --color-bubble:        #262626;
   --color-bubble-inset:  #1c1c1c;
   --color-bubble-rule:   #3a3a3a;

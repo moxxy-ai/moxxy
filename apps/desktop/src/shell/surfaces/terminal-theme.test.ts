@@ -15,9 +15,9 @@ const tokens = (values: Record<string, string>) => (name: string): string => val
 describe('terminalTheme', () => {
   it('paints the terminal on the work panel’s own background', () => {
     const theme = terminalTheme(
-      tokens({ '--color-card-bg': '#212121', '--color-text': '#f5f5f5', '--color-primary': '#ff4a1e' }),
+      tokens({ '--color-card-bg': '#202020', '--color-text': '#f5f5f5', '--color-primary': '#ff4a1e' }),
     );
-    expect(theme.background).toBe('#212121');
+    expect(theme.background).toBe('#202020');
     expect(theme.foreground).toBe('#f5f5f5');
     expect(theme.cursor).toBe('#ff4a1e');
   });
