@@ -309,7 +309,7 @@ describe('WorkGroupView live wait, silence, recovery, and disconnect states', ()
     expect(screen.getByRole('status')).toHaveTextContent('Drafting a file…');
     expect(screen.getByRole('button')).not.toHaveTextContent(/No update/);
 
-    // Waiting for approval is distinguished from waiting on model.
+    // Waiting for the person is distinguished from waiting on model.
     rerender(
       renderLive(
         activeWork,
@@ -317,7 +317,7 @@ describe('WorkGroupView live wait, silence, recovery, and disconnect states', ()
         { waitingForApproval: true },
       ),
     );
-    expect(screen.getByRole('status')).toHaveTextContent('Waiting for approval…');
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for your answer…');
 
     // Actual disconnect is distinguished from waiting on model.
     rerender(

@@ -2895,7 +2895,8 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   background: var(--color-bubble);
   border-bottom-left-radius: var(--radius-chip);
 }
-.bubble--agent > .markdown-body > :last-child { margin-bottom: 0; }
+/* A paragraph or a list sets its margin on itself, which only !important overrides. */
+.bubble--agent > .markdown-body > :last-child { margin-bottom: 0 !important; }
 .bubble__note {
   margin: var(--space-6) 0 0;
   font-size: var(--type-label);
@@ -3304,7 +3305,7 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   overflow-wrap: anywhere;
 }
 .outcome__body > .markdown-body > :first-child { margin-top: 0; }
-.outcome__body > .markdown-body > :last-child { margin-bottom: 0; }
+.outcome__body > .markdown-body > :last-child { margin-bottom: 0 !important; }
 /* The ways on from an outcome, under what it says. */
 .outcome__acts {
   display: flex;
@@ -4406,6 +4407,8 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-6);
+  /* A fieldset lays its legend out apart from the rest, so the gap above does not reach it. */
+  margin-bottom: var(--space-6);
   padding: 0;
   font-size: var(--type-ui);
   line-height: 1.55;

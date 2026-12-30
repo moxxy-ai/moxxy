@@ -80,7 +80,7 @@ export function livePhaseCaption(phase: TurnActivityPhase, toolName?: string | n
     case 'writing':
       return 'Writing…';
     case 'waiting_approval':
-      return 'Waiting for approval…';
+      return 'Waiting for your answer…';
     case 'reconnecting':
       return 'No connection to the model. Retrying…';
     case 'retrying':
