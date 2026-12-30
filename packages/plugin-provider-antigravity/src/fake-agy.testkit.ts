@@ -5,7 +5,7 @@
  * holds the file until it ends, asked to or because its input did. `agy
  * conversations clean` removes the file and leaves the folder.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeDirSync } from '@moxxy/vitest-preset/fs';
@@ -17,6 +17,10 @@ export interface FakeAgyOptions {
   readonly savesFile?: boolean;
   /** How long `agy conversations clean` takes. */
   readonly cleanTakesMs?: number;
+  /** agy answers "not found" for every chat it is asked to load, as when it may not read its own folder. */
+  readonly loadsNothing?: boolean;
+  /** Nobody is signed in, so no chat opens. */
+  readonly needsSignIn?: boolean;
   /** The commands that end with an error. */
   readonly failing?: 'conversations' | 'logout';
 }
@@ -26,6 +30,8 @@ export interface FakeAgy {
   saved(): { readonly chats: string[]; readonly folders: string[] };
   /** Saves a chat of the person's own. */
   saveOwnChat(id: string): void;
+  /** Deletes a saved chat, as the person can. */
+  deleteChat(id: string): void;
   /** Whether `agy logout` ran. */
   signedOut(): boolean;
   remove(): void;
@@ -52,6 +58,9 @@ if (command === 'conversations') {
   }, options.cleanTakesMs ?? 0);
 }
 if (command === 'acp') {
+  const models = { id: 'model', category: 'model', currentValue: 'gemini-pro', options: [{ value: 'gemini-pro' }, { value: 'gemini-flash' }] };
+  const mode = { id: 'mode', category: 'mode', currentValue: 'default', options: [{ value: 'default' }, { value: 'plan' }] };
+  const choices = options.noModels ? [] : [models, mode];
   let open;
   let ending;
   const end = () => {
@@ -62,18 +71,33 @@ if (command === 'acp') {
   };
   process.on('SIGTERM', end);
   require('node:readline').createInterface({ input: process.stdin }).on('close', end).on('line', (line) => {
-    const { id, method } = JSON.parse(line);
+    const { id, method, params } = JSON.parse(line);
     const answer = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
     if (method === 'initialize') answer({ protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] });
+    if (options.needsSignIn && (method === 'session/new' || method === 'session/load')) {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Authentication required' } }) + '\\n');
+      return;
+    }
     if (method === 'session/new') {
       open = require('node:crypto').randomUUID();
       fs.writeFileSync(chat(open), 'empty');
       fs.writeFileSync(chat(open) + '-wal', '');
       for (const name of ['scratch', '.user_uploaded']) fs.mkdirSync(path.join(data, 'brain', open, name), { recursive: true });
       if (options.savesFile) fs.writeFileSync(path.join(data, 'brain', open, 'scratch', 'note.txt'), 'kept');
-      const models = { id: 'model', currentValue: 'gemini-pro', options: [{ value: 'gemini-pro' }, { value: 'gemini-flash' }] };
-      answer({ sessionId: open, configOptions: options.noModels ? [] : [models] });
+      answer({ sessionId: open, configOptions: choices });
     }
+    if (method === 'session/load') {
+      if (options.loadsNothing || !fs.existsSync(chat(params.sessionId))) {
+        const error = { code: -32002, message: 'Resource not found: ' + params.sessionId };
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, error }) + '\\n');
+        return;
+      }
+      open = params.sessionId;
+      fs.writeFileSync(chat(open) + '-wal', '');
+      answer({ configOptions: choices });
+    }
+    if (method === 'session/set_config_option') answer({ configOptions: choices });
+    if (method === 'session/prompt') answer({ stopReason: 'end_turn' });
   });
 }
 `;
@@ -97,6 +121,7 @@ export function installFakeAgy(options: FakeAgyOptions = {}): FakeAgy {
       writeFileSync(join(data, 'conversations', `${id}.db`), 'messages');
       mkdirSync(join(data, 'brain', id, 'scratch'), { recursive: true });
     },
+    deleteChat: (id) => unlinkSync(join(data, 'conversations', `${id}.db`)),
     signedOut: () => existsSync(join(data, 'signed-out')),
     remove() {
       for (const [key, value] of Object.entries(saved)) {

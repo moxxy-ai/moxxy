@@ -1,6 +1,7 @@
 import { AGENT_ACCOUNT_LIMIT_SUBTYPE, recordedAccountLimit, sameAccountLimit, withKnownReset } from '../agent-account-limit.js';
 import { AGENT_CONTEXT_WINDOW_SUBTYPE, isContextWindowSize, recordedContextWindows } from '../agent-context-window.js';
 import { AGENT_NO_REPLY_SUBTYPE } from '../agent-no-reply.js';
+import { AGENT_SESSION_REPLACED_SUBTYPE } from '../agent-session-replaced.js';
 import { restoredAttachmentRef, type RestoredAttachmentOutput } from '../attachment-payload.js';
 import { agentActivityRecord, type SubagentNames } from '../agent-work.js';
 import { AGENT_CONNECTION_PLUGIN_ID, AGENT_GOAL_SUBTYPE, AGENT_SESSION_SUBTYPE, SUBAGENTS_PLUGIN_ID, agentSessionFromEvents } from '../agent-step.js';
@@ -14,7 +15,7 @@ import {
 } from '../auto-approve.js';
 import { renderEarlierConversation, renderMissedTurns } from '../conversation-history.js';
 import { computeElisionState } from '../elision-state.js';
-import type { MoxxyEvent, UserPromptEvent } from '../events.js';
+import type { MoxxyEvent, TriggerOrigin, UserPromptEvent } from '../events.js';
 import { asToolCallId, asTurnId } from '../ids.js';
 import type { ModeContext } from '../mode.js';
 import type { PermissionRule } from '../permission.js';
@@ -329,6 +330,7 @@ async function runRound(
       autoApproveFromAgent: autoApproveFromAgent(ctx.log.ofType('plugin_event')),
       ...(ctx.reasoning ? { reasoning: ctx.reasoning } : {}),
       ...(ctx.fast ? { fast: true } : {}),
+      ...(UNATTENDED.has(turnOrigin(ctx)) ? { unattended: true as const } : {}),
       signal,
       host,
       ...(continuesAgentTurn ? { continuesAgentTurn: true as const } : {}),
@@ -399,6 +401,16 @@ async function runRound(
               payload: { provider: ctx.provider.name, sessionId: event.sessionId },
             });
           }
+          break;
+        case 'session_replaced':
+          await emit({
+            ...base,
+            type: 'plugin_event',
+            source: 'system',
+            pluginId: AGENT_CONNECTION_PLUGIN_ID,
+            subtype: AGENT_SESSION_REPLACED_SUBTYPE,
+            payload: { provider: ctx.provider.name, notice: event.notice },
+          });
           break;
         case 'auto_approve':
           if (event.enabled !== autoApprove) {
@@ -679,7 +691,10 @@ async function approveAgentTool(
   return { allow: true };
 }
 
-function turnOrigin(ctx: ModeContext): string | undefined {
+/** What starts a turn while nobody may be there to answer. */
+const UNATTENDED: ReadonlySet<TriggerOrigin['kind'] | undefined> = new Set(['schedule', 'webhook', 'workflow']);
+
+function turnOrigin(ctx: ModeContext): TriggerOrigin['kind'] | undefined {
   const prompts = ctx.log.ofType('user_prompt') as ReadonlyArray<UserPromptEvent>;
   const mine = prompts.filter((p) => p.turnId === ctx.turnId && p.origin?.kind !== 'checkpoint').at(-1);
   return mine && mine.origin ? mine.origin.kind : undefined;

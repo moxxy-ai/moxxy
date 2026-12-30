@@ -1,6 +1,7 @@
 import type { AssistantMessageEvent, MoxxyEvent } from '@moxxy/sdk';
 import { accountLimitOfEvent } from '@moxxy/sdk/agent-account-limit';
 import { AGENT_NO_REPLY_TEXT, isAgentNoReplyEvent } from '@moxxy/sdk/agent-no-reply';
+import { agentSessionReplacedNotice } from '@moxxy/sdk/agent-session-replaced';
 import { accountLimitText, questionClosedText } from '@moxxy/chat-model';
 import { UserBlock } from './UserBlock';
 import { TriggerBlock } from './TriggerBlock';
@@ -83,11 +84,11 @@ export function EventBlockView({
         </TraceEntry>
       );
     case 'plugin_event': {
-      const closed = questionClosedText(event);
-      if (closed) {
+      const said = questionClosedText(event) ?? agentSessionReplacedNotice(event);
+      if (said) {
         return (
           <TraceEntry kind="system">
-            <SystemBlock text={closed} tone="info" />
+            <SystemBlock text={said} tone="info" />
           </TraceEntry>
         );
       }

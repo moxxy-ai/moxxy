@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AGENT_CONNECTION_PLUGIN_ID, AGENT_NO_REPLY_SUBTYPE, type MoxxyEvent, type TurnId } from '@moxxy/sdk';
+import { AGENT_CONNECTION_PLUGIN_ID, AGENT_NO_REPLY_SUBTYPE, AGENT_SESSION_REPLACED_SUBTYPE, type MoxxyEvent, type TurnId } from '@moxxy/sdk';
 import { ForeignTurnMirror, MirrorTarget } from './mirror.js';
 import { TurnCoordinator } from './turn.js';
 
@@ -54,6 +54,8 @@ const agentTurn = (turnId: string, name: string) =>
   ({ type: 'user_prompt', turnId: id(turnId), text: name, origin: { kind: 'agent', name } }) as unknown as MoxxyEvent;
 const noReply = (turnId: string) =>
   ({ type: 'plugin_event', turnId: id(turnId), pluginId: AGENT_CONNECTION_PLUGIN_ID, subtype: AGENT_NO_REPLY_SUBTYPE, payload: {} }) as unknown as MoxxyEvent;
+const replaced = (turnId: string) =>
+  ({ type: 'plugin_event', turnId: id(turnId), pluginId: AGENT_CONNECTION_PLUGIN_ID, subtype: AGENT_SESSION_REPLACED_SUBTYPE, payload: { provider: 'codex-agent', notice: 'Codex goes on in a new session.' } }) as unknown as MoxxyEvent;
 const subagentDone = (turnId: string, text: string) =>
   ({ type: 'plugin_event', turnId: id(turnId), pluginId: '@moxxy/subagents', subtype: 'subagent_completed', payload: { childSessionId: 'c1', text } }) as unknown as MoxxyEvent;
 
@@ -92,6 +94,10 @@ describe('ForeignTurnMirror (a turn the agent took up by itself shows on the cha
 });
 
 describe('TurnCoordinator.mirrorReply (channels that mirror replies only)', () => {
+  it('says why the agent goes on in a new session', () => {
+    expect(new TurnCoordinator().mirrorReply(replaced('t1'))).toBe('Codex goes on in a new session.');
+  });
+
   it('says what the agent took up by itself, then its helper and its reply', () => {
     const turns = new TurnCoordinator();
 
@@ -127,12 +133,25 @@ describe('ForeignTurnMirror (a message written in the app shows on the channel)'
     ]);
   });
 
+  it('says why the agent goes on in a new session, between the prompt and the reply, and does not read it aloud', async () => {
+    const { mirror, posted, said } = mirrorWith();
+
+    mirror.accept(prompt('t1', 'which port?'));
+    mirror.accept(replaced('t1'));
+    mirror.accept(reply('t1', '5433.'));
+    await mirror.idle();
+
+    expect(posted.map((p) => p.text)).toEqual(['typed in moxxy: which port?', 'Codex goes on in a new session.', '5433.']);
+    expect(said).toEqual(['5433.']);
+  });
+
   it("skips the channel's own turns — they already render there", async () => {
     const turns = new TurnCoordinator();
     const { mirror, posted } = mirrorWith(turns);
     turns.begin(id('mine'))?.end();
 
     mirror.accept(prompt('mine', 'hi'));
+    mirror.accept(replaced('mine'));
     mirror.accept(reply('mine', 'hello'));
     await mirror.idle();
 

@@ -5,6 +5,7 @@ import type { MoxxyEvent, MoxxyEventOfType, MoxxyEventType } from './events.js';
 import { asEventId, asSessionId, asToolCallId, asTurnId, type TurnId } from './ids.js';
 import type { EventLogReader } from './log.js';
 import { AGENT_CONNECTION_PLUGIN_ID, AGENT_SESSION_SUBTYPE, SUBAGENTS_PLUGIN_ID } from './agent-step.js';
+import { SESSION_QUESTION_ID } from './agent-session-replaced.js';
 import { QUESTION_ASKED, QUESTION_PLUGIN_ID } from './question.js';
 
 const sid = asSessionId('s1');
@@ -284,6 +285,18 @@ describe('what an agent coming back gets when its last turn came to nothing', ()
     );
 
     expect(renderMissedTurns(log, 'claude-code', asTurnId('t4'))).toBeUndefined();
+  });
+
+  it('does not count the question what to do about its session: Moxxy asks that before the agent has the message', () => {
+    const asks = { questionId: 'q1', questions: [{ id: SESSION_QUESTION_ID, question: 'What would you like to do?', options: [{ id: 'try-again', label: 'Try again' }], multiSelect: false, allowOther: false }] };
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      codexTurn,
+      [{ asks: 'Add an index' }, { runs: 'claude-code' }, { records: { type: 'plugin_event', source: 'plugin', pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_ASKED, payload: asks } }],
+      [{ asks: 'Go on' }, { runs: 'claude-code' }],
+    );
+
+    expect(renderMissedTurns(log, 'claude-code', asTurnId('t4'))).toContain('### Turn 2');
   });
 
   it('does not count a response its model wrote nothing in', () => {

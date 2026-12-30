@@ -89,6 +89,14 @@
       },
       "import": "./dist/agent-no-reply.js"
     },
+    "./agent-session-replaced": {
+      "types": "./dist/agent-session-replaced.d.ts",
+      "module": "./dist/agent-session-replaced.js",
+      "node": {
+        "import": "./dist/node/agent-session-replaced.js"
+      },
+      "import": "./dist/agent-session-replaced.js"
+    },
     "./starting-model": {
       "types": "./dist/starting-model.d.ts",
       "module": "./dist/starting-model.js",

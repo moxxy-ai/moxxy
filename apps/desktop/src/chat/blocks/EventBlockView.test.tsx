@@ -161,6 +161,26 @@ describe("EventBlockView — an agent's account limit", () => {
   });
 });
 
+describe('EventBlockView — an agent that goes on in a new session', () => {
+  it('says why, in the sentence the agent connection gave', () => {
+    const notice = 'Codex goes on in a new session because its earlier one no longer exists, and it was given the conversation so far.';
+    const replaced = {
+      type: 'plugin_event',
+      id: 'e4' as MoxxyEvent['id'],
+      seq: 4,
+      ts: 0,
+      sessionId: 's1' as MoxxyEvent['sessionId'],
+      turnId: 't1' as MoxxyEvent['turnId'],
+      source: 'system',
+      pluginId: '@moxxy/agent-connection',
+      subtype: 'session_replaced',
+      payload: { provider: 'codex-agent', notice },
+    } as MoxxyEvent;
+    render(<EventBlockView event={replaced} />);
+    expect(screen.getByTestId('block-system').textContent).toBe(notice);
+  });
+});
+
 describe('EventBlockView — a turn the agent took up by itself and finished without replying', () => {
   it('says so where the turn ended', () => {
     const noReply = {

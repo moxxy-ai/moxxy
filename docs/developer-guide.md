@@ -284,6 +284,14 @@ plan, a sub-agent or tokens its model wrote. A turn that ended before that is
 handed over again with the next message, so a stopped or failed turn loses
 nothing.
 
+`runAgentTurn` in `@moxxy/agent-connection-kit` carries one such turn for every
+agent connection, and `ConversationHandover` keeps what the agent does not have
+yet. Each connection says what a failed attempt to open its saved session shows
+(`SessionVerdict`): `missing`, `unusable` and `other-folder` lead to a new
+session and to a `session_replaced` event, whose `notice` every surface shows as
+one line. `unclear` leads to the question `SESSION_QUESTION_ID` for the person,
+or to an error when the request is `unattended`.
+
 The text is made by `renderEarlierConversation` and `renderMissedTurns`
 (`packages/sdk/src/conversation-history.ts`): the latest turns word for word up to
 a budget, a plan far longer than a reply, older turns as one line each and tools

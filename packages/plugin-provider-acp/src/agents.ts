@@ -1,5 +1,7 @@
+import type { SessionVerdict } from '@moxxy/agent-connection-kit';
 import type { SharedSkillFolder } from '@moxxy/sdk';
 import { MOXXY_MCP_SERVER, OPENCODE_DEFAULT_MODEL, OPENCODE_PROVIDER_ID } from './constants.js';
+import { openCodeSavedSession, type SessionLookup } from './opencode-saved-session.js';
 
 /** What differs between agents that speak ACP. */
 export interface AcpAgentSpec {
@@ -30,6 +32,11 @@ export interface AcpAgentSpec {
   readonly loginCommand: string;
   /** The shared skill folders the agent reads itself, so Moxxy does not offer their skills again. */
   readonly skillFolders: ReadonlyArray<SharedSkillFolder>;
+  /**
+   * What became of a session the agent failed to load, from its error; `lookUp` asks the HTTP API of
+   * OpenCode 1 for the session. An agent without this keeps every session: none is replaced unasked.
+   */
+  readonly savedSession?: (error: unknown, sessionId: string, lookUp?: () => Promise<SessionLookup | undefined>) => Promise<SessionVerdict>;
 }
 
 /**
@@ -54,4 +61,5 @@ export const OPENCODE_AGENT: AcpAgentSpec = {
   toolsThroughExecute: true,
   // opencode.ai/docs/skills: `.claude/skills` and `.agents/skills`, global and project.
   skillFolders: ['claude', 'agents'],
+  savedSession: openCodeSavedSession,
 };

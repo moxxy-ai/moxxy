@@ -1,15 +1,15 @@
 import { isContextWindowSize, waitFor, type AgentApprovalDecision, type AgentBackgroundWork, type AgentStepEvent, type AgentStepRequest, type AgentToolCall, type AgentToolOutcome, type McpEntrySource, type Skill, type ToolDef } from '@moxxy/sdk';
 import {
   AGENT_RULES_NOTE,
+  ConversationHandover,
   Inbox,
   JsonRpcError,
   LentWorkingPictures,
+  SessionUnclearError,
   type JsonRpcLineClient,
   agentModeFor,
-  earlierConversationNote,
   idleToolsHandler,
   moxxyToolsHandler,
-  resumeAgentSession,
   sameToolNames,
   skillsForAgent,
   skillsLeftToAgent,
@@ -19,7 +19,6 @@ import {
   type LiveSession,
   type MoxxyMcpServer,
   type MoxxyToolsOptions,
-  type NewSessionReason,
   withoutOwnMcpServers,
   loadMcpSourceChoices,
   mcpServerKey,
@@ -36,7 +35,6 @@ import {
   type AcpPermissionOutcome,
   type AcpPermissionRequest,
   type AcpPromptResponse,
-  type AcpSessionList,
   type AcpSessionResponse,
   type AcpSessionUpdate,
 } from './protocol.js';
@@ -45,6 +43,7 @@ import type { ReadAgentSkillNames } from './opencode-skills.js';
 import {
   abortOpenCodeSession,
   answerOpenCodeAsk,
+  lookUpOpenCodeSession,
   pendingOpenCodeAsks,
   readOpenCodeAgentRules,
   watchOpenCodeEvents,
@@ -63,6 +62,8 @@ export interface AcpSessionSettings {
   readonly cwd: string;
   /** The conversation's agent session from an earlier process, to load. */
   readonly resume?: string;
+  /** The person gave that session up: a new one takes its place. */
+  readonly startOver?: boolean;
   /** How the person's agent runs; without it Moxxy leaves the agent's own rules and the conversation's auto-approve alone. */
   readonly readRules?: ReadAgentRules;
   /** The agent's own MCP servers: Moxxy's server of the same name is left to the agent's. */
@@ -77,6 +78,12 @@ export interface AcpSessionSettings {
   readonly onAgentTurn?: (name: string, workId?: string) => void;
   /** What the agent's background work did, for the conversation to record at once: its list, a subagent's steps and end. */
   readonly onActivity?: (events: ReadonlyArray<AgentStepEvent>) => void;
+}
+
+/** Where the agent opens a session, and with which MCP servers beside its own. */
+interface SessionPlace {
+  readonly cwd: string;
+  readonly mcpServers: ReadonlyArray<object>;
 }
 
 type RequestItem = {
@@ -119,13 +126,11 @@ const BUILD_MODE = 'build';
 /** The subagents every OpenCode brings; asking before everything covers them too. */
 const OWN_HELPERS = ['general', 'explore'] as const;
 const SIGN_IN_EXPIRED = /token refresh failed|\b401\b|unauthori[sz]ed/i;
+/** ACP's own error for an agent nobody is signed in to. */
+const SIGN_IN_REQUIRED = -32000;
 const PERMISSION_ASK = 'session/request_permission';
 /** What opens the turn that answers a subagent which asked after the agent's turn: the person's answer, or Moxxy's for them. */
 const ASKED_AFTER_TURN = { person: 'A background task needs your permission', moxxy: 'A background task goes on' } as const;
-/** ACP's error for a resource, here a session, that does not exist. */
-const RESOURCE_NOT_FOUND = -32002;
-/** How many pages of the agent's sessions Moxxy reads before it stops looking. */
-const MAX_SESSION_PAGES = 50;
 /** How long the first turn waits for the agent's list of commands; OpenCode sends it as the session opens. */
 const COMMANDS_WAIT_MS = 2_000;
 /** How long the agent stays quiet on ACP after OpenCode says its session is idle before a turn it started by itself counts as over (ACP lags its HTTP API). */
@@ -180,10 +185,8 @@ export class AcpAgentSession implements LiveSession {
   private commandsHeard = false;
   private commandsAwaited = false;
   private readonly commandWakers = new Set<() => void>();
-  /** The session is new while the conversation may already have run: the first prompt the agent takes carries the conversation so far. */
-  private newSession: NewSessionReason | undefined;
-  /** The Moxxy turn whose message the agent took last. */
-  private taken: string | undefined;
+  /** What the agent does not have of the conversation, for the next prompt it takes. */
+  private readonly handover: ConversationHandover;
   /** What the agent has once it takes the prompt it was just sent. */
   private onTaken: (() => void) | undefined;
   private stderr = '';
@@ -198,8 +201,6 @@ export class AcpAgentSession implements LiveSession {
   private autoApprove = false;
   /** Auto-approve is on because Moxxy turned it on, not because the person chose it. */
   private adopted = false;
-  /** The agent can list its sessions, which tells a gone session from a failed load. */
-  private readonly canList: boolean;
   /** A replacement agent could not load the session: the next turn starts the agent again. */
   private broken = false;
   /** OpenCode's events, read while its HTTP API is up or its plugin tells them. */
@@ -246,7 +247,7 @@ export class AcpAgentSession implements LiveSession {
       const started = await startAcpAgent(settings.start, { cwd: settings.cwd, ...(env ? { env } : {}) }, signal);
       session = new AcpAgentSession(settings, mcp, started, ownRules, own, hidden, ownSkills);
       signal?.throwIfAborted();
-      await session.open();
+      await session.open(settings.startOver ? undefined : settings.resume);
       return session;
     } catch (err) {
       if (session) await session.close();
@@ -272,7 +273,7 @@ export class AcpAgentSession implements LiveSession {
   ) {
     this.connection = started.connection;
     this.client = started.client;
-    this.canList = started.init.agentCapabilities?.sessionCapabilities?.list !== undefined;
+    this.handover = new ConversationHandover(settings.agent.label);
     this.ownCommands = ownSkills;
     this.listed = toolsLentTo(settings.agent, settings.tools ?? []);
     this.offered = this.skillsFor(settings.skills);
@@ -426,15 +427,13 @@ export class AcpAgentSession implements LiveSession {
       );
       await this.mcp.announceTools({ signal: req.signal });
       await this.configure(req, mode);
-      // A new session of the agent's own gets the whole conversation; one it goes on in, the turns it was away for.
-      const handover = this.newSession ? earlierConversationNote(this.newSession, req.earlierConversation?.()) : req.missedTurns?.(this.taken);
-      const rules = this.newSession && this.settings.agent.rulesWithFirstMessage ? AGENT_RULES_NOTE : undefined;
+      const missing = yield* this.handover.forTurn(req);
+      const rules = this.handover.inNewSession && this.settings.agent.rulesWithFirstMessage ? AGENT_RULES_NOTE : undefined;
       const reasons = [...this.pendingNotes];
-      const notes = [rules, handover, ...reasons].filter((text) => text !== undefined);
+      const notes = [rules, missing, ...reasons].filter((text) => text !== undefined);
       // Until the agent takes the message, all of it goes with the next one again.
       this.onTaken = () => {
-        this.newSession = undefined;
-        this.taken = req.turnId;
+        this.handover.takenBy(req.turnId);
         this.pendingNotes = this.pendingNotes.slice(reasons.length);
       };
       let input: AcpContentBlock[] = [...notes.map((text): AcpContentBlock => ({ type: 'text', text })), ...toAcpPrompt(req.prompt)];
@@ -458,6 +457,8 @@ export class AcpAgentSession implements LiveSession {
         input = declines.map((text): AcpContentBlock => ({ type: 'text', text }));
       }
     } catch (err) {
+      // Started again to ask, the agent could not open the session: what becomes of it is decided where the turn began.
+      if (err instanceof SessionUnclearError) throw err;
       if (!req.signal.aborted) yield { type: 'error', message: this.alive ? this.failureMessage(err) : this.endedMessage(), retryable: false };
     } finally {
       unlisten();
@@ -622,66 +623,55 @@ export class AcpAgentSession implements LiveSession {
     }
   }
 
-  private async open(resume = this.settings.resume): Promise<void> {
+  /** Open the conversation's session: the saved one, or a new one when there is none or it cannot be gone on with. */
+  private async open(saved: string | undefined): Promise<void> {
     // OpenCode serves its HTTP API once it answered `initialize`.
     this.watchEvents();
-    const { cwd } = this.settings;
-    const mcpServers = [
-      {
-        type: 'http',
-        name: this.settings.agent.mcpServerName,
-        url: this.mcp.url,
-        headers: [{ name: 'Authorization', value: this.mcp.authorization }],
-      },
-    ];
-    let session: AcpSessionResponse | undefined;
-    if (resume) {
-      const resumed = await resumeAgentSession({
-        label: this.settings.agent.label,
-        load: () => this.client.request<AcpSessionResponse>('session/load', { sessionId: resume, cwd, mcpServers }),
-        gone: (error) => this.sessionGone(error, resume),
-      });
-      if (resumed.kind === 'loaded') {
-        session = resumed.session;
-        this.sessionId = resume;
-      } else {
-        this.newSession = 'lost';
-      }
-    } else {
-      this.newSession = 'new';
-    }
-    if (!session) {
-      session = await this.client.request<AcpSessionResponse>('session/new', { cwd, mcpServers });
-      if (!session.sessionId) throw new Error(`${this.settings.agent.label} started no session.`);
-      this.sessionId = session.sessionId;
-    }
-    this.options = session.configOptions ?? [];
+    const where = {
+      cwd: this.settings.cwd,
+      mcpServers: [
+        {
+          type: 'http',
+          name: this.settings.agent.mcpServerName,
+          url: this.mcp.url,
+          headers: [{ name: 'Authorization', value: this.mcp.authorization }],
+        },
+      ],
+    };
+    if (saved === undefined) this.handover.newSession(this.settings.startOver ? 'chosen' : 'joining');
+    const loaded = saved === undefined ? undefined : await this.load(saved, where);
+    this.options = (loaded ?? (await this.create(where))).configOptions ?? [];
     const mode = this.option('mode');
     const interactive = this.settings.agent.interactiveMode;
     if (interactive) this.ownMode = interactive;
     else if (mode && mode.currentValue !== PLAN_MODE) this.ownMode = mode.currentValue;
   }
 
+  private async create(where: SessionPlace): Promise<AcpSessionResponse> {
+    const session = await this.client.request<AcpSessionResponse>('session/new', where);
+    if (!session.sessionId) throw new Error(`${this.settings.agent.label} started no session.`);
+    this.sessionId = session.sessionId;
+    return session;
+  }
+
   /**
-   * Whether a session the agent failed to load no longer exists. OpenCode 1.18
-   * answers a missing session as it answers a failure ("OpenCode service
-   * failure"), so its session list decides; an agent that can say neither
-   * keeps the session as existing, and nothing replaces it.
+   * The saved session; `undefined` once it is certain that the agent cannot go
+   * on in it. An agent that cannot say what became of it keeps it: nothing
+   * replaces a session that may still be there.
    */
-  private async sessionGone(error: unknown, sessionId: string): Promise<boolean> {
-    if (error instanceof JsonRpcError && error.code === RESOURCE_NOT_FOUND) return true;
-    if (!this.canList) return false;
+  private async load(sessionId: string, where: SessionPlace): Promise<AcpSessionResponse | undefined> {
     try {
-      let cursor: string | undefined;
-      for (let page = 0; page < MAX_SESSION_PAGES; page += 1) {
-        const listed = await this.client.request<AcpSessionList>('session/list', { cwd: this.settings.cwd, ...(cursor ? { cursor } : {}) });
-        if (listed.sessions.some((session) => session.sessionId === sessionId)) return false;
-        if (!listed.nextCursor) return true;
-        cursor = listed.nextCursor;
-      }
-      return false;
-    } catch {
-      return false;
+      const session = await this.client.request<AcpSessionResponse>('session/load', { sessionId, ...where });
+      this.sessionId = sessionId;
+      return session;
+    } catch (error) {
+      if (needsSignIn(error)) throw new Error(this.failureMessage(error), { cause: error });
+      const { agent } = this.settings;
+      const { api } = this.connection;
+      const verdict = await agent.savedSession?.(error, sessionId, api && (() => lookUpOpenCodeSession(api, where.cwd, sessionId)));
+      if (verdict === undefined || verdict === 'unclear') throw new SessionUnclearError(agent.label, error);
+      this.handover.newSession(verdict);
+      return undefined;
     }
   }
 
@@ -1089,7 +1079,7 @@ export class AcpAgentSession implements LiveSession {
   private failureMessage(err: unknown): string {
     const message = messageOf(err);
     const label = this.settings.agent.label;
-    if (SIGN_IN_EXPIRED.test(message)) {
+    if (needsSignIn(err) || SIGN_IN_EXPIRED.test(message)) {
       return `${label} is signed out of the model's provider (${message}). Run \`${this.settings.agent.loginCommand}\` and try again.`;
     }
     return err instanceof JsonRpcError ? `${label}: ${message}` : message;
@@ -1180,6 +1170,10 @@ function messageOf(err: unknown): string {
 }
 
 /** The names in an `available_commands_update`, the agent's commands and skills; `undefined` for any other update. */
+function needsSignIn(error: unknown): boolean {
+  return error instanceof JsonRpcError && error.code === SIGN_IN_REQUIRED;
+}
+
 function announcedCommands(params: unknown): string[] | undefined {
   const update = (params as { update?: { sessionUpdate?: unknown; availableCommands?: unknown } } | null)?.update;
   if (!update || update.sessionUpdate !== 'available_commands_update' || !Array.isArray(update.availableCommands)) return undefined;

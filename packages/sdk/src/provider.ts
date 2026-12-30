@@ -618,6 +618,11 @@ export interface AgentStepRequest {
   readonly reasoning?: { readonly effort?: ReasoningEffort } | boolean;
   /** The person asked for fast mode; the adapter runs the agent on its own faster tier, where it has one. */
   readonly fast?: boolean;
+  /**
+   * A schedule, a webhook or a workflow started the turn, so nobody waits for it:
+   * what only the person can decide ends it with an error instead of a question.
+   */
+  readonly unattended?: true;
   readonly signal: AbortSignal;
   readonly host: AgentStepHost;
   /**
@@ -735,6 +740,8 @@ export type AgentStepEvent =
   | { readonly type: 'tool_result'; readonly callId: string; readonly ok: boolean; readonly output?: unknown; readonly error?: string }
   /** The agent's own session id, kept to resume it. */
   | { readonly type: 'session'; readonly sessionId: string }
+  /** The agent goes on in a new session although the conversation already has turns; `notice` tells the person why, in one sentence. */
+  | { readonly type: 'session_replaced'; readonly notice: string }
   /**
    * The agent's real approval policy; it becomes the conversation's auto-approve.
    * `elsewhere` when it changed without Moxxy (a hook, another client, the agent itself).

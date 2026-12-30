@@ -1,8 +1,9 @@
+import { SESSION_QUESTION_ID } from './agent-session-replaced.js';
 import { isPlanHandedOverEvent, recordedAgentSession, SUBAGENTS_PLUGIN_ID } from './agent-step.js';
-import type { MoxxyEvent } from './events.js';
+import type { MoxxyEvent, PluginEvent } from './events.js';
 import type { TurnId } from './ids.js';
 import type { EventLogReader } from './log.js';
-import { QUESTION_ASKED, QUESTION_PLUGIN_ID } from './question.js';
+import { QUESTION_ASKED, QUESTION_PLUGIN_ID, questionRecord } from './question.js';
 
 /**
  * The conversation as Moxxy keeps it, turn by turn, read straight from the log
@@ -117,7 +118,14 @@ function comesFromAgent(event: MoxxyEvent): boolean {
   if (event.source === 'model') return true;
   if (event.type === 'provider_response') return (event.outputTokens ?? 0) > 0;
   if (event.type !== 'plugin_event') return false;
-  return isPlanHandedOverEvent(event) || event.pluginId === SUBAGENTS_PLUGIN_ID || (event.pluginId === QUESTION_PLUGIN_ID && event.subtype === QUESTION_ASKED);
+  return isPlanHandedOverEvent(event) || event.pluginId === SUBAGENTS_PLUGIN_ID || isAskedByAgent(event);
+}
+
+/** Moxxy itself asks what to do about a session the agent cannot open, before the agent has the message. */
+function isAskedByAgent(event: PluginEvent): boolean {
+  if (event.pluginId !== QUESTION_PLUGIN_ID || event.subtype !== QUESTION_ASKED) return false;
+  const asked = questionRecord(event);
+  return asked?.kind !== 'asked' || asked.questions.every((item) => item.id !== SESSION_QUESTION_ID);
 }
 
 function renderTurns(

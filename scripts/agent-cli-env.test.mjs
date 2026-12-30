@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { removeWorkDir } from './agent-cli-env.mjs';
+import { removeWorkDir, startRpc } from './agent-cli-env.mjs';
 
 const onlyWindows = {
   skip: process.platform !== 'win32' && 'only Windows refuses to remove a folder a process is in',
@@ -57,5 +57,22 @@ test('a folder that stays held is reported, not thrown, so the checks keep their
     holder.kill();
     await once(holder, 'exit');
     await removeWorkDir(dir);
+  }
+});
+
+test("a refused request carries the agent's own answer, for the connection to read", async () => {
+  const refusal = { code: -32600, message: 'no such session', data: { sessionId: 'gone' } };
+  const agent = `require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+    console.log(JSON.stringify({ id: JSON.parse(line).id, error: ${JSON.stringify(refusal)} }));
+  });`;
+  const rpc = startRpc({ kind: 'binary', command: process.execPath }, ['-e', agent]);
+  try {
+    await assert.rejects(rpc.request('session/load', {}), (error) => {
+      assert.equal(error.message, 'no such session (-32600)');
+      assert.deepEqual(error.answer, refusal);
+      return true;
+    });
+  } finally {
+    await rpc.close();
   }
 });

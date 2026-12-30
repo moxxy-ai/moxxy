@@ -9,6 +9,10 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { removeDirSync } from '@moxxy/vitest-preset/fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type {
   ClaudeAgentSdk,
   ClaudeMessage,
@@ -61,10 +65,31 @@ export const assistantToolUse = (id: string, name: string, input: unknown): Clau
 export const toolResult = (id: string, content: string, isError = false): ClaudeMessage =>
   ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] }, parent_tool_use_id: null }) as ClaudeMessage;
 
+/** The sessions Claude keeps on disk, in the test's own home: one file each, in the folder of their project. */
+class SavedSessions {
+  private readonly folder = join(homedir(), '.claude', 'projects', '-work-app');
+
+  pathOf(sessionId: string): string {
+    return join(this.folder, `${sessionId}.jsonl`);
+  }
+
+  add(sessionId: string): void {
+    if (existsSync(this.pathOf(sessionId))) return;
+    mkdirSync(this.folder, { recursive: true });
+    const message = { type: 'user', sessionId, isSidechain: false, message: { role: 'user', content: 'hello' } };
+    writeFileSync(this.pathOf(sessionId), `${JSON.stringify(message)}\n`);
+  }
+
+  clear(): void {
+    removeDirSync(this.folder);
+  }
+}
+
 export class FakeClaude implements ClaudeAgentSdk {
   readonly queries: FakeQuery[] = [];
-  /** The sessions Claude keeps on disk, as `getSessionInfo` finds them. */
-  readonly saved = new Set<string>();
+  readonly saved = new SavedSessions();
+  /** How many of the next sessions Claude is to resume it does not find, although their files are there. */
+  notFound = 0;
   private sessions = 0;
   /** The person's own Claude skills and commands, as `supportedCommands` reports them next to Claude's built-in ones. */
   ownSkills: ReadonlyArray<string> = [];
@@ -96,15 +121,13 @@ export class FakeClaude implements ClaudeAgentSdk {
     return this.fromRepository ? { ...resolved.effective, permissions: {} } : resolved.effective;
   }
 
-  async getSessionInfo(sessionId: string): Promise<{ sessionId: string } | undefined> {
-    return this.saved.has(sessionId) ? { sessionId } : undefined;
-  }
-
   query(params: { prompt: string | AsyncIterable<ClaudeUserMessage>; options: ClaudeQueryOptions }): ClaudeQuery {
     this.sessions += 1;
     const sessionId = params.options.resume ?? `claude-session-${this.sessions}`;
-    this.saved.add(sessionId);
-    const query = new FakeQuery(params.prompt, params.options, sessionId, this.scene, this.ownMode, () => this.ownSkills, () => this.ownMcpServers, () => this.models);
+    const resumes = params.options.resume !== undefined && this.notFound > 0;
+    if (resumes) this.notFound -= 1;
+    else this.saved.add(sessionId);
+    const query = new FakeQuery(params.prompt, params.options, sessionId, this.scene, this.ownMode, () => this.ownSkills, () => this.ownMcpServers, () => this.models, resumes);
     this.queries.push(query);
     return query;
   }
@@ -149,12 +172,20 @@ export class FakeQuery implements ClaudeQuery {
     private readonly ownSkills: () => ReadonlyArray<string> = () => [],
     private readonly ownMcpServers: () => ReadonlyArray<string | ClaudeMcpServerStatus> = () => [],
     private readonly models: () => ReadonlyArray<ClaudeModelInfo> | Error = () => [],
+    private readonly sessionNotFound = false,
   ) {
     this.permissionMode = options.permissionMode ?? ownMode;
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<ClaudeMessage> {
     try {
+      if (this.sessionNotFound) {
+        // As Claude Code 2.1 says it: a moment after it started, before it reads a message, and then it ends.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const error = `No conversation found with session ID: ${this.sessionId}`;
+        yield this.result('error_during_execution', true, { origin: undefined, errors: [error], startup_failure_reason: 'resume_target_not_found' });
+        throw new Error(`Claude Code returned an error result: ${error}`);
+      }
       if (this.options.mcpServers?.moxxy) await this.readMoxxyTools();
       const first = typeof this.prompt === 'string' ? this.userMessage(this.prompt) : undefined;
       const source: AsyncIterable<ClaudeUserMessage> =
@@ -273,6 +304,7 @@ export class FakeQuery implements ClaudeQuery {
   }
 
   async setPermissionMode(mode: ClaudePermissionMode): Promise<void> {
+    if (this.sessionNotFound) throw new Error('Query closed before response received');
     this.modeChanges.push(mode);
     this.toMode(mode);
   }

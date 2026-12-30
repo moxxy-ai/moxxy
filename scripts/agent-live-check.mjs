@@ -39,6 +39,7 @@ const claude = await import(dist('plugin-provider-claude-code'));
 const codex = await import(dist('plugin-provider-codex-agent'));
 const opencode = await import(dist('plugin-provider-acp'));
 const google = await import(dist('plugin-provider-antigravity', 'connection.js'));
+const { agentSessionFromEvents, agentSessionReplacedNotice } = await import(dist('sdk'));
 
 const TURN_LIMIT_MS = 5 * 60_000;
 const STOP_LIMIT_MS = 30_000;
@@ -223,6 +224,15 @@ async function commandLines() {
     ? await runCommand('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }'])
     : await runCommand('ps', ['-ax', '-o', 'command=']);
   return listed.stdout;
+}
+
+/** The conversation then names an agent session that never existed, as after the agent deleted its own. */
+function loseAgentSession(home, runner) {
+  const log = path.join(home, 'sessions', `live-${runner.agent}.jsonl`);
+  const lines = readFileSync(log, 'utf8');
+  const id = agentSessionFromEvents(lines.split('\n').filter(Boolean).map((line) => JSON.parse(line)), runner.spec.provider);
+  if (!id) throw new Error('the conversation names no session of the agent');
+  writeFileSync(log, lines.replaceAll(id, `${id.slice(0, -6)}000000`));
 }
 
 /** A step that throws fails its check; the run goes on with the next one. */
@@ -421,6 +431,17 @@ async function checkAgent(agent) {
       const turn = await runner.turn('What code word did I give you at the start of this conversation? Reply with just the word.');
       expectTurn(turn, new RegExp(word, 'i'), `after restarting Moxxy the code word ${word} is not in the reply`);
       return `recalled ${word} after moxxy serve restarted`;
+    });
+
+    await step(agent, 'goes on when its session is gone', async () => {
+      await runner.stop();
+      loseAgentSession(home, runner);
+      await runner.start();
+      const turn = await runner.turn('What code word did I give you at the start of this conversation? Reply with just the word.');
+      expectTurn(turn, new RegExp(word, 'i'), `in its new session the code word ${word} is not in the reply`);
+      const notice = turn.events.map(agentSessionReplacedNotice).find(Boolean);
+      if (!notice) throw new Error('nothing in the chat says that the agent goes on in a new session');
+      return `recalled ${word}; the chat says "${notice}"`;
     });
 
     if (spec.backgroundUnseen) record(agent, 'background work', 'na', spec.backgroundUnseen);

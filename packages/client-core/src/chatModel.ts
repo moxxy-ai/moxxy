@@ -18,6 +18,7 @@
 import type { AssistantMessageEvent, MoxxyEvent, ReasoningMessageEvent, TurnActivity, TurnActivityPhase } from '@moxxy/sdk';
 import { accountLimitOfEvent } from '@moxxy/sdk/agent-account-limit';
 import { isAgentNoReplyEvent } from '@moxxy/sdk/agent-no-reply';
+import { agentSessionReplacedNotice } from '@moxxy/sdk/agent-session-replaced';
 import { QUESTION_PLUGIN_ID } from '@moxxy/sdk/questions';
 import {
   ChunkedBlockLog,
@@ -473,12 +474,13 @@ export function createRuntime(initialEvents: ReadonlyArray<MoxxyEvent> = []): Ch
 
 /** Should this runner event be committed to the rendered log? */
 export function isRenderedEvent(event: MoxxyEvent): boolean {
-  // An agent connection's account limit and its "finished without replying" show in the chat; its other records are bookkeeping.
+  // An agent connection's account limit, its "finished without replying" and why it goes on in a new session show in the chat; its other records are bookkeeping.
   if (event.type === 'plugin_event') {
     return (
       renderablePluginIds.has(event.pluginId) ||
       accountLimitOfEvent(event) !== undefined ||
       isAgentNoReplyEvent(event) ||
+      agentSessionReplacedNotice(event) !== undefined ||
       isAgentWorkEvent(event)
     );
   }

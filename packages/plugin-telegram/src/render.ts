@@ -1,5 +1,6 @@
 import type { MoxxyEvent, StepListDisplay } from '@moxxy/sdk';
 import {
+  agentSessionReplacedNotice,
   assertDefined,
   fileDiffSummary,
   fileDiffVerb,
@@ -178,6 +179,8 @@ export class TurnRenderer {
           const label = typeof payload.label === 'string' ? payload.label : 'agent';
           this.notices.push(`🤖 spawned agent <b>${escape(label)}</b>`);
         }
+        const replaced = agentSessionReplacedNotice(event);
+        if (replaced) this.notices.push(escape(replaced));
         // The agent's used-up account limit ends the turn in place of an error.
         const limit = usedUpLimitText(event);
         if (limit) this.errorLine = `⛔ <b>${escape(limit)}</b>`;

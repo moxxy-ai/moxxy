@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { AgentScheduledWakeup, AgentStepEvent, AgentStepHost, AgentStepRequest, AgentToolCall, AgentToolOutcome, McpEntrySource, Skill, ToolDef } from '@moxxy/sdk';
 import {
+  ConversationHandover,
   Inbox,
+  SessionUnclearError,
   agentModeFor,
   commandOutput,
-  earlierConversationNote,
   idleToolsHandler,
   moxxyToolsHandler,
-  resumeAgentSession,
   sameToolNames,
   skillsForAgent,
   skillsLeftToAgent,
@@ -16,7 +18,7 @@ import {
   type AgentMode,
   type LiveSession,
   type MoxxyMcpServer,
-  type NewSessionReason,
+  type NewSessionBecause,
   untilStopped,
   withoutOwnMcpServers,
   definedOnly,
@@ -29,6 +31,8 @@ import {
 } from '@moxxy/agent-connection-kit';
 import { claudeHiddenRules, claudeMcpServers, claudeServerRule, loadClaudeSpellings, rememberClaudeServers } from './claude-mcp-sources.js';
 import { isContextWindowSize, waitUpTo } from '@moxxy/sdk';
+import { claudeSavedSession } from './claude-saved-session.js';
+import { CLAUDE_AGENT_NAME } from './constants.js';
 import { fromClaudeQuestions, toClaudeAnswers } from './questions.js';
 import type {
   ClaudeAgentSdk,
@@ -65,6 +69,8 @@ export interface ClaudeSessionSettings {
   /** The person's own Claude Code CLI. */
   readonly executable?: string;
   readonly resume?: string;
+  /** The person gave that session up: a new one takes its place. */
+  readonly startOver?: boolean;
   readonly permissionMode?: ClaudePermissionMode;
   /** Every Moxxy tool of the conversation: Claude reads the list as it starts, and again on a notice. */
   readonly tools?: ReadonlyArray<ToolDef>;
@@ -161,7 +167,10 @@ const NO_RULES_YET = 'Moxxy could not check this call against its rules: no turn
 /** Claude Code reads `.claude/skills` itself (project and home), never `.agents/skills`. */
 const CLAUDE_SKILL_FOLDERS = ['claude'] as const;
 const READ_ONLY_REPLY = 'Reply with OK only: the person\'s message follows next.';
-class SessionGone extends Error {}
+/** Why Claude ended before it took a message, when it is about the session it was to resume (`startup_failure_reason`). */
+const SESSION_NOT_OPENED: ReadonlySet<unknown> = new Set(['resume_target_not_found', 'session_held_by_background', 'worktree_resume_refused']);
+/** The same in the words of a Claude that gives no reason. */
+const NO_CONVERSATION = /^No conversation found with session ID/;
 const MAX_STDERR = 2048;
 /** How long Claude gets to answer that it ends the commands it runs, as its conversation closes. */
 const ANSWERS_STOP_WITHIN_MS = 500;
@@ -192,8 +201,10 @@ const PLAN_HANDED_OVER =
 export class ClaudeAgentSession implements LiveSession {
   private readonly input = new Inbox<ClaudeUserMessage | null>();
   private readonly inbox = new Inbox<Item>();
-  /** The Moxxy turn whose message Claude took up last. */
-  private taken: string | undefined;
+  /** What Claude does not have of the conversation, for the next message it takes up. */
+  private readonly handover = new ConversationHandover(CLAUDE_AGENT_NAME);
+  /** Claude ended without opening the session it was to resume, although Moxxy found it. */
+  private unopened: SessionUnclearError | undefined;
   private readonly query: ClaudeQuery;
   /** Claude is gone. */
   private readonly ended: Promise<void>;
@@ -247,13 +258,14 @@ export class ClaudeAgentSession implements LiveSession {
 
   /** Start Claude for a conversation; once `signal` aborts, none is started any more. */
   static async start(settings: ClaudeSessionSettings, signal?: AbortSignal): Promise<ClaudeAgentSession> {
-    const checked = await withoutLostSession(settings);
+    const because = await newSessionReason(settings);
+    const { resume: _replaced, ...withoutResume } = settings;
     const [preferMoxxy, spellings] = await Promise.all([loadMcpSourceChoices(), loadClaudeSpellings()]);
     signal?.throwIfAborted();
     const mcp = await startMoxxyMcpServer({ name: 'moxxy' });
     try {
       signal?.throwIfAborted();
-      return new ClaudeAgentSession(checked.settings, mcp, checked.newSession, preferMoxxy, spellings);
+      return new ClaudeAgentSession(because ? withoutResume : settings, mcp, because, preferMoxxy, spellings);
     } catch (err) {
       await mcp.close();
       throw err;
@@ -263,13 +275,14 @@ export class ClaudeAgentSession implements LiveSession {
   private constructor(
     readonly settings: ClaudeSessionSettings,
     private readonly mcp: MoxxyMcpServer,
-    /** Claude's session is new while the conversation may already have run: its first message carries the conversation so far. */
-    private newSession: NewSessionReason | undefined,
+    /** Why Claude starts a new session; `undefined` when it goes on in its saved one. */
+    because: NewSessionBecause | undefined,
     /** The servers the person moved to Moxxy's copy, as the chat starts. */
     preferMoxxy: ReadonlyArray<string> = [],
     /** How Claude spelled its servers when last seen, so a hidden one is named as Claude names it. */
     spellings: ReadonlyMap<string, string> = new Map(),
   ) {
+    if (because) this.handover.newSession(because);
     this.model = settings.model;
     this.permissionMode = settings.permissionMode;
     this.between = new TurnTranslator(settings.cwd, this.tasks, this.subagents);
@@ -324,6 +337,15 @@ export class ClaudeAgentSession implements LiveSession {
   }
 
   async *turn(req: AgentStepRequest): AsyncGenerator<AgentStepEvent> {
+    try {
+      yield* this.run(req);
+    } catch (error) {
+      // Whatever Moxxy asked of a Claude that ended without its session failed because of that.
+      throw this.unopened ?? error;
+    }
+  }
+
+  private async *run(req: AgentStepRequest): AsyncGenerator<AgentStepEvent> {
     // Claude's own turn was already read by a turn of the person's.
     if (req.continuesAgentTurn && !this.agentTurnPending) return;
     const ownTurn = req.continuesAgentTurn === true;
@@ -354,7 +376,7 @@ export class ClaudeAgentSession implements LiveSession {
           return;
         }
         await this.align(req, mode);
-        const note = this.newSession ? earlierConversationNote(this.newSession, req.earlierConversation?.()) : req.missedTurns?.(this.taken);
+        const note = yield* this.handover.forTurn(req);
         const prefix = mode === 'goal' && !this.goalActive ? '/goal ' : '';
         // The record goes in a message of its own: sent together, Claude took the person's message for part of the record.
         if (note) await this.silently(`${note}\n\n${READ_ONLY_REPLY}`);
@@ -366,6 +388,7 @@ export class ClaudeAgentSession implements LiveSession {
       let planFile: string | undefined;
       for (;;) {
         const item = await this.inbox.next();
+        if (this.unopened) throw this.unopened;
         this.interruptIfStopped(item);
         if (item.kind === 'ended') {
           yield* translator.finish();
@@ -375,8 +398,7 @@ export class ClaudeAgentSession implements LiveSession {
         if (item.kind === 'message') {
           if (!ownTurn && isInit(item.message)) {
             // Claude takes the person's message up, and has the conversation up to here with it.
-            this.newSession = undefined;
-            this.taken = req.turnId;
+            this.handover.takenBy(req.turnId);
           }
           if (isOwnResult(item.message, this.owesResult)) {
             this.agentTurnPending = false;
@@ -772,6 +794,8 @@ export class ClaudeAgentSession implements LiveSession {
    * which the conversation opens a turn for.
    */
   private notice(message: ClaudeMessage): void {
+    const unopened = this.settings.resume ? sessionNotOpened(message) : undefined;
+    if (unopened !== undefined) this.unopened = new SessionUnclearError(CLAUDE_AGENT_NAME, unopened);
     if (message.type === 'system') {
       const note = message as { subtype?: unknown; task_id?: unknown; tool_use_id?: unknown; description?: unknown };
       if (note.subtype === 'task_started' && typeof note.task_id === 'string' && typeof note.description === 'string') {
@@ -827,27 +851,22 @@ export class ClaudeAgentSession implements LiveSession {
   }
 }
 
-/**
- * The settings to start Claude with: without `resume` when Claude's session
- * for this conversation no longer exists (Claude would fail every turn on it),
- * so the conversation goes on in a new one. A check that keeps failing stops
- * the turn rather than start over.
- */
-async function withoutLostSession(settings: ClaudeSessionSettings): Promise<{ settings: ClaudeSessionSettings; newSession?: NewSessionReason }> {
-  const { resume, sdk } = settings;
-  if (!resume) return { settings, newSession: 'new' };
-  if (!sdk.getSessionInfo) return { settings };
-  const resumed = await resumeAgentSession({
-    label: 'Claude Code',
-    load: async () => {
-      if (!(await sdk.getSessionInfo?.(resume))) throw new SessionGone(`Claude has no session ${resume}.`);
-      return resume;
-    },
-    gone: (error) => error instanceof SessionGone,
-  });
-  if (resumed.kind === 'loaded') return { settings };
-  const { resume: _lost, ...fresh } = settings;
-  return { settings: fresh, newSession: 'lost' };
+/** Why Claude is to start a new session for the conversation; `undefined` when its saved one is there to resume. */
+async function newSessionReason({ resume, startOver }: ClaudeSessionSettings): Promise<NewSessionBecause | undefined> {
+  if (!resume) return 'joining';
+  if (startOver) return 'chosen';
+  const folder = claudeConfigFolder();
+  const found = await claudeSavedSession(resume, folder);
+  if (found === 'there') return undefined;
+  if (found === 'unclear') throw new SessionUnclearError(CLAUDE_AGENT_NAME, `the files in ${join(folder, 'projects')} could not be read`);
+  return found;
+}
+
+/** Claude's words when it says that it did not open the session it was to resume. */
+export function sessionNotOpened(message: ClaudeMessage): string | undefined {
+  if (message.type !== 'result' || !('is_error' in message) || !message.is_error) return undefined;
+  const words = message.errors?.join('; ') ?? '';
+  return SESSION_NOT_OPENED.has(message.startup_failure_reason) || NO_CONVERSATION.test(words) ? words : undefined;
 }
 
 function refuse(item: Exclude<Item, { kind: 'message' | 'ended' }>): void {
@@ -915,6 +934,11 @@ function isBackgroundHelperNote(message: ClaudeMessage): boolean {
 
 function isInit(message: ClaudeMessage): message is Extract<ClaudeMessage, { subtype: 'init' }> {
   return message.type === 'system' && 'subtype' in message && message.subtype === 'init';
+}
+
+/** Where the Claude that Moxxy starts keeps its sessions: it gets `CLAUDE_CONFIG_DIR` from Moxxy's environment (`claudeEnv`). */
+function claudeConfigFolder(): string {
+  return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
 }
 
 /**

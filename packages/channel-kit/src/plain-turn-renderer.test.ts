@@ -13,6 +13,15 @@ describe('PlainTurnRenderer', () => {
     expect(r.snapshot()).toBe('The new answer');
   });
 
+  it('says above the reply why the agent goes on in a new session', () => {
+    const r = new PlainTurnRenderer();
+    const notice = 'Codex goes on in a new session, and it was given the conversation so far.';
+    expect(r.accept(ev({ type: 'plugin_event', pluginId: '@moxxy/agent-connection', subtype: 'session_replaced', payload: { provider: 'codex-agent', notice } }))).toBe(true);
+    expect(r.snapshot()).toBe(notice);
+    r.accept(ev({ type: 'assistant_message', content: '5433.' }));
+    expect(r.snapshot()).toBe(`${notice}\n\n5433.`);
+  });
+
   it('sends the path of a file an agent cites, and nothing of a citation still being written', () => {
     const r = new PlainTurnRenderer();
     r.accept(ev({ type: 'assistant_chunk', delta: 'Gotowe.\n\n:codex-file-citation{path="/Users/me/ra' }));

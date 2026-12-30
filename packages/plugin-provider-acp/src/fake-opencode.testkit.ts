@@ -66,8 +66,6 @@ export interface FakeOpenCodeDefaults {
 const SERVICE_FAILURE = { code: -32603, message: 'Internal error: OpenCode service failure', data: { service: 'session' } };
 /** A stand-in for the model's time to answer, between OpenCode's HTTP events and what it says next over ACP. */
 const MODEL_LATENCY_MS = 30;
-/** How many sessions one `session/list` page holds here, so Moxxy has to page. */
-const LIST_PAGE = 2;
 
 /** What an agent that takes skills from an MCP server asks it for (skills.extensions.modelcontextprotocol.io). */
 const SKILL_LIST = z.object({
@@ -385,6 +383,14 @@ export class FakeOpenCodeServer {
       res.on('close', () => this.streams.delete(res));
       return;
     }
+    const asked = /^\/session\/([^/]+)$/.exec(url.pathname);
+    if (req.method === 'GET' && asked) {
+      const id = decodeURIComponent(asked[1] ?? '');
+      const saved = this.opencode.saved.get(id);
+      const missing = { name: 'NotFoundError', data: { message: `Session not found: ${id}` } };
+      res.writeHead(saved ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify(saved ? { id, directory: saved.cwd } : missing));
+      return;
+    }
     const abort = /^\/session\/([^/]+)\/abort$/.exec(url.pathname);
     if (req.method === 'POST' && abort) {
       const child = this.children.get(decodeURIComponent(abort[1] ?? ''));
@@ -516,8 +522,8 @@ export class FakeOpenCodeServer {
     try {
       this.write({ id: message.id, result: await this.handle(message.method, params) });
     } catch (err) {
-      const rpc = err as { code?: number; message?: string };
-      this.write({ id: message.id, error: { code: typeof rpc.code === 'number' ? rpc.code : -32603, message: rpc.message ?? String(err) } });
+      const rpc = err as { code?: number; message?: string; data?: unknown };
+      this.write({ id: message.id, error: { code: typeof rpc.code === 'number' ? rpc.code : -32603, message: rpc.message ?? String(err), ...(rpc.data === undefined ? {} : { data: rpc.data }) } });
     }
   }
 
@@ -568,12 +574,6 @@ export class FakeOpenCodeServer {
         for (const update of saved.history) this.update(session, update, false);
         this.announceCommands(session);
         return { configOptions: this.configOptions(session) };
-      }
-      case 'session/list': {
-        const all = [...this.opencode.saved.values()].filter((session) => session.cwd === params.cwd);
-        const from = Number(params.cursor ?? 0);
-        const page = all.slice(from, from + LIST_PAGE).map((session) => ({ sessionId: session.id, cwd: session.cwd, title: 'New session', updatedAt: '2026-10-11T12:00:00.000Z' }));
-        return { sessions: page, ...(from + LIST_PAGE < all.length ? { nextCursor: String(from + LIST_PAGE) } : {}) };
       }
       case 'session/set_config_option': {
         const session = this.sessionOf(params);

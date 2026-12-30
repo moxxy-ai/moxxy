@@ -315,6 +315,7 @@ export {
   type RecordedContextWindow,
 } from './agent-context-window.js';
 export { AGENT_NO_REPLY_SUBTYPE, AGENT_NO_REPLY_TEXT, isAgentNoReplyEvent } from './agent-no-reply.js';
+export { AGENT_SESSION_REPLACED_SUBTYPE, SESSION_QUESTION_ID, agentSessionReplacedNotice } from './agent-session-replaced.js';
 export {
   AGENT_BACKGROUND_WORK_ENDED_SUBTYPE,
   AGENT_BACKGROUND_WORK_SUBTYPE,

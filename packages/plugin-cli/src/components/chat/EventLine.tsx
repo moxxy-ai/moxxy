@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
-import { AGENT_NO_REPLY_TEXT, accountLimitOfEvent, isAgentNoReplyEvent, type MoxxyEvent, type TriggerOrigin } from '@moxxy/sdk';
+import { AGENT_NO_REPLY_TEXT, accountLimitOfEvent, agentSessionReplacedNotice, isAgentNoReplyEvent, type MoxxyEvent, type TriggerOrigin } from '@moxxy/sdk';
 import { accountLimitText, questionClosedText } from '@moxxy/chat-model';
 import { Colors, Glyphs } from '../../theme.js';
 import { wrapLogicalLine } from '../prompt/BufferLines.js';
@@ -133,12 +133,12 @@ export const EventLine: React.FC<{
         </Box>
       );
     case 'plugin_event': {
-      const closed = questionClosedText(event);
-      if (closed) {
+      const said = questionClosedText(event) ?? agentSessionReplacedNotice(event);
+      if (said) {
         return (
           <Box marginTop={blockGap()}>
             <ActivityDot state="neutral" />
-            <Text color={Colors.chrome} dimColor>{` ${closed}`}</Text>
+            <Text color={Colors.chrome} dimColor>{` ${said}`}</Text>
           </Box>
         );
       }

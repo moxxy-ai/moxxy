@@ -1,7 +1,8 @@
 import { defineProvider, definePlugin, type AgentStepEvent, type AgentStepRequest, type ProviderRequest } from '@moxxy/sdk';
 import { ANTIGRAVITY_CLI, agentMcpSources, checkAgentCli } from '@moxxy/agent-connection-kit';
 import { acpModel, acpSessions, AcpAgentProvider, type AcpAgentSpec } from '@moxxy/plugin-provider-acp';
-import { discover, savedChatsRemoved, startAgent } from './connection.js';
+import { antigravitySavedSession } from './antigravity-saved-session.js';
+import { chatsFolder, discover, savedChatsRemoved, startAgent } from './connection.js';
 import { readLimit, turnLimit } from './usage.js';
 import { login, logout, status } from './auth.js';
 
@@ -19,6 +20,7 @@ export const agent: AcpAgentSpec = {
   moxxyToolPrefix: 'mcp_moxxy_',
   ownTools: new Set(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'load_skill', 'load_tool', 'synthesize_skill', 'reload_skills']),
   skillFolders: [],
+  savedSession: (error, sessionId) => antigravitySavedSession(error, sessionId, chatsFolder()),
 };
 
 const sessions = () => acpSessions(agent.providerId);

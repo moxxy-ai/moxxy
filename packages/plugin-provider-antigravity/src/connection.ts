@@ -87,6 +87,12 @@ export function runCli(args: string[]): Promise<boolean> {
   });
 }
 
+/** Where agy keeps everything of its own. */
+const agyFolder = () => join(homedir(), '.gemini', 'antigravity-cli');
+
+/** Where agy saves its chats, one file each. */
+export const chatsFolder = () => join(agyFolder(), 'conversations');
+
 const chatId = z.string().uuid();
 const removals = new Set<Promise<void>>();
 
@@ -106,7 +112,7 @@ function removeSavedChat(sessionId: unknown, agentEnded: Promise<boolean>): void
 
 // `agy conversations clean` leaves this folder behind. rmdir refuses a folder that holds a file.
 async function removeEmptyChatFolder(id: string): Promise<void> {
-  const folder = join(homedir(), '.gemini', 'antigravity-cli', 'brain', id);
+  const folder = join(agyFolder(), 'brain', id);
   for (const name of await readdir(folder)) await rmdir(join(folder, name));
   await rmdir(folder);
 }

@@ -10,7 +10,7 @@ import {
   type ProviderRequest,
   type TokenUsage,
 } from '@moxxy/sdk';
-import { AgentSessionPool, agentModeFor, oneOffPrompt, type AgentSessionLease } from '@moxxy/agent-connection-kit';
+import { AgentSessionPool, agentModeFor, oneOffPrompt, returnToSession, runAgentTurn, type AgentSessionLease } from '@moxxy/agent-connection-kit';
 import { CLAUDE_AGENT_NAME, CLAUDE_CODE_PROVIDER_ID } from './constants.js';
 import { ClaudeAgentSession, claudeEnv, startingPermissionMode, type ClaudeSessionSettings } from './agent-session.js';
 import { ownPermissionMode } from './own-settings.js';
@@ -86,19 +86,7 @@ export class ClaudeAgentProvider implements LLMProvider {
   }
 
   async *agentStep(req: AgentStepRequest): AsyncIterable<AgentStepEvent> {
-    let lease: AgentSessionLease<ClaudeAgentSession>;
-    try {
-      lease = await this.lease(req);
-    } catch (err) {
-      if (!req.signal.aborted) yield { type: 'error', message: messageOf(err), retryable: false };
-      return;
-    }
-    try {
-      yield* lease.session.turn(req);
-    } finally {
-      if (lease.session.isAlive) lease.release();
-      else await lease.discard();
-    }
+    yield* runAgentTurn(req, (startOver) => this.lease(req, startOver));
   }
 
   /** Claude takes up a turn by itself once a task it ran in the background finished. */
@@ -183,20 +171,20 @@ export class ClaudeAgentProvider implements LLMProvider {
   }
 
   /** The conversation's running Claude, or a new one (resuming Claude's own session) when there is none that fits. */
-  private async lease(req: AgentStepRequest): Promise<AgentSessionLease<ClaudeAgentSession>> {
+  private async lease(req: AgentStepRequest, startOver: boolean): Promise<AgentSessionLease<ClaudeAgentSession>> {
     const sdk = await this.loadSdk();
     // The person's own Claude is asked only when their recorded switch is off: then a default that acts without asking must not win.
     const ownMode = req.autoApproveRecorded && !req.autoApprove ? await ownPermissionMode(sdk, req.cwd) : undefined;
-    const settings = this.settingsFor(req, sdk, ownMode);
+    const settings = this.settingsFor(req, sdk, ownMode, startOver);
     const sessions = this.sessions();
-    const create = (_conversation: string, signal: AbortSignal) => ClaudeAgentSession.start(settings, signal);
+    const create = (_conversation: string, signal: AbortSignal) => returnToSession({ signal, start: () => ClaudeAgentSession.start(settings, signal) });
     const lease = await sessions.acquire(req.sessionId, { signal: req.signal, create });
     if (lease.session.isAlive && lease.session.fits(settings)) return lease;
     await lease.discard();
     return sessions.acquire(req.sessionId, { signal: req.signal, create });
   }
 
-  private settingsFor(req: AgentStepRequest, sdk: ClaudeAgentSdk, ownMode: ClaudePermissionMode | undefined): ClaudeSessionSettings {
+  private settingsFor(req: AgentStepRequest, sdk: ClaudeAgentSdk, ownMode: ClaudePermissionMode | undefined, startOver: boolean): ClaudeSessionSettings {
     const effort = effortOf(req.reasoning);
     const permissionMode = startingPermissionMode(agentModeFor(req.mode), req.autoApprove, ownMode);
     return {
@@ -206,6 +194,7 @@ export class ClaudeAgentProvider implements LLMProvider {
       ...(effort ? { effort } : {}),
       ...(this.config.executable ? { executable: this.config.executable } : {}),
       ...(req.resumeSessionId ? { resume: req.resumeSessionId } : {}),
+      startOver,
       ...(permissionMode ? { permissionMode } : {}),
       tools: req.allTools ?? req.tools,
       ...(req.skills ? { skills: req.skills } : {}),

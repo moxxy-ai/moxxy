@@ -65,12 +65,27 @@ export { BLOCKED_AGENT_VERSIONS_URL, type BlockedAgentVersion, type BlockedAgent
 export { Inbox, untilStopped } from './inbox.js';
 export { oneOffPrompt, type OneOffPrompt } from './one-off-prompt.js';
 export {
+  fieldOf,
+  newSessionNote,
+  newSessionNotice,
+  returnToSession,
+  sessionAnswer,
+  sessionQuestion,
+  SessionUnclearError,
+  type NewSessionBecause,
+  type SessionVerdict,
+} from './return-to-session.js';
+export { nothingStandsUnderName } from './folder-link.js';
+export { sessionFileName } from './session-file-name.js';
+export { ConversationHandover } from './handover.js';
+export { runAgentTurn, type AgentTurnTaker } from './agent-turn.js';
+export {
   earlierConversationNote,
   LOST_SESSION_NOTE,
   resumeAgentSession,
   type NewSessionReason,
   type ResumeOptions,
   type Resumed,
-} from './resume.js';
+} from './earlier-names.js';
 export { stopAgentProcess, type StopAgentOptions } from './stop-agent.js';
 export { definedOnly, moxxyOwnVariables, moxxyRuntimeVariables } from './agent-env.js';

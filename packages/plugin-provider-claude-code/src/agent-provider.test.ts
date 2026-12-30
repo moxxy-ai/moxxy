@@ -4,7 +4,8 @@
  * (fake-claude.testkit.ts). Nothing between them is replaced.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { removeDirSync } from '@moxxy/vitest-preset/fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -13,6 +14,7 @@ import {
   AGENT_CONNECTION_PLUGIN_ID,
   AGENT_GOAL_SUBTYPE,
   QUESTION_ASKED,
+  agentSessionReplacedNotice,
   assertDefined,
   autoApproveFromEvents,
   definePlugin,
@@ -25,7 +27,7 @@ import {
   type ToolDef,
 } from '@moxxy/sdk';
 import { buildSynthesizeSkillPlugin, collectTurn, type Session } from '@moxxy/core';
-import { FakeProvider, addFakeProvider, createFakeSession, textReply } from '@moxxy/testing';
+import { FakeProvider, addFakeProvider, createFakeSession, hurryPauses, textReply } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
 import { planModePlugin } from '@moxxy/mode-plan';
 import { goalModePlugin } from '@moxxy/mode-goal';
@@ -37,7 +39,9 @@ import { FakeClaude, assistantText, assistantToolUse, toolResult, type ClaudeSce
 
 const sessions: Session[] = [];
 const pools: AgentSessionPool<ClaudeAgentSession>[] = [];
+let normalPauses = (): void => undefined;
 afterEach(async () => {
+  normalPauses();
   await Promise.all(pools.splice(0).map((pool) => pool.closeAll()));
   await Promise.all(sessions.splice(0).map((session) => session.close()));
 });
@@ -60,6 +64,7 @@ function connect(scene: ClaudeScene, opts: { claude?: FakeClaude; pool?: AgentSe
 
 const said = (events: ReadonlyArray<MoxxyEvent>) =>
   events.flatMap((e) => (e.type === 'assistant_message' && e.source === 'model' ? [e.content] : []));
+const replacedNotices = (events: ReadonlyArray<MoxxyEvent>) => events.flatMap((event) => agentSessionReplacedNotice(event) ?? []);
 const denyAll: PermissionResolver = { name: 'deny-all', check: async () => ({ mode: 'deny', reason: 'the person said no' }) };
 const allowAll: PermissionResolver = { name: 'allow-all', check: async () => ({ mode: 'allow' }) };
 
@@ -143,18 +148,89 @@ describe('a turn on the Claude agent connection', () => {
     claude.saved.clear();
 
     const events = await collectTurn(session, 'which port?');
-    await collectTurn(session, 'thanks');
+    const later = await collectTurn(session, 'thanks');
 
+    expect(replacedNotices(events)).toEqual([expect.stringMatching(/^Claude goes on in a new session because its earlier one no longer exists/)]);
+    expect(replacedNotices(later)).toEqual([]);
     expect(claude.last.options.resume).toBeUndefined();
     // The record goes first, in a message of its own, so Claude cannot take the person's message for part of it.
     const [record, asked, second] = claude.last.received.map((m) => m.message.content);
-    expect(String(record)).toMatch(/^Your earlier session for this Moxxy conversation no longer exists/);
+    expect(String(record)).toMatch(/^Your earlier session for this conversation is not in use any more/);
     expect(String(record)).toContain('### Turn 1\nPerson: use port 5433\nAgent: port 5433 it is');
     expect(String(record)).toMatch(/Reply with OK only: the person's message follows next\.$/);
     expect(asked).toEqual([{ type: 'text', text: 'which port?' }]);
     expect(second).toEqual([{ type: 'text', text: 'thanks' }]);
     expect(said(events)).toEqual(['5433']);
     expect(events).toContainEqual(expect.objectContaining({ type: 'plugin_event', subtype: 'agent_session', payload: { provider: 'claude-code', sessionId: 'claude-session-2' } }));
+  });
+
+  it('starts none in place of a session it cannot read while nobody can decide, and goes on in it once it can', async () => {
+    normalPauses = hurryPauses();
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantText('ok');
+    });
+    await collectTurn(session, 'remember MARMOT-55');
+    await pool.close(String(session.id));
+    const file = claude.saved.pathOf('claude-session-1');
+    rmSync(file);
+    mkdirSync(file);
+
+    const events = await collectTurn(session, 'which word?');
+    removeDirSync(file);
+    claude.saved.add('claude-session-1');
+    const later = await collectTurn(session, 'and now?');
+
+    expect(events).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringMatching(/^Claude could not open its saved session .*The session was kept/) }));
+    expect(claude.queries).toHaveLength(2);
+    expect(claude.last.options.resume).toBe('claude-session-1');
+    expect(said(later)).toEqual(['ok']);
+    expect(replacedNotices(later)).toEqual([]);
+  });
+
+  it('starts Claude once more when it does not find a session whose file is there', async () => {
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantText('ok');
+    });
+    await collectTurn(session, 'remember MARMOT-55');
+    await pool.close(String(session.id));
+    claude.notFound = 1;
+
+    const events = await collectTurn(session, 'which word?');
+
+    expect(said(events)).toEqual(['ok']);
+    expect(events.filter((event) => event.type === 'error')).toEqual([]);
+    expect(claude.queries.map((query) => query.options.resume)).toEqual([undefined, 'claude-session-1', 'claude-session-1']);
+  });
+
+  it.each([
+    ['in the same mode', async () => undefined],
+    ['when its mode is to change first', async (session: Session) => void (await session.setAutoApprove(true))],
+  ])('asks the person when Claude keeps finding no session, %s, and starts a new one with the conversation once they choose it', async (_case, change) => {
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantText('ok');
+    });
+    session.questions.attachSurface();
+    const asked: string[] = [];
+    session.log.subscribe((event) => {
+      if (event.type !== 'plugin_event' || event.subtype !== QUESTION_ASKED) return;
+      const { questionId, questions } = event.payload as { questionId: string; questions: QuestionItem[] };
+      asked.push(...questions.map((question) => question.question));
+      const chosen = questions.map(({ id, options }) => [id, { selected: options.filter((option) => option.label.startsWith('Start a new session')).map((option) => option.id) }]);
+      void session.questions.answer(questionId, Object.fromEntries(chosen));
+    });
+    await collectTurn(session, 'remember MARMOT-55');
+    await pool.close(String(session.id));
+    await change(session);
+    claude.notFound = Infinity;
+
+    const events = await collectTurn(session, 'which word?');
+
+    expect(asked).toEqual([expect.stringContaining('No conversation found')]);
+    expect(said(events)).toEqual(['ok']);
+    expect(events.filter((event) => event.type === 'error')).toEqual([]);
+    expect(replacedNotices(events)).toEqual(['Claude goes on in a new session, and it was given the conversation so far.']);
+    expect(claude.last.options.resume).toBeUndefined();
+    expect(String(claude.last.received[0]?.message.content)).toContain('Person: remember MARMOT-55');
   });
 
   it('hears, when the person comes back to it, what the conversation did on another connection meanwhile', async () => {
@@ -1137,43 +1213,35 @@ describe('stopping and failing', () => {
     expect(ended).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('Claude Code exited with code 1') }));
   });
 
-  it('ends the turn on Stop while Claude is still to be started, starts none for it, and one for the next message', async () => {
+  // A pipe nobody writes to holds up whoever reads it; Windows has none in its folders.
+  it.skipIf(process.platform === 'win32')('ends the turn on Stop while Moxxy still looks for the session, starts no Claude for it, and one for the next message', async () => {
     const { claude, session, pool } = connect(async function* () {
       yield assistantText('ok');
     });
     await collectTurn(session, 'hello');
     await pool.close(String(session.id));
-    const lookUp = vi.spyOn(claude, 'getSessionInfo').mockReturnValueOnce(new Promise(() => undefined));
+    const file = claude.saved.pathOf('claude-session-1');
+    const kept = readFileSync(file);
+    rmSync(file);
+    execFileSync('mkfifo', [file]);
     const controller = new AbortController();
     const turn = collectTurn(session, 'hello again', { signal: controller.signal });
-    await expect.poll(() => lookUp.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     controller.abort();
 
     expect((await turn).map((e) => e.type)).toContain('abort');
+    // The session is found after all, once the turn it was looked up for is over. Opening the pipe fails when nobody reads it.
+    const found = openSync(file, constants.O_WRONLY | constants.O_NONBLOCK);
+    writeSync(found, kept);
+    closeSync(found);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(claude.queries).toHaveLength(1);
+    rmSync(file);
+    writeFileSync(file, kept);
     expect(said(await collectTurn(session, 'and again'))).toEqual(['ok']);
     expect(claude.queries).toHaveLength(2);
     expect(claude.last.options.resume).toBe('claude-session-1');
-  });
-
-  it('does not start Claude once the turn was stopped while Moxxy looked its session up', async () => {
-    const { claude, session, pool } = connect(async function* () {
-      yield assistantText('ok');
-    });
-    await collectTurn(session, 'hello');
-    await pool.close(String(session.id));
-    let found: (info: { sessionId: string }) => void = () => undefined;
-    const lookUp = vi.spyOn(claude, 'getSessionInfo').mockReturnValueOnce(new Promise((resolve) => (found = resolve)));
-    const controller = new AbortController();
-    const turn = collectTurn(session, 'hello again', { signal: controller.signal });
-    await expect.poll(() => lookUp.mock.calls.length).toBe(1);
-    controller.abort();
-    await turn;
-
-    found({ sessionId: 'claude-session-1' });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    expect(claude.queries).toHaveLength(1);
   });
 
   it('stops the turn when the person pressed Stop before Claude was sent anything', async () => {

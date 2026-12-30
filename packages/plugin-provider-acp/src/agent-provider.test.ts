@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v3';
-import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, agentSessionFromEvents, autoApproveFromEvents, createDeferredPermissionResolver, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type Skill, type ToolDef } from '@moxxy/sdk';
+import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, QUESTION_ASKED, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, agentSessionFromEvents, agentSessionReplacedNotice, autoApproveFromEvents, createDeferredPermissionResolver, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type QuestionItem, type Skill, type ToolDef } from '@moxxy/sdk';
 import { buildSynthesizeSkillPlugin, collectTurn, newTurnId, type Session } from '@moxxy/core';
-import { FakeProvider, addFakeProvider, createFakeSession, textReply } from '@moxxy/testing';
+import { FakeProvider, addFakeProvider, createFakeSession, hurryPauses, textReply } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
 import { planModePlugin } from '@moxxy/mode-plan';
 import { goalModePlugin } from '@moxxy/mode-goal';
@@ -24,7 +24,9 @@ import { FakeOpenCode, OPENCODE_DEFAULT_RULES, type FakeBackgroundTask, type Fak
 
 const sessions: Session[] = [];
 const pools: AgentSessionPool<AcpAgentSession>[] = [];
+let normalPauses = (): void => undefined;
 afterEach(async () => {
+  normalPauses();
   await Promise.all(pools.splice(0).map((pool) => pool.closeAll()));
   await Promise.all(sessions.splice(0).map((session) => session.close()));
 });
@@ -50,6 +52,17 @@ function connect(scene: OpenCodeScene, defaults: FakeOpenCodeDefaults = {}, mode
 
 const said = (events: ReadonlyArray<MoxxyEvent>) =>
   events.flatMap((e) => (e.type === 'assistant_message' && e.source === 'model' ? [e.content] : []));
+const replacedNotices = (events: ReadonlyArray<MoxxyEvent>) => events.flatMap((event) => agentSessionReplacedNotice(event) ?? []);
+/** The person picks this option of every question. */
+function chooseWhenAsked(session: Session, label: string): void {
+  session.questions.attachSurface();
+  session.log.subscribe((event) => {
+    if (event.type !== 'plugin_event' || event.subtype !== QUESTION_ASKED) return;
+    const { questionId, questions } = event.payload as { questionId: string; questions: QuestionItem[] };
+    const chosen = questions.map(({ id, options }) => [id, { selected: options.filter((option) => option.label === label).map((option) => option.id) }]);
+    void session.questions.answer(questionId, Object.fromEntries(chosen));
+  });
+}
 const shownCalls = (events: ReadonlyArray<MoxxyEvent>) =>
   events.flatMap((e) => (e.type === 'tool_call_requested' ? [{ name: e.name, input: e.input }] : []));
 const allowAll: PermissionResolver = { name: 'allow-all', check: async () => ({ mode: 'allow' }) };
@@ -229,20 +242,21 @@ describe('a turn on the OpenCode agent connection', () => {
   });
 
   it('starts a new session with the conversation so far when OpenCode no longer has the old one', async () => {
-    const { opencode, session, pool } = connect(async (turn) => turn.say('port 5433 it is'));
+    const { opencode, session, pool } = connect(async (turn) => turn.say('port 5433 it is'), { api: true });
     await collectTurn(session, 'use port 5433');
     await pool.close(String(session.id));
     opencode.saved.clear();
 
     const events = await collectTurn(session, 'which port?');
-    await collectTurn(session, 'thanks');
+    const later = await collectTurn(session, 'thanks');
 
-    expect(opencode.last.sent('session/list')[0]).toMatchObject({ cwd: '/work/app' });
+    expect(replacedNotices(events)).toEqual([expect.stringMatching(/^OpenCode goes on in a new session because its earlier one no longer exists/)]);
+    expect(replacedNotices(later)).toEqual([]);
     expect(opencode.last.sent('session/new')).toHaveLength(1);
     expect(events).toContainEqual(expect.objectContaining({ type: 'plugin_event', subtype: 'agent_session', payload: { provider: 'opencode', sessionId: 'ses_2' } }));
     const [first, second] = opencode.last.sent('session/prompt');
     const [note, prompt] = (first?.prompt ?? []) as Array<{ text: string }>;
-    expect(note?.text).toMatch(/^Your earlier session for this Moxxy conversation no longer exists/);
+    expect(note?.text).toMatch(/^Your earlier session for this conversation is not in use any more/);
     expect(note?.text).toContain('### Turn 1\nPerson: use port 5433\nAgent: port 5433 it is');
     expect(prompt?.text).toBe('which port?');
     expect(second?.prompt).toEqual([{ type: 'text', text: 'thanks' }]);
@@ -353,7 +367,7 @@ describe('a turn on the OpenCode agent connection', () => {
     });
 
     it('is not told again when its session is loaded, and is when a new one replaces a lost one', async () => {
-      const { opencode, session, pool } = connect(async (turn) => turn.say('ok'), {}, undefined, FILES_INSTRUCTIONS_AWAY);
+      const { opencode, session, pool } = connect(async (turn) => turn.say('ok'), { api: true }, undefined, FILES_INSTRUCTIONS_AWAY);
       await collectTurn(session, 'use port 5433');
 
       await pool.close(String(session.id));
@@ -367,7 +381,7 @@ describe('a turn on the OpenCode agent connection', () => {
       expect(loaded?.prompt).toEqual([{ type: 'text', text: 'which port?' }]);
       expect(replaced?.prompt).toHaveLength(3);
       expect(replaced?.prompt[0]?.text).toContain(SAY_FIRST_NOTE);
-      expect(replaced?.prompt[1]?.text).toMatch(/^Your earlier session for this Moxxy conversation no longer exists/);
+      expect(replaced?.prompt[1]?.text).toMatch(/^Your earlier session for this conversation is not in use any more/);
       expect(replaced?.prompt[2]?.text).toBe('and now?');
     });
   });
@@ -378,48 +392,65 @@ describe('a turn on the OpenCode agent connection', () => {
     expect(toolsLentTo(OPENCODE_AGENT, tools).map((tool) => tool.name)).toEqual(['recall', 'ask_user']);
   });
 
-  it('finds the session on a later page of OpenCode sessions before deciding it is gone', async () => {
-    const { opencode, session, pool } = connect(async (turn) => turn.say('ok'));
-    await collectTurn(session, 'hello');
-    await pool.close(String(session.id));
-    for (const id of ['ses_a', 'ses_b']) opencode.saved.set(id, { ...[...opencode.saved.values()][0], id } as never);
-    const ours = opencode.saved.get('ses_1');
-    opencode.saved.delete('ses_1');
-    if (ours) opencode.saved.set('ses_1', ours);
-    opencode.loadFailures = 1;
-
-    await collectTurn(session, 'hello again');
-
-    expect(opencode.last.sent('session/list').length).toBeGreaterThan(1);
-    expect(opencode.last.sent('session/load')).toHaveLength(2);
-    expect(opencode.last.sent('session/new')).toHaveLength(0);
-  });
-
-  it('loads the session when OpenCode fails to once, instead of starting another', async () => {
-    const { opencode, session, pool } = connect(async (turn) => turn.say(turn.text === 'remember MARMOT-55' ? 'noted' : 'MARMOT-55'));
+  it('starts OpenCode again when it fails to load the session once, instead of starting another session', async () => {
+    normalPauses = hurryPauses();
+    const { opencode, session, pool } = connect(async (turn) => turn.say(turn.text === 'remember MARMOT-55' ? 'noted' : 'MARMOT-55'), { api: true });
     await collectTurn(session, 'remember MARMOT-55');
     await pool.close(String(session.id));
     opencode.loadFailures = 1;
 
     const next = await collectTurn(session, 'which word?');
 
-    expect(opencode.last.sent('session/load')).toHaveLength(2);
+    expect(opencode.servers.slice(1).map((server) => server.sent('session/load').length)).toEqual([1, 1]);
     expect(opencode.last.sent('session/new')).toHaveLength(0);
     expect(said(next)).toEqual(['MARMOT-55']);
+    expect(replacedNotices(next)).toEqual([]);
   });
 
-  it('starts no other session when OpenCode keeps failing to load it, and says what happened', async () => {
-    const { opencode, session, pool } = connect(async (turn) => turn.say('ok'));
+  it('starts no other session when OpenCode keeps failing to load it and nobody can decide, and says what happened', async () => {
+    normalPauses = hurryPauses();
+    const { opencode, session, pool } = connect(async (turn) => turn.say('ok'), { api: true });
     await collectTurn(session, 'remember MARMOT-55');
     await pool.close(String(session.id));
-    opencode.loadFailures = 2;
+    opencode.loadFailures = 4;
+
+    const events = await collectTurn(session, 'which word?');
+    const later = await collectTurn(session, 'and now?');
+
+    expect(opencode.servers.flatMap((server) => server.sent('session/new'))).toHaveLength(1);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringMatching(/^OpenCode could not open its saved session .*OpenCode service failure.*The session was kept/) }));
+    expect(said(later)).toEqual(['ok']);
+  });
+
+  it('goes on in a new session with the conversation once the person chooses it', async () => {
+    normalPauses = hurryPauses();
+    const { opencode, session, pool } = connect(async (turn) => turn.say('ok'), { api: true });
+    chooseWhenAsked(session, 'Start a new session with this conversation');
+    await collectTurn(session, 'remember MARMOT-55');
+    await pool.close(String(session.id));
+    opencode.loadFailures = Infinity;
 
     const events = await collectTurn(session, 'which word?');
 
-    expect(opencode.last.sent('session/new')).toHaveLength(0);
-    expect(events).toContainEqual(
-      expect.objectContaining({ type: 'error', message: expect.stringContaining("OpenCode could not load this conversation's earlier session") }),
-    );
+    expect(said(events)).toEqual(['ok']);
+    expect(replacedNotices(events)).toEqual(['OpenCode goes on in a new session, and it was given the conversation so far.']);
+    const [first] = opencode.last.sent('session/prompt') as Array<{ prompt: Array<{ text: string }> }>;
+    expect(first?.prompt[0]?.text).toContain('Person: remember MARMOT-55');
+    expect(agentSessionFromEvents(session.log.ofType('plugin_event'), 'opencode')).toBe('ses_2');
+  });
+
+  it('never replaces the session of an agent that cannot say what became of it', async () => {
+    normalPauses = hurryPauses();
+    const { savedSession: _cannotSay, ...silent } = OPENCODE_AGENT;
+    const { opencode, session, pool } = connect(async (turn) => turn.say('ok'), { api: true }, undefined, silent);
+    await collectTurn(session, 'remember MARMOT-55');
+    await pool.close(String(session.id));
+    opencode.saved.clear();
+
+    const events = await collectTurn(session, 'which word?');
+
+    expect(opencode.servers.flatMap((server) => server.sent('session/new'))).toHaveLength(1);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('The session was kept') }));
   });
 });
 
@@ -1225,38 +1256,58 @@ describe('auto-approve shows how OpenCode really runs', () => {
     expect(asked).toEqual([]);
   });
 
-  it('keeps the conversation when the asking OpenCode cannot load the session, and loads it on the next message', async () => {
+  it('starts over from the session when the asking OpenCode cannot load it once', async () => {
     const { session, opencode } = connect(
       async (turn) => turn.say(turn.text === 'remember MARMOT-55' ? 'noted' : 'MARMOT-55'),
-      { rules: { build: OPENCODE_DEFAULT_RULES } },
+      { rules: { build: OPENCODE_DEFAULT_RULES }, api: true },
     );
     await collectTurn(session, 'remember MARMOT-55');
     await session.setAutoApprove(false);
-    opencode.loadFailures = 2;
+    opencode.loadFailures = 1;
 
-    const failed = await collectTurn(session, 'which word?');
     const next = await collectTurn(session, 'which word?');
 
-    expect(failed).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('could not load') }));
-    // The next agent loads the session, then starts again asking, since auto-approve stays off.
+    // The next agent loads the session, then starts again asking, since auto-approve is off.
     expect(opencode.servers).toHaveLength(4);
+    expect(opencode.servers.flatMap((server) => server.sent('session/new'))).toHaveLength(1);
+    expect(autoApprove(session)).toBe(false);
+    expect(said(next)).toEqual(['MARMOT-55']);
+    expect(replacedNotices(next)).toEqual([]);
+  });
+
+  it('keeps the conversation when no asking OpenCode can load the session, and loads it on the next message', async () => {
+    normalPauses = hurryPauses();
+    const { session, opencode } = connect(
+      async (turn) => turn.say(turn.text === 'remember MARMOT-55' ? 'noted' : 'MARMOT-55'),
+      { rules: { build: OPENCODE_DEFAULT_RULES }, api: true },
+    );
+    await collectTurn(session, 'remember MARMOT-55');
+    await session.setAutoApprove(false);
+    opencode.loadFailures = Infinity;
+
+    const failed = await collectTurn(session, 'which word?');
+    opencode.loadFailures = 0;
+    const next = await collectTurn(session, 'which word?');
+
+    expect(failed).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('The session was kept') }));
     expect(opencode.servers.flatMap((server) => server.sent('session/new'))).toHaveLength(1);
     expect(autoApprove(session)).toBe(false);
     expect(said(next)).toEqual(['MARMOT-55']);
   });
 
   it('remembers the session OpenCode really runs when the asking OpenCode no longer has the old one', async () => {
-    const { session, opencode, pool } = connect(async (turn) => turn.say('ok'), { rules: { build: OPENCODE_DEFAULT_RULES } });
+    const { session, opencode, pool } = connect(async (turn) => turn.say('ok'), { rules: { build: OPENCODE_DEFAULT_RULES }, api: true });
     await collectTurn(session, 'use port 5433');
     await session.setAutoApprove(false);
     opencode.whileStarting = async () => opencode.saved.clear();
 
-    await collectTurn(session, 'which port?');
+    const events = await collectTurn(session, 'which port?');
     opencode.whileStarting = undefined;
     const running = opencode.last.sessions.keys().next().value;
     await pool.close(String(session.id));
     await collectTurn(session, 'and now?');
 
+    expect(replacedNotices(events)).toHaveLength(1);
     expect(running).toBe('ses_2');
     expect(agentSessionFromEvents(session.log.ofType('plugin_event'), 'opencode')).toBe('ses_2');
     expect(opencode.last.sent('session/load')[0]).toMatchObject({ sessionId: 'ses_2' });

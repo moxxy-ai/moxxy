@@ -3,7 +3,7 @@ import type { Readable, Writable } from 'node:stream';
 import { JsonRpcError, JsonRpcLineClient } from '@moxxy/agent-connection-kit';
 import type { OpenCodeApi } from './opencode-api.js';
 import type { OpenCodeFeed } from './opencode-feed.js';
-import { ACP_PROTOCOL_VERSION, type AcpInitializeResponse } from './protocol.js';
+import { ACP_PROTOCOL_VERSION } from './protocol.js';
 
 /** A running ACP agent (`opencode acp`): its stdout, stdin and stderr. */
 export interface AcpConnection {
@@ -23,7 +23,6 @@ export type StartAcpAgent = (opts: { readonly cwd: string; readonly env?: Readon
 export interface StartedAcpAgent {
   readonly connection: AcpConnection;
   readonly client: JsonRpcLineClient;
-  readonly init: AcpInitializeResponse;
 }
 
 const CLIENT_VERSION = (createRequire(import.meta.url)('../package.json') as { version: string }).version;
@@ -47,7 +46,8 @@ export async function startAcpAgent(start: StartAcpAgent, opts: Parameters<Start
     const client = new JsonRpcLineClient({ readable: connection.readable, writable: connection.writable, jsonrpc: true });
     try {
       signal?.throwIfAborted();
-      return { connection, client, init: await client.request<AcpInitializeResponse>('initialize', HELLO, signal) };
+      await client.request('initialize', HELLO, signal);
+      return { connection, client };
     } catch (err) {
       client.close();
       connection.close();

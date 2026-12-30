@@ -229,11 +229,18 @@ session, Codex's thread, OpenCode's session) only holds what the agent
 remembers, and Moxxy keeps the whole conversation itself. When an agent starts
 a new session while the conversation already has turns (its earlier session is
 gone, or you switched agents partway), its first message carries the
-conversation so far from that record:
+conversation so far from that record, and when it replaces an earlier session
+one sentence in the chat tells you:
 
 - the latest turns word for word, up to about 16k tokens;
 - one line for every older turn, in your own words;
 - a note that this is history to work from, not a new request.
+
+If the agent's session cannot be opened right now, but may still be there (its
+file is in use, its disk is not connected), Moxxy tries for a few seconds and
+then asks you: try again, or start a new session with this conversation. A turn
+a schedule, a webhook or a workflow started ends with an error instead, and your
+next message tries the same session again.
 
 Switching agents keeps the conversation but not the model: a message that names
 no model runs on the new agent's default, never on the model of the agent before.
