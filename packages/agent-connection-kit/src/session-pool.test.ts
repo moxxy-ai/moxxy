@@ -314,13 +314,12 @@ describe('an agent stopped while it starts', () => {
     const left: number[] = [];
     // The agent is handed on in several small steps; the moment is each of them in turn.
     for (let step = 0; step < 12; step += 1) {
-      let runs = false;
+      let runs = true;
       const arrival = Promise.withResolvers<{ close(): Promise<void> }>();
       const stop = new AbortController();
       const pool = new AgentSessionPool<{ close(): Promise<void> }>({ limit: 1 });
       const turn = pool.acquire('c', { signal: stop.signal, create: () => arrival.promise }).then((lease) => lease.release(), () => undefined);
       await new Promise((resolve) => setTimeout(resolve, 0));
-      runs = true;
       arrival.resolve({ close: async () => void (runs = false) });
       for (let i = 0; i < step; i += 1) await Promise.resolve();
       const cleared = what === 'Stop' ? stop.abort() : pool.close('c');
