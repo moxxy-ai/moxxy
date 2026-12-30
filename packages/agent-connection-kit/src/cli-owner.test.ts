@@ -452,6 +452,36 @@ onRealDisk('a copy from bun', () => {
     const file = link(join(pc.home, '.local/bin/ni'), join(packages, 'node_modules/@antfu/ni/bin/ni.mjs'));
     expect(planOf({ ...pc, file })).toEqual(bunInto(packages, join(pc.home, '.local/bin')));
   });
+
+  /** What bun leaves of a package with its program in another one, made for each system: it links the command to that one. */
+  function linkedToItsPart(pc: Computer, part: string): string {
+    const packages = join(pc.home, '.bun/install/global');
+    packagesIn({ folder: packages, lock: 'bun.lock' });
+    write(join(packages, 'node_modules/@antfu/ni/package.json'), JSON.stringify({ name: '@antfu/ni', optionalDependencies: { '@antfu/ni-darwin-arm64': '1.0.0' } }));
+    write(join(packages, 'node_modules', part, 'ni'));
+    return link(join(pc.home, '.bun/bin/ni'), `../install/global/node_modules/${part}/ni`);
+  }
+
+  it('is known by its package when bun links the command to the part of it for this system', () => {
+    const pc = computer();
+    const file = linkedToItsPart(pc, '@antfu/ni-darwin-arm64');
+    expect(originOf({ ...pc, file })).toMatchObject({ origin: 'bun', package: '@antfu/ni' });
+    expect(planOf({ ...pc, file })).toEqual(bunInto(join(pc.home, '.bun/install/global'), join(pc.home, '.bun/bin')));
+  });
+
+  it('is still not ours when another package beside it has the command', () => {
+    const pc = computer();
+    const file = linkedToItsPart(pc, 'ni-of-someone');
+    expect(hintOf({ ...pc, file })).toBe('it comes from the npm package ni-of-someone, not from @antfu/ni; update ni-of-someone with bun');
+  });
+
+  it('is updated with its install script when it does not start without it, which bun must be told', () => {
+    const pc = computer();
+    const packages = join(pc.home, '.bun/install/global');
+    packagesIn({ folder: packages, lock: 'bun.lock' });
+    const file = link(join(pc.home, '.bun/bin/ni'), '../install/global/node_modules/@antfu/ni/bin/ni.mjs');
+    expect(planOf({ ...pc, file }, { ...NI, needsInstallScript: true })).toMatchObject({ command: 'bun', args: ['add', '--global', '--trust', '@antfu/ni@latest'] });
+  });
 });
 
 onRealDisk('a copy inside a project is updated in that project', () => {

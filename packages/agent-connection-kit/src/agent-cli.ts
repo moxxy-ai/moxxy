@@ -186,6 +186,7 @@ export const OPENCODE_CLI: AgentCliDescriptor = {
   executableEnv: 'OPENCODE_EXECUTABLE',
   npmPackage: '@opencode/cli',
   legacyNpmPackages: ['opencode-ai'],
+  needsInstallScript: true,
   minimumVersion: '1.19.0',
   updateArgs: ['upgrade'],
   // OpenCode 1's `upgrade` stays on 1; `--major` replaces it with OpenCode 2 the way it was installed.

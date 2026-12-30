@@ -12,6 +12,8 @@ export interface CliProgram {
   readonly npmPackage?: string;
   /** Older packages of the same program. */
   readonly legacyNpmPackages?: ReadonlyArray<string>;
+  /** The package does not start until its own install script ran. */
+  readonly needsInstallScript?: boolean;
   /** Folders under the home, written with "/", where the vendor's installer puts the command. */
   readonly installDirs: ReadonlyArray<string>;
   readonly installerApp?: { readonly folder: string; readonly app: string; readonly program: string; readonly bundleId: string };
@@ -404,9 +406,21 @@ function scriptAsking(copy: Copy, manager: keyof typeof RUN_REQUESTS): string | 
   });
 }
 
+function ourPackages({ npmPackage, legacyNpmPackages = [] }: CliProgram): ReadonlyArray<string> {
+  return npmPackage === undefined ? legacyNpmPackages : [npmPackage, ...legacyNpmPackages];
+}
+
 function ourPackageIn({ disk, program }: Copy, packages: string): string | undefined {
-  const ours = [program.npmPackage, ...(program.legacyNpmPackages ?? [])];
-  return ours.find((name) => name !== undefined && exists(disk, `${packages}/${name}`));
+  return ourPackages(program).find((name) => exists(disk, `${packages}/${name}`));
+}
+
+/** The one of our packages that has `part` as its program for some system. */
+function ourPackageWith({ disk, program }: Copy, packages: string, part: string): string | undefined {
+  return ourPackages(program).find((name) => {
+    const manifest = json(disk, `${packages}/${name}/package.json`) as { optionalDependencies?: unknown } | null | undefined;
+    const parts = manifest?.optionalDependencies;
+    return typeof parts === 'object' && parts !== null && Object.hasOwn(parts, part);
+  });
 }
 
 /** A tool that lists other packages and none of ours got this command from something else. */
@@ -624,14 +638,16 @@ function bunOnWindows(copy: Copy): AgentCliSource | undefined {
   return name === undefined ? { origin: 'bun' } : { origin: 'bun', package: name, toolFolders: bunFolders(packages, commands) };
 }
 
-/** bun links a command straight to its package; a link by way of ".bin" belongs to a project. */
+/** bun links a command straight to its package, or to the part of it for this system; a link by way of ".bin" belongs to a project. */
 function bun(copy: Copy): AgentCliSource | undefined {
   if (copy.disk.windows) return bunOnWindows(copy);
   const packages = packagesFolder(copy);
   if (packages === undefined || !isGlobalFolder(copy.disk, packages, /\/install\/global$/, ['bun.lock', 'bun.lockb'])) return undefined;
   const step = leadsInto(copy.disk, copy.steps, `${packages}/node_modules`);
   if (step === undefined || isInside(copy.disk, step.to, `${packages}/node_modules/.bin`)) return undefined;
-  return { origin: 'bun', package: packageName(copy), toolFolders: bunFolders(packages, folderOf(step.from)) };
+  const linked = packageName(copy);
+  const name = (linked && ourPackageWith(copy, `${packages}/node_modules`, linked)) ?? linked;
+  return { origin: 'bun', package: name, toolFolders: bunFolders(packages, folderOf(step.from)) };
 }
 
 function yarn(copy: Copy): AgentCliSource | undefined {
@@ -927,9 +943,11 @@ function pnpmPlan(name: string, folders: ToolFolders | undefined): AgentCliUpdat
   return { kind: 'run', command: 'pnpm', args: ['add', '--global', ...(folders.args ?? []), allowScripts, `${name}@latest`], env: folders.env, startIn: folders.env?.PNPM_HOME, optional: allowScripts };
 }
 
-function bunPlan(name: string, folders: ToolFolders | undefined): AgentCliUpdatePlan {
+/** From then on bun trusts only the packages named so in this folder, not its own list too; so it is told only where it must be. */
+function bunPlan(name: string, folders: ToolFolders | undefined, needsInstallScript = false): AgentCliUpdatePlan {
   if (folders === undefined) return withTool('bun');
-  return { kind: 'run', command: 'bun', args: ['add', '--global', `${name}@latest`], env: folders.env };
+  const trust = needsInstallScript ? ['--trust'] : [];
+  return { kind: 'run', command: 'bun', args: ['add', '--global', ...trust, `${name}@latest`], env: folders.env };
 }
 
 function yarnPlan(name: string, { toolFolders, globalFolder }: AgentCliSource): AgentCliUpdatePlan {
@@ -981,7 +999,7 @@ function planOfPackage(program: CliProgram, name: string, source: AgentCliSource
     case 'pnpm':
       return pnpmPlan(name, source.toolFolders);
     case 'bun':
-      return bunPlan(name, source.toolFolders);
+      return bunPlan(name, source.toolFolders, program.needsInstallScript);
     case 'yarn':
       return yarnPlan(name, source);
     case 'npm':
