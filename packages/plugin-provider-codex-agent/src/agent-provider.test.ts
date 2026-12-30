@@ -586,7 +586,8 @@ describe('approvals: one state with Codex own policy', () => {
 
     const [, refused, taken] = codex.last.sent('turn/start').map((sent) => (sent.input as Array<{ text: string }>).map((item) => item.text));
     expect(refused?.[0]).toContain('the person said no');
-    expect(taken).toEqual([refused?.[0], 'and now?']);
+    // Codex may not have the words it was sent then either.
+    expect(taken).toEqual([expect.stringContaining('Person: go on\n'), refused?.[0], 'and now?']);
   });
 
   it('lets Codex go ahead when the person allows', async () => {
@@ -1355,6 +1356,27 @@ describe('stopping and failing', () => {
     codex.silent = false;
     expect(said(await collectTurn(session, 'hello again'))).toEqual(['ok']);
     expect(codex.servers).toHaveLength(2);
+  });
+
+  it('tells Codex what the person said in a turn stopped while it still opened the saved session', async () => {
+    const { codex, session, pool } = connect(async (turn) => turn.say('ok'));
+    await collectTurn(session, 'hello');
+    await pool.close(String(session.id));
+    codex.silent = true;
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'use port 5433', { signal: controller.signal });
+    await expect.poll(() => codex.servers[1]?.requests.length).toBe(1);
+    controller.abort();
+    await turn;
+    codex.silent = false;
+
+    await collectTurn(session, 'which port?');
+    await collectTurn(session, 'thanks');
+
+    const [next, after] = codex.last.sent('turn/start').map((sent) => (sent.input as Array<{ text: string }>).map((item) => item.text));
+    expect(codex.last.sent('thread/resume')).toHaveLength(1);
+    expect(next).toEqual([expect.stringContaining('### Turn 2\nPerson: use port 5433\nAgent: (this one was for you'), 'which port?']);
+    expect(after).toEqual(['thanks']);
   });
 
   it('interrupts Codex on Stop, and the next message works as usual', async () => {

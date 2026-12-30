@@ -76,11 +76,11 @@ export function renderEarlierConversation(
 }
 
 /**
- * What an agent coming back to the conversation gets of the turns it does not
- * have: those that ran on another connection (another agent, a model API)
- * since the last turn it took, in the same form. The whole conversation when
- * it took none in its present session. `undefined` when it never ran here (a
- * new session of its own gets the whole conversation instead) or missed
+ * What an agent gets of the turns it does not have since the last one it took:
+ * those that ran on another connection (another agent, a model API), and those
+ * that were for it and ended before it had the message. The whole conversation
+ * when it took none in its present session. `undefined` when it never ran here
+ * (a new session of its own gets the whole conversation instead) or missed
  * nothing. A running agent says itself what it took (`taken`); of one started
  * again only the log tells, by what it answered.
  */
@@ -95,10 +95,12 @@ export function renderMissedTurns(
   const turns = conversationTurns(log);
   // Nothing is sent in a turn the agent takes up by itself, so answering one does not show it was told of the others.
   const told = turns.findLastIndex((turn) => turn.turnId === opts.taken || (answered.has(turn.turnId) && !turn.byAgent));
-  const missed = turns.slice(told + 1).filter((turn) => turn.turnId !== currentTurnId && (told < 0 || !answered.has(turn.turnId)));
-  if (told >= 0 && missed.every((turn) => ran.has(turn.turnId))) return undefined;
-  const unanswered = (turn: ConversationTurn) => (ran.has(turn.turnId) ? CAME_TO_YOU : NO_ANSWER);
-  return renderTurns(missed, told < 0 ? EARLIER_HEADER : MISSED_HEADER, opts.budgetChars ?? EARLIER_CONVERSATION_CHARS, unanswered);
+  const earlier = turns.slice(told + 1).filter((turn) => turn.turnId !== currentTurnId);
+  // Of the agent's own turns only what the person said in one it never answered can be new to it.
+  const missed = told < 0 ? earlier : earlier.filter((turn) => !ran.has(turn.turnId) || (!answered.has(turn.turnId) && !turn.byAgent));
+  const header = told < 0 ? EARLIER_HEADER : missed.every((turn) => ran.has(turn.turnId)) ? UNANSWERED_HEADER : MISSED_HEADER;
+  const unanswered = (turn: ConversationTurn) => (ran.has(turn.turnId) ? WAS_FOR_YOU : NO_ANSWER);
+  return renderTurns(missed, header, opts.budgetChars ?? EARLIER_CONVERSATION_CHARS, unanswered);
 }
 
 /** The turns this provider's agent ran, and those it answered in its present session. */
@@ -216,9 +218,14 @@ const MISSED_HEADER =
   'While you were away, the person went on with this conversation on another connection, so these turns since your ' +
   `last one ran without you. They come from Moxxy's own record of it. ${HISTORY_RULES}`;
 
+const UNANSWERED_HEADER =
+  'These turns ended before you answered, so you may not have what the person said in them. ' +
+  `They come from Moxxy's own record of the conversation. ${HISTORY_RULES}`;
+
 /** What stands for the reply of a turn with none, so its request is not read as one already seen to. */
 const NO_ANSWER = '(no answer: the turn ended first)';
-const CAME_TO_YOU = '(this one came to you, and the turn ended before you answered)';
+/** Said of a turn whose message may or may not have reached the agent. */
+const WAS_FOR_YOU = '(this one was for you, and the turn ended before you answered)';
 
 function toTurn(number: number, turnId: TurnId, events: ReadonlyArray<MoxxyEvent>): ConversationTurn {
   const said: string[] = [];

@@ -236,7 +236,7 @@ describe('what an agent coming back gets when its last turn came to nothing', ()
     const text = renderMissedTurns(log, 'claude-code', asTurnId('t4')) ?? '';
 
     expect(text).toContain('### Turn 2\nPerson: Rename the table to orders\nAgent: Renamed it to orders.');
-    expect(text).toContain('### Turn 3\nPerson: Add an index\nAgent: (this one came to you, and the turn ended before you answered)');
+    expect(text).toContain('### Turn 3\nPerson: Add an index\nAgent: (this one was for you, and the turn ended before you answered)');
     expect(text).not.toContain('Use port 5433');
   });
 
@@ -251,14 +251,41 @@ describe('what an agent coming back gets when its last turn came to nothing', ()
     expect(renderMissedTurns(log, 'claude-code', asTurnId('t4'))).toBeUndefined();
   });
 
-  it('is nothing when only its own turns were stopped: no other connection ran meanwhile', () => {
+  it('is its own turn that ended before it answered, with no word of another connection', () => {
     const log = recorded(
       [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
       [{ asks: 'Add an index' }, { runs: 'claude-code' }],
       [{ asks: 'Go on' }, { runs: 'claude-code' }],
     );
 
-    expect(renderMissedTurns(log, 'claude-code', asTurnId('t3'))).toBeUndefined();
+    const text = renderMissedTurns(log, 'claude-code', asTurnId('t3')) ?? '';
+
+    expect(text).toMatch(/^These turns ended before you answered, so you may not have what the person said in them\./);
+    expect(text).toContain('### Turn 2\nPerson: Add an index\nAgent: (this one was for you, and the turn ended before you answered)');
+    expect(text).not.toContain('Use port 5433');
+    expect(text).not.toContain('another connection');
+  });
+
+  it('is nothing of a turn it took up by itself and ended without a word: nobody said anything in one', () => {
+    const answered: Step[] = [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }];
+    const byItself: Step[] = [{ asks: 'The build finished in the background', byItself: true }, { runs: 'claude-code' }];
+    const alone = recorded(answered, byItself, [{ asks: 'Go on' }, { runs: 'claude-code' }]);
+    const besideOthers = recorded(answered, codexTurn, byItself, [{ asks: 'Go on' }, { runs: 'claude-code' }]);
+
+    expect(renderMissedTurns(alone, 'claude-code', asTurnId('t3'))).toBeUndefined();
+    const text = renderMissedTurns(besideOthers, 'claude-code', asTurnId('t4')) ?? '';
+    expect(text).toContain('### Turn 2');
+    expect(text).not.toContain('The build finished');
+  });
+
+  it('is also what another agent took up by itself', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      [{ asks: 'The build finished in the background', byItself: true }, { runs: 'codex-agent' }, { answers: 'The build passed.' }],
+      [{ asks: 'Go on' }, { runs: 'claude-code' }],
+    );
+
+    expect(renderMissedTurns(log, 'claude-code', asTurnId('t3'))).toContain('The build passed.');
   });
 
   it('counts a plan it handed over as its answer', () => {
@@ -362,8 +389,21 @@ describe('what an agent coming back gets when its last turn came to nothing', ()
     const text = renderMissedTurns(log, 'opencode', asTurnId('t3')) ?? '';
 
     expect(text).toContain('### Turn 1\nPerson: Use port 5433\nAgent: OK, 5433.');
-    expect(text).toContain('### Turn 2\nPerson: Add an index\nAgent: (this one came to you, and the turn ended before you answered)');
+    expect(text).toContain('### Turn 2\nPerson: Add an index\nAgent: (this one was for you, and the turn ended before you answered)');
     expect(text).not.toContain('on another connection');
+  });
+});
+
+describe('what a session that never answered gets', () => {
+  it('holds the turns the agent took up by itself in its earlier session too', () => {
+    const log = recorded(
+      [{ asks: 'Build it' }, { runs: 'opencode' }, { session: 'o1', of: 'opencode' }, { answers: 'It builds.' }],
+      [{ asks: 'The build finished in the background', byItself: true }, { runs: 'opencode' }, { answers: 'The build passed.' }],
+      [{ asks: 'Add an index' }, { runs: 'opencode' }, { session: 'o2', of: 'opencode' }],
+      [{ asks: 'Did it pass?' }, { runs: 'opencode' }],
+    );
+
+    expect(renderMissedTurns(log, 'opencode', asTurnId('t4'))).toContain('The build passed.');
   });
 });
 
