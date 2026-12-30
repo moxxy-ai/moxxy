@@ -31,6 +31,7 @@ import {
 import { get as httpsGet } from 'node:https';
 import path, { delimiter } from 'node:path';
 import type { BrowserWindow } from 'electron';
+import { windowsPowerShell } from '@moxxy/sdk/server';
 import { sendEvent } from './send-event';
 
 /**
@@ -387,7 +388,7 @@ export function psSingleQuote(s: string): string {
  *  for the .zip. */
 function extract(archivePath: string, root: string): Promise<void> {
   if (archivePath.endsWith('.zip')) {
-    return run('powershell', [
+    return run(windowsPowerShell(), [
       '-NoProfile',
       '-NonInteractive',
       '-Command',

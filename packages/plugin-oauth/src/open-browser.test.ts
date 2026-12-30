@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { windowsExplorer } from '@moxxy/sdk/server';
 import { browserOpenCommand } from './open-browser';
 
 // A realistic OAuth authorize URL with shell metacharacters that must remain a
@@ -17,7 +18,7 @@ describe('browserOpenCommand', () => {
 
   it('Windows bypasses the shell and passes the complete URL to Explorer', () => {
     expect(browserOpenCommand(AUTH_URL, 'win32')).toEqual({
-      cmd: 'explorer.exe',
+      cmd: windowsExplorer(),
       args: [AUTH_URL],
     });
   });

@@ -16,18 +16,10 @@ export function windowsFileKind(path: string): 'program' | 'script' | 'other' {
   }
 }
 
-/*
- * Programs of Windows by their whole path. By its bare name Windows takes a file called so in the folder a program works in
- * first, such as a project's.
+/**
+ * winget by its whole path, so that no file called so in a project is started. Windows puts it there for each person, as a
+ * file Node cannot look at, only start.
  */
-
-const system32 = (...file: ReadonlyArray<string>): string => win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', ...file);
-
-export const windowsPowerShell = (): string => system32('WindowsPowerShell', 'v1.0', 'powershell.exe');
-
-export const windowsTaskkill = (): string => system32('taskkill.exe');
-
-/** Windows puts winget there for each person. Node cannot look at such a file, only start it. */
 export function windowsWinget(): string {
   const local = process.env.LOCALAPPDATA ?? win32.join(homedir(), 'AppData', 'Local');
   return win32.join(local, 'Microsoft', 'WindowsApps', 'winget.exe');

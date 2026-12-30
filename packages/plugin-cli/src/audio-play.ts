@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { windowsPowerShell } from '@moxxy/sdk/server';
 
 /**
  * Play synthesized audio bytes through the platform's system audio player. This
@@ -77,7 +78,7 @@ const APLAY: PlayerCandidate = {
 };
 
 const POWERSHELL: PlayerCandidate = {
-  command: 'powershell',
+  command: windowsPowerShell(),
   probeArgs: ['-NoProfile', '-Command', 'exit'],
   // Media.SoundPlayer.PlaySync blocks until the WAV finishes, then exits — so a
   // SIGKILL on abort stops playback. Temp filenames never contain a quote.

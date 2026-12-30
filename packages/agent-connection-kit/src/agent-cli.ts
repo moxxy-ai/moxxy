@@ -16,6 +16,7 @@ import {
   withFileLock,
   writeFileAtomic,
   type ExecutableTarget,
+  windowsPowerShell,
 } from '@moxxy/sdk/server';
 import { agentCliOrigin, agentCliUpdatePlan, commandToType, type AgentCliOriginOptions, type AgentCliSource, type AgentCliUpdatePlan, type CliProgram } from './cli-owner.js';
 import { askCliVersion, compareVersions, readCliVersion } from './cli-version.js';
@@ -29,7 +30,7 @@ import {
   type BlockedAgentVersions,
 } from './agent-versions-blocked.js';
 import { wingetShowArgs, wholeProgramUpdate } from './whole-program-update.js';
-import { windowsFileKind, windowsPowerShell, windowsWinget } from './windows-file.js';
+import { windowsFileKind, windowsWinget } from './windows-file.js';
 
 /**
  * The agent CLIs Moxxy connects to, and how each one is found, checked,

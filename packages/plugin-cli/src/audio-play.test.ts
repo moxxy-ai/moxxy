@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { spawn } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { windowsPowerShell } from '@moxxy/sdk/server';
 import {
   __resetAudioPlayerProbeForTest,
   checkAudioPlaybackAvailable,
@@ -90,7 +91,7 @@ describe('selectAudioPlayer — per-platform player pick', () => {
   it('win32 uses PowerShell for WAV, ffplay for other formats', async () => {
     expect(await selectAudioPlayer('win32', 'audio/wav', all)).toMatchObject({
       ok: true,
-      command: 'powershell',
+      command: windowsPowerShell(),
     });
     expect(await selectAudioPlayer('win32', 'audio/mpeg', all)).toMatchObject({
       ok: true,
@@ -98,7 +99,7 @@ describe('selectAudioPlayer — per-platform player pick', () => {
     });
     // Non-WAV with no ffplay installed → nothing to play it.
     expect(
-      await selectAudioPlayer('win32', 'audio/mpeg', (c) => c === 'powershell'),
+      await selectAudioPlayer('win32', 'audio/mpeg', (c) => c === windowsPowerShell()),
     ).toEqual({ ok: false, reason: 'no-player' });
   });
 

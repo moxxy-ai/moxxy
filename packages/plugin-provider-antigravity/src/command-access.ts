@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import { readFile, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import { readOutputEnd, windowsPowerShell, windowsTaskkill } from '@moxxy/agent-connection-kit';
+import { readOutputEnd } from '@moxxy/agent-connection-kit';
+import { windowsPowerShell, windowsTaskkill } from '@moxxy/sdk/server';
 import type { CommandAccess, LeftCommand } from '@moxxy/plugin-provider-acp';
 
 /** A process agy started itself. */
