@@ -90,9 +90,10 @@ export function askCliVersion(target: ExecutableTarget, timeoutMs = 10_000): Pro
     child.stdout?.on('data', (chunk: Buffer) => {
       out += chunk.toString('utf8');
     });
-    child.once('error', () => {
+    child.once('error', (err: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      resolve({ version: null, failed: false });
+      // Its own fault, unlike a computer that has no process or open file left to give.
+      resolve({ version: null, failed: err.code === 'ENOENT' || err.code === 'EACCES' });
     });
     child.once('close', (code) => {
       clearTimeout(timer);

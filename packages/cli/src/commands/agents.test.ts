@@ -90,6 +90,14 @@ describe('moxxy agents status', () => {
     expect(out).toMatch(/OpenCode\s+—\s+not installed · moxxy agents install opencode/);
   });
 
+  it('says of an agent that does not start how to bring it back', async () => {
+    writeFakeCli(path.join(newHome(), '.local', 'bin', 'codex'), 'process.exit(1);', { windowsEntry: AGENT_CLIS['codex-agent']!.windowsShim.entry, standalone: true });
+
+    const { out } = await run(['status']);
+
+    expect(out).toMatch(/Codex\s+—\s+does not start · moxxy agents install codex/);
+  });
+
   it.skipIf(process.platform === 'win32')('names the file of each one found and where it came from', async () => {
     const cask = cli('claude', 'brew/Caskroom/claude-code/2.1.63/claude', '2.1.63 (Claude Code)');
     const bin = path.join(home!, 'brew', 'bin');

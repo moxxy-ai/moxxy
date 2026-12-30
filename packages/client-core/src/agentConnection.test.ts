@@ -157,6 +157,24 @@ describe('an agent connection row', () => {
     });
   });
 
+  it('offers what brings back an agent that is there and does not start', () => {
+    const broken = (over: Partial<AgentCliReport>) => entry(report({ state: 'unknown', installed: null, signedIn: undefined, account: null, path: '/tools/codex', ...over }));
+
+    expect(view(broken({ repair: 'update' }))).toMatchObject({ state: 'unavailable', action: 'update', detail: 'Codex at /tools/codex does not start — update it to put it right' });
+    expect(view(broken({ repair: 'install' }))).toMatchObject({ state: 'unavailable', action: 'install', detail: 'Codex at /tools/codex does not start — install it again' });
+    // Once the person has done it, Moxxy looks again.
+    expect(view(broken({ repair: 'by-hand', manualUpdate: 'update it with mise' }))).toMatchObject({ state: 'unavailable', action: 'check', detail: 'Codex at /tools/codex does not start — update it with mise' });
+  });
+
+  it('keeps how an update or an install of such an agent ended', () => {
+    const broken = (repair: 'update' | 'install') => entry(report({ state: 'unknown', installed: null, path: '/tools/codex', repair }));
+    const job: AgentCliJob = { action: 'update', retry: 'update', running: false, line: null, fraction: null, error: 'Codex does not start after the update; update it again.', note: null };
+
+    expect(view(broken('update'), job)).toMatchObject({ action: 'update', detail: job.error });
+    expect(view(broken('install'), { ...job, retry: 'install', error: 'Codex no longer runs after the update; install it again.' })).toMatchObject({ action: 'install', detail: expect.stringContaining('install it again') });
+    expect(view(broken('install'), { ...job, action: 'install', retry: 'install', error: 'Offline', details: 'curl: (6)' })).toMatchObject({ state: 'install-failed', action: 'install', detail: 'Offline', details: 'curl: (6)' });
+  });
+
   it('replaces a previous update result with the new instructions when the owner changes', () => {
     const managed = entry(report({ state: 'update-required', installed: '0.150.0', origin: 'app', manualUpdate: 'Update ChatGPT.app' }));
     const job: AgentCliJob = { action: 'update', retry: 'update', running: false, line: null, fraction: null, error: null, note: 'Still on the old version' };

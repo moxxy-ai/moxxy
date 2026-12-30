@@ -605,7 +605,7 @@ export async function checkAgentCli(
   deps: AgentCliCheckDeps = {},
 ): Promise<AgentCliReport> {
   const refresh = opts.refresh === true;
-  const found = await installedVersion(desc, opts);
+  const found = await installedCopy(desc, opts);
   const origin = found.file ? agentCliOrigin(desc, found.file, originOptions(opts)) : null;
   const source = agentVersionSource(desc, origin ?? { origin: 'unknown' }, opts);
   const offered = deps.latest
@@ -621,17 +621,17 @@ export async function checkAgentCli(
   const latest = offered && (offered === notBrought || heldBack) ? found.version : offered;
   const brokenInstalled = found.version ? blockedAgentVersion(blocked, desc.command, found.version) : undefined;
   const knownIssue = brokenInstalled ?? heldBack;
-  const manualUpdate = found.file && origin ? manualUpdateOf(agentCliUpdatePlan(desc, found.file, origin), found.file, opts) : null;
+  const upkeep = found.file && origin ? upkeepOf(desc, found.file, origin, found.starts, opts) : {};
   const base = {
     command: desc.command,
     installed: found.version,
     ...(found.file && origin ? { path: found.file, origin: origin.origin } : {}),
-    ...(manualUpdate ? { manualUpdate } : {}),
+    ...upkeep,
     latest,
     minimum: desc.minimumVersion,
     checkedAt: (deps.now ?? Date.now)(),
   };
-  if (!found.present) return { state: 'missing', ...base };
+  if (!found.file) return { state: 'missing', ...base };
   const signIn = deps.signIn ? await deps.signIn() : undefined;
   const known = {
     ...base,
@@ -674,20 +674,44 @@ function originOptions(opts: AgentCliSearch): AgentCliOriginOptions {
   return { ...(opts.home !== undefined ? { home: opts.home } : {}), ...(opts.platform !== undefined ? { platform: opts.platform } : {}) };
 }
 
-async function installedVersion(
-  desc: AgentCliDescriptor,
-  opts: AgentCliSearch,
-): Promise<{ readonly present: boolean; readonly file?: string; readonly version: string | null }> {
-  const file = findAgentCli(desc, opts);
-  if (!file) return { present: false, version: null };
+/** A copy as it is now. One that starts and says no version is not broken: it can be slow, or silent. */
+interface InstalledCopy {
+  readonly file: string | null;
+  readonly version: string | null;
+  readonly starts: boolean;
+}
+
+/** The copy at `at`, or the one a conversation runs. */
+async function installedCopy(desc: AgentCliDescriptor, opts: AgentCliSearch, at?: string): Promise<InstalledCopy> {
+  const file = at ?? findAgentCli(desc, opts);
+  if (!file || !existsSync(file)) return { file: null, version: null, starts: false };
   let target: ExecutableTarget;
   try {
     target = agentCliTargetAt(desc, file, { platform: opts.platform ?? process.platform });
   } catch {
     // Found, but in a form Moxxy will not run (e.g. an unknown Windows shim).
-    return { present: true, file, version: null };
+    return { file, version: null, starts: false };
   }
-  return { present: true, file, version: await readCliVersion(target) };
+  const { version, failed } = await askCliVersion(target);
+  return { file, version, starts: !failed };
+}
+
+/** What the report says of keeping a copy up to date, and of bringing back one that does not start. */
+function upkeepOf(
+  desc: AgentCliDescriptor,
+  file: string,
+  source: AgentCliSource,
+  starts: boolean,
+  opts: AgentCliSearch,
+): Pick<AgentCliReport, 'manualUpdate' | 'repair'> {
+  const plan = agentCliUpdatePlan(desc, file, source);
+  const manualUpdate = manualUpdateOf(plan, file, opts);
+  if (starts) return manualUpdate ? { manualUpdate } : {};
+  if (manualUpdate) return { manualUpdate, repair: 'by-hand' };
+  if (plan.kind === 'run' || wholeProgramUpdate(source, opts.platform ?? process.platform)) return { repair: 'update' };
+  if (source.origin === 'installer') return { repair: 'install' };
+  // It was to update itself, which takes an agent that starts.
+  return { manualUpdate: `remove it, then install ${desc.name} from Moxxy`, repair: 'by-hand' };
 }
 
 export type AgentCliAction = 'install' | 'update';
@@ -840,17 +864,28 @@ async function installAgentCli(
       message: /^curl: \(\d+\)/.test(result.message)
         ? `Couldn't download ${desc.name}. ${hint ?? 'Try again in a moment.'}`
         : installStopped(desc, hint),
-      details: installFailureDetails(printed, result.message),
+      details: failureLine(printed, result.message),
     };
   }
-  return (await installLeftACopy(desc, opts)) ? result : { ok: false, message: installLeftNothing(desc, platform) };
+  const left = await copyLeft(desc, opts, (copy) => copy.starts);
+  if (left.starts) return result;
+  if (!left.file) return { ok: false, message: installLeftNothing(desc, platform) };
+  return {
+    ok: false,
+    message: `${desc.name}'s installer finished, but the ${desc.name} Moxxy finds first, at ${left.file}, does not start. Remove that copy, then check again.`,
+  };
 }
 
-/** Whether the CLI is where a check looks for it, asked a few times: a scanner can hold a fresh file a moment. */
-async function installLeftACopy(desc: AgentCliDescriptor, opts: AgentCliActionOptions): Promise<boolean> {
+/** The copy an install or update left, asked a few times until it is `ready`: a scanner can hold a fresh file a moment. */
+async function copyLeft(
+  desc: AgentCliDescriptor,
+  opts: AgentCliActionOptions,
+  ready: (copy: InstalledCopy) => boolean,
+  at?: string,
+): Promise<InstalledCopy> {
   for (let attempt = 1; ; attempt += 1) {
-    if (findAgentCli(desc, opts)) return true;
-    if (attempt === VERSION_TRIES) return false;
+    const copy = await installedCopy(desc, opts, at);
+    if (ready(copy) || attempt === VERSION_TRIES) return copy;
     await delay(opts.versionRetryMs ?? VERSION_RETRY_MS);
   }
 }
@@ -891,8 +926,11 @@ export function installFailureHint(printed: ReadonlyArray<string>): string | nul
 const POWERSHELL_ERROR_ID = /^\+\s*FullyQualifiedErrorId\s*:/i;
 const NPM_LOG_FOOTER = /^npm (?:error|ERR!)\s+A complete log of this run can be found in:/i;
 
-/** PowerShell and npm can print bookkeeping after the error. Look within the last error only. */
-function installFailureDetails(printed: ReadonlyArray<string>, last: string): string {
+/** Where a Node program was when it failed, under the line that says why. */
+const STACK_FRAME = /^at .*:\d+\)?$/;
+
+/** PowerShell, npm and Node can print bookkeeping after the error. Look within the last error only. */
+function failureLine(printed: ReadonlyArray<string>, last: string): string {
   const end = printed.lastIndexOf(last);
   if (POWERSHELL_ERROR_ID.test(last)) {
     for (let i = end - 1; i >= 0; i--) {
@@ -910,6 +948,8 @@ function installFailureDetails(printed: ReadonlyArray<string>, last: string): st
       if (!line || NPM_LOG_FOOTER.test(line)) break;
       if (/^npm (?:error|ERR!)\s+\S/i.test(line)) return line;
     }
+  } else if (STACK_FRAME.test(last)) {
+    return printed.slice(0, Math.max(end, 0)).findLast((line) => !STACK_FRAME.test(line)) ?? last;
   }
   return last;
 }
@@ -958,11 +998,18 @@ async function updateAgentCli(
       message: `${desc.name} ${held.version}, the newest, has a known problem with Moxxy: ${held.reason}. Moxxy holds the update back until a fixed version is out.`,
     };
   }
-  const before = opts.cacheFile ? (await installedVersion(desc, opts)).version : null;
+  const before = opts.cacheFile ? await installedCopy(desc, opts, found) : null;
   const printed: string[] = [];
   let ran = false;
   const run = async (how: typeof plan): Promise<AgentCliActionResult> => {
-    const updater = await startUpdater(desc, found, source, how, opts, platform);
+    let updater: Awaited<ReturnType<typeof startUpdater>>;
+    try {
+      updater = await startUpdater(desc, found, source, how, opts, platform);
+    } catch (err) {
+      // The system does not start such a file. The check of what is there says so in plain words.
+      ran = true;
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
     if ('refused' in updater) return updater.refused;
     ran = true;
     const onLine = (line: string): void => {
@@ -975,9 +1022,15 @@ async function updateAgentCli(
   if (!result.ok && plan.kind === 'run' && plan.optional && saysItDoesNotKnow(printed, plan.optional)) {
     result = await run({ ...plan, args: plan.args.filter((arg) => arg !== plan.optional) });
   }
-  // A package tool writes to the folders it was given. The agent's own update may put the program somewhere else.
-  const updated = plan.kind === 'run' ? found : undefined;
-  return ran && before && result.message !== STOPPED ? whatTheUpdateLeft(desc, { key, before, updated }, result, opts) : result;
+  if (result.message === STOPPED) return result;
+  if (!result.ok) result = { ...result, message: failureLine(printed, result.message) };
+  // Nothing to compare with when the agent did not say its version before; the next check still tells whether it starts.
+  if (!ran || !before || (before.starts && before.version === null)) return result;
+  const { repair } = upkeepOf(desc, found, source, false, opts);
+  // Its tool writes where the copy was. The agent's own update may put the program somewhere else, but not when it failed.
+  const left = await copyLeft(desc, opts, (copy) => copy.version !== null, repair === 'update' || !result.ok ? found : undefined);
+  const older = plan.kind === 'run' && source.package && source.package !== desc.npmPackage ? { name: source.package, tool: source.origin } : undefined;
+  return whatTheUpdateLeft(desc, { key, file: found, before, left, repair, ...(older ? { older } : {}) }, result, opts);
 }
 
 /** Whether an older package tool stopped at the option, before it changed anything. */
@@ -1031,51 +1084,47 @@ async function startUpdater(
   return { child, command: [desc.command, ...args].join(' ') };
 }
 
-/** The copy an update was for: what its version is remembered under, that version, and its file when it stays where it was. */
+/** An update as it went: the copy it was for, before and after, and what that copy's versions are remembered under. */
 interface UpdatedCopy {
   readonly key: string;
-  readonly before: string;
-  readonly updated: string | undefined;
-}
-
-/** The version an update left; `gone` when the copy does not work, whatever others there are, `silent` when it does not say. */
-async function versionAfterUpdate(desc: AgentCliDescriptor, updated: string | undefined, opts: AgentCliActionOptions): Promise<string | 'gone' | 'silent'> {
-  for (let attempt = 1; ; attempt += 1) {
-    const file = updated ?? findAgentCli(desc, opts);
-    let runs = false;
-    if (file && existsSync(file)) {
-      try {
-        const target = agentCliTargetAt(desc, file, { platform: opts.platform ?? process.platform });
-        const answer = await askCliVersion(target);
-        if (answer.version) return answer.version;
-        runs = !answer.failed;
-      } catch {
-        runs = false;
-      }
-    }
-    if (attempt === VERSION_TRIES) return runs ? 'silent' : 'gone';
-    await delay(opts.versionRetryMs ?? VERSION_RETRY_MS);
-  }
+  readonly file: string;
+  readonly before: InstalledCopy;
+  readonly left: InstalledCopy;
+  /** What brings that copy back if it does not start. */
+  readonly repair: AgentCliReport['repair'];
+  /** The agent's older package the copy is from, and its tool. yarn and pnpm leave it the command when the new one comes beside it. */
+  readonly older?: { readonly name: string; readonly tool: string };
 }
 
 async function whatTheUpdateLeft(
   desc: AgentCliDescriptor,
-  { key, before, updated }: UpdatedCopy,
+  update: UpdatedCopy,
   result: AgentCliActionResult,
   opts: AgentCliActionOptions,
 ): Promise<AgentCliActionResult> {
-  const after = await versionAfterUpdate(desc, updated, opts);
+  const { before, left } = update;
   const { ok, message } = result;
-  if (after === 'gone') {
-    return { ok: false, outcome: 'gone', message: `${desc.name} no longer runs after the update; install it again.`, ...(ok ? {} : { details: message }) };
-  }
-  if (!ok && after === 'silent') return result;
-  if (!ok && after === before) return { ok, message: `${desc.name} ${before} still works. The update ended with: ${message}` };
+  if (!left.starts) return { ok: false, ...doesNotStart(desc, update), ...(ok ? {} : { details: message }) };
+  const after = left.version;
+  if (!ok && after === null) return result;
+  if (after === null) return { ok: true, outcome: 'unverified', message: `The update ended, but ${desc.name} did not say its version. It may need a restart.` };
+  if (!ok && after === before.version) return { ok, message: `${desc.name} ${after} still works. The update ended with: ${message}` };
   if (!ok) return { ok: true, outcome: 'updated', message: `${desc.name} is ${after} now, though the update ended with: ${message}` };
-  if (after === 'silent') return { ok: true, outcome: 'unverified', message: `The update ended, but ${desc.name} did not say its version. It may need a restart.` };
-  if (after !== before) return { ...result, outcome: 'updated' };
-  if (opts.cacheFile) await rememberNotBrought(opts.cacheFile, key);
-  return { ok: true, outcome: 'unchanged', message: `${desc.name} is still ${before}. A new version may show after a restart.` };
+  if (after !== before.version) return { ...result, outcome: 'updated' };
+  if (opts.cacheFile) await rememberNotBrought(opts.cacheFile, update.key);
+  if (update.older) {
+    const { name, tool } = update.older;
+    return { ok: true, outcome: 'unchanged', message: `${desc.name} is still ${after}, because its older package ${name} keeps the command. Remove ${name} with ${tool}, then check again.` };
+  }
+  return { ok: true, outcome: 'unchanged', message: `${desc.name} is still ${after}. A new version may show after a restart.` };
+}
+
+/** What to do about a copy that does not start after its update. Its tool may bring it back once more, but not twice in vain. */
+function doesNotStart({ name }: AgentCliDescriptor, { file, before, left, repair }: UpdatedCopy): Pick<AgentCliActionResult, 'message' | 'outcome'> {
+  if (!left.file || (repair === 'install' && before.starts)) return { outcome: 'gone', message: `${name} no longer runs after the update; install it again.` };
+  if (repair === 'install') return { outcome: 'gone', message: `${name} at ${file} does not start; install it again.` };
+  if (repair === 'update' && before.starts) return { message: `${name} does not start after the update; update it again.` };
+  return { message: `${name} at ${file} ${before.starts ? 'does not start' : 'still does not start'}. Remove that copy, then install ${name} from Moxxy.` };
 }
 
 /** The update that reaches the vendor's latest release: the major one when the installed CLI is a major release behind. */

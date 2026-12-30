@@ -1,6 +1,10 @@
 /** Reading and ordering the versions vendor agent CLIs print. */
-import { describe, expect, it } from 'vitest';
-import { compareVersions, parseVersion } from './cli-version.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { removeDirSync } from '@moxxy/vitest-preset/fs';
+import { afterEach, describe, expect, it } from 'vitest';
+import { askCliVersion, compareVersions, parseVersion } from './cli-version.js';
 
 describe('reading a version', () => {
   it('finds the version in what each CLI prints', () => {
@@ -25,3 +29,30 @@ describe('reading a version', () => {
   });
 });
 
+
+describe.skipIf(process.platform === 'win32')('asking a CLI its version', () => {
+  let folder: string | undefined;
+  afterEach(() => {
+    if (folder) removeDirSync(folder);
+    folder = undefined;
+  });
+
+  function ask(content: string, mode = 0o755) {
+    folder = mkdtempSync(path.join(tmpdir(), 'moxxy-cli-version-'));
+    const command = path.join(folder, 'agent');
+    writeFileSync(command, content, { mode });
+    return askCliVersion({ kind: 'direct', command });
+  }
+
+  it.each([
+    ['ends with an error', '#!/bin/sh\nexit 1\n', 0o755],
+    ['needs a program that is not there', '#!/nowhere/node\n', 0o755],
+    ['may not be started', '#!/bin/sh\necho 1.2.3\n', 0o644],
+  ])('says that one failed when it %s', async (_why, content, mode) => {
+    expect(await ask(content, mode)).toEqual({ version: null, failed: true });
+  });
+
+  it('does not say so of one that runs and gives no version', async () => {
+    expect(await ask('#!/bin/sh\necho ready\n')).toEqual({ version: null, failed: false });
+  });
+});

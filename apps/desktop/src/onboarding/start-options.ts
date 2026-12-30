@@ -80,7 +80,7 @@ function stateFor(view: ReturnType<typeof agentConnectionView>): StartOptionStat
     case 'not-connected':
       return 'sign-in';
     case 'unavailable':
-      return 'unavailable';
+      return view.action === 'install' || view.action === 'update' ? view.action : 'unavailable';
     case 'connected':
     case 'update-available':
       return 'ready';
@@ -105,7 +105,10 @@ export function startOption(
   const progress = view?.progress ?? null;
   const cli = entry?.agentCli;
   const account = cli?.account ?? null;
-  const detail = state === 'installing' && local.job?.preparing ? 'Preparing…' : detailFor(provider, state, progress, account);
+  // What only the person can do, and why Moxxy could not, are said as Settings says them.
+  const inFull = (state === 'unavailable' && cli?.repair) || (state === 'update' && local.job?.error);
+  const plain = state === 'installing' && local.job?.preparing ? 'Preparing…' : detailFor(provider, state, progress, account);
+  const detail = inFull && view ? view.detail : plain;
   return { provider, name: NAME[provider], state, detail, progress };
 }
 

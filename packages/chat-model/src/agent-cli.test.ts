@@ -81,6 +81,30 @@ describe('activeAgentCliNotice', () => {
     expect(notice({ state: 'update-required', manualUpdate })).toMatchObject({ action: null, text: expect.stringContaining(manualUpdate) });
   });
 
+  describe('of an agent that is there and does not start', () => {
+    const notice = (over: Partial<AgentCliReport>) =>
+      activeAgentCliNotice([provider('codex-agent', report({ state: 'unknown', installed: null, path: '/tools/codex', origin: 'npm', ...over }))], 'codex-agent');
+
+    it('offers what brings it back', () => {
+      expect(notice({ repair: 'update' })).toEqual({
+        provider: 'codex-agent',
+        command: 'codex',
+        severity: 'required',
+        action: 'update',
+        text: 'Codex at /tools/codex (npm) does not start — update it to put it right',
+      });
+      expect(notice({ repair: 'install', origin: 'installer' })).toMatchObject({ severity: 'required', action: 'install', text: 'Codex at /tools/codex does not start — install it again' });
+    });
+
+    it('says what the person does when Moxxy cannot', () => {
+      const manualUpdate = 'remove it, then install Codex from Moxxy';
+      const knownIssue = { version: '0.170.0', reason: 'Cannot start' };
+
+      expect(notice({ repair: 'by-hand', manualUpdate, knownIssue })).toMatchObject({ severity: 'required', action: null, text: `Codex at /tools/codex (npm) does not start — ${manualUpdate}` });
+      expect(notice({ repair: 'update', knownIssue })).toMatchObject({ action: null, text: expect.stringContaining('Codex 0.170.0 is out, but Moxxy holds it back: Cannot start') });
+    });
+  });
+
   it('is quiet when current, unreadable, or about a connection that is not active', () => {
     expect(activeAgentCliNotice([provider('codex-agent', report({}))], 'codex-agent')).toBeNull();
     expect(activeAgentCliNotice([provider('codex-agent', report({ state: 'unknown', installed: null }))], 'codex-agent')).toBeNull();

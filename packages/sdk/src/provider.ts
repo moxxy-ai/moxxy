@@ -461,6 +461,12 @@ export interface AgentCliReport {
   readonly origin?: AgentCliOrigin;
   /** What the person does to update it, for a copy Moxxy must not update itself. */
   readonly manualUpdate?: string;
+  /**
+   * What brings back an agent that is there and does not start: an update when
+   * the tool that installed it brings its files again, the vendor's installer,
+   * or the person (`manualUpdate` says how). Absent when it starts.
+   */
+  readonly repair?: 'update' | 'install' | 'by-hand';
   /** The vendor's latest published version; null when the registry could not be asked. */
   readonly latest: string | null;
   /** The oldest version Moxxy works with. */
