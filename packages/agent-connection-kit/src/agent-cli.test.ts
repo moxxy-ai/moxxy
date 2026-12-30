@@ -1188,6 +1188,14 @@ describe('the way a copy is updated', () => {
     return bin;
   }
   const pathWithNode = (bin: string) => [bin, path.dirname(process.execPath)].join(path.delimiter);
+  /** The same with nothing but Node beside it: this computer may keep a pnpm next to its own. */
+  function pathWithOnlyNode(bin: string): string {
+    if (process.platform === 'win32') return pathWithNode(bin);
+    const folder = path.join(home ?? newHome(), 'only-node');
+    mkdirSync(folder);
+    symlinkSync(process.execPath, path.join(folder, 'node'));
+    return [bin, folder].join(path.delimiter);
+  }
 
   describe('starting a package tool on Windows', () => {
     const win = { platform: 'win32' as const, electron: false };
@@ -1267,7 +1275,7 @@ console.log(args.join(' '));`,
     const bin = pnpmCopy('2.1.300');
     const command = 'pnpm add --global --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest';
 
-    const report = await checkAgentCli(CLAUDE_CLI, { home, pathEnv: pathWithNode(bin), latest: noRegistry });
+    const report = await checkAgentCli(CLAUDE_CLI, { home, pathEnv: pathWithOnlyNode(bin), latest: noRegistry });
 
     expect(report.manualUpdate).toBe(process.platform === 'win32' ? `run $env:PNPM_HOME='${bin}'; ${command}` : `run PNPM_HOME=${bin} ${command}`);
   });
