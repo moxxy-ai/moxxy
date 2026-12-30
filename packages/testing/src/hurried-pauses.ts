@@ -1,8 +1,10 @@
 import { vi } from 'vitest';
 
-/** How much faster pauses pass: long enough steps for a test, short enough that a time limit still holds for real work. */
+const TIMES_FASTER = 50;
+/** How often the clock moves; a system may wake it more rarely (Windows: every 16 ms). */
 const STEP_MS = 2;
-const PASSES_MS = 100;
+/** The most that passes at once, so a time limit still holds for real work after the computer was busy elsewhere. */
+const LONGEST_STEP_MS = 2_000;
 
 /**
  * Pauses (`setTimeout`) pass fifty times faster until the returned function is
@@ -11,7 +13,12 @@ const PASSES_MS = 100;
  */
 export function hurryPauses(): () => void {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const clock = setInterval(() => vi.advanceTimersByTime(PASSES_MS), STEP_MS);
+  let moved = performance.now();
+  const clock = setInterval(() => {
+    const now = performance.now();
+    vi.advanceTimersByTime(Math.min(Math.round((now - moved) * TIMES_FASTER), LONGEST_STEP_MS));
+    moved = now;
+  }, STEP_MS);
   return () => {
     clearInterval(clock);
     vi.useRealTimers();
