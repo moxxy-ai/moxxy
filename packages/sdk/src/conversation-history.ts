@@ -84,8 +84,9 @@ function turnsUpTo(log: EventLogReader, currentTurnId: TurnId): ConversationTurn
 
 /**
  * What an agent gets of the turns it does not have since the last one it took:
- * those that ran on another connection (another agent, a model API), and those
- * that were for it and ended before it had the message. The whole conversation
+ * those that ran on another connection (another agent, a model API), also one
+ * that was still running then and answered later, and those that were for it
+ * and ended before it had the message. The whole conversation
  * when it took none in its present session. `undefined` when it never ran here
  * (a new session of its own gets the whole conversation instead) or missed
  * nothing. A running agent says itself what it took (`taken`); of one started
@@ -102,12 +103,22 @@ export function renderMissedTurns(
   if (!turns.some((turn) => turn.turnId !== currentTurnId && ran.has(turn.turnId))) return undefined;
   // Nothing is sent in a turn the agent takes up by itself, so answering one does not show it was told of the others.
   const told = turns.findLastIndex((turn) => turn.turnId === opts.taken || (answered.has(turn.turnId) && !turn.byAgent));
-  const earlier = turns.slice(told + 1).filter((turn) => turn.turnId !== currentTurnId);
+  const wentOn = turnsThatWentOn(log, turns[told]?.turnId, currentTurnId);
+  const earlier = turns.filter((turn, at) => turn.turnId !== currentTurnId && (at > told || (wentOn.has(turn.turnId) && !ran.has(turn.turnId))));
   // Of the agent's own turns only what the person said in one it never answered can be new to it.
   const missed = told < 0 ? earlier : earlier.filter((turn) => !ran.has(turn.turnId) || (!answered.has(turn.turnId) && !turn.byAgent));
   const header = told < 0 ? EARLIER_HEADER : missed.every((turn) => ran.has(turn.turnId)) ? UNANSWERED_HEADER : MISSED_HEADER;
   const unanswered = (turn: ConversationTurn) => (ran.has(turn.turnId) ? WAS_FOR_YOU : NO_ANSWER);
   return renderTurns(missed, header, opts.budgetChars ?? EARLIER_CONVERSATION_CHARS, unanswered);
+}
+
+/** The turns that said or did something after the agent was sent the last turn it knows of; the next round of that same turn tells nothing twice. */
+function turnsThatWentOn(log: EventLogReader, told: TurnId | undefined, currentTurnId: TurnId): ReadonlySet<TurnId> {
+  if (told === undefined || told === currentTurnId) return new Set();
+  const sent = log.ofType('provider_request').find((event) => event.turnId === told);
+  if (!sent) return new Set();
+  const since = log.slice(sent.seq + 1).filter((event) => event.source === 'model' || isPlanHandedOverEvent(event));
+  return new Set(since.map((event) => event.turnId));
 }
 
 /** The turns this provider's agent ran, and those it answered in its present session. */

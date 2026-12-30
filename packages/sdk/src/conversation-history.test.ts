@@ -56,11 +56,19 @@ type Step =
   | { readonly notes: string }
   | { readonly records: Partial<MoxxyEvent> & { readonly type: MoxxyEventType } };
 
+/** More of a turn that began earlier, recorded while other turns ran. */
+interface MoreOf {
+  readonly turn: number;
+  readonly steps: ReadonlyArray<Step>;
+}
+
 /** A log of the turns given step by step; turn n is `tn`. */
-function recorded(...turns: ReadonlyArray<ReadonlyArray<Step>>): EventLogReader {
+function recorded(...turns: ReadonlyArray<ReadonlyArray<Step> | MoreOf>): EventLogReader {
   const events: MoxxyEvent[] = [];
-  turns.forEach((steps, index) => {
-    const turnId = asTurnId(`t${index + 1}`);
+  let begun = 0;
+  turns.forEach((part) => {
+    const { turn, steps } = 'steps' in part ? part : { turn: (begun += 1), steps: part };
+    const turnId = asTurnId(`t${turn}`);
     const push = (partial: Record<string, unknown>) => {
       const seq = events.length;
       events.push({ id: asEventId(`e${seq}`), seq, ts: seq, sessionId: sid, turnId, ...partial } as MoxxyEvent);
@@ -427,6 +435,34 @@ describe('what an agent gets while more messages wait for it', () => {
 
     expect(text).toContain('Use port 5433');
     expect(text).not.toContain('Deploy it');
+  });
+});
+
+describe('what an agent gets of a turn another connection was still in when it took its own', () => {
+  /** Turn 2 goes on elsewhere while the agent answers turn 3; `later` is what turn 2 records after that. */
+  const overlapping = (later: ReadonlyArray<Step>): EventLogReader =>
+    recorded(
+      [{ asks: 'Build it' }, { runs: 'opencode' }, { answers: 'It builds.' }],
+      [{ asks: 'Compare the two drivers' }, { runs: 'claude-code' }],
+      [{ asks: 'Add an index' }, { runs: 'opencode' }, { answers: 'Added.' }],
+      { turn: 2, steps: later },
+      [{ asks: 'Which driver?' }, { runs: 'opencode' }],
+    );
+
+  it('is that turn with the answer it came to, once', () => {
+    const log = overlapping([{ answers: 'The second one is faster.' }]);
+
+    const text = renderMissedTurns(log, 'opencode', asTurnId('t4'));
+
+    expect(text).toContain('Person: Compare the two drivers\nAgent: The second one is faster.');
+    expect(text).not.toContain('Add an index');
+    expect(renderMissedTurns(log, 'opencode', asTurnId('t4'), { taken: asTurnId('t4') })).toBeUndefined();
+  });
+
+  it('is nothing when that turn only put its own records in order', () => {
+    const log = overlapping([{ records: { type: 'provider_response', source: 'system' } }]);
+
+    expect(renderMissedTurns(log, 'opencode', asTurnId('t4'))).toBeUndefined();
   });
 });
 
