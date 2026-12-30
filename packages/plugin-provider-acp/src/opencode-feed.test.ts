@@ -4,7 +4,7 @@
  * real connection.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, openSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -217,6 +217,31 @@ describe('stopping what OpenCode 2 runs', () => {
     await ended;
     await vi.waitFor(() => expect(gone(nested)).toBe(true), 5000);
     expect(await feed.stop('sh_9')).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('finds and ends a command on Windows with the programs of Windows itself, not with ones called so in a project', async () => {
+    const windows = folder();
+    const program = (name: string, script: string) => writeFileSync(`${windows}\\System32\\${name}`, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const [processes, ended] = [join(folder(), 'processes'), join(folder(), 'ended')];
+    program('WindowsPowerShell\\v1.0\\powershell.exe', `cat ${processes}`);
+    program('taskkill.exe', `echo "$@" > ${ended}`);
+    cleanups.push(() => void vi.unstubAllEnvs(), () => Object.defineProperty(process, 'platform', { value: platform }));
+    const { platform } = process;
+    vi.stubEnv('SystemRoot', windows);
+    const opened = await openCodeFeed({ pluginHome: folder(), tokenWithinMs: 200 });
+    cleanups.push(() => opened.close());
+    const host = new FakePluginHost('acp', '2.1.4');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    await host.load(opened.plugin);
+    cleanups.push(() => host.unload());
+    const started = Date.now();
+    writeFileSync(processes, `4711 ${started}\n`);
+    host.emit('shell.created', shell('sh_1', { file: join(windows, 'out'), pid: undefined, time: { started } }));
+    writeFileSync(join(windows, 'out'), 'ready\n');
+    await vi.waitFor(async () => expect(await opened.feed.output('sh_1')).toBe('ready\n'));
+
+    expect(await opened.feed.stop('sh_1')).toBe(true);
+    await vi.waitFor(() => expect(readFileSync(ended, 'utf8')).toBe('/PID 4711 /T /F\n'));
   });
 
   it('ends nothing here for a command that runs on another computer', async () => {

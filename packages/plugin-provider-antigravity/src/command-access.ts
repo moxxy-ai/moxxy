@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFile, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
-import { readOutputEnd, windowsPowerShell } from '@moxxy/agent-connection-kit';
+import { readOutputEnd, windowsPowerShell, windowsTaskkill } from '@moxxy/agent-connection-kit';
 import type { CommandAccess, LeftCommand } from '@moxxy/plugin-provider-acp';
 
 /** A process agy started itself. */
@@ -254,12 +254,16 @@ export function windowsProcesses(printed: string): CommandProcess[] {
 /** Ends a command and what it started, by force when it does not listen. False when it is gone, or does not end. */
 async function endCommand(pid: number): Promise<boolean> {
   if (WINDOWS) {
-    const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-    return new Promise((resolve) => execFile(taskkill, ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, (error) => resolve(error === null)));
+    const { program, args } = endingOnWindows(pid);
+    return new Promise((resolve) => execFile(program, args, { windowsHide: true }, (error) => resolve(error === null)));
   }
   if (!signalGroup(pid, 'SIGTERM')) return false;
   setTimeout(() => signalGroup(pid, 'SIGKILL'), FORCE_AFTER_MS).unref();
   return true;
+}
+
+export function endingOnWindows(pid: number): { readonly program: string; readonly args: ReadonlyArray<string> } {
+  return { program: windowsTaskkill(), args: ['/PID', String(pid), '/T', '/F'] };
 }
 
 function signalGroup(leader: number, signal: NodeJS.Signals): boolean {

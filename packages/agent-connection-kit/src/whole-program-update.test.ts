@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentCliSource } from './cli-owner.js';
 import { wholeProgramUpdate, wingetShowArgs } from './whole-program-update.js';
+
+afterEach(() => void vi.unstubAllEnvs());
 
 const FORMULA: AgentCliSource = { origin: 'homebrew', homebrew: { prefix: '/opt/homebrew', name: 'codex', cask: false } };
 const CASK: AgentCliSource = { origin: 'homebrew', homebrew: { prefix: '/usr/local', name: 'claude-code', cask: true } };
@@ -29,10 +31,11 @@ describe('a program from Homebrew', () => {
 });
 
 describe('a program from winget', () => {
-  it('is updated by its exact id, without a question, wherever winget is', () => {
+  it('is updated by its exact id, without a question, by the winget of Windows and not a file called so in a project', () => {
+    vi.stubEnv('LOCALAPPDATA', 'D:\\Kim\\Local');
     expect(wholeProgramUpdate(WINGET, 'win32')).toEqual({
       kind: 'run',
-      command: 'winget',
+      command: 'D:\\Kim\\Local\\Microsoft\\WindowsApps\\winget.exe',
       args: [
         'upgrade', '--id', 'Anthropic.ClaudeCode', '--exact', '--disable-interactivity', '--accept-source-agreements',
         '--silent', '--accept-package-agreements',

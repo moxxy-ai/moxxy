@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import type { AgentCliSource, AgentCliUpdatePlan } from './cli-owner.js';
+import { windowsWinget } from './windows-file.js';
 
 type RunPlan = Extract<AgentCliUpdatePlan, { readonly kind: 'run' }>;
 
@@ -16,7 +17,7 @@ function homebrewUpdate({ prefix, name, cask }: NonNullable<AgentCliSource['home
 }
 
 function wingetUpdate(id: string): RunPlan {
-  return { kind: 'run', command: 'winget', args: [...wingetArgs('upgrade', id), '--silent', '--accept-package-agreements'] };
+  return { kind: 'run', command: windowsWinget(), args: [...wingetArgs('upgrade', id), '--silent', '--accept-package-agreements'] };
 }
 
 /** What winget is given to tell about a program. */

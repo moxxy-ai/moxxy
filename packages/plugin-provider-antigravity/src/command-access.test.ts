@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { commandAccess, findProcess, findLog, listOfProcesses, windowsProcesses, type CommandProcess } from './command-access.js';
+import { commandAccess, endingOnWindows, findProcess, findLog, listOfProcesses, windowsProcesses, type CommandProcess } from './command-access.js';
 import { startAgent } from './connection.js';
 import { installFakeAgy, type FakeAgy } from './fake-agy.testkit.js';
 import { agent } from './index.js';
@@ -209,6 +209,14 @@ describe('the process of a command', () => {
     vi.unstubAllEnvs();
     expect(program).toBe('D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
     expect(win32.isAbsolute(program)).toBe(true);
+  });
+
+  it('is ended by the taskkill of Windows itself, with everything it started', () => {
+    vi.stubEnv('SystemRoot', 'D:\\Windows');
+    const { program, args } = endingOnWindows(4711);
+    vi.unstubAllEnvs();
+    expect(program).toBe('D:\\Windows\\System32\\taskkill.exe');
+    expect(args).toEqual(['/PID', '4711', '/T', '/F']);
   });
 
   it.skipIf(process.platform === 'win32')('is nobody, and Stop says so, when the system starts no program to ask', async () => {
