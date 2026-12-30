@@ -563,12 +563,15 @@ export class Session implements ClientSession, SessionRuntime {
    * must abort any in-flight turn first (same contract as `log.clear()`).
    */
   async reset(): Promise<void> {
-    this.clearing ??= this.clearConversation().finally(() => (this.clearing = undefined));
+    this.clearings += 1;
+    // Set before the first plugin is told, as an agent can report something at once.
+    this.clearing ??= Promise.resolve().then(() => this.clearConversation()).finally(() => (this.clearing = undefined));
     await this.clearing;
   }
 
   /** Set while the conversation is being cleared, for a message that comes meanwhile. */
   clearing?: Promise<void>;
+  clearings = 0;
 
   private async clearConversation(): Promise<void> {
     await this.dispatcher.dispatchReset(this.appContext());
@@ -776,15 +779,19 @@ export class Session implements ClientSession, SessionRuntime {
    * wraps it (the runner, to list and stop running turns) sees this one too.
    */
   private takeUpAgentTurn(start: AgentTurnStart): void {
-    if (this.closed || start.sessionId !== String(this.id)) return;
+    // Its session ends with the conversation being cleared.
+    if (this.closed || this.clearing || start.sessionId !== String(this.id)) return;
     const { turnId } = this.startTurn();
     this.runningTurns.add(turnId);
+    const { clearings } = this;
     // What the agent reported of its background work before taking the turn up goes in the log first.
-    void this.recordingActivity.then(() => this.runAgentTurn(start, turnId));
+    void this.recordingActivity.then(() => {
+      if (this.closed || this.clearings !== clearings) this.runningTurns.delete(turnId);
+      else this.runAgentTurn(start, turnId);
+    });
   }
 
   private runAgentTurn(start: AgentTurnStart, turnId: TurnId): void {
-    if (this.closed) return;
     const turn = this.runTurn(start.name, { turnId, origin: { kind: 'agent', name: start.name, ...(start.workId ? { workId: start.workId } : {}) } });
     void (async () => {
       try {

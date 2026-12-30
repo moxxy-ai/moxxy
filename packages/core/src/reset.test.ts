@@ -1,12 +1,13 @@
 /** Clearing a conversation (`/new`): what belongs to the old one ends first, and the next message opens an empty one. */
 import { describe, expect, it } from 'vitest';
-import { definePlugin, defineMode, defineProvider, type AgentActivity, type LifecycleHooks } from '@moxxy/sdk';
+import { definePlugin, defineMode, defineProvider, type AgentActivity, type AgentTurnStart, type LifecycleHooks } from '@moxxy/sdk';
 import { collectTurn } from './run-turn.js';
 import { Session } from './session.js';
 
 /** A conversation on an agent the test speaks for, with a plugin that hears it being cleared. */
 function build(hooks: LifecycleHooks) {
   let reports: (activity: AgentActivity) => void = () => undefined;
+  let starts: (start: AgentTurnStart) => void = () => undefined;
   const models = [{ id: 'm1', contextWindow: 1_000, supportsTools: false, supportsStreaming: true }];
   const session = new Session({ cwd: '/tmp', silent: true });
   session.pluginHost.registerStatic(
@@ -25,6 +26,10 @@ function build(hooks: LifecycleHooks) {
               reports = listener;
               return () => undefined;
             },
+            onAgentTurn: (listener) => {
+              starts = listener;
+              return () => undefined;
+            },
           }),
         }),
       ],
@@ -34,8 +39,22 @@ function build(hooks: LifecycleHooks) {
   );
   session.providers.setActive('agent');
   session.modes.setActive('quiet');
-  return { session, reports: (events: AgentActivity['events']) => reports({ sessionId: String(session.id), events }) };
+  return {
+    session,
+    reports: (events: AgentActivity['events']) => reports({ sessionId: String(session.id), events }),
+    takesUpATurn: () => starts({ sessionId: String(session.id), name: 'pnpm test ended' }),
+  };
 }
+
+/** The skill folders, read before each turn, take until the test says so. */
+function slowSkills(session: Session): () => void {
+  let read: () => void = () => undefined;
+  const reading = new Promise<void>((resolve) => (read = resolve));
+  session.refreshSkills = () => reading;
+  return read;
+}
+
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 const said = (session: Session) => session.log.ofType('user_prompt').map((event) => event.text);
 
@@ -65,7 +84,7 @@ describe('clearing a conversation', () => {
     await expect.poll(() => session.getInfo().scheduledWakeups?.length).toBe(1);
 
     await session.reset();
-    await new Promise((resolve) => setImmediate(resolve));
+    await settled();
 
     expect(session.log.length).toBe(0);
     expect(session.getInfo().scheduledWakeups).toEqual([]);
@@ -78,7 +97,7 @@ describe('clearing a conversation', () => {
 
     const reset = session.reset();
     const next = collectTurn(session, 'which port?');
-    await new Promise((resolve) => setImmediate(resolve));
+    await settled();
     ended();
     await Promise.all([reset, next]);
 
@@ -95,7 +114,7 @@ describe('clearing a conversation', () => {
     const reset = session.reset();
     const later = new AbortController();
     const next = collectTurn(session, 'which port?', { signal: later.signal });
-    await new Promise((resolve) => setImmediate(resolve));
+    await settled();
     later.abort();
     ended();
 
@@ -103,6 +122,57 @@ describe('clearing a conversation', () => {
     await Promise.all([reset, next]);
     // One stopped only once the conversation was being cleared is the new one's, as after any Stop.
     expect(said(session)).toEqual(['which port?']);
+  });
+
+  it('does not open the new one with a stopped message that was still on its way when the old one was gone', async () => {
+    const { session } = build({});
+    const skillsRead = slowSkills(session);
+    const stop = new AbortController();
+
+    const old = collectTurn(session, 'use port 5433', { signal: stop.signal });
+    stop.abort();
+    await session.reset();
+    skillsRead();
+
+    expect(await old).toEqual([]);
+    expect(session.log.length).toBe(0);
+  });
+
+  it('does not open the new one with a message stopped to clear it again', async () => {
+    let ended: () => void = () => undefined;
+    const { session } = build({ onReset: () => new Promise<void>((resolve) => (ended = resolve)) });
+    const first = session.reset();
+    const stop = new AbortController();
+    const old = collectTurn(session, 'use port 5433', { signal: stop.signal });
+    await settled();
+
+    stop.abort();
+    const second = session.reset();
+    ended();
+    await Promise.all([first, second, old]);
+
+    expect(session.log.length).toBe(0);
+  });
+
+  it.each([
+    ['before it is cleared', 'before'],
+    ['while it is cleared', 'meanwhile'],
+  ] as const)('does not open the new one with a turn the agent took up by itself %s', async (_when, when) => {
+    const { session, takesUpATurn } = build({
+      onReset: () => {
+        if (when === 'meanwhile') takesUpATurn();
+      },
+    });
+    const skillsRead = slowSkills(session);
+
+    if (when === 'before') takesUpATurn();
+    await settled();
+    await session.reset();
+    skillsRead();
+    await settled();
+
+    expect(session.log.length).toBe(0);
+    expect(session.inUse()).toEqual([]);
   });
 
   it('empties it also when a plugin fails to end its part', async () => {
