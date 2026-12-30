@@ -360,6 +360,25 @@ describe('a turn on the Codex agent connection', () => {
     expect(after?.input).toEqual([{ type: 'text', text: 'thanks', text_elements: [] }]);
   });
 
+  it('hears each message sent while it works once, as a message of its own', async () => {
+    let finish: () => void = () => undefined;
+    const working = new Promise<void>((resolve) => (finish = resolve));
+    const { codex, session } = connect(async (turn) => {
+      turn.say('ok');
+      if (turn.text === 'use port 5433') await working;
+    });
+
+    const first = collectTurn(session, 'use port 5433');
+    await expect.poll(() => said(session.log.slice())).toEqual(['ok']);
+    const waiting = ['add an index', 'rename the table'].map((prompt) => collectTurn(session, prompt));
+    await expect.poll(() => session.log.ofType('user_prompt')).toHaveLength(3);
+    finish();
+    await Promise.all([first, ...waiting]);
+
+    const inputs = codex.last.sent('turn/start').map(({ input }) => (input as Array<{ text: string }>).map(({ text }) => text));
+    expect(inputs).toEqual([['use port 5433'], ['add an index'], ['rename the table']]);
+  });
+
   it('gets the conversation in a new Codex when it was stopped before its first word', async () => {
     const controller = new AbortController();
     const { codex, session, pool } = connect(async (turn) => {

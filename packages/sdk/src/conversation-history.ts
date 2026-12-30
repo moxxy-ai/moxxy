@@ -71,8 +71,15 @@ export function renderEarlierConversation(
   currentTurnId: TurnId,
   budgetChars: number = EARLIER_CONVERSATION_CHARS,
 ): string | undefined {
-  const turns = conversationTurns(log).filter((turn) => turn.turnId !== currentTurnId);
+  const turns = turnsUpTo(log, currentTurnId).filter((turn) => turn.turnId !== currentTurnId);
   return renderTurns(turns, EARLIER_HEADER, budgetChars);
+}
+
+/** Messages that already wait for the current turn to end stand after it in the log, and each comes to the agent by itself. */
+function turnsUpTo(log: EventLogReader, currentTurnId: TurnId): ConversationTurn[] {
+  const turns = conversationTurns(log);
+  const current = turns.findIndex((turn) => turn.turnId === currentTurnId);
+  return current < 0 ? turns : turns.slice(0, current + 1);
 }
 
 /**
@@ -91,8 +98,8 @@ export function renderMissedTurns(
   opts: { readonly taken?: TurnId; readonly budgetChars?: number } = {},
 ): string | undefined {
   const { ran, answered } = turnsOfAgent(log, provider);
-  if (![...ran].some((turnId) => turnId !== currentTurnId)) return undefined;
-  const turns = conversationTurns(log);
+  const turns = turnsUpTo(log, currentTurnId);
+  if (!turns.some((turn) => turn.turnId !== currentTurnId && ran.has(turn.turnId))) return undefined;
   // Nothing is sent in a turn the agent takes up by itself, so answering one does not show it was told of the others.
   const told = turns.findLastIndex((turn) => turn.turnId === opts.taken || (answered.has(turn.turnId) && !turn.byAgent));
   const earlier = turns.slice(told + 1).filter((turn) => turn.turnId !== currentTurnId);

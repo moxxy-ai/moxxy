@@ -117,6 +117,15 @@ describe('what a new agent session gets of the conversation', () => {
     expect(text).not.toContain('What port did we pick?');
   });
 
+  it('leaves out a message that waits for this turn to end: it comes to the agent by itself', () => {
+    const log = recorded([{ asks: 'Use port 5433' }, { answers: 'OK, 5433.' }], [{ asks: 'Add an index' }], [{ asks: 'Deploy it' }]);
+
+    const text = renderEarlierConversation(log, asTurnId('t2'));
+
+    expect(text).toContain('Use port 5433');
+    expect(text).not.toContain('Deploy it');
+  });
+
   it('gives the plan the person approved, so "the approved plan above" is there for the agent that carries it out', () => {
     const log = recorded(
       [{ asks: 'Plan the move to Postgres' }, { runs: 'claude-code' }, { plans: '# Move to Postgres\n1. Dump the data\n2. Switch the driver' }],
@@ -391,6 +400,33 @@ describe('what an agent coming back gets when its last turn came to nothing', ()
     expect(text).toContain('### Turn 1\nPerson: Use port 5433\nAgent: OK, 5433.');
     expect(text).toContain('### Turn 2\nPerson: Add an index\nAgent: (this one was for you, and the turn ended before you answered)');
     expect(text).not.toContain('on another connection');
+  });
+});
+
+describe('what an agent gets while more messages wait for it', () => {
+  it('is nothing of them: each comes to it by itself', () => {
+    const log = recorded(
+      [{ asks: 'Build it' }, { runs: 'opencode' }, { answers: 'It builds.' }],
+      [{ asks: 'Add an index' }, { runs: 'opencode' }],
+      [{ asks: 'Deploy it' }, { runs: 'opencode' }],
+    );
+
+    expect(renderMissedTurns(log, 'opencode', asTurnId('t2'))).toBeUndefined();
+    expect(renderMissedTurns(log, 'opencode', asTurnId('t2'), { taken: asTurnId('t1') })).toBeUndefined();
+  });
+
+  it('is only what came before, when it missed something', () => {
+    const log = recorded(
+      [{ asks: 'Build it' }, { runs: 'opencode' }, { answers: 'It builds.' }],
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { answers: 'OK, 5433.' }],
+      [{ asks: 'Add an index' }, { runs: 'opencode' }],
+      [{ asks: 'Deploy it' }, { runs: 'opencode' }],
+    );
+
+    const text = renderMissedTurns(log, 'opencode', asTurnId('t3'));
+
+    expect(text).toContain('Use port 5433');
+    expect(text).not.toContain('Deploy it');
   });
 });
 
