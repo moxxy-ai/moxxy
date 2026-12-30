@@ -849,6 +849,8 @@ export class AcpAgentSession implements LiveSession {
           await this.answerHelper(item, req);
           continue;
         case 'api':
+          // It asked its model about the message, which is how it met the limit.
+          if (item.events.some(({ type }) => type === 'account_limit')) this.noteTaken();
           yield* translator.heard(item.events);
           continue;
         case 'note':

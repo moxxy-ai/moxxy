@@ -2111,6 +2111,8 @@ describe("OpenCode's account limit", () => {
     expect(opencode.last.sent('session/cancel')).toEqual([{ sessionId: 'ses_1' }]);
     expect(events.filter((e) => e.type === 'error')).toEqual([]);
     expect(said(await collectTurn(session, '2+2?'))).toEqual(['4']);
+    // OpenCode asked its model about the first message, so it has it.
+    expect(opencode.last.sent('session/prompt').at(-1)).toMatchObject({ prompt: [{ text: '2+2?' }] });
   });
 
   it('leaves a retry for any other reason to OpenCode', async () => {
