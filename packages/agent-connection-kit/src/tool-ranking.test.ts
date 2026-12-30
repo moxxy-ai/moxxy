@@ -75,6 +75,12 @@ describe('the order of the tools', () => {
     expect(names('send email', tools)).toEqual(['email_send', 'send_email']);
   });
 
+  it('puts the exact name first when it was given later and everything else is a tie', () => {
+    const tools = [tool('session_recall', 'Recall a session.'), tool('recall', 'Recall a message.')];
+    expect(names('to recall', tools)).toEqual(['session_recall', 'recall']);
+    expect(names('recall', tools)).toEqual(['recall', 'session_recall']);
+  });
+
   it('then prefers more different words of the query, wherever they are', () => {
     const tools = [tool('send_email'), tool('x', 'Send an email with an attachment.')];
     expect(names('send email attachment', tools)).toEqual(['x', 'send_email']);

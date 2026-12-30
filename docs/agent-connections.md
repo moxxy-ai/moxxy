@@ -82,7 +82,7 @@ A CLI older than the version Moxxy was checked against must be updated before th
 | The copy | Update |
 |---|---|
 | Claude Code, Codex, OpenCode or Antigravity where the vendor's installer puts it | The agent's own command (`claude update`, `codex update`, `opencode upgrade` or `agy update`) |
-| Homebrew (`Caskroom` or `Cellar`) | `brew upgrade [--cask] <name>` with the Homebrew it belongs to; the agent's own command when that `brew` is not there |
+| Homebrew (`Caskroom` or `Cellar`) | `brew upgrade --formula <name>`, or `--cask <name>` for a cask, with the Homebrew it belongs to; the agent's own command when that `brew` is not there |
 | winget (`Microsoft\WinGet\Packages`, Windows) | `winget upgrade --id <package> --exact` |
 | A global install of npm, pnpm, yarn, bun, Volta or Vite+ | that tool, told to update this copy in the folders it is in: `npm install --global --prefix <prefix> <package>@latest`, `pnpm add --global <package>@latest` with this copy's `PNPM_HOME`, `yarn global add` with `--global-folder` and `--prefix`, `bun add --global` with `BUN_INSTALL_GLOBAL_DIR` and `BUN_INSTALL_BIN`, `volta install` with `VOLTA_HOME`. A second copy beside it stays as it is. On Windows Moxxy starts bun and Volta directly and pnpm, npm and yarn through their own script; a tool it cannot start without a shell gets the command to run instead. Codex itself is started as its own `codex.exe`, also from pnpm's store or any `node_modules` folder above the install where `codex.js` would find it, never through `codex.js`, which would open a console window for it |
 | mise, asdf, proto, a project's `node_modules`, or a working folder linked with `npm link` | none: the update belongs to that tool or folder, and Moxxy names it |

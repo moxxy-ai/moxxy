@@ -842,6 +842,18 @@ onRealDisk('a copy inside a macOS app is updated by that app', () => {
     unlinkSync(join(folder, 'Contents/Info.plist'));
     expect(originOf({ ...pc, file }, INSTALLER_APP).origin).toBe('app');
   });
+
+  it.runIf(process.platform === 'darwin').each([
+    ['is no property list', (plist: string) => write(plist, 'no property list')],
+    ['names no maker', (plist: string) => write(plist, '<plist version="1.0"><dict/></plist>')],
+  ])('and an app whose description %s stays an app', (_, describeApp) => {
+    const pc = computer();
+    const folder = join(pc.home, '.local/share/ni/versions/2.0/Ni.app');
+    const file = app(folder, 'com.example.ni');
+    unlinkSync(join(folder, 'Contents/Info.plist'));
+    describeApp(join(folder, 'Contents/Info.plist'));
+    expect(originOf({ ...pc, file }, INSTALLER_APP).origin).toBe('app');
+  });
 });
 
 onRealDisk('a copy from the vendor\'s installer is updated by its own command', () => {
@@ -1461,6 +1473,46 @@ onRealDisk('what cannot be read proves nothing and never stops the app', () => {
     const file = link(join(pc.home, '.yarn/bin/ni'), packagesIn({ folder: packages, lock: 'yarn.lock' }));
     write(join(packages, 'package.json'), '{ broken');
     expect(planOf({ ...pc, file })).toEqual(yarnInto(packages, join(pc.home, '.yarn')));
+  });
+
+  it.skipIf(process.getuid?.() === 0)('the disk itself: the answer is nothing, never an error', () => {
+    const { work } = computer();
+    const file = write(join(work, 'file'), 'text');
+    const broken = link(join(work, 'broken'), 'nowhere');
+    const closed = dirname(write(join(work, 'closed/ni')));
+    const answers = (path: string): Record<keyof CliFiles, unknown> => ({
+      look: nodeFiles.look(path)?.kind,
+      linkTarget: nodeFiles.linkTarget(path),
+      realPath: nodeFiles.realPath(path),
+      list: nodeFiles.list(path),
+      read: nodeFiles.read(path)?.length,
+    });
+    chmodSync(closed, 0o000);
+    const inClosed = answers(join(closed, 'ni'));
+    const ofClosed = answers(closed);
+    chmodSync(closed, 0o755);
+
+    const nothing = { look: undefined, linkTarget: undefined, realPath: undefined, list: [], read: undefined };
+    for (const path of [join(work, 'missing'), join(file, 'ni'), join(work, 'no\u0000path')]) expect(answers(path)).toEqual(nothing);
+    expect(inClosed).toEqual(nothing);
+    expect(ofClosed).toEqual({ ...nothing, look: 'other', realPath: closed });
+    expect(answers(broken)).toEqual({ ...nothing, look: 'link', linkTarget: 'nowhere' });
+    expect(answers(file)).toEqual({ ...nothing, look: 'file', realPath: file, read: 4 });
+  });
+
+  it('but a mistake in a reader the caller brings comes to light', () => {
+    const pc = computer();
+    const packages = join(pc.home, '.config/yarn/global');
+    const file = link(join(pc.home, '.yarn/bin/ni'), packagesIn({ folder: packages, lock: 'yarn.lock' }));
+    write(join(packages, 'package.json'), '{}');
+    const files: CliFiles = {
+      ...nodeFiles,
+      read: (path) => {
+        if (basename(path) === 'package.json') throw new Error('mistake in the reader');
+        return nodeFiles.read(path);
+      },
+    };
+    expect(() => agentCliOrigin(NI, file, { home: pc.home, platform: 'darwin', files })).toThrow('mistake in the reader');
   });
 });
 

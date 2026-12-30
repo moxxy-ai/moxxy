@@ -58,26 +58,44 @@ export type AgentCliUpdatePlan =
 
 // ---------------------------------------------------------------- the disk
 
-function attempt<T>(read: () => T): T | undefined {
-  try {
-    return read();
-  } catch {
-    return undefined;
-  }
-}
-
-function look(path: string): ReturnType<CliFiles['look']> {
-  const seen = attempt(() => lstatSync(path));
-  if (seen === undefined) return undefined;
-  return { kind: seen.isSymbolicLink() ? 'link' : seen.isFile() ? 'file' : 'other', size: seen.size };
-}
-
+/** Whatever the reason a path cannot be read, for the person it is as if nothing were there. */
 export const nodeFiles: CliFiles = {
-  look,
-  linkTarget: (path) => attempt(() => readlinkSync(path)),
-  realPath: (path) => attempt(() => realpathSync(path)),
-  list: (folder) => attempt(() => readdirSync(folder)) ?? [],
-  read: (path) => attempt(() => readFileSync(path)),
+  look(path) {
+    try {
+      const seen = lstatSync(path);
+      return { kind: seen.isSymbolicLink() ? 'link' : seen.isFile() ? 'file' : 'other', size: seen.size };
+    } catch {
+      return undefined;
+    }
+  },
+  linkTarget(path) {
+    try {
+      return readlinkSync(path);
+    } catch {
+      return undefined;
+    }
+  },
+  realPath(path) {
+    try {
+      return realpathSync(path);
+    } catch {
+      return undefined;
+    }
+  },
+  list(folder) {
+    try {
+      return readdirSync(folder);
+    } catch {
+      return [];
+    }
+  },
+  read(path) {
+    try {
+      return readFileSync(path);
+    } catch {
+      return undefined;
+    }
+  },
 };
 
 /** The disk of one platform. Paths have "/" between folders on every platform. */
@@ -146,6 +164,16 @@ function text(disk: Disk, path: string): string | undefined {
   if (seen?.kind !== 'file' || seen.size > LONGEST_TEXT) return undefined;
   const bytes = disk.files.read(path);
   return bytes === undefined || bytes.includes(0) ? undefined : new TextDecoder().decode(bytes);
+}
+
+function json(disk: Disk, path: string): unknown {
+  const content = text(disk, path);
+  if (content === undefined) return undefined;
+  try {
+    return JSON.parse(content);
+  } catch {
+    return undefined;
+  }
 }
 
 function pointedAt(disk: Disk, from: string, target: string): string {
@@ -315,7 +343,11 @@ function isInstallerApp({ disk, home, places, program: { installerApp } }: Copy)
 
 function bundleIdentifier(plist: string): string | undefined {
   const args = ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', plist];
-  return attempt(() => execFileSync('/usr/bin/plutil', args, { timeout: 1000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+  try {
+    return execFileSync('/usr/bin/plutil', args, { timeout: 1000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return undefined;
+  }
 }
 
 function installer({ disk, home, places, program }: Copy): AgentCliSource | undefined {
@@ -543,7 +575,7 @@ function packageName(copy: Copy): string | undefined {
 const PROJECT_FIELDS = ['name', 'version', 'scripts', 'workspaces', 'devDependencies'];
 
 function describesProject(disk: Disk, folder: string): boolean {
-  const manifest: unknown = attempt(() => JSON.parse(text(disk, `${folder}/package.json`) ?? ''));
+  const manifest = json(disk, `${folder}/package.json`);
   return typeof manifest === 'object' && manifest !== null && PROJECT_FIELDS.some((field) => field in manifest);
 }
 

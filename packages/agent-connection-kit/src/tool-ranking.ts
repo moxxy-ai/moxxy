@@ -5,7 +5,6 @@ export interface RankedTool {
 
 interface Match<T> {
   readonly tool: T;
-  readonly isExactName: boolean;
   readonly found: number;
   readonly inName: number;
   readonly inDescription: number;
@@ -26,14 +25,22 @@ export function rankTools<T extends RankedTool>(query: string, tools: ReadonlyAr
   const words = new Set(prepare(query).match(WORDS));
   if (words.size === 0) return [];
 
-  return tools
-    .map((tool) => matchTool(query, words, tool))
+  const ranked = tools
+    .map((tool) => matchTool(words, tool))
     .filter((match) => match.found > 0)
     .sort(compareMatches)
     .map((match) => match.tool);
+  return withExactNameFirst(query, ranked);
 }
 
-function matchTool<T extends RankedTool>(query: string, words: ReadonlySet<string>, tool: T): Match<T> {
+/** Several tools can share a name: all of them move to the front, in the order they had. */
+function withExactNameFirst<T extends RankedTool>(query: string, ranked: ReadonlyArray<T>): T[] {
+  const named = ranked.filter((tool) => tool.name === query);
+  const others = ranked.filter((tool) => tool.name !== query);
+  return [...named, ...others];
+}
+
+function matchTool<T extends RankedTool>(words: ReadonlySet<string>, tool: T): Match<T> {
   const name = prepare(tool.name);
   const description = prepare(tool.description);
   let found = 0;
@@ -46,16 +53,11 @@ function matchTool<T extends RankedTool>(query: string, words: ReadonlySet<strin
     if (isInDescription) inDescription += 1;
     if (isInName || isInDescription) found += 1;
   }
-  return { tool, isExactName: tool.name === query, found, inName, inDescription };
+  return { tool, found, inName, inDescription };
 }
 
 function compareMatches(a: Match<unknown>, b: Match<unknown>): number {
-  return (
-    Number(b.isExactName) - Number(a.isExactName) ||
-    b.found - a.found ||
-    b.inName - a.inName ||
-    b.inDescription - a.inDescription
-  );
+  return b.found - a.found || b.inName - a.inName || b.inDescription - a.inDescription;
 }
 
 function prepare(text: string): string {

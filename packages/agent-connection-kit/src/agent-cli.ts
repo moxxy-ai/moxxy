@@ -28,6 +28,8 @@ import {
   type BlockedAgentVersion,
   type BlockedAgentVersions,
 } from './agent-versions-blocked.js';
+import { wingetShowArgs, wholeProgramUpdate } from './whole-program-update.js';
+import { windowsFileKind } from './windows-file.js';
 
 /**
  * The agent CLIs Moxxy connects to, and how each one is found, checked,
@@ -324,8 +326,6 @@ export interface AgentCliTargetOptions {
   readonly realpath?: (file: string) => string;
 }
 
-const WINDOWS_NATIVE = new Set(['.exe', '.com']);
-const WINDOWS_SHIMS = new Set(['.cmd', '.bat', '.ps1']);
 const SHIM_TARGET = /"%(?:~dp0|dp0%)\\?([^"]+)"/g;
 
 /**
@@ -369,9 +369,9 @@ function nodeSearchFolders(from: string): string[] {
 export function agentCliTargetAt(desc: AgentCliDescriptor, found: string, opts: AgentCliTargetOptions = {}): ExecutableTarget {
   const platform = opts.platform ?? process.platform;
   if (platform !== 'win32') return { kind: 'direct', command: found };
-  const extension = path.win32.extname(found).toLowerCase();
-  if (WINDOWS_NATIVE.has(extension)) return { kind: 'direct', command: found };
-  if (!WINDOWS_SHIMS.has(extension)) throw new Error(`Cannot run ${desc.name} from ${found}; install it again or point at ${desc.command}.exe.`);
+  const file = windowsFileKind(found);
+  if (file === 'program') return { kind: 'direct', command: found };
+  if (file === 'other') throw new Error(`Cannot run ${desc.name} from ${found}; install it again or point at ${desc.command}.exe.`);
   const dir = windowsShimRoot(desc, found, opts.read ?? ((file) => readFileSync(file, 'utf8')));
   const at = (relative: string): string => path.win32.join(dir, ...relative.split('/'));
   const exists = opts.exists ?? existsSync;
@@ -464,7 +464,7 @@ export function agentVersionSource(
     return {
       key: `winget:${id}`,
       fetch: async () => {
-        const output = await run('winget', wingetArgs('show', id)).catch(() => '');
+        const output = await run('winget', wingetShowArgs(id)).catch(() => '');
         // The labels follow the system's language; only the version line is a label and a bare version.
         return /^[^:\r\n]+:\s*v?(\d+(?:\.\d+)+)\s*$/m.exec(output)?.[1] ?? null;
       },
@@ -494,10 +494,6 @@ export function agentVersionSource(
       return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : null;
     },
   };
-}
-
-function wingetArgs(command: 'show' | 'upgrade', id: string): ReadonlyArray<string> {
-  return [command, '--id', id, '--exact', '--disable-interactivity', '--accept-source-agreements'];
 }
 
 function chosenChannel(channel: NonNullable<AgentCliDescriptor['releaseChannel']>, home: string): string {
@@ -994,10 +990,11 @@ async function startUpdater(
   opts: AgentCliActionOptions,
   platform: NodeJS.Platform,
 ): Promise<{ readonly child: ChildProcess; readonly command: string } | { readonly refused: AgentCliActionResult }> {
-  if (source.winget && platform === 'win32') {
-    // winget owns this copy, and the agent's own update only prints this command.
-    const args = [...wingetArgs('upgrade', source.winget.id), '--silent', '--accept-package-agreements'];
-    return { child: spawn('winget', args, { stdio: UPDATER_STDIO, windowsHide: true }), command: ['winget', ...args].join(' ') };
+  const wholeProgram = wholeProgramUpdate(source, platform);
+  if (wholeProgram) {
+    // Under winget the agent's own update only prints this command; under Homebrew it would put a second copy elsewhere.
+    const child = spawn(wholeProgram.command, wholeProgram.args, { stdio: UPDATER_STDIO, detached: platform !== 'win32', windowsHide: true });
+    return { child, command: commandToType(wholeProgram, platform) };
   }
   if (plan.kind === 'run') {
     const command = [plan.command, ...plan.args].join(' ');
@@ -1012,12 +1009,6 @@ async function startUpdater(
       windowsHide: true,
     });
     return { child, command };
-  }
-  const brew = source.homebrew && platform !== 'win32' ? path.posix.join(source.homebrew.prefix, 'bin', 'brew') : null;
-  if (brew && source.homebrew && existsSync(brew)) {
-    // Homebrew owns this copy; the agent's own update would put a second one elsewhere.
-    const args = ['upgrade', ...(source.homebrew.cask ? ['--cask'] : []), source.homebrew.name];
-    return { child: spawn(brew, args, { stdio: UPDATER_STDIO, detached: true }), command: ['brew', ...args].join(' ') };
   }
   let target: ExecutableTarget;
   try {
