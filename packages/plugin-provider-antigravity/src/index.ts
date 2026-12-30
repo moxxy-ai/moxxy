@@ -101,6 +101,8 @@ export default definePlugin({
     onShutdown: async (ctx) => {
       await Promise.all([sessions().close(String(ctx.sessionId)), savedChatsRemoved()]);
     },
+    // A cleared conversation goes on with an agy that knows nothing of the old one.
+    onReset: (ctx) => sessions().close(String(ctx.sessionId)),
     onIdleCheck: (ctx) => sessions().inUse(String(ctx.sessionId)),
   },
 });

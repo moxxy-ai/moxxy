@@ -1100,6 +1100,82 @@ describe('stopping and failing', () => {
     expect(said(next)).toEqual(['ok']);
   });
 
+  it('ends the turn when Claude stops while it reads the record, and hands it to the Claude started for the next message', async () => {
+    let crashes = 1;
+    const { claude, session } = connect(async function* (turn) {
+      if (turn.text.includes('another connection') && crashes-- > 0) throw new Error('Claude Code exited with code 1');
+      yield assistantText('ok');
+    });
+    addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('Renamed it to orders.')] }));
+    await collectTurn(session, 'use port 5433');
+    session.providers.setActive('stand-in');
+    await collectTurn(session, 'rename the table to orders');
+    session.providers.setActive('claude-code');
+
+    const ended = await collectTurn(session, 'what did you rename?');
+    await collectTurn(session, 'and now?');
+
+    expect(ended).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('Claude Code exited with code 1') }));
+    expect(claude.queries).toHaveLength(2);
+    const [record, asked] = claude.last.received.map((m) => m.message.content);
+    expect(String(record)).toContain('### Turn 2\nPerson: rename the table to orders\nAgent: Renamed it to orders.');
+    expect(asked).toEqual([{ type: 'text', text: 'and now?' }]);
+  });
+
+  it('ends the turn when Claude stops while its goal is cleared', async () => {
+    const { session } = connect(async function* (turn) {
+      if (turn.text === '/goal clear') throw new Error('Claude Code exited with code 1');
+      yield turn.text === '/goal' ? assistantText('Goal active: the site is deployed', '<synthetic>') : assistantText('ok');
+    });
+    session.pluginHost.registerStatic(goalModePlugin);
+    session.modes.setActive('goal');
+    await collectTurn(session, 'the site is deployed');
+    session.modes.setActive('default');
+
+    const ended = await collectTurn(session, 'never mind');
+
+    expect(ended).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('Claude Code exited with code 1') }));
+  });
+
+  it('ends the turn on Stop while Claude is still to be started, starts none for it, and one for the next message', async () => {
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantText('ok');
+    });
+    await collectTurn(session, 'hello');
+    await pool.close(String(session.id));
+    const lookUp = vi.spyOn(claude, 'getSessionInfo').mockReturnValueOnce(new Promise(() => undefined));
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'hello again', { signal: controller.signal });
+    await expect.poll(() => lookUp.mock.calls.length).toBe(1);
+
+    controller.abort();
+
+    expect((await turn).map((e) => e.type)).toContain('abort');
+    expect(said(await collectTurn(session, 'and again'))).toEqual(['ok']);
+    expect(claude.queries).toHaveLength(2);
+    expect(claude.last.options.resume).toBe('claude-session-1');
+  });
+
+  it('does not start Claude once the turn was stopped while Moxxy looked its session up', async () => {
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantText('ok');
+    });
+    await collectTurn(session, 'hello');
+    await pool.close(String(session.id));
+    let found: (info: { sessionId: string }) => void = () => undefined;
+    const lookUp = vi.spyOn(claude, 'getSessionInfo').mockReturnValueOnce(new Promise((resolve) => (found = resolve)));
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'hello again', { signal: controller.signal });
+    await expect.poll(() => lookUp.mock.calls.length).toBe(1);
+    controller.abort();
+    await turn;
+
+    found({ sessionId: 'claude-session-1' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(claude.queries).toHaveLength(1);
+  });
+
   it('stops the turn when the person pressed Stop before Claude was sent anything', async () => {
     const controller = new AbortController();
     const scene: ClaudeScene = async function* () {

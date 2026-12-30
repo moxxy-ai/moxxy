@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v3';
-import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, autoApproveFromEvents, createDeferredPermissionResolver, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type Skill, type ToolDef } from '@moxxy/sdk';
+import { AGENT_CONNECTION_PLUGIN_ID, AUTO_APPROVE_PLUGIN_ID, AUTO_APPROVE_SUBTYPE, SAY_FIRST_NOTE, SELF_REFERENCE_NOTE, agentSessionFromEvents, autoApproveFromEvents, createDeferredPermissionResolver, definePlugin, defineTool, type MoxxyEvent, type PermissionResolver, type Skill, type ToolDef } from '@moxxy/sdk';
 import { buildSynthesizeSkillPlugin, collectTurn, newTurnId, type Session } from '@moxxy/core';
 import { FakeProvider, addFakeProvider, createFakeSession, textReply } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
@@ -246,6 +246,91 @@ describe('a turn on the OpenCode agent connection', () => {
     expect(note?.text).toContain('### Turn 1\nPerson: use port 5433\nAgent: port 5433 it is');
     expect(prompt?.text).toBe('which port?');
     expect(second?.prompt).toEqual([{ type: 'text', text: 'thanks' }]);
+  });
+
+  describe('a message OpenCode did not take', () => {
+    const failure = { error: { code: -32603, message: 'the model could not be reached' } } as const;
+    type Sent = { prompt: Array<{ text: string }> };
+    const texts = (sent: Record<string, unknown> | undefined) => ((sent as Sent | undefined)?.prompt ?? []).map((block) => block.text);
+
+    it('leaves the conversation so far for the next one', async () => {
+      const { opencode, session, provider } = connect(async (turn) => (turn.text.endsWith('which port?') ? failure : turn.say('ok')));
+      addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('port 5433 it is')] }));
+      session.providers.setActive('stand-in');
+      await collectTurn(session, 'use port 5433');
+      session.providers.setActive(provider.name);
+
+      await collectTurn(session, 'which port?');
+      await collectTurn(session, 'and now?');
+      await collectTurn(session, 'thanks');
+
+      const [, taken, after] = opencode.last.sent('session/prompt').map(texts);
+      expect(taken?.[0]).toContain('### Turn 1\nPerson: use port 5433\nAgent: port 5433 it is');
+      expect(taken?.at(-1)).toBe('and now?');
+      expect(taken).toHaveLength(2);
+      expect(after).toEqual(['thanks']);
+    });
+
+    it('leaves what another connection did for the next one', async () => {
+      const { opencode, session, provider } = connect(async (turn) => (turn.text.endsWith('add an index') ? failure : turn.say('ok')));
+      addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('Renamed it to orders.')] }));
+      await collectTurn(session, 'use port 5433');
+      session.providers.setActive('stand-in');
+      await collectTurn(session, 'rename the table to orders');
+      session.providers.setActive(provider.name);
+
+      await collectTurn(session, 'add an index');
+      await collectTurn(session, 'what was renamed?');
+
+      const [, , back] = opencode.last.sent('session/prompt').map(texts);
+      expect(back?.[0]).toContain('### Turn 2\nPerson: rename the table to orders');
+    });
+
+    it('leaves the reason of a refusal for the next one', async () => {
+      const { opencode, session } = connect(async (turn) => {
+        if (turn.text === 'push it') await turn.tool('bash', 'execute', { command: 'git push --force' }, '', { ask: true });
+        else if (turn.text.endsWith('go on') || !turn.text.endsWith('?')) return failure;
+        else turn.say('ok');
+      });
+      session.setPermissionResolver(personSays('no force pushes'));
+      await collectTurn(session, 'push it');
+
+      await collectTurn(session, 'go on');
+      await collectTurn(session, 'and now?');
+
+      expect(texts(opencode.last.sent('session/prompt').at(-1))).toEqual([expect.stringContaining('no force pushes'), 'and now?']);
+    });
+
+    it("leaves Moxxy's rules for the next one, on an agent that gets them with its first message", async () => {
+      const { opencode, session } = connect(async (turn) => (turn.text.endsWith('fix the test') ? failure : turn.say('ok')), {}, undefined, { ...OPENCODE_AGENT, rulesWithFirstMessage: true });
+
+      await collectTurn(session, 'fix the test');
+      await collectTurn(session, 'try again');
+      await collectTurn(session, 'thanks');
+
+      const [, taken, after] = opencode.last.sent('session/prompt').map(texts);
+      expect(taken?.[0]).toContain(SAY_FIRST_NOTE);
+      expect(taken?.at(-1)).toBe('try again');
+      expect(after).toEqual(['thanks']);
+    });
+
+    it('leaves the conversation for a new OpenCode when the first one was stopped before its first word', async () => {
+      const controller = new AbortController();
+      const { opencode, session, pool } = connect(async (turn) => {
+        if (turn.text === 'use port 5433') {
+          controller.abort();
+          await new Promise(() => undefined);
+        }
+        turn.say('ok');
+      });
+      await collectTurn(session, 'use port 5433', { signal: controller.signal });
+      await pool.close(String(session.id));
+
+      await collectTurn(session, 'which port?');
+
+      expect(opencode.last.sent('session/load')).toHaveLength(1);
+      expect(texts(opencode.last.sent('session/prompt')[0])[0]).toContain('Person: use port 5433');
+    });
   });
 
   describe("an agent that keeps an MCP server's instructions out of its prompt", () => {
@@ -1160,6 +1245,59 @@ describe('auto-approve shows how OpenCode really runs', () => {
     expect(said(next)).toEqual(['MARMOT-55']);
   });
 
+  it('remembers the session OpenCode really runs when the asking OpenCode no longer has the old one', async () => {
+    const { session, opencode, pool } = connect(async (turn) => turn.say('ok'), { rules: { build: OPENCODE_DEFAULT_RULES } });
+    await collectTurn(session, 'use port 5433');
+    await session.setAutoApprove(false);
+    opencode.whileStarting = async () => opencode.saved.clear();
+
+    await collectTurn(session, 'which port?');
+    opencode.whileStarting = undefined;
+    const running = opencode.last.sessions.keys().next().value;
+    await pool.close(String(session.id));
+    await collectTurn(session, 'and now?');
+
+    expect(running).toBe('ses_2');
+    expect(agentSessionFromEvents(session.log.ofType('plugin_event'), 'opencode')).toBe('ses_2');
+    expect(opencode.last.sent('session/load')[0]).toMatchObject({ sessionId: 'ses_2' });
+  });
+
+  it('ends the turn on Stop while OpenCode starts again to ask, and goes on with the session on the next message', async () => {
+    const { session, opencode } = connect(async (turn) => turn.say('ok'), { rules: { build: OPENCODE_DEFAULT_RULES } });
+    await collectTurn(session, 'hello');
+    await session.setAutoApprove(false);
+    opencode.stuckOn = 'initialize';
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'hello again', { signal: controller.signal });
+    await expect.poll(() => opencode.servers[1]?.requests.length).toBe(1);
+
+    controller.abort();
+
+    expect((await turn).map((e) => e.type)).toContain('abort');
+    await expect.poll(() => opencode.servers[1]?.closed).toBe(true);
+    opencode.stuckOn = undefined;
+    expect(said(await collectTurn(session, 'and again'))).toEqual(['ok']);
+    expect(opencode.servers.flatMap((server) => server.sent('session/new'))).toHaveLength(1);
+  });
+
+  it('ends the turn on Stop while the asking OpenCode still loads the session, and loads it for the next message', async () => {
+    const { session, opencode } = connect(async (turn) => turn.say('ok'), { rules: { build: OPENCODE_DEFAULT_RULES } });
+    await collectTurn(session, 'hello');
+    await session.setAutoApprove(false);
+    opencode.stuckOn = 'session/load';
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'hello again', { signal: controller.signal });
+    await expect.poll(() => opencode.last.sent('session/load').length).toBe(1);
+
+    controller.abort();
+
+    expect((await turn).map((e) => e.type)).toContain('abort');
+    opencode.stuckOn = undefined;
+    expect(said(await collectTurn(session, 'and again'))).toEqual(['ok']);
+    expect(opencode.servers.flatMap((server) => server.sent('session/new'))).toHaveLength(1);
+    expect(opencode.servers.slice(0, -1).every((server) => server.closed)).toBe(true);
+  });
+
   it('has OpenCode ask before everything while auto-approve is off when it cannot say how it runs', async () => {
     const asked: string[] = [];
     const { session, opencode } = connect(
@@ -1487,6 +1625,22 @@ describe('OpenCode ending as it starts', () => {
 });
 
 describe('stopping and failing', () => {
+  it('ends the turn on Stop while OpenCode still starts, leaves none behind, and starts one for the next message', async () => {
+    const { opencode, session } = connect(async (turn) => turn.say('ok'));
+    opencode.stuckOn = 'initialize';
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'hello', { signal: controller.signal });
+    await expect.poll(() => opencode.servers[0]?.requests.length).toBe(1);
+
+    controller.abort();
+
+    expect((await turn).map((e) => e.type)).toContain('abort');
+    await expect.poll(() => opencode.servers[0]?.closed).toBe(true);
+    opencode.stuckOn = undefined;
+    expect(said(await collectTurn(session, 'hello again'))).toEqual(['ok']);
+    expect(opencode.servers).toHaveLength(2);
+  });
+
   it('cancels the OpenCode prompt on Stop, and the next message works as usual', async () => {
     const controller = new AbortController();
     const { opencode, session } = connect(async (turn) => {

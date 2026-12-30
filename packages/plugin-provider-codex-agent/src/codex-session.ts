@@ -309,8 +309,13 @@ export class CodexAgentSession implements LiveSession {
   private pendingNotes: string[] = [];
   /** The question Codex asked while it works, open until answered, closed, or its turn ends. */
   private asked: AskedQuestion | undefined;
-  /** The thread is new while the conversation may already have run: its first message carries the conversation so far. */
+  /** The thread is new while the conversation may already have run: the first message Codex takes carries the conversation so far. */
   private newThread: NewSessionReason | undefined;
+  /** What Codex does not have of the conversation, for its next message. */
+  private handover: string | undefined;
+  /** The Moxxy turn running now, and the last one whose message Codex took. */
+  private moxxyTurn: string | undefined;
+  private taken: string | undefined;
   private goal: CodexGoal | undefined;
   /**
    * How Codex asks while auto-approve is off: ASKING on a Codex set up to run
@@ -361,17 +366,23 @@ export class CodexAgentSession implements LiveSession {
   private limit: AgentAccountLimit | undefined;
   private stderr = '';
 
-  static async start(settings: CodexSessionSettings): Promise<CodexAgentSession> {
+  /** Start Codex for a conversation. `signal` ends the start, and the Codex it began, however far it got. */
+  static async start(settings: CodexSessionSettings, signal?: AbortSignal): Promise<CodexAgentSession> {
     const mcp = await startMoxxyMcpServer({ name: MOXXY_MCP_SERVER });
     let session: CodexAgentSession | undefined;
+    const end = () => void session?.close();
+    signal?.addEventListener('abort', end, { once: true });
     try {
       session = new CodexAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd }));
+      signal?.throwIfAborted();
       await session.open();
       return session;
     } catch (err) {
       if (session) await session.close();
       else await mcp.close();
       throw err;
+    } finally {
+      signal?.removeEventListener('abort', end);
     }
   }
 
@@ -511,9 +522,8 @@ export class CodexAgentSession implements LiveSession {
       }
       await this.apply(this.wanted(req, mode, autoApprove));
       // A new session of the agent's own gets the whole conversation; one it goes on in, the turns it was away for.
-      const note = this.newThread ? earlierConversationNote(this.newThread, req.earlierConversation?.()) : req.missedTurns?.();
-      this.newThread = undefined;
-      if (note) this.pendingNotes.unshift(note);
+      this.handover = this.newThread ? earlierConversationNote(this.newThread, req.earlierConversation?.()) : req.missedTurns?.(this.taken);
+      this.moxxyTurn = req.turnId;
       await this.begin(mode, req);
       yield* this.read(req, mode, new TurnTranslator(this.settings.cwd, (path) => readImageFile(path, this.settings.cwd)));
     } catch (err) {
@@ -732,11 +742,27 @@ export class CodexAgentSession implements LiveSession {
   }
 
   private async startTurn(input: ReadonlyArray<CodexUserInput>): Promise<void> {
-    const notes = this.pendingNotes.map((text): CodexUserInput => ({ type: 'text', text, text_elements: [] }));
-    this.pendingNotes = [];
-    const started = await this.client.request<{ turn: CodexTurn }>('turn/start', { threadId: this.threadId, input: [...notes, ...input] });
+    const started = await this.withNotes((notes) =>
+      this.client.request<{ turn: CodexTurn }>('turn/start', { threadId: this.threadId, input: [...notes, ...input] }),
+    );
     this.myTurns.add(started.turn.id);
     this.activeTurn = started.turn.id;
+  }
+
+  /** Send Codex what waits for its next message. Until it takes that, it goes with what it is sent after. */
+  private async withNotes<R>(send: (notes: CodexUserInput[]) => Promise<R>): Promise<R> {
+    const reasons = [...this.pendingNotes];
+    const answer = await send([...(this.handover ? [this.handover] : []), ...reasons].map((text) => ({ type: 'text', text, text_elements: [] })));
+    this.tookMessage();
+    this.pendingNotes = this.pendingNotes.slice(reasons.length);
+    return answer;
+  }
+
+  /** Codex has this turn's message, and with it the conversation up to here. */
+  private tookMessage(): void {
+    this.newThread = undefined;
+    this.handover = undefined;
+    this.taken = this.moxxyTurn;
   }
 
   private async clearGoal(): Promise<void> {
@@ -808,9 +834,11 @@ export class CodexAgentSession implements LiveSession {
         this.myTurns.add(turn.id);
         this.activeTurn = turn.id;
         yield { type: 'activity', phase: 'connecting' };
+        const waits = this.handover !== undefined || this.pendingNotes.length > 0;
+        if (!waits) this.tookMessage();
         if (req.signal.aborted) void this.interrupt();
         // A goal turn Codex started by itself takes what waited for its next message.
-        else if (this.pendingNotes.length > 0) await this.steerPending(turn.id);
+        else if (waits) await this.steerPending(turn.id);
         continue;
       }
       if (item.method === 'turn/completed') {
@@ -1012,14 +1040,7 @@ export class CodexAgentSession implements LiveSession {
   }
 
   private async steerPending(turnId: string): Promise<void> {
-    const notes = this.pendingNotes;
-    this.pendingNotes = [];
-    const input = notes.map((text): CodexUserInput => ({ type: 'text', text, text_elements: [] }));
-    const steered = await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input }).then(
-      () => true,
-      () => false,
-    );
-    if (!steered) this.pendingNotes.unshift(...notes);
+    await this.withNotes((input) => this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input })).catch(() => undefined);
   }
 
   private async interrupt(): Promise<void> {

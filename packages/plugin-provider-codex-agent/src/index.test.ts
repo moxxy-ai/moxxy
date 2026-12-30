@@ -1,7 +1,7 @@
 /** The plugin entry: the conversation's Codex ends when the conversation does. */
 import { describe, expect, it, vi } from 'vitest';
 import { collectTurn } from '@moxxy/core';
-import { assertDefined } from '@moxxy/sdk';
+import { assertDefined, definePlugin } from '@moxxy/sdk';
 import { createFakeSession } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
 import { CodexAgentProvider, codexSessions, codexAgentPlugin } from './index.js';
@@ -33,6 +33,21 @@ describe('the Codex plugin', () => {
 
     expect(codex.last.closed).toBe(true);
     expect(codexSessions().size).toBe(0);
+    await session.close();
+  });
+
+  it('starts Codex afresh once the conversation is cleared, with nothing of the old one', async () => {
+    const codex = new FakeCodex(async (turn) => turn.say('ok'));
+    const provider = new CodexAgentProvider({ startAppServer: codex.start });
+    const session = createFakeSession({ provider, plugins: [defaultModePlugin, definePlugin({ name: 'codex-hooks', hooks: codexAgentPlugin.hooks ?? {} })] });
+    await collectTurn(session, 'use port 5433');
+
+    await session.reset();
+    await collectTurn(session, 'which port?');
+
+    expect(codex.servers.map((server) => server.closed)).toEqual([true, false]);
+    expect(codex.last.sent('thread/resume')).toEqual([]);
+    expect(codex.last.sent('turn/start')[0]?.input).toEqual([{ type: 'text', text: 'which port?', text_elements: [] }]);
     await session.close();
   });
 

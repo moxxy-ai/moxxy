@@ -228,3 +228,111 @@ describe('the live agent sessions', () => {
     expect(started).toHaveLength(3);
   });
 });
+
+describe('an agent stopped while it starts', () => {
+  /** A pool whose agents start when the test says so. */
+  function slowPool(limit = 1) {
+    const starts: Array<{ readonly agent: LiveAgent; readonly signal: AbortSignal; ready(): void; fail(reason: string): void }> = [];
+    const sessions = new AgentSessionPool<LiveAgent>({
+      limit,
+      create: (conversation, signal) =>
+        new Promise((resolve, reject) => {
+          const agent = new LiveAgent(conversation);
+          starts.push({ agent, signal, ready: () => resolve(agent), fail: (reason) => reject(new Error(reason)) });
+        }),
+    });
+    return { sessions, starts };
+  }
+
+  it('ends the turn at once on Stop, tells the start to end, and closes the agent that still arrives', async () => {
+    const { sessions, starts } = slowPool();
+    const stop = new AbortController();
+    const turn = sessions.acquire('conv-a', { signal: stop.signal });
+    await expect.poll(() => starts.length).toBe(1);
+
+    stop.abort();
+
+    await expect(turn).rejects.toMatchObject({ name: 'AbortError' });
+    expect(starts[0]?.signal.aborted).toBe(true);
+    expect(sessions.size).toBe(0);
+    starts[0]?.ready();
+    await expect.poll(() => starts[0]?.agent.closed).toBe(true);
+  });
+
+  it('gives the freed place to the next turn, whose agent is a new one', async () => {
+    const { sessions, starts } = slowPool();
+    const stop = new AbortController();
+    const stopped = sessions.acquire('conv-a', { signal: stop.signal });
+    await expect.poll(() => starts.length).toBe(1);
+    stop.abort();
+    await expect(stopped).rejects.toThrow();
+
+    const next = sessions.acquire('conv-a');
+    await expect.poll(() => starts.length).toBe(2);
+    starts[1]?.ready();
+    starts[0]?.ready();
+
+    expect((await next).session).toBe(starts[1]?.agent);
+    await expect.poll(() => starts[0]?.agent.closed).toBe(true);
+    expect(starts[1]?.agent.closed).toBe(false);
+    expect(sessions.running('conv-a')).toBe(starts[1]?.agent);
+  });
+
+  it.each([
+    ['the conversation is cleared', (sessions: AgentSessionPool<LiveAgent>) => sessions.close('conv-a')],
+    ['the person signs out', (sessions: AgentSessionPool<LiveAgent>) => sessions.endAll()],
+    ['Moxxy shuts down', (sessions: AgentSessionPool<LiveAgent>) => sessions.closeAll()],
+  ])('leaves no agent running when %s meanwhile', async (_what, end) => {
+    const { sessions, starts } = slowPool();
+    const turn = sessions.acquire('conv-a');
+    turn.catch(() => undefined);
+    await expect.poll(() => starts.length).toBe(1);
+
+    const ended = end(sessions);
+    expect(starts[0]?.signal.aborted).toBe(true);
+    starts[0]?.ready();
+    await ended;
+
+    expect(starts[0]?.agent.closed).toBe(true);
+    await expect(turn).rejects.toThrow('was stopped while it started');
+    expect(sessions.running('conv-a')).toBeUndefined();
+  });
+
+  it('says the same when the start fails because it was told to end', async () => {
+    const { sessions, starts } = slowPool();
+    const turn = sessions.acquire('conv-a');
+    turn.catch(() => undefined);
+    await expect.poll(() => starts.length).toBe(1);
+    starts[0]?.signal.addEventListener('abort', () => starts[0]?.fail('the process ended'));
+
+    await sessions.close('conv-a');
+
+    await expect(turn).rejects.toThrow('was stopped while it started');
+  });
+
+  it('does not touch an agent that already runs: Stop there is the turn\'s own', async () => {
+    const { sessions, starts } = slowPool();
+    const stop = new AbortController();
+    const turn = sessions.acquire('conv-a', { signal: stop.signal });
+    await expect.poll(() => starts.length).toBe(1);
+    starts[0]?.ready();
+    const lease = await turn;
+
+    stop.abort();
+    lease.release();
+
+    expect(starts[0]?.agent.closed).toBe(false);
+    expect((await sessions.acquire('conv-a')).session).toBe(lease.session);
+  });
+
+  it('still says why an agent could not start', async () => {
+    const { sessions, starts } = slowPool();
+    const turn = sessions.acquire('conv-a');
+    await expect.poll(() => starts.length).toBe(1);
+
+    starts[0]?.fail('claude is not signed in');
+
+    await expect(turn).rejects.toThrow('claude is not signed in');
+    expect(sessions.size).toBe(0);
+  });
+});

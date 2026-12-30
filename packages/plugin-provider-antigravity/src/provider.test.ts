@@ -46,6 +46,18 @@ it('keeps its chat while agy runs, since agy does not list its background jobs',
   expect(onIdleCheck({ sessionId: 'conv-a' } as never)).toBeUndefined();
 });
 
+it('ends the agy of a conversation that is cleared, so the next message starts a new chat', async () => {
+  const { acpSessions } = await import('@moxxy/plugin-provider-acp');
+  let closed = false;
+  const lease = await acpSessions('antigravity').acquire('conv-cleared', { create: async () => ({ close: async () => void (closed = true) }) as never });
+  lease.release();
+
+  await plugin.hooks?.onReset?.({ sessionId: 'conv-cleared' } as never);
+
+  expect(closed).toBe(true);
+  expect(acpSessions('antigravity').running('conv-cleared')).toBeUndefined();
+});
+
 it('requires per-session approval of native writes and commands and never opts into extra credits', async () => {
   const { agentArguments } = await import('./connection.js');
   const args = agentArguments();

@@ -564,6 +564,8 @@ export interface ProviderDef {
 export interface AgentStepRequest {
   /** The Moxxy conversation, so an adapter keeps one live agent per conversation. */
   readonly sessionId: string;
+  /** The Moxxy turn this step belongs to; a turn may take several steps. */
+  readonly turnId?: string;
   /** The model the person picked, exactly as the agent names it. */
   readonly model: string;
   /** The person's message for this turn (or the loop's follow-up), with its images and documents. */
@@ -591,12 +593,14 @@ export interface AgentStepRequest {
    */
   readonly earlierConversation?: () => string | undefined;
   /**
-   * The turns that ran on another connection since this agent's own last turn
-   * of the conversation, from Moxxy's record, for an agent that goes on in its
-   * own session: it was away for them. `undefined` when it missed none or
-   * never ran here. Built only when called.
+   * The turns that ran on another connection since the last one this agent
+   * took, from Moxxy's record, for an agent that goes on in its own session: it
+   * was away for them. `taken` is the turn (`turnId`) whose message it took
+   * last, when it still runs since; without it Moxxy goes by what the agent
+   * answered. `undefined` when it missed none or never ran here. Built only
+   * when called.
    */
-  readonly missedTurns?: () => string | undefined;
+  readonly missedTurns?: (taken?: string) => string | undefined;
   /** The conversation's auto-approve, one state with the agent's approval policy. */
   readonly autoApprove: boolean;
   /**

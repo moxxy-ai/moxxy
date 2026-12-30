@@ -15,7 +15,7 @@ import {
 import { renderEarlierConversation, renderMissedTurns } from '../conversation-history.js';
 import { computeElisionState } from '../elision-state.js';
 import type { MoxxyEvent, UserPromptEvent } from '../events.js';
-import { asToolCallId } from '../ids.js';
+import { asToolCallId, asTurnId } from '../ids.js';
 import type { ModeContext } from '../mode.js';
 import type { PermissionRule } from '../permission.js';
 import type {
@@ -313,6 +313,7 @@ async function runRound(
     ctx.reportActivity?.({ phase: 'connecting' });
     const stream = agentStep({
       sessionId: String(ctx.sessionId),
+      turnId: String(ctx.turnId),
       model: ctx.model,
       prompt,
       cwd: ctx.cwd,
@@ -322,7 +323,7 @@ async function runRound(
       skills: ctx.skills.list(),
       ...(resumeSessionId ? { resumeSessionId } : {}),
       earlierConversation: () => renderEarlierConversation(ctx.log, ctx.turnId),
-      missedTurns: () => renderMissedTurns(ctx.log, ctx.provider.name, ctx.turnId),
+      missedTurns: (taken) => renderMissedTurns(ctx.log, ctx.provider.name, ctx.turnId, taken ? { taken: asTurnId(taken) } : {}),
       autoApprove,
       autoApproveRecorded: autoApproveRecorded(ctx.log.ofType('plugin_event')),
       autoApproveFromAgent: autoApproveFromAgent(ctx.log.ofType('plugin_event')),

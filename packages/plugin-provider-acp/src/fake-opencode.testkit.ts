@@ -218,6 +218,8 @@ export class FakeOpenCode {
   promptCount = 0;
   /** How many of the next `session/load` calls fail, as an OpenCode briefly unable to read its sessions. */
   loadFailures = 0;
+  /** The request OpenCode never answers, as one stuck on it. */
+  stuckOn: string | undefined;
   /** Which starts, counted from 1, end before OpenCode answers anything: its own server could not open the database. */
   readonly startsThatEnd = new Set<number>();
   /** What happens elsewhere while the next OpenCode starts. */
@@ -510,6 +512,7 @@ export class FakeOpenCodeServer {
       }
       return;
     }
+    if (message.method === this.opencode.stuckOn) return;
     try {
       this.write({ id: message.id, result: await this.handle(message.method, params) });
     } catch (err) {

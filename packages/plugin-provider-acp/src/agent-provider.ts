@@ -241,7 +241,7 @@ export class AcpAgentProvider implements LLMProvider {
       onActivity: (events: ReadonlyArray<AgentStepEvent>) => this.sessions().activity({ sessionId: req.sessionId, events }),
     };
     const sessions = this.sessions();
-    const create = () => AcpAgentSession.start(settings);
+    const create = (_conversation: string, signal: AbortSignal) => AcpAgentSession.start(settings, signal);
     const lease = await sessions.acquire(req.sessionId, { signal: req.signal, create });
     if (lease.session.isAlive && lease.session.fits(settings)) return lease;
     await lease.discard();

@@ -995,6 +995,22 @@ describe('runner end-to-end', () => {
     });
   });
 
+  it('session.reset from a client lets the plugins end what belongs to the old conversation', async () => {
+    const session = buildSession(new FakeProvider({ script: [textReply('first answer')] }));
+    const heard: number[] = [];
+    session.pluginHost.registerStatic(definePlugin({ name: 'hears-reset', hooks: { onReset: () => void heard.push(session.log.length) } }));
+    const socketPath = tmpSocket();
+    servers.push(await startRunnerServer(session, { socketPath }));
+    const driver = await attach(socketPath, 'driver');
+    for await (const _event of driver.runTurn('say hi')) void _event;
+
+    await driver.reset();
+
+    expect(heard).toEqual([expect.any(Number)]);
+    expect(heard[0]).toBeGreaterThan(0);
+    expect(session.log.length).toBe(0);
+  });
+
   it('session.reset clears the runner, every mirror, and the persisted JSONL', async () => {
     // Regression for A10: /new on an attached client used to clear only the
     // local mirror — the runner kept the full context (resurrecting it on the

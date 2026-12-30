@@ -102,6 +102,10 @@ export class HookDispatcherImpl implements HookDispatcher {
     for (const e of this.entries) await this.safe(e, 'onTurnEnd', () => e.hooks.onTurnEnd?.(ctx));
   }
 
+  async dispatchReset(ctx: AppContext): Promise<void> {
+    for (const e of this.entries) await this.safe(e, 'onReset', () => e.hooks.onReset?.(ctx));
+  }
+
   async dispatchShutdown(ctx: AppContext): Promise<void> {
     for (const e of this.entries) await this.safe(e, 'onShutdown', () => e.hooks.onShutdown?.(ctx));
   }

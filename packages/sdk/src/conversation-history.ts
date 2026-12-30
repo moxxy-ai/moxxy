@@ -1,6 +1,8 @@
+import { isPlanHandedOverEvent, recordedAgentSession, SUBAGENTS_PLUGIN_ID } from './agent-step.js';
 import type { MoxxyEvent } from './events.js';
 import type { TurnId } from './ids.js';
 import type { EventLogReader } from './log.js';
+import { QUESTION_ASKED, QUESTION_PLUGIN_ID } from './question.js';
 
 /**
  * The conversation as Moxxy keeps it, turn by turn, read straight from the log
@@ -11,12 +13,16 @@ export interface ConversationTurn {
   /** 1-based, in the order the turns ran; stable, since earlier turns never change. */
   readonly number: number;
   readonly turnId: TurnId;
+  /** The agent took the turn up by itself: nobody said anything, and it was sent nothing. */
+  readonly byAgent: boolean;
   /** What the person (or a trigger acting for them) said. */
   readonly said: ReadonlyArray<string>;
   /** Names of what came with it: files, images, documents. */
   readonly attached: ReadonlyArray<string>;
   /** The agent's messages, in order. */
   readonly replies: ReadonlyArray<string>;
+  /** Plans handed over in it, as the plan card shows them. */
+  readonly plans: ReadonlyArray<string>;
   /** Tools the agent ran, each as its name and the gist of its input. */
   readonly tools: ReadonlyArray<string>;
   /** Everything above as one text, with full tool inputs, for searching. */
@@ -36,6 +42,8 @@ const INDEX_LINE_CHARS = 160;
 const FIRST_TURNS_KEPT = 5;
 const SAID_CHARS = 4_000;
 const REPLIES_CHARS = 6_000;
+/** A plan is what the next turn works from, so far more of it stays word for word than of a reply. */
+const PLAN_CHARS = 24_000;
 const TOOLS_LISTED = 12;
 const TOOL_GIST_CHARS = 80;
 const TOOL_INPUT_SEARCH_CHARS = 2_000;
@@ -67,26 +75,57 @@ export function renderEarlierConversation(
 }
 
 /**
- * What an agent coming back to the conversation gets of the turns that ran on
- * another connection (another agent, a model API) since its own last turn, in
- * the same form. `undefined` when it never ran here (a new session of its own
- * gets the whole conversation instead) or missed nothing.
+ * What an agent coming back to the conversation gets of the turns it does not
+ * have: those that ran on another connection (another agent, a model API)
+ * since the last turn it took, in the same form. The whole conversation when
+ * it took none in its present session. `undefined` when it never ran here (a
+ * new session of its own gets the whole conversation instead) or missed
+ * nothing. A running agent says itself what it took (`taken`); of one started
+ * again only the log tells, by what it answered.
  */
 export function renderMissedTurns(
   log: EventLogReader,
   provider: string,
   currentTurnId: TurnId,
-  budgetChars: number = EARLIER_CONVERSATION_CHARS,
+  opts: { readonly taken?: TurnId; readonly budgetChars?: number } = {},
 ): string | undefined {
-  const ranHere = log.ofType('provider_request').filter((event) => event.provider === provider && event.turnId !== currentTurnId);
-  const lastRan = ranHere[ranHere.length - 1];
-  if (!lastRan) return undefined;
-  const since = new Set(log.slice(lastRan.seq + 1).map((event) => event.turnId));
-  const turns = conversationTurns(log).filter((turn) => turn.turnId !== currentTurnId && turn.turnId !== lastRan.turnId && since.has(turn.turnId));
-  return renderTurns(turns, MISSED_HEADER, budgetChars);
+  const { ran, answered } = turnsOfAgent(log, provider);
+  if (![...ran].some((turnId) => turnId !== currentTurnId)) return undefined;
+  const turns = conversationTurns(log);
+  // Nothing is sent in a turn the agent takes up by itself, so answering one does not show it was told of the others.
+  const told = turns.findLastIndex((turn) => turn.turnId === opts.taken || (answered.has(turn.turnId) && !turn.byAgent));
+  const missed = turns.slice(told + 1).filter((turn) => turn.turnId !== currentTurnId && (told < 0 || !answered.has(turn.turnId)));
+  if (told >= 0 && missed.every((turn) => ran.has(turn.turnId))) return undefined;
+  const unanswered = (turn: ConversationTurn) => (ran.has(turn.turnId) ? CAME_TO_YOU : NO_ANSWER);
+  return renderTurns(missed, told < 0 ? EARLIER_HEADER : MISSED_HEADER, opts.budgetChars ?? EARLIER_CONVERSATION_CHARS, unanswered);
 }
 
-function renderTurns(turns: ReadonlyArray<ConversationTurn>, header: string, budgetChars: number): string | undefined {
+/** The turns this provider's agent ran, and those it answered in its present session. */
+function turnsOfAgent(log: EventLogReader, provider: string): { ran: ReadonlySet<TurnId>; answered: ReadonlySet<TurnId> } {
+  const ran = new Set<TurnId>();
+  const answered = new Set<TurnId>();
+  for (const event of log.slice()) {
+    if (event.type === 'provider_request' && event.provider === provider) ran.add(event.turnId);
+    else if (recordedAgentSession(event, provider) !== undefined) answered.clear();
+    else if (ran.has(event.turnId) && comesFromAgent(event)) answered.add(event.turnId);
+  }
+  return { ran, answered };
+}
+
+/** Whether the event shows the agent at work on what it was sent: its words, a tool, a helper, a question, its plan, or tokens its model wrote. */
+function comesFromAgent(event: MoxxyEvent): boolean {
+  if (event.source === 'model') return true;
+  if (event.type === 'provider_response') return (event.outputTokens ?? 0) > 0;
+  if (event.type !== 'plugin_event') return false;
+  return isPlanHandedOverEvent(event) || event.pluginId === SUBAGENTS_PLUGIN_ID || (event.pluginId === QUESTION_PLUGIN_ID && event.subtype === QUESTION_ASKED);
+}
+
+function renderTurns(
+  turns: ReadonlyArray<ConversationTurn>,
+  header: string,
+  budgetChars: number,
+  unanswered: (turn: ConversationTurn) => string = () => NO_ANSWER,
+): string | undefined {
   if (turns.length === 0) return undefined;
   const indexBudget = Math.floor(budgetChars * INDEX_SHARE);
   const recentBudget = budgetChars - indexBudget;
@@ -97,7 +136,7 @@ function renderTurns(turns: ReadonlyArray<ConversationTurn>, header: string, bud
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     const turn = turns[i];
     if (!turn) continue;
-    const block = renderTurn(turn);
+    const block = renderTurn(turn, unanswered(turn));
     if (used + block.length > recentBudget) {
       if (recent.length === 0) {
         recent.push(`${block.slice(0, recentBudget)}\n… (the rest of this turn: recall({ turn: ${turn.number} }))`);
@@ -169,20 +208,34 @@ const MISSED_HEADER =
   'While you were away, the person went on with this conversation on another connection, so these turns since your ' +
   `last one ran without you. They come from Moxxy's own record of it. ${HISTORY_RULES}`;
 
+/** What stands for the reply of a turn with none, so its request is not read as one already seen to. */
+const NO_ANSWER = '(no answer: the turn ended first)';
+const CAME_TO_YOU = '(this one came to you, and the turn ended before you answered)';
+
 function toTurn(number: number, turnId: TurnId, events: ReadonlyArray<MoxxyEvent>): ConversationTurn {
   const said: string[] = [];
   const attached: string[] = [];
   const replies: string[] = [];
+  const plans: string[] = [];
   const tools: string[] = [];
   const search: string[] = [];
+  let byAgent = false;
+  let planNext = false;
   for (const event of events) {
     if (event.type === 'user_prompt' && event.source === 'user') {
       const trigger = !event.origin ? '' : event.origin.kind === 'agent' ? '(the agent continued by itself) ' : `(started by a ${event.origin.kind}) `;
+      byAgent ||= event.origin?.kind === 'agent';
       said.push(`${trigger}${event.text}`);
       search.push(event.text);
       for (const attachment of event.attachments ?? []) attached.push(attachment.name ?? attachment.kind);
     } else if (event.type === 'assistant_message' && event.source === 'model' && event.content.trim()) {
       replies.push(event.content);
+      search.push(event.content);
+    } else if (isPlanHandedOverEvent(event)) {
+      planNext = true;
+    } else if (planNext && event.type === 'assistant_message') {
+      planNext = false;
+      plans.push(event.content);
       search.push(event.content);
     } else if (event.type === 'tool_call_requested') {
       tools.push(toolGist(event.name, event.input));
@@ -190,10 +243,10 @@ function toTurn(number: number, turnId: TurnId, events: ReadonlyArray<MoxxyEvent
     }
   }
   search.push(...attached);
-  return { number, turnId, said, attached, replies, tools, text: search.join('\n') };
+  return { number, turnId, byAgent, said, attached, replies, plans, tools, text: search.join('\n') };
 }
 
-function renderTurn(turn: ConversationTurn): string {
+function renderTurn(turn: ConversationTurn, unanswered: string): string {
   const lines = [`### Turn ${turn.number}`, `Person: ${clip(turn.said.join('\n\n'), SAID_CHARS, turn.number)}`];
   if (turn.attached.length > 0) lines.push(`Attached: ${turn.attached.join(', ')}`);
   if (turn.replies.length > 0) lines.push(`Agent: ${clip(turn.replies.join('\n\n'), REPLIES_CHARS, turn.number)}`);
@@ -201,6 +254,8 @@ function renderTurn(turn: ConversationTurn): string {
     const more = turn.tools.length - TOOLS_LISTED;
     lines.push(`Tools: ${turn.tools.slice(0, TOOLS_LISTED).join('; ')}${more > 0 ? `; and ${more} more` : ''}`);
   }
+  if (turn.plans.length > 0) lines.push(`Plan: ${clip(turn.plans.join('\n\n'), PLAN_CHARS, turn.number)}`);
+  if (turn.replies.length + turn.plans.length + turn.tools.length === 0) lines.push(`Agent: ${unanswered}`);
   return lines.join('\n');
 }
 

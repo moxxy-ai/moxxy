@@ -1,4 +1,4 @@
-import { waitFor, type AgentActivity, type AgentTurnStart } from '@moxxy/sdk';
+import { waitFor, waitUpTo, type AgentActivity, type AgentTurnStart } from '@moxxy/sdk';
 
 /** A running vendor agent session (a process, a thread on an app-server). */
 export interface LiveSession {
@@ -10,17 +10,20 @@ export interface LiveSession {
   inUse?(): string | undefined;
 }
 
+/** Starts a conversation's agent. `signal` ends the start: the person stopped the turn, or nobody needs the agent any more. */
+export type StartAgentSession<T extends LiveSession> = (conversation: string, signal: AbortSignal) => Promise<T>;
+
 export interface AgentSessionPoolOptions<T extends LiveSession> {
   /** How many agents may run at once across conversations. */
   readonly limit: number;
   /** How to start an agent, unless `acquire` is given its own way. */
-  readonly create?: (conversation: string) => Promise<T>;
+  readonly create?: StartAgentSession<T>;
 }
 
 export interface AcquireOptions<T extends LiveSession> {
   readonly signal?: AbortSignal;
   /** Start the agent with this turn's settings (model, resume id, …). */
-  readonly create?: (conversation: string) => Promise<T>;
+  readonly create?: StartAgentSession<T>;
 }
 
 /** One turn's hold on a conversation's agent. */
@@ -36,7 +39,14 @@ interface Entry<T> {
   session: T | undefined;
   busy: boolean;
   lastUsed: number;
+  /** Aborted once the conversation has no use for the agent, so one still starting ends too. */
+  readonly dropped: AbortController;
+  /** Settles once a start cut short left nothing running. */
+  cutShort?: Promise<unknown>;
 }
+
+/** How long clearing a conversation, a sign-out or a shutdown waits for an agent cut short in its start to be gone. */
+const CUT_SHORT_WITHIN_MS = 5_000;
 
 type Take<T> = { readonly kind: 'ready'; readonly entry: Entry<T> } | { readonly kind: 'start'; readonly entry: Entry<T> };
 
@@ -68,16 +78,32 @@ export class AgentSessionPool<T extends LiveSession> {
     });
     if (outcome.status !== 'ready') throw abortError();
     const taken = outcome.value;
-    if (taken.kind === 'start') {
-      try {
-        taken.entry.session = await create(conversation);
-      } catch (err) {
-        this.entries.delete(conversation);
-        this.changed();
-        throw err;
-      }
-    }
+    if (taken.kind === 'start') await this.start(conversation, taken.entry, create, opts.signal);
     return this.lease(conversation, taken.entry);
+  }
+
+  /** Start the entry's agent. Stop, or the conversation ending, does not wait for it: an agent that still arrives is closed. */
+  private async start(conversation: string, entry: Entry<T>, create: StartAgentSession<T>, stop: AbortSignal | undefined): Promise<void> {
+    const signal = stop ? AbortSignal.any([entry.dropped.signal, stop]) : entry.dropped.signal;
+    const starting = create(conversation, signal);
+    entry.cutShort = starting.then((session) => (signal.aborted ? session.close() : undefined)).catch(() => undefined);
+    try {
+      const session = await untilAborted(starting, signal);
+      if (session !== undefined) {
+        entry.session = session;
+        return;
+      }
+      throw entry.dropped.signal.aborted ? new Error('The agent was stopped while it started.') : abortError();
+    } catch (err) {
+      this.drop(conversation, entry);
+      throw err;
+    }
+  }
+
+  /** Give up the conversation's place; its agent, or one still starting, is the caller's to close or wait for. */
+  private drop(conversation: string, entry: Entry<T>): void {
+    if (this.entries.get(conversation) === entry) this.entries.delete(conversation);
+    this.changed();
   }
 
   /**
@@ -126,8 +152,9 @@ export class AgentSessionPool<T extends LiveSession> {
     const entry = this.entries.get(conversation);
     if (!entry) return;
     this.entries.delete(conversation);
+    const ended = endEntry(entry);
     this.changed();
-    await entry.session?.close();
+    await ended;
   }
 
   /**
@@ -136,18 +163,16 @@ export class AgentSessionPool<T extends LiveSession> {
    * the account the person is signing out of.
    */
   async endAll(): Promise<void> {
-    const sessions = [...this.entries.values()].map((entry) => entry.session);
+    const entries = [...this.entries.values()];
     this.entries.clear();
+    const ended = Promise.all(entries.map(endEntry));
     this.changed();
-    await Promise.all(sessions.map((session) => session?.close()));
+    await ended;
   }
 
   async closeAll(): Promise<void> {
     this.closed = true;
-    const sessions = [...this.entries.values()].map((entry) => entry.session);
-    this.entries.clear();
-    this.changed();
-    await Promise.all(sessions.map((session) => session?.close()));
+    await this.endAll();
   }
 
   /** Take the conversation's agent, or a place to start one; `undefined` means wait. */
@@ -161,7 +186,7 @@ export class AgentSessionPool<T extends LiveSession> {
       return { kind: 'ready', entry: existing };
     }
     if (this.entries.size >= this.opts.limit && !this.evictIdlest()) return undefined;
-    const entry: Entry<T> = { session: undefined, busy: true, lastUsed: ++this.clock };
+    const entry: Entry<T> = { session: undefined, busy: true, lastUsed: ++this.clock, dropped: new AbortController() };
     this.entries.set(conversation, entry);
     return { kind: 'start', entry };
   }
@@ -194,8 +219,7 @@ export class AgentSessionPool<T extends LiveSession> {
       discard: async () => {
         if (done) return;
         done = true;
-        if (this.entries.get(conversation) === entry) this.entries.delete(conversation);
-        this.changed();
+        this.drop(conversation, entry);
         await session.close();
       },
     };
@@ -208,6 +232,32 @@ export class AgentSessionPool<T extends LiveSession> {
 
   private changed(): void {
     for (const listener of [...this.listeners]) listener();
+  }
+}
+
+/** Close the entry's agent; one still starting is told to end and waited for. */
+async function endEntry(entry: Entry<LiveSession>): Promise<void> {
+  entry.dropped.abort();
+  if (entry.session) await entry.session.close();
+  else if (entry.cutShort) await waitUpTo(CUT_SHORT_WITHIN_MS, entry.cutShort);
+}
+
+/** The work's result, or `undefined` as soon as the signal aborts, whatever the work came to at that moment. */
+async function untilAborted<R>(work: Promise<R>, signal: AbortSignal): Promise<R | undefined> {
+  let stop = (): void => undefined;
+  const aborted = new Promise<undefined>((resolve) => {
+    stop = () => resolve(undefined);
+  });
+  signal.addEventListener('abort', stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    const result = await Promise.race([work, aborted]);
+    return signal.aborted ? undefined : result;
+  } catch (err) {
+    if (signal.aborted) return undefined;
+    throw err;
+  } finally {
+    signal.removeEventListener('abort', stop);
   }
 }
 

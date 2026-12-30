@@ -39,18 +39,19 @@ const STARTS = 3;
  * Start an ACP agent and greet it. OpenCode ends at once when its database is
  * held by another OpenCode that comes or goes at the same moment; the next one
  * finds it free, so it is started again. An agent that answers with an error is
- * there, and is not.
+ * there, and is not. `signal` ends the start, and the agent it began.
  */
-export async function startAcpAgent(start: StartAcpAgent, opts: Parameters<StartAcpAgent>[0]): Promise<StartedAcpAgent> {
+export async function startAcpAgent(start: StartAcpAgent, opts: Parameters<StartAcpAgent>[0], signal?: AbortSignal): Promise<StartedAcpAgent> {
   for (let started = 1; ; started += 1) {
     const connection = await start(opts);
     const client = new JsonRpcLineClient({ readable: connection.readable, writable: connection.writable, jsonrpc: true });
     try {
-      return { connection, client, init: await client.request<AcpInitializeResponse>('initialize', HELLO) };
+      signal?.throwIfAborted();
+      return { connection, client, init: await client.request<AcpInitializeResponse>('initialize', HELLO, signal) };
     } catch (err) {
       client.close();
       connection.close();
-      if (started === STARTS || err instanceof JsonRpcError) throw err;
+      if (started === STARTS || signal?.aborted || err instanceof JsonRpcError) throw err;
     }
   }
 }

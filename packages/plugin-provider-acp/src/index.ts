@@ -54,6 +54,8 @@ export const acpAgentPlugin = definePlugin({
   hooks: {
     // The conversation's agent ends with it; its session stays saved by the agent, to load.
     onShutdown: (ctx) => acpSessions().close(String(ctx.sessionId)),
+    // A cleared conversation goes on with an agent that knows nothing of the old one.
+    onReset: (ctx) => acpSessions().close(String(ctx.sessionId)),
     onIdleCheck: (ctx) => acpSessions().inUse(String(ctx.sessionId)),
   },
 });

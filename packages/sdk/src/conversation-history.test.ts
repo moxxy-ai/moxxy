@@ -4,6 +4,8 @@ import { conversationTurns, renderEarlierConversation, renderMissedTurns, search
 import type { MoxxyEvent, MoxxyEventOfType, MoxxyEventType } from './events.js';
 import { asEventId, asSessionId, asToolCallId, asTurnId, type TurnId } from './ids.js';
 import type { EventLogReader } from './log.js';
+import { AGENT_CONNECTION_PLUGIN_ID, AGENT_SESSION_SUBTYPE, SUBAGENTS_PLUGIN_ID } from './agent-step.js';
+import { QUESTION_ASKED, QUESTION_PLUGIN_ID } from './question.js';
 
 const sid = asSessionId('s1');
 
@@ -42,6 +44,43 @@ function conversation(
   return events;
 }
 
+/** What happened in one turn, in order, for the cases where the order is the point. */
+type Step =
+  | { readonly asks: string; readonly byItself?: true }
+  | { readonly runs: string }
+  | { readonly session: string; readonly of: string }
+  | { readonly answers: string }
+  | { readonly starts: string }
+  | { readonly plans: string }
+  | { readonly notes: string }
+  | { readonly records: Partial<MoxxyEvent> & { readonly type: MoxxyEventType } };
+
+/** A log of the turns given step by step; turn n is `tn`. */
+function recorded(...turns: ReadonlyArray<ReadonlyArray<Step>>): EventLogReader {
+  const events: MoxxyEvent[] = [];
+  turns.forEach((steps, index) => {
+    const turnId = asTurnId(`t${index + 1}`);
+    const push = (partial: Record<string, unknown>) => {
+      const seq = events.length;
+      events.push({ id: asEventId(`e${seq}`), seq, ts: seq, sessionId: sid, turnId, ...partial } as MoxxyEvent);
+    };
+    for (const step of steps) {
+      if ('asks' in step) push({ type: 'user_prompt', source: 'user', text: step.asks, ...(step.byItself ? { origin: { kind: 'agent', name: step.asks } } : {}) });
+      else if ('runs' in step) push({ type: 'provider_request', source: 'system', provider: step.runs, model: 'm' });
+      else if ('session' in step)
+        push({ type: 'plugin_event', source: 'system', pluginId: AGENT_CONNECTION_PLUGIN_ID, subtype: AGENT_SESSION_SUBTYPE, payload: { provider: step.of, sessionId: step.session } });
+      else if ('answers' in step) push({ type: 'assistant_message', source: 'model', content: step.answers, stopReason: 'end_turn' });
+      else if ('starts' in step) push({ type: 'assistant_chunk', source: 'model', delta: step.starts });
+      else if ('plans' in step) {
+        push({ type: 'plugin_event', source: 'plugin', pluginId: '@moxxy/mode-plan', subtype: 'plan_completed', payload: { title: 'Plan', questions: 0 } });
+        push({ type: 'assistant_message', source: 'system', content: step.plans, stopReason: 'end_turn' });
+      } else if ('records' in step) push(step.records);
+      else push({ type: 'assistant_message', source: 'system', content: step.notes, stopReason: 'end_turn' });
+    }
+  });
+  return reader(events);
+}
+
 describe('the turns of a conversation', () => {
   it('reads each turn the person started: their words, the replies and the tools, never tool output or checkpoints', () => {
     const log = reader(
@@ -75,6 +114,36 @@ describe('what a new agent session gets of the conversation', () => {
     expect(text).toContain('not a new request');
     expect(text).toContain('### Turn 1\nPerson: Use port 5433\nAgent: OK, 5433.');
     expect(text).not.toContain('What port did we pick?');
+  });
+
+  it('gives the plan the person approved, so "the approved plan above" is there for the agent that carries it out', () => {
+    const log = recorded(
+      [{ asks: 'Plan the move to Postgres' }, { runs: 'claude-code' }, { plans: '# Move to Postgres\n1. Dump the data\n2. Switch the driver' }],
+      [{ asks: 'Implement the approved plan above.' }],
+    );
+
+    const text = renderEarlierConversation(log, asTurnId('t2')) ?? '';
+
+    expect(text).toContain('### Turn 1\nPerson: Plan the move to Postgres\nPlan: # Move to Postgres\n1. Dump the data\n2. Switch the driver');
+  });
+
+  it('gives a long plan whole: the next turn is often the one that carries it out', () => {
+    const plan = `# Plan\n${'step '.repeat(3_000)}last step`;
+    const log = recorded([{ asks: 'Plan it' }, { runs: 'codex-agent' }, { plans: plan }], [{ asks: 'Implement the approved plan above.' }]);
+
+    expect(renderEarlierConversation(log, asTurnId('t2'))).toContain(plan);
+  });
+
+  it("leaves out Moxxy's own notes of a turn: only the plan is the agent's", () => {
+    const log = recorded([{ asks: 'Reach the goal' }, { runs: 'claude-code' }, { answers: 'Reached.' }, { notes: '✓ Goal complete' }], [{ asks: 'next' }]);
+
+    expect(renderEarlierConversation(log, asTurnId('t2'))).not.toContain('Goal complete');
+  });
+
+  it('says that a turn ended with no answer, so its request is not taken for one already answered', () => {
+    const log = recorded([{ asks: 'Use port 5433' }, { runs: 'claude-code' }], [{ asks: 'Which port?' }, { runs: 'claude-code' }]);
+
+    expect(renderEarlierConversation(log, asTurnId('t2'))).toContain('### Turn 1\nPerson: Use port 5433\nAgent: (no answer: the turn ended first)');
   });
 
   it('keeps within its budget on a long conversation: the latest turns whole, a line for each older one', () => {
@@ -111,8 +180,8 @@ describe('what an agent coming back to the conversation gets of the turns it mis
     expect(renderMissedTurns(log, 'claude-code', asTurnId('t2'))).toBeUndefined();
   });
 
-  it('is nothing when it ran the turn before this one', () => {
-    const log = reader(conversation([{ said: 'Use port 5433', provider: 'claude-code' }, { said: 'Which port?', provider: 'claude-code' }]));
+  it('is nothing when it answered the turn before this one', () => {
+    const log = reader(conversation([{ said: 'Use port 5433', reply: 'OK.', provider: 'claude-code' }, { said: 'Which port?', provider: 'claude-code' }]));
 
     expect(renderMissedTurns(log, 'claude-code', asTurnId('t2'))).toBeUndefined();
   });
@@ -152,6 +221,139 @@ describe('what an agent coming back to the conversation gets of the turns it mis
   });
 });
 
+describe('what an agent coming back gets when its last turn came to nothing', () => {
+  const codexTurn: Step[] = [{ asks: 'Rename the table to orders' }, { runs: 'codex-agent' }, { answers: 'Renamed it to orders.' }];
+
+  it('is what it missed once more: the turn that was to tell it ended before the agent answered', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      codexTurn,
+      [{ asks: 'Add an index' }, { runs: 'claude-code' }],
+      [{ asks: 'What was renamed?' }, { runs: 'claude-code' }],
+    );
+
+    const text = renderMissedTurns(log, 'claude-code', asTurnId('t4')) ?? '';
+
+    expect(text).toContain('### Turn 2\nPerson: Rename the table to orders\nAgent: Renamed it to orders.');
+    expect(text).toContain('### Turn 3\nPerson: Add an index\nAgent: (this one came to you, and the turn ended before you answered)');
+    expect(text).not.toContain('Use port 5433');
+  });
+
+  it('is nothing once it started to answer, also when that answer was stopped', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      codexTurn,
+      [{ asks: 'Add an index' }, { runs: 'claude-code' }, { starts: 'I will' }],
+      [{ asks: 'Go on' }, { runs: 'claude-code' }],
+    );
+
+    expect(renderMissedTurns(log, 'claude-code', asTurnId('t4'))).toBeUndefined();
+  });
+
+  it('is nothing when only its own turns were stopped: no other connection ran meanwhile', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      [{ asks: 'Add an index' }, { runs: 'claude-code' }],
+      [{ asks: 'Go on' }, { runs: 'claude-code' }],
+    );
+
+    expect(renderMissedTurns(log, 'claude-code', asTurnId('t3'))).toBeUndefined();
+  });
+
+  it('counts a plan it handed over as its answer', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      codexTurn,
+      [{ asks: 'Plan the index' }, { runs: 'claude-code' }, { plans: '# Index' }],
+      [{ asks: 'Implement the approved plan above.' }, { runs: 'claude-code' }],
+    );
+
+    expect(renderMissedTurns(log, 'claude-code', asTurnId('t4'))).toBeUndefined();
+  });
+
+  it.each<[string, Step]>([
+    ['a question it asked the person', { records: { type: 'plugin_event', source: 'plugin', pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_ASKED, payload: { questionId: 'q1', questions: [] } } }],
+    ['a helper it started', { records: { type: 'plugin_event', source: 'plugin', pluginId: SUBAGENTS_PLUGIN_ID, subtype: 'subagent_started', payload: {} } }],
+    ['the tokens its model wrote', { records: { type: 'provider_response', source: 'system', provider: 'claude-code', model: 'm', outputTokens: 12 } }],
+  ])('counts %s as its answer', (_what, step) => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      codexTurn,
+      [{ asks: 'Add an index' }, { runs: 'claude-code' }, step],
+      [{ asks: 'Go on' }, { runs: 'claude-code' }],
+    );
+
+    expect(renderMissedTurns(log, 'claude-code', asTurnId('t4'))).toBeUndefined();
+  });
+
+  it('does not count a response its model wrote nothing in', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      codexTurn,
+      [{ asks: 'Add an index' }, { runs: 'claude-code' }, { records: { type: 'provider_response', source: 'system', provider: 'claude-code', model: 'm', outputTokens: 0 } }],
+      [{ asks: 'Go on' }, { runs: 'claude-code' }],
+    );
+
+    expect(renderMissedTurns(log, 'claude-code', asTurnId('t4'))).toContain('### Turn 2');
+  });
+
+  it('is still what it missed after a turn it took up by itself: Moxxy sends the agent nothing in one', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      codexTurn,
+      [{ asks: 'The build finished in the background', byItself: true }, { runs: 'claude-code' }, { answers: 'The build passed.' }],
+      [{ asks: 'What was renamed?' }, { runs: 'claude-code' }],
+    );
+
+    const text = renderMissedTurns(log, 'claude-code', asTurnId('t4')) ?? '';
+
+    expect(text).toContain('### Turn 2\nPerson: Rename the table to orders');
+    expect(text).not.toContain('The build passed.');
+  });
+
+  it('is given once a turn: the next round of the same turn does not repeat it', () => {
+    const turns: Step[][] = [
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      codexTurn,
+    ];
+    const first = recorded(...turns, [{ asks: 'Plan the index' }, { runs: 'claude-code' }]);
+    const second = recorded(...turns, [{ asks: 'Plan the index' }, { runs: 'claude-code' }, { answers: 'Reading.' }, { runs: 'claude-code' }]);
+
+    expect(renderMissedTurns(first, 'claude-code', asTurnId('t3'))).toContain('### Turn 2');
+    expect(renderMissedTurns(second, 'claude-code', asTurnId('t3'))).toBeUndefined();
+  });
+
+  it('starts after the last message the running agent says it took, answered or not', () => {
+    const turns: Step[][] = [
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }],
+      codexTurn,
+      [{ asks: 'What was renamed?' }, { runs: 'claude-code' }],
+    ];
+    const stopped = recorded(...turns.slice(0, 1), [{ asks: 'Go on' }, { runs: 'claude-code' }]);
+    const back = recorded(...turns);
+
+    expect(renderMissedTurns(stopped, 'claude-code', asTurnId('t2'), { taken: asTurnId('t1') })).toBeUndefined();
+    const text = renderMissedTurns(back, 'claude-code', asTurnId('t3'), { taken: asTurnId('t1') }) ?? '';
+    expect(text).toContain('### Turn 2\nPerson: Rename the table to orders');
+    expect(text).not.toContain('Use port 5433');
+    expect(renderMissedTurns(back, 'claude-code', asTurnId('t3'), { taken: asTurnId('t3') })).toBeUndefined();
+  });
+
+  it('is the whole conversation when it never answered in its present session: that session has none of it', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'opencode' }, { session: 'o1', of: 'opencode' }, { answers: 'OK, 5433.' }],
+      [{ asks: 'Add an index' }, { runs: 'opencode' }, { session: 'o2', of: 'opencode' }],
+      [{ asks: 'Which port?' }, { runs: 'opencode' }],
+    );
+
+    const text = renderMissedTurns(log, 'opencode', asTurnId('t3')) ?? '';
+
+    expect(text).toContain('### Turn 1\nPerson: Use port 5433\nAgent: OK, 5433.');
+    expect(text).toContain('### Turn 2\nPerson: Add an index\nAgent: (this one came to you, and the turn ended before you answered)');
+    expect(text).not.toContain('on another connection');
+  });
+});
+
 describe('searching the conversation', () => {
   const log = reader(
     conversation([
@@ -176,6 +378,12 @@ describe('searching the conversation', () => {
 
   it('finds what a tool was given, such as a file it wrote', () => {
     expect(searchConversation(log, 'login.tsx')[0]?.turn.number).toBe(2);
+  });
+
+  it('finds what a plan said', () => {
+    const planned = recorded([{ asks: 'Plan it' }, { runs: 'claude-code' }, { plans: '# Move to Postgres' }]);
+
+    expect(searchConversation(planned, 'postgres')[0]?.turn.number).toBe(1);
   });
 
   it('leaves out the turn asking and finds nothing for words never said', () => {

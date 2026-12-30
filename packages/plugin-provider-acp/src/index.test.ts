@@ -1,7 +1,7 @@
 /** The plugin entry: OpenCode is ready once installed, offers its own models, and ends with the conversation. */
 import { describe, expect, it, vi } from 'vitest';
 import { collectTurn } from '@moxxy/core';
-import { assertDefined } from '@moxxy/sdk';
+import { assertDefined, definePlugin } from '@moxxy/sdk';
 import { createFakeSession } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
 import { AcpAgentProvider, acpSessions, acpAgentPlugin, opencodeProviderDef, __setOpenCodeCommandRunner } from './index.js';
@@ -49,6 +49,23 @@ describe('the OpenCode plugin', () => {
     assertDefined(resolve, 'resolveCredentials');
 
     await expect(resolve({ providerConfig: {}, host: resolveHost } as never)).rejects.toThrow(/Install OpenCode/);
+  });
+
+  it('starts OpenCode afresh once the conversation is cleared, with nothing of the old one', async () => {
+    const opencode = new FakeOpenCode(async (turn) => turn.say('ok'));
+    const provider = new AcpAgentProvider({ startAgent: opencode.start });
+    const session = createFakeSession({ provider, plugins: [defaultModePlugin, definePlugin({ name: 'opencode-hooks', hooks: acpAgentPlugin.hooks ?? {} })] });
+    await collectTurn(session, 'use port 5433');
+
+    await session.reset();
+    await collectTurn(session, 'which port?');
+
+    // OpenCode is started a second time for its own rules, so only the ones that were asked count.
+    const asked = opencode.servers.flatMap((server) => server.sent('session/prompt').map((prompt) => ({ ...prompt, closed: server.closed })));
+    expect(asked.map((prompt) => prompt.closed)).toEqual([true, false]);
+    expect(asked[1]?.sessionId).not.toBe(asked[0]?.sessionId);
+    expect(asked[1]?.prompt).toEqual([{ type: 'text', text: 'which port?' }]);
+    await session.close();
   });
 
   it('says what the conversation OpenCode is needed for, before the chat gives its process back', async () => {

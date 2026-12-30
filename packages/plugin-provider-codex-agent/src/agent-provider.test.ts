@@ -317,6 +317,61 @@ describe('a turn on the Codex agent connection', () => {
     expect(second?.input).toEqual([{ type: 'text', text: 'thanks', text_elements: [] }]);
   });
 
+  it('hands the conversation over again when Codex did not take the message it came with', async () => {
+    const { codex, session, provider } = connect(async (turn) => turn.say('ok'));
+    codex.failTurnStarts = 1;
+    addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('port 5433 it is')] }));
+    session.providers.setActive('stand-in');
+    await collectTurn(session, 'use port 5433');
+    session.providers.setActive(provider.name);
+
+    await collectTurn(session, 'which port?');
+    await collectTurn(session, 'and now?');
+    await collectTurn(session, 'thanks');
+
+    const [, taken, after] = codex.last.sent('turn/start');
+    const [note, prompt] = (taken?.input ?? []) as Array<{ text: string }>;
+    expect(note?.text).toContain('### Turn 1\nPerson: use port 5433\nAgent: port 5433 it is');
+    expect(prompt?.text).toBe('and now?');
+    expect(after?.input).toEqual([{ type: 'text', text: 'thanks', text_elements: [] }]);
+  });
+
+  it('hears what it missed in the next message when it did not take the one that told it', async () => {
+    const { codex, session, provider } = connect(async (turn) => turn.say('ok'));
+    addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('Renamed it to orders.')] }));
+    await collectTurn(session, 'use port 5433');
+    session.providers.setActive('stand-in');
+    await collectTurn(session, 'rename the table to orders');
+    session.providers.setActive(provider.name);
+    codex.failTurnStarts = 1;
+
+    await collectTurn(session, 'add an index');
+    await collectTurn(session, 'what was renamed?');
+    await collectTurn(session, 'thanks');
+
+    const [, , back, after] = codex.last.sent('turn/start');
+    expect((back?.input as Array<{ text: string }>)[0]?.text).toContain('### Turn 2\nPerson: rename the table to orders');
+    expect(after?.input).toEqual([{ type: 'text', text: 'thanks', text_elements: [] }]);
+  });
+
+  it('gets the conversation in a new Codex when it was stopped before its first word', async () => {
+    const controller = new AbortController();
+    const { codex, session, pool } = connect(async (turn) => {
+      if (turn.text === 'use port 5433') {
+        controller.abort();
+        await new Promise(() => undefined);
+      }
+      turn.say('ok');
+    });
+    await collectTurn(session, 'use port 5433', { signal: controller.signal });
+    await pool.close(String(session.id));
+
+    await collectTurn(session, 'which port?');
+
+    expect(codex.last.sent('thread/resume')).toHaveLength(1);
+    expect((codex.last.sent('turn/start')[0]?.input as Array<{ text: string }>)[0]?.text).toContain('Person: use port 5433');
+  });
+
   it('says nothing more than the message to a new conversation', async () => {
     const { codex, session } = connect(async (turn) => turn.say('hi'));
 
@@ -476,6 +531,26 @@ describe('approvals: one state with Codex own policy', () => {
       { type: 'text', text: 'what next?', text_elements: [] },
     ]);
     expect(after?.input).toEqual([{ type: 'text', text: 'and then?', text_elements: [] }]);
+  });
+
+  it('keeps the reason for the message after when Codex does not take the next one', async () => {
+    const { codex, session } = connect(
+      async (turn) => {
+        if (turn.text === 'delete it') await turn.run('rm build', '', { approval: true });
+        turn.say('ok');
+      },
+      { ...ASKING, refuseSteer: true },
+    );
+    session.setPermissionResolver(denyAll);
+    await collectTurn(session, 'delete it');
+    codex.failTurnStarts = 1;
+
+    await collectTurn(session, 'go on');
+    await collectTurn(session, 'and now?');
+
+    const [, refused, taken] = codex.last.sent('turn/start').map((sent) => (sent.input as Array<{ text: string }>).map((item) => item.text));
+    expect(refused?.[0]).toContain('the person said no');
+    expect(taken).toEqual([refused?.[0], 'and now?']);
   });
 
   it('lets Codex go ahead when the person allows', async () => {
@@ -1078,6 +1153,59 @@ describe('goal mode', () => {
     expect(codex.last.sent('thread/goal/set')[0]).toMatchObject({ objective: 'deploy on that port' });
   });
 
+  it('hands the conversation over with the next message when the goal turn did not take it', async () => {
+    const { codex, session, provider } = connect(
+      async (turn) => {
+        if (turn.objective !== undefined) turn.goal('complete');
+        turn.say('ok');
+      },
+      { refuseSteer: true },
+    );
+    addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('port 5433 it is')] }));
+    session.providers.setActive('stand-in');
+    await collectTurn(session, 'use port 5433');
+    session.providers.setActive(provider.name);
+    session.pluginHost.registerStatic(goalModePlugin);
+    session.modes.setActive('goal');
+    await collectTurn(session, 'deploy on that port');
+    session.modes.setActive('default');
+
+    await collectTurn(session, 'which port?');
+
+    const input = codex.last.sent('turn/start').at(-1)?.input as Array<{ text: string }>;
+    expect(input.filter((item) => item.text.includes('Person: use port 5433'))).toHaveLength(1);
+    expect(input.at(-1)?.text).toBe('which port?');
+  });
+
+  it('hands the conversation over once when the goal turn took none of it and was stopped', async () => {
+    const controller = new AbortController();
+    const { codex, session, provider } = connect(
+      async (turn) => {
+        if (turn.objective !== undefined) {
+          // Codex has refused to take the conversation into its turn by now.
+          await expect.poll(() => codex.last.sent('turn/steer').length).toBe(1);
+          controller.abort();
+          await new Promise(() => undefined);
+        }
+        turn.say('ok');
+      },
+      { refuseSteer: true },
+    );
+    addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('port 5433 it is')] }));
+    session.providers.setActive('stand-in');
+    await collectTurn(session, 'use port 5433');
+    session.providers.setActive(provider.name);
+    session.pluginHost.registerStatic(goalModePlugin);
+    session.modes.setActive('goal');
+    await collectTurn(session, 'deploy on that port', { signal: controller.signal });
+    session.modes.setActive('default');
+
+    await collectTurn(session, 'which port?');
+
+    const input = codex.last.sent('turn/start').at(-1)?.input as Array<{ text: string }>;
+    expect(input.filter((item) => item.text.includes('Person: use port 5433'))).toHaveLength(1);
+  });
+
   it('leaves a goal Codex stopped on (blocked) to Codex, without Moxxy pushing it on', async () => {
     const { codex, session } = connect(async (turn) => {
       turn.say('I need the API key to go on.');
@@ -1177,6 +1305,22 @@ describe('goal mode', () => {
 });
 
 describe('stopping and failing', () => {
+  it('ends the turn on Stop while Codex still starts, leaves no Codex behind, and starts one for the next message', async () => {
+    const { codex, session } = connect(async (turn) => turn.say('ok'));
+    codex.silent = true;
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'hello', { signal: controller.signal });
+    await expect.poll(() => codex.servers[0]?.requests.length).toBe(1);
+
+    controller.abort();
+
+    expect((await turn).map((e) => e.type)).toContain('abort');
+    await expect.poll(() => codex.servers[0]?.closed).toBe(true);
+    codex.silent = false;
+    expect(said(await collectTurn(session, 'hello again'))).toEqual(['ok']);
+    expect(codex.servers).toHaveLength(2);
+  });
+
   it('interrupts Codex on Stop, and the next message works as usual', async () => {
     const controller = new AbortController();
     const { codex, session } = connect(async (turn) => {

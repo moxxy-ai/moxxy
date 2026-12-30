@@ -553,7 +553,9 @@ export class Session implements ClientSession, SessionRuntime {
   }
 
   /**
-   * `SessionLike.reset` — the authoritative `/new`. Clears the event log;
+   * `SessionLike.reset` — the authoritative `/new`. The plugins first end
+   * what belongs to the old conversation (`onReset`), then the event log is
+   * cleared;
    * the log's clear listeners propagate the wipe to whatever observes it
    * (the persistence sidecar truncates its JSONL so `--resume` sees an
    * empty session; a wrapping RunnerServer broadcasts a reset so attached
@@ -562,6 +564,21 @@ export class Session implements ClientSession, SessionRuntime {
    * must abort any in-flight turn first (same contract as `log.clear()`).
    */
   async reset(): Promise<void> {
+    this.clearing ??= this.clearConversation().finally(() => (this.clearing = undefined));
+    await this.clearing;
+  }
+
+  /** Set while the conversation is being cleared, for a message that comes meanwhile. */
+  clearing?: Promise<void>;
+
+  private async clearConversation(): Promise<void> {
+    await this.dispatcher.dispatchReset(this.appContext());
+    // What the agent reported as it ended is the old conversation's too.
+    await this.recordingActivity;
+    if (this.scheduledWakeups.length > 0) {
+      this.scheduledWakeups = [];
+      for (const listener of [...this.workListeners]) listener();
+    }
     this.log.clear();
   }
 

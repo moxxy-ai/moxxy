@@ -189,7 +189,7 @@ export class ClaudeAgentProvider implements LLMProvider {
     const ownMode = req.autoApproveRecorded && !req.autoApprove ? await ownPermissionMode(sdk, req.cwd) : undefined;
     const settings = this.settingsFor(req, sdk, ownMode);
     const sessions = this.sessions();
-    const create = () => ClaudeAgentSession.start(settings);
+    const create = (_conversation: string, signal: AbortSignal) => ClaudeAgentSession.start(settings, signal);
     const lease = await sessions.acquire(req.sessionId, { signal: req.signal, create });
     if (lease.session.isAlive && lease.session.fits(settings)) return lease;
     await lease.discard();

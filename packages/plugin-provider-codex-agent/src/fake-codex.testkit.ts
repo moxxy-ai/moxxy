@@ -117,6 +117,8 @@ export class FakeCodex {
   turnCount = 0;
   processCount = 0;
   resumeFailures = 0;
+  /** How many of the next `turn/start` calls fail, as a Codex briefly unable to begin a turn. */
+  failTurnStarts = 0;
   /** A Codex that started but answers nothing, as one stuck on startup. */
   silent = false;
 
@@ -348,6 +350,10 @@ export class FakeCodexServer {
         return { result: {}, after: () => this.notify('thread/settings/updated', { threadId: thread.id, threadSettings: threadSettingsOf(thread) }) };
       }
       case 'turn/start': {
+        if (this.codex.failTurnStarts > 0) {
+          this.codex.failTurnStarts -= 1;
+          throw new Error('could not begin the turn');
+        }
         const thread = this.threadOf(params);
         if (this.active) throw new Error('a turn is already running');
         const id = `turn-${++this.codex.turnCount}`;

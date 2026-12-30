@@ -192,6 +192,8 @@ const PLAN_HANDED_OVER =
 export class ClaudeAgentSession implements LiveSession {
   private readonly input = new Inbox<ClaudeUserMessage | null>();
   private readonly inbox = new Inbox<Item>();
+  /** The Moxxy turn whose message Claude took up last. */
+  private taken: string | undefined;
   private readonly query: ClaudeQuery;
   /** Claude is gone. */
   private readonly ended: Promise<void>;
@@ -243,11 +245,14 @@ export class ClaudeAgentSession implements LiveSession {
   /** Claude's own MCP servers as the last turn saw them; none seen before the first turn. */
   private ownMcpSeen: ReadonlyArray<AgentMcpServer> | undefined;
 
-  static async start(settings: ClaudeSessionSettings): Promise<ClaudeAgentSession> {
+  /** Start Claude for a conversation; once `signal` aborts, none is started any more. */
+  static async start(settings: ClaudeSessionSettings, signal?: AbortSignal): Promise<ClaudeAgentSession> {
     const checked = await withoutLostSession(settings);
     const [preferMoxxy, spellings] = await Promise.all([loadMcpSourceChoices(), loadClaudeSpellings()]);
+    signal?.throwIfAborted();
     const mcp = await startMoxxyMcpServer({ name: 'moxxy' });
     try {
+      signal?.throwIfAborted();
       return new ClaudeAgentSession(checked.settings, mcp, checked.newSession, preferMoxxy, spellings);
     } catch (err) {
       await mcp.close();
@@ -349,8 +354,7 @@ export class ClaudeAgentSession implements LiveSession {
           return;
         }
         await this.align(req, mode);
-        const note = this.newSession ? earlierConversationNote(this.newSession, req.earlierConversation?.()) : req.missedTurns?.();
-        this.newSession = undefined;
+        const note = this.newSession ? earlierConversationNote(this.newSession, req.earlierConversation?.()) : req.missedTurns?.(this.taken);
         const prefix = mode === 'goal' && !this.goalActive ? '/goal ' : '';
         // The record goes in a message of its own: sent together, Claude took the person's message for part of the record.
         if (note) await this.silently(`${note}\n\n${READ_ONLY_REPLY}`);
@@ -369,6 +373,11 @@ export class ClaudeAgentSession implements LiveSession {
           return;
         }
         if (item.kind === 'message') {
+          if (!ownTurn && isInit(item.message)) {
+            // Claude takes the person's message up, and has the conversation up to here with it.
+            this.newSession = undefined;
+            this.taken = req.turnId;
+          }
           if (isOwnResult(item.message, this.owesResult)) {
             this.agentTurnPending = false;
             this.finishedTask = undefined;
@@ -626,7 +635,11 @@ export class ClaudeAgentSession implements LiveSession {
     for (;;) {
       const item = await this.inbox.next();
       this.interruptIfStopped(item);
-      if (item.kind === 'ended') return;
+      if (item.kind === 'ended') {
+        // Nothing comes after it: whoever reads on would wait forever.
+        this.inbox.push(item);
+        return;
+      }
       if (item.kind !== 'message') {
         refuse(item);
         continue;

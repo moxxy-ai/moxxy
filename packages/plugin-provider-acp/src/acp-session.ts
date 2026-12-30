@@ -135,6 +135,11 @@ const MAX_HELD_STEPS = 64;
 /** ACP updates that show the agent at work: one outside any turn means it started one by itself. */
 const WORK_UPDATES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
 
+function atWork(params: unknown): boolean {
+  const { update } = (params ?? {}) as { update?: { sessionUpdate?: unknown } };
+  return typeof update?.sessionUpdate === 'string' && WORK_UPDATES.has(update.sessionUpdate);
+}
+
 /** Moxxy tools the agent lacks, lent over MCP for this turn. */
 export function toolsLentTo(agent: AcpAgentSpec, tools: ReadonlyArray<ToolDef>): ToolDef[] {
   return tools.filter((tool) => !agent.ownTools.has(tool.name) && !tool.name.startsWith('memory_'));
@@ -175,8 +180,12 @@ export class AcpAgentSession implements LiveSession {
   private commandsHeard = false;
   private commandsAwaited = false;
   private readonly commandWakers = new Set<() => void>();
-  /** The session is new while the conversation may already have run: its first prompt carries the conversation so far. */
+  /** The session is new while the conversation may already have run: the first prompt the agent takes carries the conversation so far. */
   private newSession: NewSessionReason | undefined;
+  /** The Moxxy turn whose message the agent took last. */
+  private taken: string | undefined;
+  /** What the agent has once it takes the prompt it was just sent. */
+  private onTaken: (() => void) | undefined;
   private stderr = '';
   /** No turn has shown the conversation yet how the agent runs. */
   private fresh = true;
@@ -220,7 +229,8 @@ export class AcpAgentSession implements LiveSession {
   /** The person stopped the last turn: what its subagents still ask is refused. */
   private stopped = false;
 
-  static async start(settings: AcpSessionSettings): Promise<AcpAgentSession> {
+  /** Start the agent for a conversation. `signal` ends the start, and the agent it began, however far it got. */
+  static async start(settings: AcpSessionSettings, signal?: AbortSignal): Promise<AcpAgentSession> {
     // How the agent runs is read while it starts: its first turn needs it.
     const ownRules = rulesOf(settings, [BUILD_MODE]);
     // The agent's own servers and the person's picks are read before it starts: a server moved to Moxxy's copy is off from its start.
@@ -230,14 +240,20 @@ export class AcpAgentSession implements LiveSession {
     const env = hidden.length > 0 && inline ? { [OPENCODE_CONFIG_CONTENT_ENV]: inline } : undefined;
     const mcp = await startMoxxyMcpServer({ name: settings.agent.mcpServerName });
     let session: AcpAgentSession | undefined;
+    const end = () => void session?.close();
+    signal?.addEventListener('abort', end, { once: true });
     try {
-      session = new AcpAgentSession(settings, mcp, await startAcpAgent(settings.start, { cwd: settings.cwd, ...(env ? { env } : {}) }), ownRules, own, hidden, ownSkills);
+      const started = await startAcpAgent(settings.start, { cwd: settings.cwd, ...(env ? { env } : {}) }, signal);
+      session = new AcpAgentSession(settings, mcp, started, ownRules, own, hidden, ownSkills);
+      signal?.throwIfAborted();
       await session.open();
       return session;
     } catch (err) {
       if (session) await session.close();
       else await mcp.close();
       throw err;
+    } finally {
+      signal?.removeEventListener('abort', end);
     }
   }
 
@@ -391,7 +407,10 @@ export class AcpAgentSession implements LiveSession {
           yield { type: 'auto_approve', enabled: true };
         }
       }
-      await (this.autoApprove || mode === 'goal' ? this.runAsSetUp() : this.askFromNowOn());
+      const announced = this.sessionId;
+      await (this.autoApprove || mode === 'goal' ? this.runAsSetUp(req.signal) : this.askFromNowOn(req.signal));
+      // Started again, the agent may have lost the session and opened another.
+      if (this.sessionId !== announced) yield { type: 'session', sessionId: this.sessionId };
       // OpenCode reads the Moxxy tools when the session opens and keeps that
       // list: when the conversation gained or lost a tool or a skill, it reads them again first.
       await this.hearCommands(req.signal);
@@ -408,13 +427,17 @@ export class AcpAgentSession implements LiveSession {
       await this.mcp.announceTools({ signal: req.signal });
       await this.configure(req, mode);
       // A new session of the agent's own gets the whole conversation; one it goes on in, the turns it was away for.
-      const note = this.newSession ? earlierConversationNote(this.newSession, req.earlierConversation?.()) : req.missedTurns?.();
-      if (note) this.pendingNotes.unshift(note);
-      if (this.newSession && this.settings.agent.rulesWithFirstMessage) this.pendingNotes.unshift(AGENT_RULES_NOTE);
-      this.newSession = undefined;
-      const notes = this.pendingNotes.map((text): AcpContentBlock => ({ type: 'text', text }));
-      this.pendingNotes = [];
-      let input: AcpContentBlock[] = [...notes, ...toAcpPrompt(req.prompt)];
+      const handover = this.newSession ? earlierConversationNote(this.newSession, req.earlierConversation?.()) : req.missedTurns?.(this.taken);
+      const rules = this.newSession && this.settings.agent.rulesWithFirstMessage ? AGENT_RULES_NOTE : undefined;
+      const reasons = [...this.pendingNotes];
+      const notes = [rules, handover, ...reasons].filter((text) => text !== undefined);
+      // Until the agent takes the message, all of it goes with the next one again.
+      this.onTaken = () => {
+        this.newSession = undefined;
+        this.taken = req.turnId;
+        this.pendingNotes = this.pendingNotes.slice(reasons.length);
+      };
+      let input: AcpContentBlock[] = [...notes.map((text): AcpContentBlock => ({ type: 'text', text })), ...toAcpPrompt(req.prompt)];
       // The agent's answer to an ask carries no reason, and it ends its turn on
       // a refusal: the person's reason is its next message, in the same turn.
       // An agent that keeps asking for what was refused gets the reason with
@@ -422,21 +445,33 @@ export class AcpAgentSession implements LiveSession {
       for (let followUps = 0; ; followUps += 1) {
         if (req.signal.aborted) return;
         const declines: string[] = [];
-        const finished = yield* this.prompt(input, req, declines);
-        if (!finished || declines.length === 0 || followUps === MAX_DECLINE_FOLLOW_UPS) {
+        let finished = false;
+        try {
+          finished = yield* this.prompt(input, req, declines);
+        } finally {
           this.pendingNotes.push(...declines);
-          return;
         }
+        if (!finished || declines.length === 0 || followUps === MAX_DECLINE_FOLLOW_UPS) return;
+        this.onTaken = () => {
+          this.pendingNotes = this.pendingNotes.slice(declines.length);
+        };
         input = declines.map((text): AcpContentBlock => ({ type: 'text', text }));
       }
     } catch (err) {
       if (!req.signal.aborted) yield { type: 'error', message: this.alive ? this.failureMessage(err) : this.endedMessage(), retryable: false };
     } finally {
       unlisten();
+      this.onTaken = undefined;
       this.mcp.setHandler(idleToolsHandler(this.listed, this.offered, this.lentAs));
       this.inTurn = false;
       this.dismissQueued();
     }
+  }
+
+  /** Once the agent works on the prompt, or answered it, it has what went with it. */
+  private noteTaken(): void {
+    this.onTaken?.();
+    this.onTaken = undefined;
   }
 
   /** Stop of a turn, passed on to the agent. Returns the unsubscribe. */
@@ -532,7 +567,7 @@ export class AcpAgentSession implements LiveSession {
    * unasked. Once started so it stays, and Moxxy answers its asks while
    * auto-approve is on.
    */
-  private async askFromNowOn(): Promise<void> {
+  private async askFromNowOn(signal: AbortSignal): Promise<void> {
     if (this.asking || !this.settings.readRules) return;
     const own = (await this.rules(this.ownMode)).get(this.ownMode);
     if (own && !runsWithoutAsking(own)) return;
@@ -540,7 +575,7 @@ export class AcpAgentSession implements LiveSession {
     // OpenCode 2 already listed every agent; OpenCode 1 does on its HTTP API.
     const [read, listed] = await Promise.all([this.rules(this.ownMode, PLAN_MODE), api ? readOpenCodeAgentRules(api, this.settings.cwd) : []]);
     const everything = [this.ownMode, PLAN_MODE, ...OWN_HELPERS].map((agent) => [agent, []] as const);
-    await this.startAgain(own ? 'by its rules' : 'before everything', askingConfig(new Map([...everything, ...listed, ...read]), this.inlineConfig()));
+    await this.startAgain(own ? 'by its rules' : 'before everything', askingConfig(new Map([...everything, ...listed, ...read]), this.inlineConfig()), signal);
   }
 
   /**
@@ -548,8 +583,8 @@ export class AcpAgentSession implements LiveSession {
    * deny. Moxxy would allow that where it answers for the person, so there the
    * agent runs on its own rules again.
    */
-  private async runAsSetUp(): Promise<void> {
-    if (this.asking === 'before everything') await this.startAgain(undefined, this.inlineConfig());
+  private async runAsSetUp(signal: AbortSignal): Promise<void> {
+    if (this.asking === 'before everything') await this.startAgain(undefined, this.inlineConfig(), signal);
   }
 
   /** The inline config this agent runs with when Moxxy changes none of its rules. */
@@ -558,11 +593,11 @@ export class AcpAgentSession implements LiveSession {
   }
 
   /** Start the agent again with another inline config, for this process only, nothing written to its own, and load the same session. */
-  private async startAgain(asking: typeof this.asking, inline: string | undefined): Promise<void> {
+  private async startAgain(asking: typeof this.asking, inline: string | undefined, signal: AbortSignal): Promise<void> {
     const replaced = { connection: this.connection, client: this.client };
     this.loading = true;
     try {
-      const next = await startAcpAgent(this.settings.start, { cwd: this.settings.cwd, ...(inline ? { env: { [OPENCODE_CONFIG_CONTENT_ENV]: inline } } : {}) });
+      const next = await startAcpAgent(this.settings.start, { cwd: this.settings.cwd, ...(inline ? { env: { [OPENCODE_CONFIG_CONTENT_ENV]: inline } } : {}) }, signal);
       // The subagents of the OpenCode replaced end with it.
       this.unwatch();
       this.connection = next.connection;
@@ -571,10 +606,17 @@ export class AcpAgentSession implements LiveSession {
       replaced.client.close();
       replaced.connection.close();
       this.asking = asking;
-      await this.open(this.sessionId).catch((err: unknown) => {
+      const end = () => next.connection.close();
+      signal.addEventListener('abort', end, { once: true });
+      try {
+        signal.throwIfAborted();
+        await this.open(this.sessionId);
+      } catch (err) {
         this.broken = true;
         throw err;
-      });
+      } finally {
+        signal.removeEventListener('abort', end);
+      }
     } finally {
       this.loading = false;
     }
@@ -719,9 +761,11 @@ export class AcpAgentSession implements LiveSession {
           yield* translator.heard(item.events);
           continue;
         case 'note':
+          if (atWork(item.params)) this.noteTaken();
           yield* this.shown(item.params, translator, req);
           continue;
         case 'done':
+          this.noteTaken();
           yield* translator.finish();
           if (item.result.usage) yield { type: 'usage', usage: toTokenUsage(item.result.usage) };
           // OpenCode 2 ends a turn whose ask was refused as cancelled too; only Stop is the person's end of it.
@@ -998,9 +1042,9 @@ export class AcpAgentSession implements LiveSession {
 
   /** Whether an ACP update outside any turn shows the agent at work in the conversation's session, whose end will be heard. */
   private startsOwnTurn(params: unknown): boolean {
-    const { sessionId, update } = (params ?? {}) as { sessionId?: unknown; update?: { sessionUpdate?: unknown } };
+    const { sessionId } = (params ?? {}) as { sessionId?: unknown };
     const heard = this.connection.feed?.connected ?? this.watch !== undefined;
-    return heard && sessionId === this.sessionId && typeof update?.sessionUpdate === 'string' && WORK_UPDATES.has(update.sessionUpdate);
+    return heard && sessionId === this.sessionId && atWork(params);
   }
 
   /** OpenCode goes on by itself with the result of background work, as far as it said which. */

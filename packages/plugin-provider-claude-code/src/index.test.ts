@@ -1,7 +1,7 @@
 /** The plugin entry: the conversation's live Claude ends when the conversation does. */
 import { describe, expect, it, vi } from 'vitest';
 import { collectTurn } from '@moxxy/core';
-import { assertDefined } from '@moxxy/sdk';
+import { assertDefined, definePlugin } from '@moxxy/sdk';
 import { createFakeSession } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
 import { ClaudeAgentProvider, claudeSessions, claudeCodePlugin } from './index.js';
@@ -23,6 +23,23 @@ describe('the Claude plugin', () => {
 
     expect(claude.last.closed).toBe(true);
     expect(claudeSessions().size).toBe(0);
+    await session.close();
+  });
+
+  it('starts Claude afresh once the conversation is cleared, with nothing of the old one', async () => {
+    const claude = new FakeClaude(async function* () {
+      yield assistantText('ok');
+    });
+    const provider = new ClaudeAgentProvider({ executable: '/usr/local/bin/claude', loadSdk: async () => claude });
+    const session = createFakeSession({ provider, plugins: [defaultModePlugin, definePlugin({ name: 'claude-hooks', hooks: claudeCodePlugin.hooks ?? {} })] });
+    await collectTurn(session, 'use port 5433');
+
+    await session.reset();
+    await collectTurn(session, 'which port?');
+
+    expect(claude.queries.map((query) => query.closed)).toEqual([true, false]);
+    expect(claude.last.options.resume).toBeUndefined();
+    expect(claude.last.received.map((message) => message.message.content)).toEqual([[{ type: 'text', text: 'which port?' }]]);
     await session.close();
   });
 
