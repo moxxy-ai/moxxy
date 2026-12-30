@@ -102,7 +102,7 @@ describe('startOption', () => {
   it('keeps the free model free of any account wording', () => {
     const free = startOption('opencode', { ...claude, name: 'opencode', agentName: 'OpenCode' }, idle);
     expect(free.state).toBe('ready');
-    expect(free.detail).toBe("It's set up, and you can use it now.");
+    expect(free.detail).toBe('It’s set up, and you can use it now.');
   });
 });
 

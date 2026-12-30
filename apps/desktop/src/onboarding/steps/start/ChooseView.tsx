@@ -9,7 +9,7 @@ import { Button } from '@moxxy/desktop-ui';
 import { ChoiceRow } from '../../chrome';
 import type { StartOption, StartProvider } from '../../start-options';
 
-const FREE_LINE = "It costs nothing, and there's nothing to sign up for.";
+const FREE_LINE = 'It costs nothing, and there’s nothing to sign up for.';
 
 export function ChooseView({
   ready,

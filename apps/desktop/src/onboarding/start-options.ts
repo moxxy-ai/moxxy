@@ -60,7 +60,7 @@ function detailFor(provider: StartProvider, state: StartOptionState, progress: n
     case 'unavailable':
       return 'Moxxy could not check it. Try again.';
     case 'ready':
-      if (provider === FREE_PROVIDER) return "It's set up, and you can use it now.";
+      if (provider === FREE_PROVIDER) return 'It’s set up, and you can use it now.';
       return account ? `Signed in as ${account}` : 'Ready to use';
   }
 }
