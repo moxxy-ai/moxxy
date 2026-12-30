@@ -1,5 +1,5 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
@@ -26,6 +26,30 @@ beforeEach(() => {
 
 afterEach(() => {
   removeDirSync(tmp);
+});
+
+describe.skipIf(process.platform === 'win32')('git on Windows', () => {
+  const { platform } = process;
+  beforeEach(() => void Object.defineProperty(process, 'platform', { value: 'win32' }));
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    vi.unstubAllEnvs();
+  });
+
+  it('is the one the person installed, by its whole path: by its name a git.exe of the project would run', async () => {
+    const git = path.join(tmp, 'git.exe');
+    writeFileSync(git, '#!/bin/sh\necho true\n');
+    chmodSync(git, 0o755);
+    vi.stubEnv('PATH', tmp);
+
+    expect(await isRepo(tmp)).toBe(true);
+  });
+
+  it('is not started at all when it is not installed', async () => {
+    initRepo(tmp);
+
+    expect(await isRepo(tmp)).toBe(false);
+  });
 });
 
 describe('isRepo', () => {

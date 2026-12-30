@@ -1,5 +1,33 @@
-import { describe, expect, it } from 'vitest';
-import { windowsFileKind } from './windows-file.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { removeDirSync } from '@moxxy/vitest-preset/fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { windowsFileKind, windowsWinget } from './windows-file.js';
+
+describe('winget', () => {
+  let folder: string | undefined;
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    if (folder) removeDirSync(folder);
+    folder = undefined;
+  });
+
+  it('is where Windows puts it for the person', () => {
+    vi.stubEnv('PATH', '');
+    vi.stubEnv('LOCALAPPDATA', 'C:\\Users\\Ada\\AppData\\Local');
+
+    expect(windowsWinget()).toBe('C:\\Users\\Ada\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe');
+  });
+
+  it('is the one on PATH where someone installed it another way', () => {
+    folder = mkdtempSync(path.join(tmpdir(), 'moxxy-winget-'));
+    writeFileSync(path.join(folder, 'winget.exe'), '');
+    vi.stubEnv('PATH', folder);
+
+    expect(windowsWinget()).toBe(path.join(folder, 'winget.exe'));
+  });
+});
 
 describe('a command found on Windows', () => {
   it.each([

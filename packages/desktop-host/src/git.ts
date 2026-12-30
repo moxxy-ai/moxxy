@@ -9,6 +9,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { findExecutable } from '@moxxy/sdk/server';
 
 /** Cap a single diff so a massive generated-file change can't stream MBs. */
 const MAX_DIFF_BYTES = 1_000_000;
@@ -45,8 +46,14 @@ function git(cwd: string, args: ReadonlyArray<string>, opts: GitOpts = {}): Prom
     let size = 0;
     let truncated = false;
     let child;
+    // By its bare name Windows would start a git.exe of the project itself.
+    const program = process.platform === 'win32' ? findExecutable('git.exe') : 'git';
+    if (!program) {
+      reject(new Error('git is not installed'));
+      return;
+    }
     try {
-      child = spawn('git', [...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
+      child = spawn(program, [...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
     } catch (err) {
       reject(err);
       return;

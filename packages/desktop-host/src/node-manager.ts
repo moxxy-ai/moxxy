@@ -386,7 +386,7 @@ export function psSingleQuote(s: string): string {
 /** Extract a Node archive into `root`. tar handles both .tar.gz (macOS) and
  *  .tar.xz (Linux) with auto-detection; Windows uses PowerShell Expand-Archive
  *  for the .zip. */
-function extract(archivePath: string, root: string): Promise<void> {
+export function extract(archivePath: string, root: string): Promise<void> {
   if (archivePath.endsWith('.zip')) {
     return run(windowsPowerShell(), [
       '-NoProfile',
