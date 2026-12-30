@@ -162,10 +162,11 @@ type Item =
 const NOT_IN_A_TURN = 'Nobody is in the Moxxy conversation right now to answer this.';
 /** Claude's tools that set it to come back to the session (`/loop` uses them too). */
 const COMES_BACK_TOOLS: ReadonlySet<string> = new Set(['ScheduleWakeup', 'CronCreate']);
+const RULES_UNREAD = 'Moxxy could not check this call against its rules.';
 const NO_RULES_YET = 'Moxxy could not check this call against its rules: no turn has run in this conversation yet.';
-/** Moxxy's record of the conversation goes first, on its own (and `/goal` must start the person's message). */
 /** Claude Code reads `.claude/skills` itself (project and home), never `.agents/skills`. */
 const CLAUDE_SKILL_FOLDERS = ['claude'] as const;
+/** Moxxy's record of the conversation goes first, on its own (and `/goal` must start the person's message). */
 const READ_ONLY_REPLY = 'Reply with OK only: the person\'s message follows next.';
 /** Why Claude ended before it took a message, when it is about the session it was to resume (`startup_failure_reason`). */
 const SESSION_NOT_OPENED: ReadonlySet<unknown> = new Set(['resume_target_not_found', 'session_held_by_background', 'worktree_resume_refused']);
@@ -206,8 +207,13 @@ export class ClaudeAgentSession implements LiveSession {
   /** Claude ended without opening the session it was to resume, although Moxxy found it. */
   private unopened: SessionUnclearError | undefined;
   private readonly query: ClaudeQuery;
+  /** Claude answers, says that it cannot open its session, or is gone. */
+  private readonly spoke: Promise<void>;
+  private speaks: () => void = () => undefined;
   /** Claude is gone. */
   private readonly ended: Promise<void>;
+  /** The error Claude ended with. */
+  private endedWith: string | undefined;
   private alive = true;
   private closed = false;
   private inTurn = false;
@@ -256,18 +262,21 @@ export class ClaudeAgentSession implements LiveSession {
   /** Claude's own MCP servers as the last turn saw them; none seen before the first turn. */
   private ownMcpSeen: ReadonlyArray<AgentMcpServer> | undefined;
 
-  /** Start Claude for a conversation; once `signal` aborts, none is started any more. */
-  static async start(settings: ClaudeSessionSettings, signal?: AbortSignal): Promise<ClaudeAgentSession> {
+  /** Start Claude for a conversation. Once `signal` aborts none is started any more, and one still opening its session is closed. */
+  static async start(settings: ClaudeSessionSettings, signal: AbortSignal): Promise<ClaudeAgentSession> {
     const because = await newSessionReason(settings);
     const { resume: _replaced, ...withoutResume } = settings;
     const [preferMoxxy, spellings] = await Promise.all([loadMcpSourceChoices(), loadClaudeSpellings()]);
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     const mcp = await startMoxxyMcpServer({ name: 'moxxy' });
+    let session: ClaudeAgentSession | undefined;
     try {
-      signal?.throwIfAborted();
-      return new ClaudeAgentSession(because ? withoutResume : settings, mcp, because, preferMoxxy, spellings);
+      signal.throwIfAborted();
+      session = new ClaudeAgentSession(because ? withoutResume : settings, mcp, because, preferMoxxy, spellings);
+      await session.opened(signal);
+      return session;
     } catch (err) {
-      await mcp.close();
+      await (session ?? mcp).close();
       throw err;
     }
   }
@@ -283,6 +292,7 @@ export class ClaudeAgentSession implements LiveSession {
     spellings: ReadonlyMap<string, string> = new Map(),
   ) {
     if (because) this.handover.newSession(because);
+    this.spoke = new Promise((resolve) => (this.speaks = resolve));
     this.model = settings.model;
     this.permissionMode = settings.permissionMode;
     this.between = new TurnTranslator(settings.cwd, this.tasks, this.subagents);
@@ -320,10 +330,21 @@ export class ClaudeAgentSession implements LiveSession {
       },
     });
     this.ended = this.pump();
+    // The first thing asked of Claude: it answers once it has read the session it resumes.
+    void this.query.mcpServerStatus().then(this.speaks, this.speaks);
+  }
+
+  /** Waits until Claude has opened its session. Until then it hears nothing, not even an interrupt: Stop can only end it. */
+  private async opened(signal: AbortSignal): Promise<void> {
+    await untilStopped(this.spoke, signal, undefined);
+    signal.throwIfAborted();
+    if (this.unopened) throw this.unopened;
+    if (!this.alive) throw new Error(this.endedMessage(this.endedWith));
   }
 
   get isAlive(): boolean {
-    return this.alive;
+    // One that refused its session is still there for a moment, and takes no turn.
+    return this.alive && this.unopened === undefined;
   }
 
   /** Whether this Claude was started with what the turn needs (settings a running Claude cannot change). */
@@ -613,8 +634,6 @@ export class ClaudeAgentSession implements LiveSession {
     return status;
   }
 
-  /** Send a command and read through to its result without showing anything. */
-  /** Claude's own skills and commands, not its built-in ones: a Moxxy skill of the same name is left to Claude's. */
   /**
    * The Moxxy tools to lend this turn. A server Claude has itself and that
    * works stays Claude's; Moxxy's copy is lent where Claude's failed or waits
@@ -643,6 +662,7 @@ export class ClaudeAgentSession implements LiveSession {
     return undefined;
   }
 
+  /** Claude's own skills and commands, not its built-in ones: a Moxxy skill of the same name is left to Claude's. */
   private async ownSkillNames(): Promise<string[]> {
     try {
       const commands = await this.query.supportedCommands();
@@ -652,6 +672,7 @@ export class ClaudeAgentSession implements LiveSession {
     }
   }
 
+  /** Send a command and read through to its result without showing anything. */
   private async silently(text: string, onMessage?: (message: ClaudeMessage) => void): Promise<void> {
     this.send(text);
     for (;;) {
@@ -663,7 +684,7 @@ export class ClaudeAgentSession implements LiveSession {
         return;
       }
       if (item.kind !== 'message') {
-        refuse(item);
+        this.refuse(item);
         continue;
       }
       if (isPersonResult(item.message, this.owesResult)) {
@@ -695,7 +716,7 @@ export class ClaudeAgentSession implements LiveSession {
     for (;;) {
       const item = await this.inbox.next();
       if (item.kind === 'ended') return false;
-      if (item.kind !== 'message') refuse(item);
+      if (item.kind !== 'message') this.refuse(item);
       else if (isPersonResult(item.message, this.owesResult)) {
         this.owesResult = false;
         return true;
@@ -725,9 +746,11 @@ export class ClaudeAgentSession implements LiveSession {
       }
       this.inbox.push({ kind: 'ended' });
     } catch (err) {
-      this.inbox.push({ kind: 'ended', error: err instanceof Error ? err.message : String(err) });
+      this.endedWith = err instanceof Error ? err.message : String(err);
+      this.inbox.push({ kind: 'ended', error: this.endedWith });
     } finally {
       this.alive = false;
+      this.speaks();
       this.report(this.background.stopped());
     }
   }
@@ -795,7 +818,10 @@ export class ClaudeAgentSession implements LiveSession {
    */
   private notice(message: ClaudeMessage): void {
     const unopened = this.settings.resume ? sessionNotOpened(message) : undefined;
-    if (unopened !== undefined) this.unopened = new SessionUnclearError(CLAUDE_AGENT_NAME, unopened);
+    if (unopened !== undefined) {
+      this.unopened = new SessionUnclearError(CLAUDE_AGENT_NAME, unopened);
+      this.speaks();
+    }
     if (message.type === 'system') {
       const note = message as { subtype?: unknown; task_id?: unknown; tool_use_id?: unknown; description?: unknown };
       if (note.subtype === 'task_started' && typeof note.task_id === 'string' && typeof note.description === 'string') {
@@ -833,7 +859,7 @@ export class ClaudeAgentSession implements LiveSession {
     let ended: Extract<Item, { kind: 'ended' }> | undefined;
     for (const item of this.inbox.drain()) {
       if (item.kind === 'ended') ended = item;
-      else if (item.kind !== 'message') refuse(item);
+      else if (item.kind !== 'message') this.refuse(item);
       else if (!this.owesResult) kept.push(item.message);
       else if (isPersonResult(item.message, this.owesResult)) this.owesResult = false;
     }
@@ -844,10 +870,29 @@ export class ClaudeAgentSession implements LiveSession {
     if (ended) this.inbox.push(ended);
   }
 
+  /** Nobody is there to answer the item. A tool Claude does not ask about still meets Moxxy's rules. */
+  private refuse(item: Exclude<Item, { kind: 'message' | 'ended' }>): void {
+    switch (item.kind) {
+      case 'approve':
+        item.resolve({ behavior: 'deny', message: NOT_IN_A_TURN });
+        return;
+      case 'hook':
+        void this.checkRulesBetweenTurns(item.name, item.input, item.callId).then(item.resolve, () => item.resolve(refusedByRules(RULES_UNREAD)));
+        return;
+      case 'moxxy-tool':
+        item.resolve({ ok: false, message: 'No Moxxy turn is running, so the tool cannot run now.' });
+        return;
+    }
+  }
+
   private endedError(error?: string): AgentStepEvent {
+    return { type: 'error', message: this.endedMessage(error), retryable: false };
+  }
+
+  private endedMessage(error?: string): string {
     const detail = error ?? 'Claude Code stopped.';
     const stderr = this.stderr.trim();
-    return { type: 'error', message: stderr && !detail.includes(stderr) ? `${detail}\n${stderr}` : detail, retryable: false };
+    return stderr && !detail.includes(stderr) ? `${detail}\n${stderr}` : detail;
   }
 }
 
@@ -867,20 +912,6 @@ export function sessionNotOpened(message: ClaudeMessage): string | undefined {
   if (message.type !== 'result' || !('is_error' in message) || !message.is_error) return undefined;
   const words = message.errors?.join('; ') ?? '';
   return SESSION_NOT_OPENED.has(message.startup_failure_reason) || NO_CONVERSATION.test(words) ? words : undefined;
-}
-
-function refuse(item: Exclude<Item, { kind: 'message' | 'ended' }>): void {
-  switch (item.kind) {
-    case 'approve':
-      item.resolve({ behavior: 'deny', message: NOT_IN_A_TURN });
-      return;
-    case 'hook':
-      item.resolve({});
-      return;
-    case 'moxxy-tool':
-      item.resolve({ ok: false, message: 'No Moxxy turn is running, so the tool cannot run now.' });
-      return;
-  }
 }
 
 function* resultEvents(message: Extract<ClaudeMessage, { type: 'result' }>, stopped: boolean, model: string): Generator<AgentStepEvent> {

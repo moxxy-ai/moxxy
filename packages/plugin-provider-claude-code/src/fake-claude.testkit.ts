@@ -90,6 +90,10 @@ export class FakeClaude implements ClaudeAgentSdk {
   readonly saved = new SavedSessions();
   /** How many of the next sessions Claude is to resume it does not find, although their files are there. */
   notFound = 0;
+  /** One that does not find its session answers what it is asked before it says so, and until its process is gone. */
+  answersAnyway = false;
+  /** Settles once Claude has read the session it resumes. It answers nothing before, not even an interrupt. */
+  loading: Promise<void> = Promise.resolve();
   private sessions = 0;
   /** The person's own Claude skills and commands, as `supportedCommands` reports them next to Claude's built-in ones. */
   ownSkills: ReadonlyArray<string> = [];
@@ -127,7 +131,7 @@ export class FakeClaude implements ClaudeAgentSdk {
     const resumes = params.options.resume !== undefined && this.notFound > 0;
     if (resumes) this.notFound -= 1;
     else this.saved.add(sessionId);
-    const query = new FakeQuery(params.prompt, params.options, sessionId, this.scene, this.ownMode, () => this.ownSkills, () => this.ownMcpServers, () => this.models, resumes);
+    const query = new FakeQuery(params.prompt, params.options, sessionId, this.scene, this.ownMode, () => this.ownSkills, () => this.ownMcpServers, () => this.models, resumes, this.loading, this.answersAnyway);
     this.queries.push(query);
     return query;
   }
@@ -145,6 +149,9 @@ export class FakeQuery implements ClaudeQuery {
   readonly modelChanges: string[] = [];
   interrupts = 0;
   closed = false;
+  private end: () => void = () => undefined;
+  /** Claude is closed, or ended by itself. */
+  private readonly over = new Promise<void>((resolve) => (this.end = resolve));
   /** What Claude still does once it is closed (ending a command); it ends after that. */
   lastWork: Promise<void> = Promise.resolve();
   /** The tasks `stopTask` was asked to stop, in order. */
@@ -173,6 +180,8 @@ export class FakeQuery implements ClaudeQuery {
     private readonly ownMcpServers: () => ReadonlyArray<string | ClaudeMcpServerStatus> = () => [],
     private readonly models: () => ReadonlyArray<ClaudeModelInfo> | Error = () => [],
     private readonly sessionNotFound = false,
+    private readonly loading: Promise<void> = Promise.resolve(),
+    private readonly answersAnyway = false,
   ) {
     this.permissionMode = options.permissionMode ?? ownMode;
   }
@@ -184,8 +193,14 @@ export class FakeQuery implements ClaudeQuery {
         await new Promise((resolve) => setTimeout(resolve, 20));
         const error = `No conversation found with session ID: ${this.sessionId}`;
         yield this.result('error_during_execution', true, { origin: undefined, errors: [error], startup_failure_reason: 'resume_target_not_found' });
+        // Its process is there for a while after it said so (2.1.358: half a second).
+        await Promise.race([this.over, new Promise((resolve) => setTimeout(resolve, 500))]);
+        this.end();
+        this.closed = true;
         throw new Error(`Claude Code returned an error result: ${error}`);
       }
+      await Promise.race([this.loading, this.over]);
+      if (this.closed) return;
       if (this.options.mcpServers?.moxxy) await this.readMoxxyTools();
       const first = typeof this.prompt === 'string' ? this.userMessage(this.prompt) : undefined;
       const source: AsyncIterable<ClaudeUserMessage> =
@@ -285,8 +300,15 @@ export class FakeQuery implements ClaudeQuery {
     yield this.result('success', false, turn.scheduled ? { origin: undefined } : { origin: { kind: 'task-notification', producer: 'session-task' } });
   }
 
+  /** Claude answers a request once its session is loaded, and none when it refused the session. */
+  private async answering(): Promise<void> {
+    const refuses = this.sessionNotFound && !this.answersAnyway;
+    await Promise.race([refuses ? this.over : this.loading, this.over]);
+    if (this.closed || refuses) throw new Error('Query closed before response received');
+  }
+
   async interrupt(): Promise<unknown> {
-    if (this.closed) throw new Error('Query closed before response received');
+    await this.answering();
     this.interrupts += 1;
     this.stop.abort();
     return undefined;
@@ -304,7 +326,7 @@ export class FakeQuery implements ClaudeQuery {
   }
 
   async setPermissionMode(mode: ClaudePermissionMode): Promise<void> {
-    if (this.sessionNotFound) throw new Error('Query closed before response received');
+    if (this.sessionNotFound) await this.answering();
     this.modeChanges.push(mode);
     this.toMode(mode);
   }
@@ -321,6 +343,7 @@ export class FakeQuery implements ClaudeQuery {
   }
 
   async supportedCommands(): Promise<ClaudeSlashCommand[]> {
+    await this.answering();
     return [
       { name: 'compact', description: 'Clear the conversation history but keep a summary', argumentHint: '', builtin: true },
       ...this.ownSkills().map((name) => ({ name, description: `The person's ${name}`, argumentHint: '' })),
@@ -334,6 +357,7 @@ export class FakeQuery implements ClaudeQuery {
   }
 
   async mcpServerStatus(): Promise<ClaudeMcpServerStatus[]> {
+    await this.answering();
     return [...Object.keys(this.options.mcpServers ?? {}), ...this.ownMcpServers()].map((server) =>
       typeof server === 'string' ? { name: server, status: 'connected' } : server,
     );
@@ -345,6 +369,7 @@ export class FakeQuery implements ClaudeQuery {
 
   close(): void {
     this.closed = true;
+    this.end();
     this.stop.abort();
   }
 

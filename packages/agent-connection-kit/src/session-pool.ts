@@ -85,19 +85,30 @@ export class AgentSessionPool<T extends LiveSession> {
   /** Start the entry's agent. Stop, or the conversation ending, does not wait for it: an agent that still arrives is closed. */
   private async start(conversation: string, entry: Entry<T>, create: StartAgentSession<T>, stop: AbortSignal | undefined): Promise<void> {
     const signal = stop ? AbortSignal.any([entry.dropped.signal, stop]) : entry.dropped.signal;
-    const starting = create(conversation, signal);
-    entry.cutShort = starting.then((session) => (signal.aborted ? session.close() : undefined)).catch(() => undefined);
+    // An agent gets its place in the step that sees it is still wanted, so at every moment it is either there or closed.
+    const starting = create(conversation, signal).then(async (session) => {
+      if (signal.aborted) await session.close();
+      else entry.session = session;
+    });
+    entry.cutShort = starting.catch(() => undefined);
     try {
-      const session = await untilAborted(starting, signal);
-      if (session !== undefined) {
-        entry.session = session;
-        return;
-      }
-      throw entry.dropped.signal.aborted ? new Error('The agent was stopped while it started.') : abortError();
+      await untilAborted(starting, signal);
     } catch (err) {
       this.drop(conversation, entry);
       throw err;
     }
+    if (!signal.aborted) return;
+    // Stopped as the agent arrived: it waits here for the next turn.
+    if (entry.session !== undefined && !entry.dropped.signal.aborted) this.free(entry);
+    else this.drop(conversation, entry);
+    throw entry.dropped.signal.aborted ? new Error('The agent was stopped while it started.') : abortError();
+  }
+
+  /** The entry's agent can take the next turn. */
+  private free(entry: Entry<T>): void {
+    entry.busy = false;
+    entry.lastUsed = ++this.clock;
+    this.changed();
   }
 
   /** Give up the conversation's place; its agent, or one still starting, is the caller's to close or wait for. */
@@ -212,9 +223,7 @@ export class AgentSessionPool<T extends LiveSession> {
       release: () => {
         if (done) return;
         done = true;
-        entry.busy = false;
-        entry.lastUsed = ++this.clock;
-        this.changed();
+        this.free(entry);
       },
       discard: async () => {
         if (done) return;
@@ -242,20 +251,16 @@ async function endEntry(entry: Entry<LiveSession>): Promise<void> {
   else if (entry.cutShort) await waitUpTo(CUT_SHORT_WITHIN_MS, entry.cutShort);
 }
 
-/** The work's result, or `undefined` as soon as the signal aborts, whatever the work came to at that moment. */
-async function untilAborted<R>(work: Promise<R>, signal: AbortSignal): Promise<R | undefined> {
+/** Waits for the work, or until the signal aborts, whatever the work came to at that moment. */
+async function untilAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
   let stop = (): void => undefined;
-  const aborted = new Promise<undefined>((resolve) => {
-    stop = () => resolve(undefined);
-  });
+  const aborted = new Promise<void>((resolve) => (stop = resolve));
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) stop();
   try {
-    const result = await Promise.race([work, aborted]);
-    return signal.aborted ? undefined : result;
+    await Promise.race([work, aborted]);
   } catch (err) {
-    if (signal.aborted) return undefined;
-    throw err;
+    if (!signal.aborted) throw err;
   } finally {
     signal.removeEventListener('abort', stop);
   }

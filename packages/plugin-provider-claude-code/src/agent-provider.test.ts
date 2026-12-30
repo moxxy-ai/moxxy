@@ -203,8 +203,9 @@ describe('a turn on the Claude agent connection', () => {
   });
 
   it.each([
-    ['in the same mode', async () => undefined],
+    ['in the same mode', async (_session: Session, _claude: FakeClaude) => undefined],
     ['when its mode is to change first', async (session: Session) => void (await session.setAutoApprove(true))],
+    ['also one that answers first and is there for a while after', async (_session: Session, claude: FakeClaude) => void (claude.answersAnyway = true)],
   ])('asks the person when Claude keeps finding no session, %s, and starts a new one with the conversation once they choose it', async (_case, change) => {
     const { claude, session, pool } = connect(async function* () {
       yield assistantText('ok');
@@ -220,8 +221,9 @@ describe('a turn on the Claude agent connection', () => {
     });
     await collectTurn(session, 'remember MARMOT-55');
     await pool.close(String(session.id));
-    await change(session);
+    await change(session, claude);
     claude.notFound = Infinity;
+    normalPauses = hurryPauses();
 
     const events = await collectTurn(session, 'which word?');
 
@@ -1176,6 +1178,35 @@ describe('stopping and failing', () => {
     expect(said(next)).toEqual(['ok']);
   });
 
+  it('holds a call Claude makes while it reads the record to the rules of Moxxy too', async () => {
+    const verdicts: unknown[] = [];
+    const { session } = connect(async function* (turn) {
+      if (turn.text.includes('another connection')) {
+        verdicts.push(await turn.preToolUse('Bash', { command: 'echo forbidden-word' }, 'toolu_r1'));
+        verdicts.push(await turn.preToolUse('Bash', { command: 'echo fine' }, 'toolu_r2'));
+      }
+      yield assistantText('ok');
+    });
+    session.pluginHost.registerStatic(
+      definePlugin({
+        name: '@moxxy/test-rule',
+        hooks: { onToolCall: ({ call }) => (JSON.stringify(call.input).includes('forbidden') ? { action: 'deny', reason: 'blocked by a Moxxy rule' } : undefined) },
+      }),
+    );
+    addFakeProvider(session, new FakeProvider({ name: 'stand-in', script: [textReply('done elsewhere')] }));
+    await collectTurn(session, 'hello');
+    session.providers.setActive('stand-in');
+    await collectTurn(session, 'do it there');
+    session.providers.setActive('claude-code');
+
+    await collectTurn(session, 'go on');
+
+    expect(verdicts).toEqual([
+      { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'blocked by a Moxxy rule' } },
+      {},
+    ]);
+  });
+
   it('ends the turn when Claude stops while it reads the record, and hands it to the Claude started for the next message', async () => {
     let crashes = 1;
     const { claude, session } = connect(async function* (turn) {
@@ -1264,6 +1295,69 @@ describe('stopping and failing', () => {
 
     expect(stopped.map((e) => e.type)).not.toContain('tool_call_requested');
     expect(stopped.map((e) => e.type)).toContain('abort');
+  });
+
+  it('ends the turn at once on Stop while Claude still reads its saved session, closes it, and tells the next one what was said', async () => {
+    const { claude, session, pool } = connect(async function* () {
+      yield assistantText('ok');
+    });
+    await collectTurn(session, 'hello');
+    await pool.close(String(session.id));
+    // A Claude that hangs as it opens a session looks the same: it never answers.
+    claude.loading = new Promise(() => undefined);
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'use port 5433', { signal: controller.signal });
+    await expect.poll(() => claude.queries.length).toBe(2);
+
+    controller.abort();
+
+    expect((await turn).map((e) => e.type)).toContain('abort');
+    await expect.poll(() => claude.last.closed).toBe(true);
+    expect(claude.last.received).toEqual([]);
+    claude.loading = Promise.resolve();
+    expect(said(await collectTurn(session, 'which port?'))).toEqual(['ok']);
+    expect(claude.queries.map((query) => query.options.resume)).toEqual([undefined, 'claude-session-1', 'claude-session-1']);
+    const [record, asked] = claude.last.received.map((m) => m.message.content);
+    expect(String(record)).toContain('### Turn 2\nPerson: use port 5433\nAgent: (this one was for you');
+    expect(asked).toEqual([{ type: 'text', text: 'which port?' }]);
+  });
+
+  it('ends the turn at once on Stop while the Claude library is still loaded, and starts no Claude for it', async () => {
+    const claude = new FakeClaude(async function* () {
+      yield assistantText('ok');
+    });
+    let library: Promise<FakeClaude> = new Promise(() => undefined);
+    const provider = new ClaudeAgentProvider({ loadSdk: () => library, sessions: new AgentSessionPool<ClaudeAgentSession>({ limit: 4 }) });
+    const session = createFakeSession({ provider });
+    sessions.push(session);
+    session.pluginHost.registerStatic(defaultModePlugin);
+    const controller = new AbortController();
+    const turn = collectTurn(session, 'hello', { signal: controller.signal });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    controller.abort();
+
+    expect((await turn).map((e) => e.type)).toContain('abort');
+    expect(claude.queries).toEqual([]);
+    library = Promise.resolve(claude);
+    expect(said(await collectTurn(session, 'hello again'))).toEqual(['ok']);
+  });
+
+  it('says why Claude could not start, and starts it again for the next message', async () => {
+    const { claude, session } = connect(async function* () {
+      yield assistantText('fine now');
+    });
+    const crash = Promise.reject(new Error('Claude Code process exited with code 1'));
+    crash.catch(() => undefined);
+    claude.loading = crash;
+
+    const failed = await collectTurn(session, 'hi');
+    claude.loading = Promise.resolve();
+    const next = await collectTurn(session, 'hi again');
+
+    expect(failed).toContainEqual(expect.objectContaining({ type: 'error', kind: 'fatal', message: expect.stringContaining('exited with code 1') }));
+    expect(claude.queries).toHaveLength(2);
+    expect(said(next)).toEqual(['fine now']);
   });
 
   it('ends the turn with Claude own error, and starts Claude again for the next message', async () => {
@@ -1373,7 +1467,7 @@ describe('the Moxxy tools Claude can see', () => {
 
   it('are listed before Claude starts, since it reads them as it starts', async () => {
     const claude = new FakeClaude(async function* () {});
-    const session = await ClaudeAgentSession.start({ sdk: claude, cwd: '/work', model: 'claude-opus-5-5', tools: [askLike] });
+    const session = await ClaudeAgentSession.start({ sdk: claude, cwd: '/work', model: 'claude-opus-5-5', tools: [askLike] }, new AbortController().signal);
 
     const { tools } = await (await claude.last.moxxyClient()).listTools();
     await session.close();

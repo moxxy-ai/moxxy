@@ -10,7 +10,7 @@ import {
   type ProviderRequest,
   type TokenUsage,
 } from '@moxxy/sdk';
-import { AgentSessionPool, agentModeFor, oneOffPrompt, returnToSession, runAgentTurn, type AgentSessionLease } from '@moxxy/agent-connection-kit';
+import { AgentSessionPool, agentModeFor, oneOffPrompt, returnToSession, runAgentTurn, untilStopped, type AgentSessionLease } from '@moxxy/agent-connection-kit';
 import { CLAUDE_AGENT_NAME, CLAUDE_CODE_PROVIDER_ID } from './constants.js';
 import { ClaudeAgentSession, claudeEnv, startingPermissionMode, type ClaudeSessionSettings } from './agent-session.js';
 import { ownPermissionMode } from './own-settings.js';
@@ -172,9 +172,9 @@ export class ClaudeAgentProvider implements LLMProvider {
 
   /** The conversation's running Claude, or a new one (resuming Claude's own session) when there is none that fits. */
   private async lease(req: AgentStepRequest, startOver: boolean): Promise<AgentSessionLease<ClaudeAgentSession>> {
-    const sdk = await this.loadSdk();
+    const sdk = await unlessStopped(req.signal, () => this.loadSdk());
     // The person's own Claude is asked only when their recorded switch is off: then a default that acts without asking must not win.
-    const ownMode = req.autoApproveRecorded && !req.autoApprove ? await ownPermissionMode(sdk, req.cwd) : undefined;
+    const ownMode = req.autoApproveRecorded && !req.autoApprove ? await unlessStopped(req.signal, () => ownPermissionMode(sdk, req.cwd)) : undefined;
     const settings = this.settingsFor(req, sdk, ownMode, startOver);
     const sessions = this.sessions();
     const create = (_conversation: string, signal: AbortSignal) => returnToSession({ signal, start: () => ClaudeAgentSession.start(settings, signal) });
@@ -206,6 +206,14 @@ export class ClaudeAgentProvider implements LLMProvider {
 
 export function createClaudeCodeClient(config: ClaudeAgentProviderConfig = {}): LLMProvider {
   return new ClaudeAgentProvider(config);
+}
+
+/** What the work comes to. Stop ends the wait for it with an error, and what it comes to then is dropped. */
+async function unlessStopped<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  const done = await untilStopped(work().then((value) => ({ value })), signal, undefined);
+  if (done === undefined) throw signal.reason;
+  return done.value;
 }
 
 function effortOf(reasoning: AgentStepRequest['reasoning']): ClaudeEffort | undefined {
