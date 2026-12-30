@@ -4950,6 +4950,10 @@ button.toast__open { cursor: pointer; }
   color: var(--color-text);
 }
 .agent-mark[data-agent='claude'] { fill: #d97757; }
+/* Half of this file is the empty space OpenAI wants kept around its mark, so it is twice the size and lies over the
+ * card's own empty space. It comes in black and in white only. */
+.agent-mark[data-agent='codex'] { width: 36px; height: 36px; margin: -8px -9px -9px; fill: #000; }
+[data-theme='dark'] .agent-mark[data-agent='codex'] { fill: #fff; }
 .agent-mark--letter { display: grid; place-items: center; font-size: var(--type-ui); font-weight: 600; }
 .agent-update__main {
   display: flex;
