@@ -50,6 +50,23 @@ describe('which tools match', () => {
     expect(names(query, [tool('other', 'Something else.'), tool('x', description)])).toEqual(['x']);
   });
 
+  it.each([
+    ['用telegram发送消息', 'telegram_send_message'],
+    ['从vault读取密钥', 'vault_get'],
+    ['新しいwebhookを作成', 'webhook_create'],
+    ['wyślij do telegramów', 'telegram_send_message'],
+  ])('finds the Latin word inside %s', (query, wanted) => {
+    expect(names(query, [tool('telegram_send_message'), tool('vault_get'), tool('webhook_create')])).toEqual([wanted]);
+  });
+
+  it('finds a Latin word that stands inside other letters in the description', () => {
+    expect(names('telegram', [tool('x', '发送telegram消息'), tool('y', '发送telegrams消息')])).toEqual(['x']);
+  });
+
+  it('takes a word of other letters only as a whole', () => {
+    expect(names('消息箱', [tool('x', '发送消息箱'), tool('y', '消息箱')])).toEqual(['y']);
+  });
+
   it('counts characters, not code units, towards the three', () => {
     expect(names('𐐨𐐩', [tool('x', '𐐨𐐩')])).toEqual([]);
   });
@@ -81,19 +98,19 @@ describe('the order of the tools', () => {
     expect(names('recall', tools)).toEqual(['recall', 'session_recall']);
   });
 
-  it('then prefers more different words of the query, wherever they are', () => {
-    const tools = [tool('send_email'), tool('x', 'Send an email with an attachment.')];
-    expect(names('send email attachment', tools)).toEqual(['x', 'send_email']);
+  it('then prefers more different words of the query in the name, whatever the descriptions hold', () => {
+    const tools = [tool('x', 'Send an email with an attachment.'), tool('send_a'), tool('send_email')];
+    expect(names('send email attachment', tools)).toEqual(['send_email', 'send_a', 'x']);
+  });
+
+  it('then prefers more of them in name and description together', () => {
+    const tools = [tool('send_a'), tool('send_b', 'Send an email.')];
+    expect(names('send email', tools)).toEqual(['send_b', 'send_a']);
   });
 
   it('counts a word found in both name and description as one word', () => {
-    const tools = [tool('send', 'Send.'), tool('x', 'Send an email.')];
-    expect(names('send email', tools)).toEqual(['x', 'send']);
-  });
-
-  it('then prefers more of them in the name', () => {
-    const tools = [tool('send_a', 'Send an email.'), tool('send_email')];
-    expect(names('send email', tools)).toEqual(['send_email', 'send_a']);
+    const tools = [tool('send_a', 'Send.'), tool('send_b', 'An email.')];
+    expect(names('send email', tools)).toEqual(['send_b', 'send_a']);
   });
 
   it('then prefers more of them in the description', () => {
@@ -110,6 +127,39 @@ describe('the order of the tools', () => {
   it('counts a word repeated in the query, the name or the description once', () => {
     const tools = [tool('a', 'Send send send.'), tool('b', 'Send an email.'), tool('c', 'Send.')];
     expect(names('send SEND send email', tools)).toEqual(['b', 'a', 'c']);
+  });
+});
+
+describe('a request in whole sentences', () => {
+  // Words such as "page", "read" and "wait" stand in many long descriptions; what a tool is for stands in its name.
+  const TOOLS = [
+    tool('discord_call', 'Call the person on Discord voice and say the reason out loud first. Use it for news worth their voice; for anything else write.'),
+    tool('browser_batch', 'Do several things to a page and read it once at the end. A read of a large page costs thousands of tokens. Use it when you know the next few steps: fill these fields, press Enter, read the result.'),
+    tool('browser_find', 'Look something up on the current page and get back only the rows that match, such as "Save button". Far cheaper than reading the page, and it searches all of it, what a read left out too.'),
+    tool('browser_point', 'Act at a place in your latest picture of the page: click, press or drag there, with a button held or not. The text of the page is not needed, and it works until the page has changed.'),
+    tool('browser_click', 'Click an element by its uid. It is scrolled into view, and the click is refused if something covers it.'),
+    tool('browser_wait', 'Wait until the page shows a text, for an answer that takes a while.'),
+    tool('session_recall', 'Search what we did in this session: this kind of record is made for work you cannot see any more. Use it to read what was decided from the start.'),
+    tool('load_skill', 'Fetch the full body of a skill by name.'),
+    tool('synthesize_skill', 'Draft and persist a new Markdown skill for the given intent.'),
+    tool('memory_save', 'Persist a memory to long-term storage.'),
+    tool('set_voice', 'Choose which text-to-speech backend read-aloud uses.'),
+    tool('workflow_run', 'Run a saved workflow now by name and return the final output.'),
+  ];
+
+  it.each([
+    ['change the voice that reads the answers out loud', 'set_voice'],
+    ['load the skill for this kind of work and read it', 'load_skill'],
+    ['click a button on the page', 'browser_click'],
+    ['wait until the page has loaded and the text is there', 'browser_wait'],
+    ['save this to memory so you know it next time', 'memory_save'],
+    ['run the workflow with this input and wait for the result', 'workflow_run'],
+  ])('%s: %s comes first', (query, wanted) => {
+    expect(names(query, TOOLS)[0]).toBe(wanted);
+  });
+
+  it('keeps a tool found by its description in the list, after those found by their name', () => {
+    expect(names('make a new skill from what we did', TOOLS)).toEqual(['synthesize_skill', 'load_skill', 'session_recall', 'browser_find']);
   });
 });
 
@@ -141,6 +191,7 @@ describe('speed', () => {
 
   it.each([
     ['one endless word', 'a'.repeat(1_000_000)],
+    ['one endless word of mixed letters', 'aé'.repeat(500_000)],
     ['words too short to count', 'ab '.repeat(333_000)],
     ['only separators', '_'.repeat(1_000_000)],
     ['near misses', 'aaab '.repeat(200_000)],
