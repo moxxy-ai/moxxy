@@ -37,7 +37,7 @@ it("hears Moxxy's rules with the first message, since agy only files an MCP serv
   expect(agent.rulesWithFirstMessage).toBe(true);
 });
 
-it('keeps its chat while agy runs, since agy does not list its background jobs', async () => {
+it('keeps its chat while agy runs, since agy does not list the timers it set', async () => {
   const { agent } = await import('./index.js');
   expect(agent.hidesBackgroundWork).toBe(true);
   // No agy runs for this conversation: nothing needs its process.

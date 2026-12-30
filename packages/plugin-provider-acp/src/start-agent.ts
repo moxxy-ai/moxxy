@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import type { Readable, Writable } from 'node:stream';
 import { JsonRpcError, JsonRpcLineClient } from '@moxxy/agent-connection-kit';
+import type { CommandAccess } from './left-commands.js';
 import type { OpenCodeApi } from './opencode-api.js';
 import type { OpenCodeFeed } from './opencode-feed.js';
 import { ACP_PROTOCOL_VERSION } from './protocol.js';
@@ -14,6 +15,8 @@ export interface AcpConnection {
   readonly api?: OpenCodeApi;
   /** What OpenCode 2 runs in the background, told by Moxxy's plugin in it. Without this or `api` Moxxy sees no background work. */
   readonly feed?: OpenCodeFeed;
+  /** A way to the commands the agent left running, for one that says how they end (`saysHowCommandsEnd`). */
+  readonly commands?: CommandAccess;
   close(): void;
 }
 

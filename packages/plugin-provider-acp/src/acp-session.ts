@@ -51,7 +51,8 @@ import {
   type OpenCodeEvent,
   type OpenCodeEventWatch,
 } from './opencode-api.js';
-import { OpenCodeHelpers, type FinishedWork, type HelperAsk, type HelperNews, type OpenCodeWork } from './opencode-helpers.js';
+import { LeftCommands } from './left-commands.js';
+import { OpenCodeHelpers, type AgentWork, type FinishedWork, type HelperAsk, type HelperNews } from './opencode-helpers.js';
 import { OpenCode2Work } from './opencode2-work.js';
 import { askingConfig, asksOutsideProject, runsWithoutAsking, type AgentRules, type ReadAgentMcpServers, type ReadAgentRules } from './rules.js';
 import { startAcpAgent, type AcpConnection, type StartAcpAgent, type StartedAcpAgent } from './start-agent.js';
@@ -86,6 +87,8 @@ interface SessionPlace {
   readonly mcpServers: ReadonlyArray<object>;
 }
 
+type NoteItem = { readonly kind: 'note'; readonly params: unknown; readonly at: number };
+
 type RequestItem = {
   readonly kind: 'request';
   readonly method: string;
@@ -104,7 +107,8 @@ type HelperAskItem = {
 };
 
 type Item =
-  | { readonly kind: 'note'; readonly params: unknown }
+  /** An ACP update, `at` the place it came at. */
+  | NoteItem
   | RequestItem
   | HelperAskItem
   | { readonly kind: 'moxxy-tool'; readonly call: AgentToolCall; readonly resolve: (outcome: AgentToolOutcome) => void }
@@ -135,14 +139,24 @@ const ASKED_AFTER_TURN = { person: 'A background task needs your permission', mo
 const COMMANDS_WAIT_MS = 2_000;
 /** How long the agent stays quiet on ACP after OpenCode says its session is idle before a turn it started by itself counts as over (ACP lags its HTTP API). */
 const SETTLE_MS = 300;
+/** The same for an agent that closes each step with its usage: the calls of that step come right after it (0.13 s at most from agy 1.6.6). */
+const STEP_SETTLE_MS = 1_000;
+/** How long such an agent may say nothing within its own turn; what it says later opens another. */
+const SILENT_MS = 180_000;
 /** Steps kept per subagent whose start the conversation has not seen yet. */
 const MAX_HELD_STEPS = 64;
 /** ACP updates that show the agent at work: one outside any turn means it started one by itself. */
 const WORK_UPDATES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
+/** What closes a step of an agent that says how its commands end. */
+const STEP_END = 'usage_update';
+
+function kindOf(params: unknown): string | undefined {
+  const { update } = (params ?? {}) as { update?: { sessionUpdate?: unknown } };
+  return typeof update?.sessionUpdate === 'string' ? update.sessionUpdate : undefined;
+}
 
 function atWork(params: unknown): boolean {
-  const { update } = (params ?? {}) as { update?: { sessionUpdate?: unknown } };
-  return typeof update?.sessionUpdate === 'string' && WORK_UPDATES.has(update.sessionUpdate);
+  return WORK_UPDATES.has(kindOf(params) ?? '');
 }
 
 /** Moxxy tools the agent lacks, lent over MCP for this turn. */
@@ -207,8 +221,10 @@ export class AcpAgentSession implements LiveSession {
   private watch: OpenCodeEventWatch | undefined;
   /** The subagents OpenCode 1 runs, read from its events. */
   private readonly helpers = new OpenCodeHelpers(() => this.sessionId);
-  /** What OpenCode runs in the background: `helpers`, or what the plugin in OpenCode 2 tells of. */
-  private work: OpenCodeWork = this.helpers;
+  /** The commands the agent left running, for one that says how they end. */
+  private readonly left: LeftCommands | undefined;
+  /** What the agent runs in the background: `left`, `helpers`, or what the plugin in OpenCode 2 tells of. */
+  private work: AgentWork = this.helpers;
   /** The calls that started a subagent in the background; `work` follows each its events name. */
   private readonly startedInBackground = new Set<string>();
   /** Subagents whose start the conversation has seen; the steps of others wait for it. */
@@ -218,8 +234,10 @@ export class AcpAgentSession implements LiveSession {
   private shownWork: ReadonlyArray<AgentBackgroundWork> = [];
   /** OpenCode started a turn by itself and the conversation was asked for one to show it. */
   private agentTurnPending = false;
-  /** Work whose result OpenCode gave the conversation while a turn ran; it may go on with it only after that turn. */
-  private handedInTurn: FinishedWork | undefined;
+  /** How many updates came so far: the place of the last one. */
+  private heard = 0;
+  /** Work whose result the agent has and did not go on with yet, each with the place of the update that said so. It may do that only after the turn. */
+  private handedIn: ReadonlyArray<{ readonly work: FinishedWork; readonly at: number }> = [];
   /** A turn reads the one OpenCode started by itself. */
   private readingOwnTurn = false;
   /** OpenCode's session works now, as its events last said. */
@@ -274,6 +292,7 @@ export class AcpAgentSession implements LiveSession {
     this.connection = started.connection;
     this.client = started.client;
     this.handover = new ConversationHandover(settings.agent.label);
+    if (settings.agent.saysHowCommandsEnd) this.left = this.work = new LeftCommands();
     this.ownCommands = ownSkills;
     this.listed = toolsLentTo(settings.agent, settings.tools ?? []);
     this.offered = this.skillsFor(settings.skills);
@@ -303,11 +322,7 @@ export class AcpAgentSession implements LiveSession {
         this.commandWakers.forEach((wake) => wake());
         return;
       }
-      if (this.loading) return;
-      if (!this.inTurn && !this.agentTurnPending && this.startsOwnTurn(params)) this.askForResultTurn(this.handedInTurn);
-      if (!this.inTurn && !this.agentTurnPending) return;
-      this.inbox.push({ kind: 'note', params });
-      if (this.settleTimer) this.settleSoon();
+      if (!this.loading) this.take(params);
     });
     client.onRequest((method, params) => {
       if (this.loading) return refusal(method);
@@ -315,8 +330,79 @@ export class AcpAgentSession implements LiveSession {
         if (method !== PERMISSION_ASK || !this.asksAfterTurn()) return refusal(method);
         this.askForAnswerTurn();
       }
+      if (this.left && this.inOwnTurn) this.goesOn();
       return new Promise((resolve, reject) => this.inbox.push({ kind: 'request', method, params, resolve, reject }));
     });
+  }
+
+  /** An update of the agent, for the turn that reads it. `at`: its place, for one that came before. */
+  private take(params: unknown, at = (this.heard += 1)): void {
+    if (this.tookLeftCommand(params, at)) return;
+    if (!this.inTurn && !this.agentTurnPending && this.startsOwnTurn(params)) {
+      // What the person stopped was the turn before.
+      if (this.left) this.stopped = false;
+      this.askForResultTurn(this.handedInBefore(at));
+    }
+    if (!this.inTurn && !this.agentTurnPending) return;
+    this.inbox.push({ kind: 'note', params, at });
+    if (!this.left) {
+      if (this.settleTimer) this.settleSoon();
+    } else if (this.inOwnTurn) {
+      if (kindOf(params) === STEP_END) this.closesStep();
+      else if (atWork(params)) this.goesOn();
+    }
+  }
+
+  /** The first work the agent had the result of before the update `at`. What the agent begins there is about it; what it begins later is not. */
+  private handedInBefore(at: number): FinishedWork | undefined {
+    const first = this.handedIn.find((one) => one.at < at);
+    this.handedIn = this.handedIn.filter((one) => one.at > at);
+    return first?.work;
+  }
+
+  /** The turn the agent started by itself is asked for or read, not one the person opened. */
+  private get inOwnTurn(): boolean {
+    return this.agentTurnPending || this.readingOwnTurn;
+  }
+
+  private goesOn(): void {
+    // Stopped, the agent closes no step any more.
+    if (this.stopped) return this.closesStep();
+    this.agentBusy = true;
+    this.settleSoon(SILENT_MS);
+  }
+
+  /** The agent closed a step: its turn is over unless calls follow. */
+  private closesStep(): void {
+    this.agentBusy = false;
+    this.settleSoon();
+  }
+
+  /** What the agent says of a command it left running: recorded at once, and no part of any turn. */
+  private tookLeftCommand(params: unknown, at: number): boolean {
+    const { sessionId, update } = (params ?? {}) as { sessionId?: unknown; update?: AcpSessionUpdate };
+    const news = update && sessionId === this.sessionId ? this.left?.take(update) : undefined;
+    if (!news) return false;
+    this.report(news.steps);
+    this.reportWork();
+    if (news.finished) this.handedIn = [...this.handedIn, { work: news.finished, at }];
+    return true;
+  }
+
+  /**
+   * The commands the agent goes on without: they run in the background from now
+   * on. `ended`: its turn is over, so those of its helpers do too.
+   */
+  private *leaveCommands(translator: AcpTurnTranslator, { ended = false } = {}): Generator<AgentStepEvent> {
+    // Read after the agent ended, its words leave nothing running.
+    if (!this.left || !this.alive) return;
+    const until = Date.now();
+    for (const { callId, command, cwd, since, event } of translator.leaveCommands({ own: !ended })) {
+      const helper = callId.lastIndexOf(':');
+      this.left.leave(callId, { session: helper === -1 ? this.sessionId : callId.slice(0, helper), command, folder: cwd ?? this.settings.cwd, since, until });
+      yield event;
+    }
+    this.reportWork();
   }
 
   /**
@@ -382,8 +468,9 @@ export class AcpAgentSession implements LiveSession {
     this.inTurn = true;
     // A turn OpenCode started by itself and not shown yet is read by this one: OpenCode answers this prompt after it.
     this.agentTurnPending = false;
-    this.handedInTurn = undefined;
+    this.handedIn = [];
     this.clearSettle();
+    if (this.left) this.agentBusy = false;
     this.limitShown = false;
     const unlisten = this.onStop(req.signal);
     const all = this.lent(toolsLentTo(this.settings.agent, req.allTools ?? req.tools));
@@ -482,6 +569,7 @@ export class AcpAgentSession implements LiveSession {
       this.stopped = true;
       this.inbox.push({ kind: 'stop' });
       this.client.notify('session/cancel', { sessionId: this.sessionId });
+      if (this.left && this.readingOwnTurn) this.closesStep();
     };
     signal.addEventListener('abort', stop, { once: true });
     return () => signal.removeEventListener('abort', stop);
@@ -498,19 +586,25 @@ export class AcpAgentSession implements LiveSession {
     else if (!req.autoApprove) this.adopted = false;
   }
 
-  /** Stop one piece of the background work (`AgentBackgroundWork.id`); `false` when OpenCode runs no such work. */
+  /** Stop one piece of the background work (`AgentBackgroundWork.id`); `false` when the agent runs no such work, or it cannot be stopped. */
   async stopWork(workId: string): Promise<boolean> {
-    const { api, feed } = this.connection;
+    const { api, feed, commands } = this.connection;
+    const command = this.left?.find(workId);
     const target = this.work.stop(workId);
     if (target === undefined) return false;
-    const stopped = feed ? await feed.stop(target) : api !== undefined && (await abortOpenCodeSession(api, this.settings.cwd, target));
+    const stopped =
+      command ? (await commands?.stop(command, this.left?.all() ?? [])) === true
+      : feed ? await feed.stop(target)
+      : api !== undefined && (await abortOpenCodeSession(api, this.settings.cwd, target));
     if (!stopped) this.work.unstop(workId);
     return stopped;
   }
 
-  /** What a running background command printed last; `null` when OpenCode runs no such command. */
+  /** What a running background command printed last; `null` when the agent runs no such command, or it cannot be told. */
   async readOutput(workId: string): Promise<string | null> {
-    const { feed } = this.connection;
+    const { feed, commands } = this.connection;
+    const command = this.left?.find(workId);
+    if (command) return (await commands?.output(command, this.left?.all() ?? [])) ?? null;
     return feed && this.work.runs(workId) ? feed.output(workId) : null;
   }
 
@@ -716,7 +810,7 @@ export class AcpAgentSession implements LiveSession {
 
   private translator(): AcpTurnTranslator {
     const { moxxyToolPrefix } = this.settings.agent;
-    return new AcpTurnTranslator(moxxyToolPrefix, this.settings.cwd, this.lentPictures, this.startedInBackground, () => this.connection.feed?.connected === true);
+    return new AcpTurnTranslator(moxxyToolPrefix, this.settings.cwd, this.lentPictures, this.startedInBackground, () => this.connection.feed?.connected === true, this.left !== undefined);
   }
 
   /** One prompt, read until the agent answers it. False when the turn is over without it (stopped, failed). */
@@ -752,15 +846,17 @@ export class AcpAgentSession implements LiveSession {
           continue;
         case 'note':
           if (atWork(item.params)) this.noteTaken();
-          yield* this.shown(item.params, translator, req);
+          yield* this.shown(item, translator, req);
           continue;
         case 'done':
           this.noteTaken();
+          if (item.result.stopReason !== 'cancelled') yield* this.leaveCommands(translator, { ended: true });
           yield* translator.finish();
           if (item.result.usage) yield { type: 'usage', usage: toTokenUsage(item.result.usage) };
           // OpenCode 2 ends a turn whose ask was refused as cancelled too; only Stop is the person's end of it.
           return !req.signal.aborted && (item.result.stopReason !== 'cancelled' || declines.length > 0);
         case 'failed':
+          if (this.alive && !req.signal.aborted) yield* this.leaveCommands(translator, { ended: true });
           yield* translator.finish();
           if (!this.alive) {
             yield { type: 'error', message: this.endedMessage(), retryable: false };
@@ -875,15 +971,20 @@ export class AcpAgentSession implements LiveSession {
             yield { type: 'error', message: this.endedMessage(), retryable: false };
             return;
           case 'idle':
+            // It came while the agent waited for the person or a Moxxy tool.
+            if (this.left && this.agentBusy) continue;
+            if (!req.signal.aborted) yield* this.leaveCommands(translator, { ended: true });
             yield* translator.finish();
             return;
           case 'moxxy-tool':
             await this.answerMoxxyTool(item, req, translator);
+            if (this.left) this.goesOn();
             continue;
           case 'request': {
             const declines: string[] = [];
             yield* this.answer(item, req, translator, declines);
             this.pendingNotes.push(...declines);
+            if (this.left) this.goesOn();
             continue;
           }
           case 'helper-ask':
@@ -893,7 +994,7 @@ export class AcpAgentSession implements LiveSession {
             yield* translator.heard(item.events);
             continue;
           case 'note':
-            yield* this.shown(item.params, translator, req);
+            yield* this.shown(item, translator, req);
             continue;
           default:
             continue;
@@ -911,12 +1012,19 @@ export class AcpAgentSession implements LiveSession {
   }
 
   /** One ACP update of the conversation's session as agent events. */
-  private *shown(params: unknown, translator: AcpTurnTranslator, req: AgentStepRequest): Generator<AgentStepEvent> {
+  private *shown({ params, at }: NoteItem, translator: AcpTurnTranslator, req: AgentStepRequest): Generator<AgentStepEvent> {
     const { sessionId, update } = (params ?? {}) as { sessionId?: unknown; update?: AcpSessionUpdate };
     if (sessionId !== this.sessionId || !update) return;
+    // The end of a command left running while this waited to be read.
+    if (this.tookLeftCommand(params, at)) return;
     // Whatever the agent sends says it is there, also what shows nothing in the chat.
     yield { type: 'activity' };
     yield* this.contextOf(update, req.model);
+    if (this.left && (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk')) {
+      yield* this.leaveCommands(translator);
+      // Another message says what the agent makes of the commands that ended before it.
+      if (translator.startsMessage(update)) this.handedInBefore(at);
+    }
     yield* this.withHeldSteps(translator.update(update));
   }
 
@@ -937,9 +1045,14 @@ export class AcpAgentSession implements LiveSession {
   private watchEvents(): void {
     this.watch?.close();
     const { api, feed } = this.connection;
-    this.work = feed ? new OpenCode2Work(() => this.sessionId) : this.helpers;
-    if (feed) this.watch = feed.watch((event) => this.onNews(this.work.take(event)), { onDisconnected: () => this.wentSilent() });
-    if (feed || !api) return;
+    if (feed) {
+      const work = new OpenCode2Work(() => this.sessionId);
+      this.work = work;
+      this.watch = feed.watch((event) => this.onNews(work.take(event)), { onDisconnected: () => this.wentSilent() });
+      return;
+    }
+    this.work = this.left ?? this.helpers;
+    if (!api) return;
     this.watch = watchOpenCodeEvents(api, this.settings.cwd, (event) => this.onEvent(api, event), {
       // What was asked while nobody listened waits for its answer.
       onConnected: () => void this.takePendingAsks(api),
@@ -1006,7 +1119,7 @@ export class AcpAgentSession implements LiveSession {
       this.client.notify('session/cancel', { sessionId: this.sessionId });
     }
     if (news.finished) {
-      if (this.inTurn) this.handedInTurn = news.finished;
+      if (this.inTurn) this.handedIn = [{ work: news.finished, at: this.heard }];
       else this.askForResultTurn(news.finished);
     }
   }
@@ -1033,31 +1146,36 @@ export class AcpAgentSession implements LiveSession {
   /** Whether an ACP update outside any turn shows the agent at work in the conversation's session, whose end will be heard. */
   private startsOwnTurn(params: unknown): boolean {
     const { sessionId } = (params ?? {}) as { sessionId?: unknown };
-    const heard = this.connection.feed?.connected ?? this.watch !== undefined;
+    // The last word on a call of a turn that is over begins nothing.
+    if (this.left && kindOf(params) === 'tool_call_update') return false;
+    const heard = this.left !== undefined || (this.connection.feed?.connected ?? this.watch !== undefined);
     return heard && sessionId === this.sessionId && atWork(params);
   }
 
-  /** OpenCode goes on by itself with the result of background work, as far as it said which. */
+  /** The agent goes on by itself with the result of background work, as far as it said which. */
   private askForResultTurn(work: FinishedWork | undefined): void {
-    this.askForTurn(work ? `${work.label} ${work.how} in the background` : 'A background task finished', work?.workId);
+    // An agent that says how its commands end was woken by something else, as by a timer it set.
+    const unnamed = this.left ? `${this.settings.agent.label} went on by itself` : 'A background task finished';
+    this.askForTurn(work ? `${work.label} ${work.how} in the background` : unnamed, work?.workId);
   }
 
   private askForTurn(name: string, workId?: string): void {
     if (this.closed || this.agentTurnPending) return;
     this.agentTurnPending = true;
-    this.handedInTurn = undefined;
+    this.handedIn = [];
     // Already idle by the time ACP shows its work, the turn is over once the agent is quiet.
     if (!this.agentBusy) this.settleSoon();
     this.settings.onAgentTurn?.(name, workId);
   }
 
-  /** The turn OpenCode started by itself is over once its session is idle and ACP has been quiet a moment. */
-  private settleSoon(): void {
+  /** The turn the agent started by itself is over once it closed its last step, or its session is idle, and ACP has been quiet a moment. */
+  private settleSoon(quietMs = this.left ? STEP_SETTLE_MS : SETTLE_MS): void {
     this.clearSettle();
     this.settleTimer = setTimeout(() => {
       this.settleTimer = undefined;
+      if (this.left) this.agentBusy = false;
       this.inbox.push({ kind: 'idle' });
-    }, SETTLE_MS);
+    }, quietMs);
   }
 
   private clearSettle(): void {
@@ -1088,6 +1206,9 @@ export class AcpAgentSession implements LiveSession {
   private ended(): void {
     if (!this.alive) return;
     this.alive = false;
+    // Its commands went with it, and it says so of none.
+    this.left?.clear();
+    if (this.left) this.reportWork();
     this.inbox.push({ kind: 'ended' });
   }
 
@@ -1103,7 +1224,12 @@ export class AcpAgentSession implements LiveSession {
    */
   private dismissQueued(): void {
     for (const item of this.inbox.drain()) {
-      if (item.kind === 'ended') this.inbox.push(item);
+      // It came as the turn closed: a command's end, or the first of what the agent does next.
+      if (item.kind === 'note' && this.left) {
+        if (this.stopped) this.tookLeftCommand(item.params, item.at);
+        else this.take(item.params, item.at);
+      }
+      else if (item.kind === 'ended') this.inbox.push(item);
       else if ((item.kind === 'helper-ask' || (item.kind === 'request' && item.method === PERMISSION_ASK)) && this.asksAfterTurn()) {
         this.inbox.push(item);
         this.askForAnswerTurn();

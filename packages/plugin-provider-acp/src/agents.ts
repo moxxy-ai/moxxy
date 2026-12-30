@@ -22,8 +22,15 @@ export interface AcpAgentSpec {
   readonly rulesWithFirstMessage?: boolean;
   /** The agent reaches the tools of an MCP server through its own `execute`, so the server's instructions say how and name the Moxxy skills. */
   readonly toolsThroughExecute?: boolean;
-  /** The agent can leave commands running and never lists them, so its chat counts as in use as long as it runs. */
+  /** The agent can have work it never lists (commands, timers it set), so its chat counts as in use as long as it runs. */
   readonly hidesBackgroundWork?: boolean;
+  /**
+   * The agent says how a command it left running ended with a later update of
+   * its call, also between turns, and then goes on by itself. It closes each of
+   * its steps with a `usage_update`, sent just before the calls of that step,
+   * and gives each message an id of its own.
+   */
+  readonly saysHowCommandsEnd?: boolean;
   /** A mode in which the agent delegates permissions to its ACP client. */
   readonly interactiveMode?: string;
   /** Moxxy tools the agent has its own of, so they are not lent over MCP; the person's Moxxy skills come as a `load_skill` of their own. */

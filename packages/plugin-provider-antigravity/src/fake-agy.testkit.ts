@@ -3,7 +3,8 @@
  * a real executable in a temporary home, shaped after agy 1.6.4. `agy acp`
  * saves every chat it opens as `conversations/<id>.db` and `brain/<id>/`, and
  * holds the file until it ends, asked to or because its input did. `agy
- * conversations clean` removes the file and leaves the folder.
+ * conversations clean` removes the file and leaves the folder. A command it
+ * leaves running prints to a file, which the chat's transcript names.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,8 @@ export interface FakeAgyOptions {
   readonly loadsNothing?: boolean;
   /** Nobody is signed in, so no chat opens. */
   readonly needsSignIn?: boolean;
+  /** The commands every message makes it start at once and leave running. It says how each ends, and a word of its own unless it was ended. */
+  readonly starts?: ReadonlyArray<string>;
   /** The commands that end with an error. */
   readonly failing?: 'conversations' | 'logout';
 }
@@ -63,8 +66,36 @@ if (command === 'acp') {
   const choices = options.noModels ? [] : [models, mode];
   let open;
   let ending;
+  let steps = 0;
+  const running = new Set();
+  const update = (fields) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: open, update: fields } }) + '\\n');
+  const says = (text) => {
+    update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-' + ++steps, content: { type: 'text', text } });
+    update({ sessionUpdate: 'usage_update', used: 9000, size: 1048576 });
+  };
+  const leaveRunning = (line) => {
+    const step = ++steps;
+    const work = path.join(data, 'brain', open, '.system_generated');
+    for (const name of ['logs', 'tasks']) fs.mkdirSync(path.join(work, name), { recursive: true });
+    const log = path.join(work, 'tasks', 'task-' + step + '.log');
+    const call = { toolCallId: 'call_' + step, name: 'run_command', title: line, kind: 'execute', rawInput: { CommandLine: line, IsDaemon: true, WaitMsBeforeAsync: 500 } };
+    update({ sessionUpdate: 'tool_call', ...call, status: 'in_progress' });
+    const child = require('node:child_process').spawn('/bin/sh', ['-c', line], { detached: true, stdio: ['ignore', fs.openSync(log, 'w'), 'inherit'] });
+    running.add(child);
+    const content = 'Created At: now\\nTool is running as a background task with task id: ' + open + '/task-' + step + '\\nTask Description: ' + line + '\\nTask logs are available at: file://' + log + '\\nLog output:\\n';
+    fs.appendFileSync(path.join(work, 'logs', 'transcript.jsonl'), JSON.stringify({ step_index: step, source: 'MODEL', type: 'GENERIC', status: 'RUNNING', created_at: new Date().toISOString(), content }) + '\\n');
+    child.on('exit', (code) => {
+      running.delete(child);
+      if (ending) return;
+      const how = code === null ? 'Command was terminated by signal or canceled.' : 'Duration: 1s\\nCommand exited with code ' + code + '.';
+      const output = how + '\\n\\nCommand output:\\n' + fs.readFileSync(log, 'utf8');
+      update({ sessionUpdate: 'tool_call_update', ...call, status: code === null ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text: output } }], rawOutput: { output, exit_code: code ?? -1 } });
+      if (code !== null) setTimeout(() => says('It ended.'), 50);
+    });
+  };
   const end = () => {
     ending ??= setTimeout(() => {
+      for (const child of running) process.kill(-child.pid, 'SIGKILL');
       if (open) fs.rmSync(chat(open) + '-wal');
       process.exit(0);
     }, 50);
@@ -97,7 +128,11 @@ if (command === 'acp') {
       answer({ configOptions: choices });
     }
     if (method === 'session/set_config_option') answer({ configOptions: choices });
-    if (method === 'session/prompt') answer({ stopReason: 'end_turn' });
+    if (method === 'session/prompt') {
+      for (const line of options.starts ?? []) leaveRunning(line);
+      if (options.starts) says('STARTED');
+      answer({ stopReason: 'end_turn' });
+    }
   });
 }
 `;

@@ -82,6 +82,7 @@ export { OPENCODE_PROVIDER_ID, OPENCODE_SERVICE_NAME, OPENCODE_EXECUTABLE_ENV, O
 export { OPENCODE_AGENT, type AcpAgentSpec } from './agents.js';
 export { AcpAgentProvider, acpModel, acpSessions, createAcpAgentClient, type AcpAgentProviderConfig } from './agent-provider.js';
 export type { AcpConnection, StartAcpAgent } from './start-agent.js';
+export type { CommandAccess, LeftCommand } from './left-commands.js';
 export { opencodeTarget, spawnOpenCodeAcp } from './executable.js';
 export {
   __setOpenCodeCommandRunner,

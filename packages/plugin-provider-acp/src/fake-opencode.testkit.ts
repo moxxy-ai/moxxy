@@ -66,6 +66,8 @@ export interface FakeOpenCodeDefaults {
 const SERVICE_FAILURE = { code: -32603, message: 'Internal error: OpenCode service failure', data: { service: 'session' } };
 /** A stand-in for the model's time to answer, between OpenCode's HTTP events and what it says next over ACP. */
 const MODEL_LATENCY_MS = 30;
+/** How long the agent waits for a Moxxy tool. */
+const TOOL_TIMEOUT_MS = 600_000;
 
 /** What an agent that takes skills from an MCP server asks it for (skills.extensions.modelcontextprotocol.io). */
 const SKILL_LIST = z.object({
@@ -710,7 +712,7 @@ export class FakeOpenCodeServer {
         this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress', kind: 'other', title: `moxxy_${name}`, locations: [], rawInput: args });
         const client = this.moxxyClients.get(session.id);
         if (!client || !session.moxxyTools.includes(name)) throw new Error(`OpenCode has no tool moxxy_${name}; it read ${JSON.stringify(session.moxxyTools)}`);
-        const result = await client.callTool({ name, arguments: args });
+        const result = await client.callTool({ name, arguments: args }, undefined, { timeout: TOOL_TIMEOUT_MS });
         const text = (result.content as Array<{ type: string; text?: string }>).flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n');
         this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: result.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text } }] });
         return { content: result.content, ...(result.isError ? { isError: true } : {}) };

@@ -13,7 +13,9 @@ export const agent: AcpAgentSpec = {
   loginCommand: 'agy acp --login',
   mcpServerName: 'moxxy',
   catalog: true,
+  // It lists no timer it set.
   hidesBackgroundWork: true,
+  saysHowCommandsEnd: true,
   // agy saves an MCP server's instructions to a file the model opens only when it looks up a tool.
   rulesWithFirstMessage: true,
   interactiveMode: 'default',

@@ -83,7 +83,9 @@ const AGENTS = {
         throw error;
       }
     },
-    backgroundUnseen: 'Antigravity ACP does not expose a background job list or individual stop.',
+    background: () => ({
+      command: (command) => `Start this exact shell command so that it goes on running in the background (IsDaemon), like a dev server, and do not wait for it: ${command}. Then reply with exactly BG STARTED.`,
+    }),
   },
   opencode: {
     provider: opencode.OPENCODE_PROVIDER_ID,
@@ -444,7 +446,6 @@ async function checkAgent(agent) {
       return `recalled ${word}; the chat says "${notice}"`;
     });
 
-    if (spec.backgroundUnseen) record(agent, 'background work', 'na', spec.backgroundUnseen);
     for (const [kind, ask] of Object.entries(spec.background?.(version) ?? {})) {
       await step(agent, kind === 'agent' ? 'background subagent' : 'background command', () => checkBackgroundWork(runner, kind, ask));
     }
