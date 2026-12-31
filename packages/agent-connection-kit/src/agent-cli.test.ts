@@ -1258,6 +1258,7 @@ ${script}`,
 
   it.each([
     ['pnpm without a connection', ['ERR_PNPM_META_FETCH_FAILED  GET https://registry.example/codex: connect ECONNREFUSED', '', 'This error happened while installing a direct dependency of /pnpm/global/5'], 'ERR_PNPM_META_FETCH_FAILED  GET https://registry.example/codex: connect ECONNREFUSED'],
+    ['pnpm without the right to write', ['[ERROR] The CLI has no write access to the global bin directory at /pnpm/bin', 'For help, run: pnpm help add'], '[ERROR] The CLI has no write access to the global bin directory at /pnpm/bin'],
     ['a Node program that crashed', ['node:fs:1351', '    return binding.mkdir(', "Error: EACCES: permission denied, mkdir '/x'", '    at Object.mkdirSync (node:fs:1351:26) {', '  errno: -13,', '}', '', 'Node.js v24.21.0'], "Error: EACCES: permission denied, mkdir '/x'"],
   ])('gives the reason under which %s writes more', async (_what, lines, reason) => {
     const file = answering(['0.166.0'], `console.error(${JSON.stringify(lines.join('\n'))}); process.exit(1);`);

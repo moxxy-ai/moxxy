@@ -1,7 +1,5 @@
 ---
 '@moxxy/sdk': minor
-'@moxxy/channel-kit': patch
-'@moxxy/plugin-stt-local': patch
 '@moxxy/cli': patch
 '@moxxy/desktop': patch
 ---

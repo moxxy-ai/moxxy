@@ -94,6 +94,14 @@ describe('startOption', () => {
     expect(option.detail).toBe('The install did not finish. Try again.');
   });
 
+  it('says what to do when the install ended well and the agent on this computer still does not start', () => {
+    const error = "Claude Code's installer finished, but the Claude Code Moxxy finds first, at /tools/claude, does not start. Remove that copy, then check again.";
+    const job: AgentCliJob = { action: 'install', running: false, line: null, fraction: null, error, note: null, retry: 'install' };
+    const broken = { ...claude, ready: false, agentCli: report({ state: 'unknown', installed: null, path: '/tools/claude', repair: 'install' }) };
+
+    expect(startOption('claude-code', broken, { job, checking: false })).toMatchObject({ state: 'failed', detail: error });
+  });
+
   it('brings back an agent that is there and does not start', () => {
     const broken = (over: Partial<AgentCliReport>) => ({ ...claude, ready: false, agentCli: report({ state: 'unknown', installed: null, path: '/tools/claude', ...over }) });
 

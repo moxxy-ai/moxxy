@@ -939,7 +939,7 @@ const STACK_FRAME = /^at .*:\d+\)?$/;
 
 /** What pnpm and a Node program that crashed write last, and the line above it that says why. */
 const AFTER_THE_REASON: ReadonlyArray<{ readonly footer: RegExp; readonly reason: RegExp }> = [
-  { footer: /^This error happened while installing /, reason: /\bERR_PNPM_/ },
+  { footer: /^(?:This error happened while installing |For help, run: pnpm )/, reason: /^\[?(?:ERROR|ERR_PNPM_\w+)\b/ },
   { footer: /^Node\.js v\d/, reason: /^\w*Error\b[^:]*: \S/ },
 ];
 

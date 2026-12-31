@@ -106,7 +106,7 @@ export function startOption(
   const cli = entry?.agentCli;
   const account = cli?.account ?? null;
   // What only the person can do, and why Moxxy could not, are said as Settings says them.
-  const inFull = (state === 'unavailable' && cli?.repair) || (state === 'update' && local.job?.error);
+  const inFull = ((state === 'unavailable' || state === 'failed') && cli?.repair) || (state === 'update' && local.job?.error);
   const plain = state === 'installing' && local.job?.preparing ? 'Preparing…' : detailFor(provider, state, progress, account);
   const detail = inFull && view ? view.detail : plain;
   return { provider, name: NAME[provider], state, detail, progress };

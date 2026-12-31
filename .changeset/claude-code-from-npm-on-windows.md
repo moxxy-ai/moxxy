@@ -1,5 +1,4 @@
 ---
-'@moxxy/plugin-provider-claude-code': patch
 '@moxxy/cli': patch
 '@moxxy/desktop': patch
 ---
