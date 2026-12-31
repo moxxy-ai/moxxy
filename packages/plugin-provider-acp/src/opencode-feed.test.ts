@@ -215,6 +215,7 @@ describe('stopping what OpenCode 2 runs', () => {
 
     expect(await feed.stop('sh_1')).toBe(true);
     await ended;
+    host.emit('shell.exited', { id: 'sh_1', status: 'killed' });
     await vi.waitFor(() => expect(gone(nested)).toBe(true), 5000);
     expect(await feed.stop('sh_9')).toBe(false);
   });
