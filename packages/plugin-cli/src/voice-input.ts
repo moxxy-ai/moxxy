@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { getInstallHint, type RequirementCheck, type RequirementIssue } from '@moxxy/sdk';
+import { installedProgram } from '@moxxy/sdk/server';
 
 export const VOICE_CAPTURE_RUNTIME = 'voice:capture:ffmpeg';
 
@@ -64,7 +65,7 @@ export function buildFfmpegArgs(options: NodeJS.Platform | FfmpegArgsOptions = p
 export async function startVoiceRecording(
   opts: StartVoiceRecordingOptions = {},
 ): Promise<ActiveVoiceRecording> {
-  const command = opts.command ?? 'ffmpeg';
+  const command = opts.command ?? installedProgram('ffmpeg');
   const platform = opts.platform ?? process.platform;
   const audioDevice = opts.audioDevice ?? process.env.MOXXY_VOICE_AUDIO_DEVICE;
   const args = buildFfmpegArgs({ platform, ...(audioDevice ? { audioDevice } : {}) });
@@ -108,7 +109,7 @@ export async function startVoiceRecording(
 
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve);
-    child.once('error', (err) => reject(toSpawnError(command, err)));
+    child.once('error', (err) => reject(toSpawnError(opts.command, err)));
   });
 
   let stopPromise: Promise<Buffer> | null = null;
@@ -130,7 +131,7 @@ export async function startVoiceRecording(
 export async function checkVoiceCaptureAvailable(
   opts: VoiceCaptureAvailabilityOptions = {},
 ): Promise<RequirementCheck> {
-  const command = opts.command ?? 'ffmpeg';
+  const command = opts.command ?? installedProgram('ffmpeg');
   const child = (opts.spawnImpl ?? spawn)(command, ['-version'], {
     stdio: ['ignore', 'ignore', 'ignore'],
   });
@@ -235,9 +236,9 @@ async function stopProcess(args: {
   return pcm;
 }
 
-function toSpawnError(command: string, err: unknown): Error {
+function toSpawnError(command: string | undefined, err: unknown): Error {
   if (isNodeError(err) && err.code === 'ENOENT') {
-    return new Error(`ffmpeg was not found at "${command}". Install ffmpeg and ensure it is available on PATH.`);
+    return new Error(`ffmpeg was not found${command ? ` at "${command}"` : ''}. Install ffmpeg and ensure it is available on PATH.`);
   }
   return err instanceof Error ? err : new Error(String(err));
 }

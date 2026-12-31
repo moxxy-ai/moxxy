@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { windowsPowerShell } from '@moxxy/sdk/server';
+import { installedProgram, windowsPowerShell } from '@moxxy/sdk/server';
 
 /**
  * Play synthesized audio bytes through the platform's system audio player. This
@@ -97,7 +97,7 @@ function playerCandidates(platform: NodeJS.Platform): readonly PlayerCandidate[]
     case 'linux':
       return [PAPLAY, APLAY, FFPLAY];
     case 'win32':
-      return [POWERSHELL, FFPLAY];
+      return [POWERSHELL, { ...FFPLAY, command: installedProgram(FFPLAY.command, { platform }) }];
     default:
       return [FFPLAY];
   }

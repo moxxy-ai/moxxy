@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { detectSpeechLanguage, toSpeakableText, toVoiceConversationText } from '@moxxy/chat-model';
 import type { SynthesizeOptions, Synthesizer } from '@moxxy/sdk';
+import { installedProgram } from '@moxxy/sdk/server';
 
 /**
  * Voice-reply machinery shared by messaging channels that can speak the final
@@ -206,7 +207,7 @@ export function __resetFfmpegProbeForTest(): void {
 
 function runFfmpegProbe(
   spawnImpl: typeof spawn,
-  command = 'ffmpeg',
+  command = installedProgram('ffmpeg'),
   timeoutMs = 1_500,
 ): Promise<boolean> {
   return new Promise((resolve) => {
@@ -241,7 +242,7 @@ function runFfmpegProbe(
 function transcodeToOggOpus(
   audio: Uint8Array,
   spawnImpl: typeof spawn,
-  command = 'ffmpeg',
+  command = installedProgram('ffmpeg'),
   timeoutMs = 15_000,
 ): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
