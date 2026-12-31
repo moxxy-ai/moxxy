@@ -277,7 +277,7 @@ describe('what an agent coming back gets when its last turn came to nothing', ()
 
     const text = renderMissedTurns(log, 'claude-code', asTurnId('t3')) ?? '';
 
-    expect(text).toMatch(/^These turns ended before you answered, so you may not have what the person said in them\./);
+    expect(text).toMatch(/^You have not answered these turns, so you may not have what the person said in them\./);
     expect(text).toContain('### Turn 2\nPerson: Add an index\nAgent: (this one was for you, and the turn ended before you answered)');
     expect(text).not.toContain('Use port 5433');
     expect(text).not.toContain('another connection');
@@ -481,10 +481,13 @@ describe('what an agent gets while more messages wait for it', () => {
     expect(renderMissedTurns(log, 'opencode', asTurnId('t4'))).toContain('The second one is faster.');
   });
 
-  it('is nothing of one whose session the person is still asked about: it comes by itself once they answer', () => {
-    const question = { questionId: 'q1', questions: [{ id: SESSION_QUESTION_ID, question: 'What would you like to do?', options: [{ id: 'try-again', label: 'Try again' }], multiSelect: false, allowOther: false }] };
-    const asked: Step = { records: { type: 'plugin_event', source: 'system', pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_ASKED, payload: question } };
-    const stopped: Step = { records: { type: 'plugin_event', source: 'system', pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_RESOLVED, payload: { questionId: 'q1', dismissed: 'cancelled' } } };
+  it('is one whose session the person is asked about too, since they may write on instead, with a word that it may come by itself', () => {
+    const question = { questions: [{ id: SESSION_QUESTION_ID, question: 'What would you like to do?', options: [{ id: 'try-again', label: 'Try again' }], multiSelect: false, allowOther: false }] };
+    const asks = (questionId: string): Step => ({ records: { type: 'plugin_event', source: 'system', pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_ASKED, payload: { ...question, questionId } } });
+    const [asked, askedAgain] = [asks('q1'), asks('q2')];
+    const resolved = (outcome: object): Step => ({ records: { type: 'plugin_event', source: 'system', pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_RESOLVED, payload: { questionId: 'q1', ...outcome } } });
+    const tryAgain = resolved({ answers: { [SESSION_QUESTION_ID]: { selected: ['try-again'] } } });
+    const mayCome = '### Turn 2\nPerson: Add an index\nAgent: (no answer yet: the person is asked about the agent\'s session first, and the message may still come to it by itself)';
     const log = (...steps: ReadonlyArray<Step>): EventLogReader =>
       recorded(
         [{ asks: 'Build it' }, { runs: 'opencode' }, { session: 'o1', of: 'opencode' }, { answers: 'It builds.' }],
@@ -492,10 +495,15 @@ describe('what an agent gets while more messages wait for it', () => {
         [{ asks: 'Deploy it' }, { runs: 'opencode' }],
       );
 
-    expect(renderMissedTurns(log(), 'opencode', asTurnId('t3'))).toBeUndefined();
-    expect(renderEarlierConversation(log(), asTurnId('t3'))).not.toContain('Add an index');
-    expect(renderMissedTurns(log(stopped), 'opencode', asTurnId('t3'))).toContain('Add an index');
-    expect(renderEarlierConversation(log(stopped), asTurnId('t3'))).toContain('Add an index');
+    for (const waits of [log(), log(tryAgain)]) {
+      expect(renderMissedTurns(waits, 'opencode', asTurnId('t3'))).toContain(mayCome);
+      expect(renderEarlierConversation(waits, asTurnId('t3'))).toContain(mayCome);
+    }
+    const dismissed = resolved({ dismissed: 'cancelled' });
+    for (const givenUp of [log(dismissed), log(tryAgain, askedAgain, resolved({ questionId: 'q2', dismissed: 'cancelled' }))]) {
+      expect(renderMissedTurns(givenUp, 'opencode', asTurnId('t3'))).toContain('### Turn 2\nPerson: Add an index\nAgent: (this one was for you, and the turn ended before you answered)');
+      expect(renderEarlierConversation(givenUp, asTurnId('t3'))).toContain('### Turn 2\nPerson: Add an index\nAgent: (no answer: the turn ended first)');
+    }
   });
 });
 

@@ -3,7 +3,7 @@ import { isPlanHandedOverEvent, recordedAgentSession, SUBAGENTS_PLUGIN_ID } from
 import type { MoxxyEvent, PluginEvent } from './events.js';
 import type { TurnId } from './ids.js';
 import type { EventLogReader } from './log.js';
-import { openQuestionsFromEvents, QUESTION_ASKED, QUESTION_PLUGIN_ID, questionRecord, type OpenQuestion } from './question.js';
+import { QUESTION_ASKED, QUESTION_PLUGIN_ID, questionRecord, type QuestionItem } from './question.js';
 
 /**
  * The conversation as Moxxy keeps it, turn by turn, read straight from the log
@@ -72,18 +72,29 @@ export function renderEarlierConversation(
   budgetChars: number = EARLIER_CONVERSATION_CHARS,
 ): string | undefined {
   const turns = turnsUpTo(log, currentTurnId).filter((turn) => turn.turnId !== currentTurnId);
-  return renderTurns(turns, EARLIER_HEADER, budgetChars);
+  const waiting = waitingForDecision(log);
+  return renderTurns(turns, EARLIER_HEADER, budgetChars, (turn) => (waiting.has(turn.turnId) ? STILL_WAITS : NO_ANSWER));
 }
 
-/**
- * Without the messages that still wait, since each comes to the agent by itself: those after the current turn in the
- * log, and one whose agent cannot open its session until the person says what to do.
- */
+/** Messages that already wait for the current turn to end stand after it in the log, and each comes to the agent by itself. */
 function turnsUpTo(log: EventLogReader, currentTurnId: TurnId): ConversationTurn[] {
   const turns = conversationTurns(log);
   const current = turns.findIndex((turn) => turn.turnId === currentTurnId);
-  const undecided = new Set(openQuestionsFromEvents(log.ofType('plugin_event')).filter(isAboutSession).map((question) => question.turnId));
-  return (current < 0 ? turns : turns.slice(0, current + 1)).filter((turn) => turn.turnId === currentTurnId || !undecided.has(turn.turnId));
+  return current < 0 ? turns : turns.slice(0, current + 1);
+}
+
+/**
+ * The turns whose agent cannot open its session until the person says what to do, unless they went on without an answer.
+ * Such a message comes by itself afterwards, or never, so the next one tells of it all the same.
+ */
+function waitingForDecision(log: EventLogReader): ReadonlySet<TurnId> {
+  const turns = new Set<TurnId>();
+  for (const event of log.ofType('plugin_event')) {
+    const found = questionRecord(event);
+    if (found?.kind === 'asked' && isAboutSession(found)) turns.add(event.turnId);
+    else if (found?.kind === 'resolved' && found.outcome.kind === 'dismissed') turns.delete(event.turnId);
+  }
+  return turns;
 }
 
 /**
@@ -112,7 +123,8 @@ export function renderMissedTurns(
   // Of the agent's own turns only what the person said in one it never answered can be new to it.
   const missed = told < 0 ? earlier : earlier.filter((turn) => !ran.has(turn.turnId) || (!answered.has(turn.turnId) && !turn.byAgent));
   const header = told < 0 ? EARLIER_HEADER : missed.every((turn) => ran.has(turn.turnId)) ? UNANSWERED_HEADER : MISSED_HEADER;
-  const unanswered = (turn: ConversationTurn) => (ran.has(turn.turnId) ? WAS_FOR_YOU : NO_ANSWER);
+  const waiting = waitingForDecision(log);
+  const unanswered = (turn: ConversationTurn) => (waiting.has(turn.turnId) ? STILL_WAITS : ran.has(turn.turnId) ? WAS_FOR_YOU : NO_ANSWER);
   return renderTurns(missed, header, opts.budgetChars ?? EARLIER_CONVERSATION_CHARS, unanswered);
 }
 
@@ -168,7 +180,7 @@ function isAskedByAgent(event: PluginEvent): boolean {
   return asked?.kind !== 'asked' || !isAboutSession(asked);
 }
 
-function isAboutSession(asked: Pick<OpenQuestion, 'questions'>): boolean {
+function isAboutSession(asked: { readonly questions: ReadonlyArray<QuestionItem> }): boolean {
   return asked.questions.some((item) => item.id === SESSION_QUESTION_ID);
 }
 
@@ -261,13 +273,14 @@ const MISSED_HEADER =
   `last one ran without you. They come from Moxxy's own record of it. ${HISTORY_RULES}`;
 
 const UNANSWERED_HEADER =
-  'These turns ended before you answered, so you may not have what the person said in them. ' +
+  'You have not answered these turns, so you may not have what the person said in them. ' +
   `They come from Moxxy's own record of the conversation. ${HISTORY_RULES}`;
 
 /** What stands for the reply of a turn with none, so its request is not read as one already seen to. */
 const NO_ANSWER = '(no answer: the turn ended first)';
 /** Said of a turn whose message may or may not have reached the agent. */
 const WAS_FOR_YOU = '(this one was for you, and the turn ended before you answered)';
+const STILL_WAITS = "(no answer yet: the person is asked about the agent's session first, and the message may still come to it by itself)";
 
 function toTurn(number: number, turnId: TurnId, events: ReadonlyArray<MoxxyEvent>): ConversationTurn {
   const said: string[] = [];
