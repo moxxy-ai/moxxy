@@ -5,7 +5,7 @@
  * are real scripts in a temporary home; the runners are stood in for at their
  * process boundary.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -297,15 +297,24 @@ describe('updating an agent CLI from the desktop', () => {
       }
     });
 
+    /** OpenCode as npm leaves it in one Node version of nvm; `script` is what the command does. */
+    function openCodeOfNode(version: string, script: string): void {
+      const node = path.join(home ?? newHome(), '.nvm', 'versions', 'node', version);
+      const command = path.join(node, 'bin', 'opencode');
+      if (process.platform === 'win32') {
+        writeFakeCli(command, script, { windowsEntry: OPENCODE.windowsShim.entry });
+        return;
+      }
+      const installed = writeFakeCli(path.join(node, 'lib', 'node_modules', 'opencode-ai', 'bin', 'opencode'), script);
+      mkdirSync(path.dirname(command), { recursive: true });
+      symlinkSync(path.relative(path.dirname(command), installed), command);
+    }
+
     it('updates the copy a runner finds, also one only in a folder a runner gets as a fallback', async () => {
       const upgraded = path.join(newHome(), 'upgraded');
       process.env.HOME = process.env.USERPROFILE = home;
       process.env.PATH = path.join(home!, 'empty');
-      writeFakeCli(
-        path.join(home!, '.nvm', 'versions', 'node', 'v24.0.0', 'bin', 'opencode'),
-        `if (args[0] === 'upgrade') { console.log('Upgraded'); require('fs').writeFileSync(${JSON.stringify(upgraded)}, ''); }`,
-        { windowsEntry: OPENCODE.windowsShim.entry },
-      );
+      openCodeOfNode('v24.0.0', `if (args[0] === 'upgrade') { console.log('Upgraded'); require('fs').writeFileSync(${JSON.stringify(upgraded)}, ''); }`);
 
       const result = await runAgentCli('opencode', 'update', {
         runners: () => [runner()],
@@ -322,15 +331,8 @@ describe('updating an agent CLI from the desktop', () => {
       process.env.HOME = process.env.USERPROFILE = home;
       process.env.PATH = path.join(home!, 'empty');
       delete process.env.NVM_DIR;
-      const opencode = (version: string, body: string) =>
-        writeFakeCli(path.join(home!, '.nvm', 'versions', 'node', version, 'bin', 'opencode'), body, {
-          windowsEntry: OPENCODE.windowsShim.entry,
-        });
-      opencode('v20.0.0', `if (args[0] === 'upgrade') console.log('Upgraded the old one');`);
-      opencode(
-        'v22.0.0',
-        `if (args[0] === 'upgrade') { console.log('Upgraded'); require('fs').writeFileSync(${JSON.stringify(upgraded)}, ''); }`,
-      );
+      openCodeOfNode('v20.0.0', `if (args[0] === 'upgrade') console.log('Upgraded the old one');`);
+      openCodeOfNode('v22.0.0', `if (args[0] === 'upgrade') { console.log('Upgraded'); require('fs').writeFileSync(${JSON.stringify(upgraded)}, ''); }`);
       mkdirSync(path.join(home!, '.nvm', 'alias'), { recursive: true });
       writeFileSync(path.join(home!, '.nvm', 'alias', 'default'), '22\n');
 

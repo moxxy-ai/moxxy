@@ -10,7 +10,7 @@ import {
   type ProviderRequest,
   type TokenUsage,
 } from '@moxxy/sdk';
-import { AgentSessionPool, Inbox, oneOffPrompt, type AgentSessionLease } from '@moxxy/agent-connection-kit';
+import { AgentSessionPool, Inbox, oneOffPrompt, returnToSession, runAgentTurn, type AgentSessionLease } from '@moxxy/agent-connection-kit';
 import { AcpAgentSession } from './acp-session.js';
 import { OPENCODE_AGENT, type AcpAgentSpec } from './agents.js';
 import { spawnOpenCodeAcp } from './executable.js';
@@ -121,19 +121,7 @@ export class AcpAgentProvider implements LLMProvider {
   }
 
   async *agentStep(req: AgentStepRequest): AsyncIterable<AgentStepEvent> {
-    let lease: AgentSessionLease<AcpAgentSession>;
-    try {
-      lease = await this.lease(req);
-    } catch (err) {
-      if (!req.signal.aborted) yield { type: 'error', message: messageOf(err), retryable: false };
-      return;
-    }
-    try {
-      yield* lease.session.turn(req);
-    } finally {
-      if (lease.session.isAlive) lease.release();
-      else await lease.discard();
-    }
+    yield* runAgentTurn<AcpAgentSession>(req, (startOver, held) => this.lease(req, startOver, held));
   }
 
   /**
@@ -226,7 +214,7 @@ export class AcpAgentProvider implements LLMProvider {
   }
 
   /** The conversation's running agent, or a new one (loading its session) when there is none that fits. */
-  private async lease(req: AgentStepRequest): Promise<AgentSessionLease<AcpAgentSession>> {
+  private async lease(req: AgentStepRequest, startOver: boolean, held?: AgentSessionLease<AcpAgentSession>): Promise<AgentSessionLease<AcpAgentSession>> {
     const settings = {
       agent: this.agent,
       start: this.start,
@@ -237,15 +225,15 @@ export class AcpAgentProvider implements LLMProvider {
       tools: req.allTools ?? req.tools,
       ...(req.skills ? { skills: req.skills } : {}),
       ...(req.resumeSessionId ? { resume: req.resumeSessionId } : {}),
+      startOver,
       onAgentTurn: (name: string, workId?: string) => this.sessions().agentTurn({ sessionId: req.sessionId, name, ...(workId ? { workId } : {}) }),
       onActivity: (events: ReadonlyArray<AgentStepEvent>) => this.sessions().activity({ sessionId: req.sessionId, events }),
     };
     const sessions = this.sessions();
-    const create = () => AcpAgentSession.start(settings);
-    const lease = await sessions.acquire(req.sessionId, { signal: req.signal, create });
+    const create = (_conversation: string, signal: AbortSignal) => returnToSession({ signal, start: () => AcpAgentSession.start(settings, signal) });
+    const lease = held ?? (await sessions.acquire(req.sessionId, { signal: req.signal, create }));
     if (lease.session.isAlive && lease.session.fits(settings)) return lease;
-    await lease.discard();
-    return sessions.acquire(req.sessionId, { signal: req.signal, create });
+    return lease.replace(create, req.signal);
   }
 }
 

@@ -51,6 +51,12 @@ export interface LifecycleHooks {
   onToolResult?(ctx: ToolResultContext): ToolResultEvent | void | Promise<ToolResultEvent | void>;
   onEvent?(event: MoxxyEvent, ctx: AppContext): void | Promise<void>;
   onTurnEnd?(ctx: TurnContext): void | Promise<void>;
+  /**
+   * The conversation is being cleared (`/new`) and goes on empty under the same
+   * id: end what belongs to the old one, such as an agent that remembers it.
+   * What was said is still in the log here, and is gone once every plugin is done.
+   */
+  onReset?(ctx: AppContext): void | Promise<void>;
   onShutdown?(ctx: AppContext): void | Promise<void>;
   /**
    * What of this plugin still needs the process it runs in, in a few words

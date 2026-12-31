@@ -17,6 +17,7 @@ if (process.platform !== 'win32') process.env.npm_config_cache ??= join(realHome
 process.env.HOME = home;
 process.env.USERPROFILE = home;
 delete process.env.MOXXY_HOME;
+delete process.env.CLAUDE_CONFIG_DIR;
 process.env.MOXXY_NO_KEYCHAIN = '1';
 
 // Not at the worker's exit: vitest ends it with a signal, and nothing runs then.

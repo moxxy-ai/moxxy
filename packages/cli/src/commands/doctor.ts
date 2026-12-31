@@ -19,6 +19,7 @@ import { resolveEgressSettings } from '../setup/egress.js';
 import type { RegistrationResult } from '../setup/register-plugins.js';
 import { resolveProviderCredentials } from '../provider-credentials.js';
 import { colors } from '../colors.js';
+import { repairOf } from './agents.js';
 import { formatHelp } from './help-format.js';
 
 type Status = 'ok' | 'warn' | 'fail';
@@ -454,6 +455,7 @@ export function buildAgentCliDoctorChecks(entries: ReadonlyArray<AgentCliDoctorE
     const found = `${agentName} ${report.installed ?? ''}`.trim() + (file ? ` at ${file}` : '');
     const fix = agentCliUpdateHint(report) ?? `moxxy agents update ${command}`;
     const issue = agentCliKnownIssue(report);
+    const repair = repairOf(report);
     switch (report.state) {
       case 'current':
         return issue ? { id, status: 'warn', message: `${found}; ${issue}` } : { id, status: 'ok', message: `${found}, the latest` };
@@ -474,7 +476,9 @@ export function buildAgentCliDoctorChecks(entries: ReadonlyArray<AgentCliDoctorE
           ? { id, status: 'fail', message: `${agentName} is not installed — moxxy agents install ${command}` }
           : { id, status: 'ok', message: `${agentName} is not installed — moxxy agents install ${command} to use it` };
       case 'unknown':
-        return { id, status: 'warn', message: `${agentName} is installed, but its version could not be read` };
+        return repair
+          ? { id, status: used ? 'fail' : 'warn', message: `${found} does not start — ${repair}` }
+          : { id, status: 'warn', message: `${agentName} is installed, but its version could not be read` };
     }
   });
 }

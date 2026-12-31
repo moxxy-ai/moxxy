@@ -1,0 +1,166 @@
+{
+ "platform": "darwin",
+ "arch": "arm64",
+ "rows": [
+  {
+   "label": "OpenCode by pnpm 10, usual folder",
+   "found": "<HOME>/Library/pnpm/opencode",
+   "foundIsLink": false,
+   "links": [],
+   "real": "<HOME>/Library/pnpm/opencode",
+   "realIsFile": true,
+   "content": "#!/bin/sh\nbasedir=$(dirname \"$(echo \"$0\" | sed -e 's,\\\\,/,g')\")\n\ncase `uname` in\n    *CYGWIN*|*MINGW*|*MSYS*)\n        if command -v cygpath > /dev/null 2>&1; then\n            basedir=`cygpath -w \"$basedir\"`\n        fi\n    ;;\nesac\n\nif [ -z \"$NODE_PATH\" ]; then\n  export NODE_PATH=\"<HOME>/Library/pnpm/global/5/.pnpm/@opencode+cli@2.5.0/node_modules/@opencode/cli/node_modules:<HOME>/Library/pnpm/global/5/.pnpm/@opencode+cli@2.5.0/node_modules:<HOME>/Library/pnpm/global/5/.pnpm/node_modules\"\nelse\n  export NODE_PATH=\"<HOME>/Library/pnpm/global/5/.pnpm/@opencode+cli@2.5.0/node_modules/@opencode/cli/node_modules:<HOME>/Library/pnpm/global/5/.pnpm/@opencode+cli@2.5.0/node_modules:<HOME>/Library/pnpm/global/5/.pnpm/node_modules:$NODE_PATH\"\nfi\n\"$basedir/global/5/.pnpm/@opencode+cli@2.5.0/node_modules/@opencode/cli/bin/opencode.exe\"   \"$@\"\nexit $?\n",
+   "folderOfTheCommand": [
+    "codex",
+    "global",
+    "opencode",
+    "opencode2",
+    "store"
+   ],
+   "foldersAboveTheRealFile": [
+    {
+     "folder": "<HOME>/Library/pnpm",
+     "holds": [
+      "codex",
+      "global",
+      "opencode",
+      "opencode2",
+      "store"
+     ]
+    },
+    {
+     "folder": "<HOME>/Library",
+     "holds": [
+      "Caches",
+      "Preferences",
+      "pnpm"
+     ]
+    },
+    {
+     "folder": "<HOME>",
+     "holds": [
+      ".bun",
+      ".cache",
+      ".codex",
+      ".config",
+      ".local",
+      ".npm",
+      ".npm-global",
+      ".npmrc",
+      ".profile",
+      ".volta",
+      ".yarn",
+      "Library"
+     ]
+    }
+   ],
+   "packageJsonBesideShim": false
+  },
+  {
+   "label": "OpenCode by pnpm 10, own folder",
+   "found": "<WORK>/inne/pn/opencode",
+   "foundIsLink": false,
+   "links": [],
+   "real": "<WORK>/inne/pn/opencode",
+   "realIsFile": true,
+   "content": "#!/bin/sh\nbasedir=$(dirname \"$(echo \"$0\" | sed -e 's,\\\\,/,g')\")\n\ncase `uname` in\n    *CYGWIN*|*MINGW*|*MSYS*)\n        if command -v cygpath > /dev/null 2>&1; then\n            basedir=`cygpath -w \"$basedir\"`\n        fi\n    ;;\nesac\n\nif [ -z \"$NODE_PATH\" ]; then\n  export NODE_PATH=\"<WORK>/inne/pn/global/5/.pnpm/@opencode+cli@2.5.0/node_modules/@opencode/cli/node_modules:<WORK>/inne/pn/global/5/.pnpm/@opencode+cli@2.5.0/node_modules:<WORK>/inne/pn/global/5/.pnpm/node_modules\"\nelse\n  export NODE_PATH=\"<WORK>/inne/pn/global/5/.pnpm/@opencode+cli@2.5.0/node_modules/@opencode/cli/node_modules:<WORK>/inne/pn/global/5/.pnpm/@opencode+cli@2.5.0/node_modules:<WORK>/inne/pn/global/5/.pnpm/node_modules:$NODE_PATH\"\nfi\n\"$basedir/global/5/.pnpm/@opencode+cli@2.5.0/node_modules/@opencode/cli/bin/opencode.exe\"   \"$@\"\nexit $?\n",
+   "folderOfTheCommand": [
+    "codex",
+    "global",
+    "opencode",
+    "opencode2",
+    "store"
+   ],
+   "foldersAboveTheRealFile": [
+    {
+     "folder": "<WORK>/inne/pn",
+     "holds": [
+      "codex",
+      "global",
+      "opencode",
+      "opencode2",
+      "store"
+     ]
+    },
+    {
+     "folder": "<WORK>/inne",
+     "holds": [
+      "bun",
+      "pn",
+      "pn11",
+      "volta",
+      "yg",
+      "yp"
+     ]
+    },
+    {
+     "folder": "<WORK>",
+     "holds": [
+      "bun",
+      "inne",
+      "n22",
+      "n24",
+      "node-compile-cache",
+      "opencode",
+      "p11"
+     ]
+    }
+   ],
+   "packageJsonBesideShim": false
+  },
+  {
+   "label": "OpenCode by pnpm 12, own folder",
+   "found": "<WORK>/inne/pn11/bin/opencode",
+   "foundIsLink": false,
+   "links": [],
+   "real": "<WORK>/inne/pn11/bin/opencode",
+   "realIsFile": true,
+   "content": "#!/bin/sh\n# Resolve $0 through symlinks so basedir is the shim's real directory.\n# Cap hops at the kernel's ELOOP limit so a cycle cannot hang the shim.\n#\n# A shim runs with node_modules/.bin at the front of PATH, so readlink, sed,\n# and printf go through `command -p`, which searches the system default path\n# instead. A dependency's bin cannot stand in for one of them and take over the\n# shim before it reaches its target. Directories come from `${link%/*}`, which\n# needs no helper at all.\n#\n# Under Cygwin and MSYS every helper a shim runs is another Windows process, so\n# the header runs one only where shell syntax cannot do the job.\n#\n# A helper the default path lacks, as in a Nix build sandbox, comes from PATH\n# instead, with node_modules and relative entries dropped from it.\ncaller_path_set=${PATH+set}\ncaller_path=${PATH-}\nhelper_path=\nrest=$caller_path:\nwhile [ -n \"$rest\" ]; do\n  dir=${rest%%:*}\n  rest=${rest#*:}\n  case \"$dir\" in\n    */node_modules/*|*/node_modules) ;;\n    /*) helper_path=${helper_path:+$helper_path:}$dir ;;\n  esac\ndone\n# An empty PATH searches the current directory.\nPATH=${helper_path:-/}\n# A helper comes from PATH only when /usr/bin and /bin lack it and PATH has it.\n# `command -p -v` cannot tell, because the bash 3.2 that macOS ships as sh\n# answers it from PATH. `[ -x ]` also fails where a sandbox denies the file.\nrun_helper() {\n  if [ -x \"/usr/bin/$1\" ] || [ -x \"/bin/$1\" ] || ! command -v \"$1\" >/dev/null 2>&1; then command -p \"$@\"; else command \"$@\"; fi\n}\nlink=\"$0\"\n# `${link%/*}` needs a separator to strip. A bare name came from a PATH lookup\n# and stands for a file in the current directory.\ncase \"$link\" in\n  */*|*\\\\*) ;;\n  *) link=\"./$link\" ;;\nesac\nhops=0\nwhile [ -L \"$link\" ] && [ \"$hops\" -lt 40 ]; do\n  hops=$((hops+1))\n  target=$(run_helper readlink \"$link\")\n  case \"$target\" in\n    /*) link=\"$target\" ;;\n    *)  link=\"${link%/*}/$target\" ;;\n  esac\ndone\ncase \"$link\" in\n  *\\\\*) basedir=$(run_helper printf '%s\\n' \"$link\" | run_helper sed -e 's,\\\\,/,g') ;;\n  *) basedir=$link ;;\nesac\nbasedir=\"${basedir%/*}\"\nbasedir_abs=$(CDPATH= cd -P -- \"$basedir\" && pwd -P) || exit $?\nbasedir=\"$basedir_abs\"\nbasedir_win=\"$basedir\"\nexe=\"\"\nmsys=\"\"\n\n# /proc/version starts with the system name `uname -a` reports, and reading it\n# starts no process. Systems without it, such as macOS, take no branch.\nos=\n{ read -r os < /proc/version; } 2> /dev/null || :\ncase \"$os\" in\n  *CYGWIN*|*MINGW*|*MSYS*)\n    if converted=$(command -p cygpath -w \"$basedir\" 2>/dev/null) && [ -n \"$converted\" ]; then\n      basedir_win=\"$converted\"\n    elif command -v cygpath > /dev/null 2>&1; then\n      basedir_win=`cygpath -w \"$basedir\"`\n    fi\n    exe=\".exe\"\n    msys=\"true\"\n  ;;\n  *WSL2*)\n    if converted=$(command -p wslpath -w \"$basedir\" 2>/dev/null) && [ -n \"$converted\" ]; then\n      basedir_win=\"$converted\"\n      exe=\".exe\"\n    elif command -v wslpath > /dev/null 2>&1; then\n      basedir_win=\"$(wslpath -w \"$basedir\" 2> /dev/null)\"\n      if [ $? -ne 0 ] || [ -z \"$basedir_win\" ]; then\n        basedir_win=\"$basedir\"\n      else\n        exe=\".exe\"\n      fi\n    fi\n  ;;\nesac\nif [ -n \"$caller_path_set\" ]; then PATH=$caller_path; else unset PATH; fi\n\nif [ -z \"$NODE_PATH\" ]; then\n  export NODE_PATH='<WORK>/inne/pn11/store/v11/links/@opencode/cli/2.5.0/b922d92eb2532533c6e13540b739d2bfe263b44f8577bbc61137955b166fa7fb/node_modules/@opencode/cli/node_modules:<WORK>/inne/pn11/store/v11/links/@opencode/cli/2.5.0/b922d92eb2532533c6e13540b739d2bfe263b44f8577bbc61137955b166fa7fb/node_modules:<WORK>/inne/pn11/global/v11/3111fef87e941e471bcc6687110383058e154fef0e476eb15783389638fccfe9/node_modules/.pnpm/node_modules'\nelse\n  export NODE_PATH='<WORK>/inne/pn11/store/v11/links/@opencode/cli/2.5.0/b922d92eb2532533c6e13540b739d2bfe263b44f8577bbc61137955b166fa7fb/node_modules/@opencode/cli/node_modules:<WORK>/inne/pn11/store/v11/links/@opencode/cli/2.5.0/b922d92eb2532533c6e13540b739d2bfe263b44f8577bbc61137955b166fa7fb/node_modules:<WORK>/inne/pn11/global/v11/3111fef87e941e471bcc6687110383058e154fef0e476eb15783389638fccfe9/node_modules/.pnpm/node_modules':\"$NODE_PATH\"\nfi\nexec \"$basedir_abs\"/'../global/v11/3111fef87e941e471bcc6687110383058e154fef0e476eb15783389638fccfe9/node_modules/@opencode/cli/bin/opencode.exe'  \"$@\"\nexit $?\n# cmd-shim-target=<WORK>/inne/pn11/global/v11/3111fef87e941e471bcc6687110383058e154fef0e476eb15783389638fccfe9/node_modules/@opencode/cli/bin/opencode.exe\n",
+   "folderOfTheCommand": [
+    "opencode",
+    "opencode2"
+   ],
+   "foldersAboveTheRealFile": [
+    {
+     "folder": "<WORK>/inne/pn11/bin",
+     "holds": [
+      "opencode",
+      "opencode2"
+     ]
+    },
+    {
+     "folder": "<WORK>/inne/pn11",
+     "holds": [
+      "bin",
+      "global",
+      "store"
+     ]
+    },
+    {
+     "folder": "<WORK>/inne",
+     "holds": [
+      "bun",
+      "pn",
+      "pn11",
+      "volta",
+      "yg",
+      "yp"
+     ]
+    },
+    {
+     "folder": "<WORK>",
+     "holds": [
+      "bun",
+      "inne",
+      "n22",
+      "n24",
+      "node-compile-cache",
+      "opencode",
+      "p11"
+     ]
+    }
+   ],
+   "packageJsonBesideShim": false
+  }
+ ]
+}

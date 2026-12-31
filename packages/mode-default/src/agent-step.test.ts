@@ -20,6 +20,7 @@ import {
   defineMode,
   definePlugin,
   defineTool,
+  agentSessionReplacedNotice,
   isAgentNoReplyEvent,
   recordedAccountLimit,
   runReactLoop,
@@ -86,6 +87,39 @@ describe('an agent connection turn', () => {
       }),
     );
     expect(events).toContainEqual(expect.objectContaining({ type: 'provider_response', inputTokens: 10, outputTokens: 5 }));
+  });
+
+  it('records why the agent goes on in a new session, for every surface to say the same sentence', async () => {
+    const notice = 'Codex goes on in a new session, and it was given the conversation so far.';
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'session', sessionId: 'agent-s2' };
+      yield { type: 'session_replaced', notice };
+      yield { type: 'message', text: 'ok' };
+    });
+    const session = sessionWith(provider);
+
+    const events = await collectTurn(session, 'go on');
+
+    expect(events.map(agentSessionReplacedNotice).filter((text) => text !== undefined)).toEqual([notice]);
+    await session.close();
+  });
+
+  it.each([
+    ['a schedule', 'schedule', true],
+    ['a webhook', 'webhook', true],
+    ['a workflow', 'workflow', true],
+    ['a voice message', 'voice', undefined],
+  ] as const)('tells the agent whether anybody waits for a turn started by %s', async (_what, kind, unattended) => {
+    const provider = new FakeAgentProvider(async function* () {
+      yield { type: 'message', text: 'ok' };
+    });
+    const session = sessionWith(provider);
+
+    await collectTurn(session, 'check the inbox', { origin: { kind, name: 'morning' } });
+    await collectTurn(session, 'and now by hand');
+
+    expect(provider.steps.map((step) => step.unattended)).toEqual([unattended, undefined]);
+    await session.close();
   });
 
   it('opens a new request where the agent writes its answer again after a failed one', async () => {

@@ -40,25 +40,29 @@ export interface HelperNews {
   readonly ask?: HelperAsk;
 }
 
-/** What an OpenCode runs in the background of one conversation, followed from its events. */
-export interface OpenCodeWork {
-  take(event: OpenCodeEvent): HelperNews;
+/** What an agent runs in the background of one conversation. */
+export interface AgentWork {
   /** What runs in the background now. */
   running(): AgentBackgroundWork[];
   /** Whether anything works beside the conversation's turns, listed or not. */
   busy(): boolean;
-  /** Whether OpenCode's events named the subagent of the call `callId`, so its end is heard. */
+  /** Whether the agent named what works for the call `callId`, so its end is heard. */
   knows(callId: string): boolean;
-  /** Whether the subagent of the call `callId` works in the background. */
+  /** Whether what the call `callId` started works in the background. */
   inBackground(callId: string): boolean;
   /** Whether `workId` is a command that runs in the background. */
   runs(workId: string): boolean;
-  /** What OpenCode runs the work `workId` as, while it runs, marked as being stopped by the person. */
+  /** What the agent runs the work `workId` as, while it runs, marked as being stopped by the person. */
   stop(workId: string): string | undefined;
   /** Stopping it failed: its end is reported as it comes. */
   unstop(workId: string): void;
-  /** The OpenCode running it is gone, and all of it too. */
+  /** The agent running it is gone, and all of it too. */
   clear(): void;
+}
+
+/** What an OpenCode runs in the background of one conversation, followed from its events. */
+export interface OpenCodeWork extends AgentWork {
+  take(event: OpenCodeEvent): HelperNews;
 }
 
 interface Helper {

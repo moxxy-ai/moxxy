@@ -66,8 +66,8 @@ export interface FakeOpenCodeDefaults {
 const SERVICE_FAILURE = { code: -32603, message: 'Internal error: OpenCode service failure', data: { service: 'session' } };
 /** A stand-in for the model's time to answer, between OpenCode's HTTP events and what it says next over ACP. */
 const MODEL_LATENCY_MS = 30;
-/** How many sessions one `session/list` page holds here, so Moxxy has to page. */
-const LIST_PAGE = 2;
+/** How long the agent waits for a Moxxy tool. */
+const TOOL_TIMEOUT_MS = 600_000;
 
 /** What an agent that takes skills from an MCP server asks it for (skills.extensions.modelcontextprotocol.io). */
 const SKILL_LIST = z.object({
@@ -218,6 +218,8 @@ export class FakeOpenCode {
   promptCount = 0;
   /** How many of the next `session/load` calls fail, as an OpenCode briefly unable to read its sessions. */
   loadFailures = 0;
+  /** The request OpenCode never answers, as one stuck on it. */
+  stuckOn: string | undefined;
   /** Which starts, counted from 1, end before OpenCode answers anything: its own server could not open the database. */
   readonly startsThatEnd = new Set<number>();
   /** What happens elsewhere while the next OpenCode starts. */
@@ -383,6 +385,14 @@ export class FakeOpenCodeServer {
       res.on('close', () => this.streams.delete(res));
       return;
     }
+    const asked = /^\/session\/([^/]+)$/.exec(url.pathname);
+    if (req.method === 'GET' && asked) {
+      const id = decodeURIComponent(asked[1] ?? '');
+      const saved = this.opencode.saved.get(id);
+      const missing = { name: 'NotFoundError', data: { message: `Session not found: ${id}` } };
+      res.writeHead(saved ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify(saved ? { id, directory: saved.cwd } : missing));
+      return;
+    }
     const abort = /^\/session\/([^/]+)\/abort$/.exec(url.pathname);
     if (req.method === 'POST' && abort) {
       const child = this.children.get(decodeURIComponent(abort[1] ?? ''));
@@ -510,11 +520,12 @@ export class FakeOpenCodeServer {
       }
       return;
     }
+    if (message.method === this.opencode.stuckOn) return;
     try {
       this.write({ id: message.id, result: await this.handle(message.method, params) });
     } catch (err) {
-      const rpc = err as { code?: number; message?: string };
-      this.write({ id: message.id, error: { code: typeof rpc.code === 'number' ? rpc.code : -32603, message: rpc.message ?? String(err) } });
+      const rpc = err as { code?: number; message?: string; data?: unknown };
+      this.write({ id: message.id, error: { code: typeof rpc.code === 'number' ? rpc.code : -32603, message: rpc.message ?? String(err), ...(rpc.data === undefined ? {} : { data: rpc.data }) } });
     }
   }
 
@@ -565,12 +576,6 @@ export class FakeOpenCodeServer {
         for (const update of saved.history) this.update(session, update, false);
         this.announceCommands(session);
         return { configOptions: this.configOptions(session) };
-      }
-      case 'session/list': {
-        const all = [...this.opencode.saved.values()].filter((session) => session.cwd === params.cwd);
-        const from = Number(params.cursor ?? 0);
-        const page = all.slice(from, from + LIST_PAGE).map((session) => ({ sessionId: session.id, cwd: session.cwd, title: 'New session', updatedAt: '2026-10-11T12:00:00.000Z' }));
-        return { sessions: page, ...(from + LIST_PAGE < all.length ? { nextCursor: String(from + LIST_PAGE) } : {}) };
       }
       case 'session/set_config_option': {
         const session = this.sessionOf(params);
@@ -707,7 +712,7 @@ export class FakeOpenCodeServer {
         this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress', kind: 'other', title: `moxxy_${name}`, locations: [], rawInput: args });
         const client = this.moxxyClients.get(session.id);
         if (!client || !session.moxxyTools.includes(name)) throw new Error(`OpenCode has no tool moxxy_${name}; it read ${JSON.stringify(session.moxxyTools)}`);
-        const result = await client.callTool({ name, arguments: args });
+        const result = await client.callTool({ name, arguments: args }, undefined, { timeout: TOOL_TIMEOUT_MS });
         const text = (result.content as Array<{ type: string; text?: string }>).flatMap((c) => (c.type === 'text' && c.text ? [c.text] : [])).join('\n');
         this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: result.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text } }] });
         return { content: result.content, ...(result.isError ? { isError: true } : {}) };

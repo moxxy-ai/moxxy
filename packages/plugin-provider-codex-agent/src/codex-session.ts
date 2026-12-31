@@ -19,20 +19,20 @@ import type {
 } from '@moxxy/sdk';
 import { QUESTION_CLOSED_AGENT_WENT_ON, QUESTION_CLOSED_NEW_MESSAGE, isContextWindowSize } from '@moxxy/sdk';
 import {
+  ConversationHandover,
   Inbox,
   JsonRpcError,
   JsonRpcLineClient,
   OutputTail,
+  SessionUnclearError,
   agentModeFor,
   toolServerKey,
   mcpServerKey,
   loadMcpSourceChoices,
   routeMcpServers,
   type AgentMcpServer,
-  earlierConversationNote,
   idleToolsHandler,
   moxxyToolsHandler,
-  resumeAgentSession,
   sameSkills,
   sameToolNames,
   skillsForAgent,
@@ -42,11 +42,11 @@ import {
   type AgentMode,
   type LiveSession,
   type MoxxyMcpServer,
-  type NewSessionReason,
   withoutOwnMcpServers,
 } from '@moxxy/agent-connection-kit';
 import { codexMcpStartup, codexThreadEntries, enabledCodexServers } from './codex-mcp-sources.js';
-import { MOXXY_MCP_SERVER } from './constants.js';
+import { codexSavedSession } from './codex-saved-session.js';
+import { CODEX_AGENT_NAME, MOXXY_MCP_SERVER } from './constants.js';
 import type {
   CodexApprovalPolicy,
   CodexApprovalsReviewer,
@@ -78,6 +78,7 @@ import {
 } from './translate.js';
 import { accountLimitFrom, failedOnUsageLimit } from './account-limit.js';
 import { retryPhase } from './retry.js';
+import { SentToCodex } from './sent-to-codex.js';
 import { CodexSubagents, labelOf } from './subagents.js';
 import { readImageFile } from './view-image.js';
 
@@ -96,6 +97,8 @@ export interface CodexSessionSettings {
   readonly cwd: string;
   /** The conversation's Codex thread from an earlier process, to resume. */
   readonly resume?: string;
+  /** The person gave that thread up: a new one takes its place. */
+  readonly startOver?: boolean;
   /**
    * The model the turn runs. The thread opens on it: one opened on the config's
    * model and switched before the turn carries Codex's model-switch
@@ -305,12 +308,16 @@ export class CodexAgentSession implements LiveSession {
   /** `model_reasoning_summary` from the person's config: `null` unset, `undefined` unread. */
   private ownSummary: string | null | undefined;
   private current: ThreadSettings = { ...AUTO, model: '', serviceTier: null, collaboration: 'default', reviewer: 'user', summary: null };
-  /** Why the person declined, for Codex's next message when its turn could not take it. */
+  /** What the person said in cards (why they declined, what they answered) and Codex does not have yet: it goes with Codex's next message. */
   private pendingNotes: string[] = [];
+  private readonly sent = new SentToCodex();
   /** The question Codex asked while it works, open until answered, closed, or its turn ends. */
   private asked: AskedQuestion | undefined;
-  /** The thread is new while the conversation may already have run: its first message carries the conversation so far. */
-  private newThread: NewSessionReason | undefined;
+  /** What Codex does not have of the conversation; `owed` is what its next message carries of it. */
+  private readonly handover = new ConversationHandover(CODEX_AGENT_NAME);
+  private owed: string | undefined;
+  /** The Moxxy turn running now. */
+  private moxxyTurn: string | undefined;
   private goal: CodexGoal | undefined;
   /**
    * How Codex asks while auto-approve is off: ASKING on a Codex set up to run
@@ -361,17 +368,23 @@ export class CodexAgentSession implements LiveSession {
   private limit: AgentAccountLimit | undefined;
   private stderr = '';
 
-  static async start(settings: CodexSessionSettings): Promise<CodexAgentSession> {
+  /** Start Codex for a conversation. `signal` ends the start, and the Codex it began, however far it got. */
+  static async start(settings: CodexSessionSettings, signal?: AbortSignal): Promise<CodexAgentSession> {
     const mcp = await startMoxxyMcpServer({ name: MOXXY_MCP_SERVER });
     let session: CodexAgentSession | undefined;
+    const end = () => void session?.close();
+    signal?.addEventListener('abort', end, { once: true });
     try {
       session = new CodexAgentSession(settings, mcp, await settings.start({ cwd: settings.cwd }));
+      signal?.throwIfAborted();
       await session.open();
       return session;
     } catch (err) {
       if (session) await session.close();
       else await mcp.close();
       throw err;
+    } finally {
+      signal?.removeEventListener('abort', end);
     }
   }
 
@@ -510,10 +523,8 @@ export class CodexAgentSession implements LiveSession {
         this.restoredElsewhere = false;
       }
       await this.apply(this.wanted(req, mode, autoApprove));
-      // A new session of the agent's own gets the whole conversation; one it goes on in, the turns it was away for.
-      const note = this.newThread ? earlierConversationNote(this.newThread, req.earlierConversation?.()) : req.missedTurns?.();
-      this.newThread = undefined;
-      if (note) this.pendingNotes.unshift(note);
+      this.owed = yield* this.handover.forTurn(req);
+      this.moxxyTurn = req.turnId;
       await this.begin(mode, req);
       yield* this.read(req, mode, new TurnTranslator(this.settings.cwd, (path) => readImageFile(path, this.settings.cwd)));
     } catch (err) {
@@ -523,9 +534,11 @@ export class CodexAgentSession implements LiveSession {
       this.turnHost = undefined;
       this.serveTools();
       this.inTurn = false;
-      // The turn is over: nothing is left to take an answer.
+      // The turn is over: nothing is left to take an answer, and one already given goes with the next message.
       this.asked?.close.abort();
+      if (this.asked?.answer !== undefined) this.pendingNotes.push(this.asked.answer);
       this.asked = undefined;
+      this.sent.clear();
       this.dismissQueued();
       // What outlives the turn now runs in the background.
       this.reportWork();
@@ -585,6 +598,8 @@ export class CodexAgentSession implements LiveSession {
     this.client.close();
     this.connection.close();
     this.dismissQueued();
+    // A turn still reading ends too: nothing comes any more.
+    this.inbox.push({ kind: 'ended' });
     await this.mcp.close();
   }
 
@@ -600,7 +615,7 @@ export class CodexAgentSession implements LiveSession {
       capabilities: { experimentalApi: true },
     });
     this.client.notify('initialized');
-    const { cwd, resume, model } = this.settings;
+    const { cwd, resume, startOver, model } = this.settings;
     const read = await this.client.request<CodexConfigRead>('config/read', { cwd }).catch(() => undefined);
     // Codex hides MCP tools behind its tool search, where the model does not
     // look for Moxxy's, so the skill list and the three catalog tools sit in its
@@ -622,34 +637,13 @@ export class CodexAgentSession implements LiveSession {
     this.ownSkills = await this.ownSkillNames(cwd);
     this.offered = this.skillsFor(this.settings.skills);
     this.serveTools();
-    let thread: CodexThreadResponse | undefined;
-    let resumed = false;
-    if (resume) {
-      const loaded = await resumeAgentSession({
-        label: 'Codex',
-        // Codex keeps the thread and the model goes on with all of it; `excludeTurns` (0.155.1 and
-        // later) only stops Codex sending the turns back, which Moxxy never reads and which, for a
-        // long thread, were one message of hundreds of megabytes the runner ran out of memory on.
-        load: () =>
-          this.client.request<CodexThreadResponse>('thread/resume', { threadId: resume, cwd, config, excludeTurns: true, ...(model ? { model } : {}) }),
-        gone: threadGone,
-      });
-      if (loaded.kind === 'loaded') {
-        thread = loaded.session;
-        resumed = true;
-        const found = await this.client.request<{ goal: CodexGoal | null }>('thread/goal/get', { threadId: thread.thread.id }).catch(() => undefined);
-        this.goal = found?.goal ?? undefined;
-      } else {
-        this.newThread = 'lost';
-      }
-    } else {
-      this.newThread = 'new';
-    }
-    thread ??= await this.client.request<CodexThreadResponse>('thread/start', { cwd, config, ...(model ? { model } : {}) });
+    const saved = resume && !startOver ? await this.resume(resume, { cwd, config, ...(model ? { model } : {}) }) : undefined;
+    if (!resume || startOver) this.handover.newSession(resume ? 'chosen' : 'joining');
+    const thread = saved ?? (await this.client.request<CodexThreadResponse>('thread/start', { cwd, config, ...(model ? { model } : {}) }));
     this.threadId = thread.thread.id;
     // A new thread runs as the person set Codex up. A resumed one keeps the approval
     // policy and reviewer Moxxy last set on it, so their own setup comes from their config.
-    const own = resumed && read ? read.config : undefined;
+    const own = saved && read ? read.config : undefined;
     const running: Policy = { approvalPolicy: thread.approvalPolicy, sandbox: thread.sandbox };
     this.original = {
       approvalPolicy: (own && own.approval_policy) ?? running.approvalPolicy,
@@ -667,6 +661,26 @@ export class CodexAgentSession implements LiveSession {
       reviewer: thread.approvalsReviewer ?? 'user',
       summary: this.ownSummary ?? null,
     };
+  }
+
+  /**
+   * The conversation's saved thread, with its goal; `undefined` once it is certain that Codex cannot go on in it.
+   * Codex keeps the thread and the model goes on with all of it; `excludeTurns` (0.155.1 and
+   * later) only stops Codex sending the turns back, which Moxxy never reads and which, for a
+   * long thread, were one message of hundreds of megabytes the runner ran out of memory on.
+   */
+  private async resume(threadId: string, settings: Record<string, unknown>): Promise<CodexThreadResponse | undefined> {
+    try {
+      const saved = await this.client.request<CodexThreadResponse>('thread/resume', { threadId, excludeTurns: true, ...settings });
+      const found = await this.client.request<{ goal: CodexGoal | null }>('thread/goal/get', { threadId: saved.thread.id }).catch(() => undefined);
+      this.goal = found?.goal ?? undefined;
+      return saved;
+    } catch (error) {
+      const verdict = codexSavedSession(error, threadId);
+      if (verdict === 'unclear') throw new SessionUnclearError(CODEX_AGENT_NAME, error);
+      this.handover.newSession(verdict);
+      return undefined;
+    }
   }
 
   /** What the thread should run with for this turn's mode, model and auto-approve. */
@@ -732,11 +746,44 @@ export class CodexAgentSession implements LiveSession {
   }
 
   private async startTurn(input: ReadonlyArray<CodexUserInput>): Promise<void> {
-    const notes = this.pendingNotes.map((text): CodexUserInput => ({ type: 'text', text, text_elements: [] }));
-    this.pendingNotes = [];
-    const started = await this.client.request<{ turn: CodexTurn }>('turn/start', { threadId: this.threadId, input: [...notes, ...input] });
+    const started = await this.send<{ turn: CodexTurn }>('turn/start', {}, input);
     this.myTurns.add(started.turn.id);
     this.activeTurn = started.turn.id;
+  }
+
+  /** Send Codex `input` and, in front of it, what waits for its next message; that waits on until Codex has it. */
+  private async send<R>(method: 'turn/start' | 'turn/steer', params: Record<string, unknown>, input: ReadonlyArray<CodexUserInput> = []): Promise<R> {
+    const notes = [...this.pendingNotes];
+    const message = [...[...(this.owed ? [this.owed] : []), ...notes].map(textInput), ...input];
+    const answer = await this.client.request<R>(method, { threadId: this.threadId, ...params, input: message });
+    this.sent.add(message.find((part) => part.type === 'text')?.text, () => {
+      this.tookMessage();
+      this.tookNotes(notes);
+    });
+    return answer;
+  }
+
+  /** Put one of `pendingNotes` into Codex's running turn; `false` when the turn does not take it. */
+  private async steerNote(note: string): Promise<boolean> {
+    const turnId = this.activeTurn;
+    if (turnId === undefined) return false;
+    try {
+      await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input: [textInput(note)] });
+    } catch {
+      return false;
+    }
+    this.sent.add(note, () => this.tookNotes([note]));
+    return true;
+  }
+
+  private tookNotes(notes: ReadonlyArray<string>): void {
+    this.pendingNotes = this.pendingNotes.filter((note) => !notes.includes(note));
+  }
+
+  /** Codex has this turn's message, and with it the conversation up to here. */
+  private tookMessage(): void {
+    this.owed = undefined;
+    this.handover.takenBy(this.moxxyTurn);
   }
 
   private async clearGoal(): Promise<void> {
@@ -747,6 +794,7 @@ export class CodexAgentSession implements LiveSession {
   /** Read Codex until the Moxxy turn is over: its turn ended, or its goal stopped running. */
   private async *read(req: AgentStepRequest, mode: AgentMode, translator: TurnTranslator): AsyncGenerator<AgentStepEvent> {
     const finished = new Set<string>();
+    const early: AgentStepEvent[] = [];
     for (;;) {
       const item = await this.inbox.next();
       if (item.kind === 'ended') {
@@ -805,12 +853,17 @@ export class CodexAgentSession implements LiveSession {
       if (item.method === 'turn/started') {
         const turn = params.turn as CodexTurn | undefined;
         if (!turn) continue;
+        // One Moxxy started carries what waited for Codex's next message.
+        const byItself = !this.myTurns.has(turn.id);
         this.myTurns.add(turn.id);
         this.activeTurn = turn.id;
+        this.sent.turnStarted();
         yield { type: 'activity', phase: 'connecting' };
+        const waits = byItself && (this.owed !== undefined || this.pendingNotes.length > 0);
+        if (byItself && !waits) this.sent.add(undefined, () => this.tookMessage());
         if (req.signal.aborted) void this.interrupt();
         // A goal turn Codex started by itself takes what waited for its next message.
-        else if (this.pendingNotes.length > 0) await this.steerPending(turn.id);
+        else if (waits) await this.steerPending(turn.id);
         continue;
       }
       if (item.method === 'turn/completed') {
@@ -818,6 +871,10 @@ export class CodexAgentSession implements LiveSession {
         if (!turn || !this.myTurns.has(turn.id) || finished.has(turn.id)) continue;
         finished.add(turn.id);
         if (this.activeTurn === turn.id) this.activeTurn = undefined;
+        if (turn.status === 'completed') {
+          this.sent.turnCompleted();
+          yield* early.splice(0);
+        }
         if (turn.status === 'failed') {
           if (failedOnUsageLimit(turn.error?.codexErrorInfo ?? this.lastErrorInfo)) {
             this.limit = this.limit ? { ...this.limit, state: 'reached' } : { state: 'reached' };
@@ -836,7 +893,8 @@ export class CodexAgentSession implements LiveSession {
           if (!waits) asked.close.abort(QUESTION_CLOSED_AGENT_WENT_ON);
           const reply = replyTo(asked.items, await untilStopped(asked.outcome, req.signal, DISMISSED), waits);
           if (reply !== undefined) {
-            await this.startTurn([{ type: 'text', text: reply, text_elements: [] }]);
+            this.pendingNotes.push(reply);
+            await this.startTurn([]);
             continue;
           }
           if (waits) return;
@@ -872,12 +930,21 @@ export class CodexAgentSession implements LiveSession {
         continue;
       }
       if (!this.belongsHere(params)) continue;
-      if (isSubagentActivity(item.method, params)) {
+      const seen = itemOf(item.method, params);
+      if (seen) this.sent.sawItem(seen);
+      if (this.sent.atWork) yield* early.splice(0);
+      if (seen?.type === 'subAgentActivity') {
         yield* this.subagents.activity(params.item);
         continue;
       }
       yield* contextWindowOf(item.method, params, req.model || this.current.model);
-      yield* translator.translate(item.method, params);
+      const events = translator.translate(item.method, params);
+      // Tokens Codex used before it had the message (to shorten its context) are no answer to it.
+      if (item.method === 'thread/tokenUsage/updated' && !this.sent.atWork) {
+        early.push(...events);
+        continue;
+      }
+      yield* events;
       const question = translator.takeQuestions();
       if (question) this.askWhileWorking(question, req);
       await this.steerAnswer(translator);
@@ -920,13 +987,8 @@ export class CodexAgentSession implements LiveSession {
       this.asked = undefined;
       return;
     }
-    const turnId = this.activeTurn;
-    const input = [{ type: 'text', text: asked.answer, text_elements: [] }];
-    const steered = await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input }).then(
-      () => true,
-      () => false,
-    );
-    if (steered) {
+    if (await this.steerNote(asked.answer)) {
+      this.pendingNotes.push(asked.answer);
       if (this.asked === asked) this.asked = undefined;
     } else asked.refused = true;
   }
@@ -1000,26 +1062,13 @@ export class CodexAgentSession implements LiveSession {
    */
   private async explainDecline(req: AgentStepRequest, call: CodexToolCall, decision: AgentApprovalDecision): Promise<void> {
     if (decision.allow || req.signal.aborted) return;
-    const text = declineNote(call, decision.reason);
-    const turnId = this.activeTurn;
-    const steered =
-      turnId !== undefined &&
-      (await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input: [{ type: 'text', text, text_elements: [] }] }).then(
-        () => true,
-        () => false,
-      ));
-    if (!steered) this.pendingNotes.push(text);
+    const note = declineNote(call, decision.reason);
+    this.pendingNotes.push(note);
+    await this.steerNote(note);
   }
 
   private async steerPending(turnId: string): Promise<void> {
-    const notes = this.pendingNotes;
-    this.pendingNotes = [];
-    const input = notes.map((text): CodexUserInput => ({ type: 'text', text, text_elements: [] }));
-    const steered = await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input }).then(
-      () => true,
-      () => false,
-    );
-    if (!steered) this.pendingNotes.unshift(...notes);
+    await this.send('turn/steer', { expectedTurnId: turnId }).catch(() => undefined);
   }
 
   private async interrupt(): Promise<void> {
@@ -1172,7 +1221,7 @@ export class CodexAgentSession implements LiveSession {
       }
       return;
     }
-    if (!isSubagentActivity(method, p)) return;
+    if (itemOf(method, p)?.type !== 'subAgentActivity') return;
     const done = this.subagents.activity(p.item).filter((event) => event.type === 'subagent_completed');
     if (done.length === 0) return;
     const item = p.item as { agentPath?: unknown; agentThreadId?: unknown };
@@ -1331,11 +1380,6 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Codex's answer to resuming a thread it no longer has, or never could have. */
-function threadGone(error: unknown): boolean {
-  return error instanceof JsonRpcError && /no rollout found|invalid session id/i.test(error.message);
-}
-
 /**
  * Codex's checklist (`update_plan`) is off by default since 0.152; Moxxy turns it on for its
  * own threads so the step list shows, unless the person chose either way in their config.
@@ -1351,10 +1395,13 @@ function isTurnEvent(method: string): boolean {
   return method === 'turn/started' || method === 'turn/completed';
 }
 
-function isSubagentActivity(method: string, params: Record<string, unknown>): boolean {
-  if (method !== 'item/started' && method !== 'item/completed') return false;
-  const item = params.item as { type?: unknown } | undefined;
-  return item !== undefined && item.type === 'subAgentActivity';
+/** The item a notification is about, begun or done. */
+function itemOf(method: string, params: Record<string, unknown>): { readonly type?: unknown; readonly content?: unknown } | undefined {
+  return method === 'item/started' || method === 'item/completed' ? (params.item as { type?: unknown } | undefined) : undefined;
+}
+
+function textInput(text: string): CodexUserInput & { type: 'text' } {
+  return { type: 'text', text, text_elements: [] };
 }
 
 /** The window Codex runs the turn's model with: its config's `model_context_window` or Codex's own default. */

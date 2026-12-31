@@ -1,22 +1,16 @@
-import { existsSync } from 'node:fs';
-import path from 'node:path';
-import { CLAUDE_CLI, findAgentCli } from '@moxxy/agent-connection-kit';
+import { CLAUDE_CLI, agentCliTargetAt, findAgentCli, type AgentCliTargetOptions } from '@moxxy/agent-connection-kit';
+
+const SHIM = /\.(?:cmd|bat|ps1)$/i;
 
 /**
  * The file the Agent SDK should start for the person's Claude Code. A Windows
- * npm install puts a `.cmd` shim on PATH, which only a shell can run, so the
- * `cli.js` it points at is used instead.
+ * npm install puts a `.cmd` shim on PATH, which only a shell can run, so what
+ * it points at is used instead: the program, or the script of an old version.
  */
-export function claudeExecutableForSdk(
-  found: string,
-  exists: (file: string) => boolean = existsSync,
-  paths: Pick<typeof path, 'extname' | 'dirname' | 'join'> = path,
-): string {
-  const extension = paths.extname(found).toLowerCase();
-  if (extension !== '.cmd' && extension !== '.bat' && extension !== '.ps1') return found;
-  const cli = paths.join(paths.dirname(found), 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
-  if (exists(cli)) return cli;
-  throw new Error(`Cannot find the Claude Code cli.js behind ${found}; reinstall Claude Code or point CLAUDE_CODE_EXECUTABLE at the CLI.`);
+export function claudeExecutableForSdk(found: string, opts: AgentCliTargetOptions = {}): string {
+  if (!SHIM.test(found)) return found;
+  const target = agentCliTargetAt(CLAUDE_CLI, found, opts);
+  return target.kind === 'node' ? target.entry : target.command;
 }
 
 /**

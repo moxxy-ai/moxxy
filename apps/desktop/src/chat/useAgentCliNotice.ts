@@ -1,4 +1,4 @@
-import { agentCliFile, agentCliNotices, type AgentCliNotice, type AgentConnectionLike } from '@moxxy/chat-model';
+import { agentCliFile, agentCliNotices, agentCliRepairHint, type AgentCliNotice, type AgentConnectionLike } from '@moxxy/chat-model';
 import { currentAgentCliJob, useAgentClis, usePrefs, type AgentCliJob } from '@moxxy/client-core';
 import type { AgentCliAction } from '@moxxy/desktop-ipc-contract';
 import type { AgentCliReport } from '@moxxy/sdk';
@@ -45,11 +45,16 @@ function briefly(notice: AgentCliNotice, agentName: string, report: AgentCliRepo
   return /^\d/.test(rest) ? rest : words;
 }
 
+const PUT_RIGHT: Readonly<Record<AgentCliAction, string>> = { install: 'Install it again to use it.', update: 'Update it to put it right.' };
+
 function wording(notice: AgentCliNotice, agentName: string, report: AgentCliReport, job: AgentCliJob | undefined): { title: string; detail: string } {
   const install = (job?.action ?? notice.action) === 'install';
   if (job?.running) return { title: `${install ? 'Installing' : 'Updating'} ${agentName}`, detail: job.line ?? 'Starting…' };
   if (job?.error) return { title: `${install ? 'Install' : 'Update'} failed: ${agentName}`, detail: job.error };
   if (job?.note) return { title: `Update finished: ${agentName}`, detail: job.note };
+  if (report.repair) {
+    return { title: `${agentName} does not start`, detail: notice.action ? PUT_RIGHT[notice.action] : agentCliRepairHint(report, agentName) ?? notice.text };
+  }
   if (install) return { title: `Not installed: ${agentName}`, detail: `${report.command} was not found on this computer` };
   if (notice.severity === 'issue' && report.knownIssue) {
     return { title: `${agentName} ${report.knownIssue.version} may not work well with Moxxy`, detail: `${report.knownIssue.reason}. A fixed version is on the way.` };

@@ -64,7 +64,7 @@ export function PlanView({
           Back
         </Button>
         <Button variant="ghost" size="lg" onClick={onFree}>
-          Start free instead
+          Switch to the free model
         </Button>
       </footer>
     </StepCard>

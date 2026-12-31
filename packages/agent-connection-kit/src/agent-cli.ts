@@ -1,11 +1,11 @@
-import { execFile, execFileSync, spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
+import { execFile, spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
 import { existsSync, realpathSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import type { AgentCliOrigin, AgentCliReport } from '@moxxy/sdk';
+import type { AgentCliReport } from '@moxxy/sdk';
 import {
   fetchNpmLatest,
   findExecutable,
@@ -16,8 +16,10 @@ import {
   withFileLock,
   writeFileAtomic,
   type ExecutableTarget,
+  windowsPowerShell,
 } from '@moxxy/sdk/server';
-import { compareVersions, readCliVersion } from './cli-version.js';
+import { agentCliOrigin, agentCliUpdatePlan, commandToType, type AgentCliOriginOptions, type AgentCliSource, type AgentCliUpdatePlan, type CliProgram } from './cli-owner.js';
+import { askCliVersion, compareVersions, readCliVersion } from './cli-version.js';
 import {
   BUNDLED_BLOCKED_AGENT_VERSIONS,
   blockedAgentVersion,
@@ -27,26 +29,21 @@ import {
   type BlockedAgentVersion,
   type BlockedAgentVersions,
 } from './agent-versions-blocked.js';
+import { wingetShowArgs, wholeProgramUpdate } from './whole-program-update.js';
+import { windowsFileKind, windowsWinget } from './windows-file.js';
 
 /**
  * The agent CLIs Moxxy connects to, and how each one is found, checked,
  * installed and updated — always with the vendor's own commands, so Moxxy
  * never has to know which package manager put a CLI on the computer.
  */
-export interface AgentCliDescriptor {
-  /** The agent as the person knows it ("Codex"). */
-  readonly name: string;
-  readonly command: string;
+export interface AgentCliDescriptor extends CliProgram {
   /** The variable that points at another file to run (`CODEX_EXECUTABLE`); every lookup honours it. */
   readonly executableEnv: string;
-  /** The npm package whose `latest` tag is the vendor's newest release. */
-  readonly npmPackage?: string;
   /** Native clients are distributed outside npm. */
   readonly nativeManifest?: string;
   /** The oldest version Moxxy was checked against; older ones must be updated first. */
   readonly minimumVersion: string;
-  /** npm packages of older releases, which the agent's own update still handles (OpenCode 1). */
-  readonly legacyNpmPackages?: ReadonlyArray<string>;
   /** Arguments to the CLI itself that update it, however it was installed. */
   readonly updateArgs: ReadonlyArray<string>;
   /**
@@ -66,20 +63,14 @@ export interface AgentCliDescriptor {
   };
   /** The vendor's installer, as a POSIX shell line and as a PowerShell line. */
   readonly install: { readonly posix: string; readonly windows: string };
-  /**
-   * Folders under the home the vendor's installer puts the CLI in. Searched
-   * after PATH: a desktop app often starts without the shell profile's PATH,
-   * and a CLI installed a minute ago is not on it until a new terminal opens.
-   */
-  readonly installDirs: ReadonlyArray<string>;
   /** Extra environment for the installer, e.g. to keep it from asking anything. */
   readonly installEnv?: Readonly<Record<string, string>>;
   /**
    * What a Windows npm install's `.cmd` shim runs, relative to the shim's
    * folder: a Node script or a native program. Only a shell runs the shim
-   * itself, and Moxxy starts no shell. `native` lists the programs a script
-   * entry would start, tried first: the script starts its program without
-   * hiding its window, so Windows would open a console for it.
+   * itself, and Moxxy starts no shell. `native` lists the programs to try
+   * first: what the shim itself runs, or what a script entry would start,
+   * without hiding its window, so Windows would open a console for it.
    */
   readonly windowsShim: {
     readonly entry: string;
@@ -117,6 +108,7 @@ export const CLAUDE_CLI: AgentCliDescriptor = {
   command: 'claude',
   executableEnv: 'CLAUDE_CODE_EXECUTABLE',
   npmPackage: '@anthropic-ai/claude-code',
+  needsInstallScript: true,
   minimumVersion: '2.1.296',
   updateArgs: ['update'],
   releaseChannel: {
@@ -127,7 +119,23 @@ export const CLAUDE_CLI: AgentCliDescriptor = {
   },
   install: { posix: downloadInstaller('https://claude.ai/install.sh', 'bash'), windows: 'irm https://claude.ai/install.ps1 | iex' },
   installDirs: ['.local/bin'],
-  windowsShim: { entry: 'node_modules/@anthropic-ai/claude-code/cli.js', runs: 'node' },
+  installerApp: {
+    folder: '.local/share/claude/versions',
+    app: 'claude.app',
+    program: 'Contents/MacOS/claude',
+    bundleId: 'com.anthropic.claude-code',
+  },
+  // Claude Code was a script once. Now it is a program in a package for each system, which the install script also puts into Claude Code's own.
+  windowsShim: {
+    entry: 'node_modules/@anthropic-ai/claude-code/cli.js',
+    runs: 'node',
+    // Inside the package or beside it, and no further: a copy in a folder above is another install, whose version Moxxy did not read.
+    native: (arch) => [
+      { path: `node_modules/@anthropic-ai/claude-code-win32-${arch}/claude.exe`, fromRealPackage: true },
+      { path: `../claude-code-win32-${arch}/claude.exe`, fromRealPackage: true },
+      { path: 'node_modules/@anthropic-ai/claude-code/bin/claude.exe' },
+    ],
+  },
 };
 
 /** Codex's own program for each Windows CPU, as its codex.js picks it. */
@@ -189,6 +197,7 @@ export const OPENCODE_CLI: AgentCliDescriptor = {
   executableEnv: 'OPENCODE_EXECUTABLE',
   npmPackage: '@opencode/cli',
   legacyNpmPackages: ['opencode-ai'],
+  needsInstallScript: true,
   minimumVersion: '1.19.0',
   updateArgs: ['upgrade'],
   // OpenCode 1's `upgrade` stays on 1; `--major` replaces it with OpenCode 2 the way it was installed.
@@ -279,236 +288,13 @@ function searchOptions(desc: AgentCliDescriptor, opts: AgentCliSearch) {
 
 /**
  * The CLI's file: on PATH first, as a terminal would run it, then where the
- * vendor's installer puts it, then in the folders added only as a fallback.
+ * vendor's installer puts it, then in the folders added only as a fallback. A
+ * desktop app often starts without the terminal's PATH, and a CLI installed a
+ * minute ago is not on it until a new terminal opens.
  */
 export function findAgentCli(desc: AgentCliDescriptor, opts: AgentCliSearch = {}): string | null {
   const { command, dirs, platform } = searchOptions(desc, opts);
   return findExecutable(command, dirs, { platform, pathEnv: '' });
-}
-
-/** Where a CLI's file came from, and what an update needs to know of it. */
-export interface AgentCliSource {
-  readonly origin: AgentCliOrigin;
-  /** For `app`: the app it is part of ("ChatGPT.app"). */
-  readonly app?: string;
-  /** For `homebrew`: the Homebrew folder it belongs to, and the formula or cask. */
-  readonly homebrew?: { readonly prefix: string; readonly name: string; readonly cask: boolean };
-  /** For `winget`: the package it belongs to. */
-  readonly winget?: { readonly id: string };
-  /** For `npm`: the global prefix the package sits under, when its layout proves one. */
-  readonly npmPrefix?: string;
-  /** For a package tool whose folders a Windows shim proves: what points the tool's update at them. */
-  readonly toolFolders?: ToolFolders;
-}
-
-/** Arguments and environment that make a package tool work in the folders a copy lives in. */
-export interface ToolFolders {
-  readonly args?: ReadonlyArray<string>;
-  readonly env?: Readonly<Record<string, string>>;
-}
-
-export interface AgentCliOriginOptions {
-  readonly home?: string;
-  readonly platform?: NodeJS.Platform;
-  /** Follows links to the real file; defaults to the file system's. */
-  readonly realpath?: (file: string) => string;
-  /** Whether a file is there; defaults to the file system's. */
-  readonly exists?: (file: string) => boolean;
-  /** Reads a Windows shim; defaults to the file system's. */
-  readonly read?: (file: string) => string;
-}
-
-/** Claude's native installer can package the CLI itself as the outermost macOS app. */
-function isNativeClaudeBundle(real: string, app: string, home: string): boolean {
-  if (path.posix.basename(app) !== 'claude.app' || real !== path.posix.join(app, 'Contents/MacOS/claude')) return false;
-  try {
-    const versions = path.posix.join(realpathSync(home), '.local/share/claude/versions');
-    if (!app.startsWith(versions + '/')) return false;
-    const info = path.posix.join(app, 'Contents/Info.plist');
-    const id = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', info], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 1000,
-    });
-    return id.trim() === 'com.anthropic.claude-code';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Where the CLI at `file` came from, by where it really is: inside a macOS
- * app (`*.app/Contents/`, which the app updates itself), in a Homebrew
- * `Caskroom` or `Cellar`, in a global npm install of the vendor's package, or
- * in a folder the vendor's installer uses. Anything else is unknown.
- */
-export function agentCliOrigin(desc: AgentCliDescriptor, file: string, opts: AgentCliOriginOptions = {}): AgentCliSource {
-  const platform = opts.platform ?? process.platform;
-  const paths = platform === 'win32' ? path.win32 : path.posix;
-  let real = file;
-  try {
-    real = (opts.realpath ?? realpathSync)(file);
-  } catch {
-    // A file that cannot be followed is judged by where it was found.
-  }
-  const comparable = (p: string) => (platform === 'win32' ? p.replaceAll('\\', '/').toLowerCase() : p);
-  if (platform === 'darwin') {
-    for (const candidate of [file, real]) {
-      const at = candidate.indexOf('.app/Contents/');
-      if (at < 0) continue;
-      const app = candidate.slice(0, at + '.app'.length);
-      if (desc.command === CLAUDE_CLI.command && candidate === real && isNativeClaudeBundle(real, app, opts.home ?? homedir())) {
-        return { origin: 'installer' };
-      }
-      return { origin: 'app', app: path.posix.basename(app) };
-    }
-  }
-  const slashed = real.replaceAll('\\', '/');
-  const seen = [file.replaceAll('\\', '/').toLowerCase(), slashed.toLowerCase()];
-  const shimmed = platform === 'win32' ? windowsToolShim(desc, file, opts.read ?? ((f) => readFileSync(f, 'utf8'))) : null;
-  if (shimmed) return shimmed;
-  const manager = desc.npmPackage && PACKAGE_TOOLS.find((tool) => seen.some((p) => tool.owns.test(p)));
-  if (manager) return { origin: manager.origin };
-  const npmPrefix = !desc.npmPackage ? null :
-    npmGlobalPrefix(real, desc.npmPackage, platform) ??
-    (platform === 'win32' ? npmWindowsShimPrefix(file, desc.npmPackage, opts.exists ?? existsSync) : null);
-  if (npmPrefix) return { origin: 'npm', npmPrefix };
-  if (seen.some((p) => MISE_PATH.test(p))) return { origin: 'mise' };
-  for (const [folder, cask] of [['Caskroom', true], ['Cellar', false]] as const) {
-    const marker = `/${folder}/`;
-    const at = slashed.lastIndexOf(marker);
-    const name = at > 0 ? slashed.slice(at + marker.length).split('/')[0] : undefined;
-    if (name) return { origin: 'homebrew', homebrew: { prefix: real.slice(0, at), name, cask } };
-  }
-  const winget = /\/Microsoft\/WinGet\/Packages\/([^/_]+)_/i.exec(slashed);
-  if (winget?.[1]) return { origin: 'winget', winget: { id: winget[1] } };
-  if (desc.npmPackage && comparable(slashed).includes(comparable(`/node_modules/${desc.npmPackage}/`))) return { origin: 'npm' };
-  const home = opts.home ?? homedir();
-  const folder = comparable(paths.dirname(file));
-  if (desc.installDirs.some((dir) => comparable(paths.join(home, ...dir.split('/'))) === folder)) return { origin: 'installer' };
-  return { origin: 'unknown' };
-}
-
-/** Global installs of package tools, by the folders each keeps them in. */
-const PACKAGE_TOOLS: ReadonlyArray<{
-  readonly origin: AgentCliOrigin;
-  readonly owns: RegExp;
-  readonly command: string;
-  readonly args: (pkg: string) => ReadonlyArray<string>;
-}> = [
-  {
-    origin: 'vite-plus',
-    owns: /\/(?:\.vite-plus|\.local\/share\/vite-plus|appdata\/local\/vite-plus)\/bin\//,
-    command: 'vp',
-    args: (pkg) => ['i', '-g', pkg],
-  },
-  { origin: 'bun', owns: /\/\.bun\/bin\//, command: 'bun', args: (pkg) => ['i', '-g', `${pkg}@latest`] },
-  {
-    origin: 'pnpm',
-    owns: /\/(?:\.local\/share\/pnpm|library\/pnpm|local\/share\/pnpm|appdata\/local\/pnpm|pnpm\/global)\//,
-    command: 'pnpm',
-    args: (pkg) => ['add', '-g', `${pkg}@latest`],
-  },
-  { origin: 'yarn', owns: /\/(?:\.yarn|local\/yarn)\/bin\/|\/yarn\/(?:data\/)?global\/node_modules\//, command: 'yarn', args: (pkg) => ['global', 'add', `${pkg}@latest`] },
-  { origin: 'volta', owns: /\/(?:\.volta|local\/volta)\/bin\//, command: 'volta', args: (pkg) => ['install', `${pkg}@latest`] },
-];
-
-const MISE_PATH = /\/mise\/(?:installs|shims)\//;
-
-/**
- * The package tool behind a Windows shim, read from what the shim runs rather
- * than from the folder's name, so a copy in folders of its own (`PNPM_HOME`,
- * `yarn --global-folder`, `VOLTA_HOME`) is updated there and not in the
- * tool's default ones. Null when the shim is not one of theirs.
- */
-function windowsToolShim(desc: AgentCliDescriptor, file: string, read: (file: string) => string): AgentCliSource | null {
-  if (!desc.npmPackage || !WINDOWS_SHIMS.has(path.win32.extname(file).toLowerCase())) return null;
-  let text: string;
-  try {
-    text = read(file);
-  } catch {
-    return null;
-  }
-  const dir = path.win32.dirname(file);
-  const home = path.win32.dirname(dir);
-  if (/\bvolta run\b/i.test(text)) return { origin: 'volta', toolFolders: { env: { VOLTA_HOME: home } } };
-  const targets = [...text.matchAll(SHIM_TARGET)].map((match) => match[1] ?? '');
-  const yarnGlobal = targets.map((target) => /^(.*\\global)\\node_modules\\\.bin\\[^\\]+\.cmd$/i.exec(target)?.[1]).find(Boolean);
-  if (yarnGlobal) return { origin: 'yarn', toolFolders: { args: ['--global-folder', path.win32.resolve(dir, yarnGlobal), '--prefix', home] } };
-  const pkg = `\\node_modules\\${desc.npmPackage.replaceAll('/', '\\').toLowerCase()}\\`;
-  if (targets.some((target) => target.toLowerCase().includes(pkg) && /(?:^|\\)global\\/i.test(target))) {
-    const pnpmHome = path.win32.basename(dir).toLowerCase() === 'bin' ? home : dir;
-    return { origin: 'pnpm', toolFolders: { env: { PNPM_HOME: pnpmHome } } };
-  }
-  return null;
-}
-
-/**
- * The npm prefix of `real`; null for anything npm's global layout does not
- * prove, such as a mise tool of its own. npm keeps global packages in
- * `<prefix>/lib/node_modules`, and on Windows in `<prefix>\\node_modules`.
- */
-function npmGlobalPrefix(real: string, pkg: string, platform: NodeJS.Platform): string | null {
-  const lower = real.replaceAll('\\', '/').toLowerCase();
-  const layout = platform === 'win32' ? `/node_modules/${pkg.toLowerCase()}/` : `/lib/node_modules/${pkg.toLowerCase()}/`;
-  const at = lower.lastIndexOf(layout);
-  if (at < 0 || lower.slice(0, at).includes('/node_modules/')) return null;
-  const mise = /\/mise\/installs\/([^/]+)\/[^/]+$/.exec(lower.slice(0, at))?.[1];
-  if (mise && mise !== 'node') return null;
-  return at === 0 ? '/' : real.slice(0, at);
-}
-
-/** The prefix of a Windows npm shim (`<prefix>\\codex.cmd`), proven by the package beside it. */
-function npmWindowsShimPrefix(file: string, pkg: string, exists: (file: string) => boolean): string | null {
-  const dir = path.win32.dirname(file);
-  if (dir.replaceAll('\\', '/').toLowerCase().includes('/node_modules/')) return null;
-  return exists(path.win32.join(dir, 'node_modules', ...pkg.split('/'), 'package.json')) ? dir : null;
-}
-
-/** How a copy gets updated. */
-export type AgentCliUpdatePlan =
-  | { readonly kind: 'own' }
-  | {
-      readonly kind: 'run';
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-      /** Set for the tool on top of this process's environment. */
-      readonly env?: Readonly<Record<string, string>>;
-    }
-  /** Moxxy must not touch it; `hint` says what the person does. */
-  | { readonly kind: 'manual'; readonly hint: string };
-
-/**
- * Who may update the copy at `file`: the tool that owns it when that is
- * proven, the agent's own command when the copy is the vendor's, and the
- * person when neither is sure, so an update never lands on another install.
- * Homebrew and winget are handled where the update runs.
- */
-export function agentCliUpdatePlan(
-  desc: AgentCliDescriptor,
-  file: string,
-  source: AgentCliSource,
-): AgentCliUpdatePlan {
-  if (source.origin === 'app') return { kind: 'manual', hint: `it is part of ${source.app ?? 'an app'}, which updates it` };
-  if (!desc.npmPackage) {
-    return source.origin === 'installer' ? { kind: 'own' } : { kind: 'manual', hint: 'update it through its original installer' };
-  }
-  const tool = PACKAGE_TOOLS.find((candidate) => candidate.origin === source.origin);
-  if (tool) {
-    const args = [...tool.args(desc.npmPackage), ...(source.toolFolders?.args ?? [])];
-    return { kind: 'run', command: tool.command, args, ...(source.toolFolders?.env ? { env: source.toolFolders.env } : {}) };
-  }
-  if (source.origin === 'mise') return { kind: 'manual', hint: 'update it with mise' };
-  if (source.npmPrefix) {
-    const args = ['install', '-g', '--prefix', source.npmPrefix, `--allow-scripts=${desc.npmPackage}`, `${desc.npmPackage}@latest`];
-    return { kind: 'run', command: 'npm', args };
-  }
-  const slashed = file.replaceAll('\\', '/').toLowerCase();
-  if (desc.legacyNpmPackages?.some((pkg) => slashed.includes(`/node_modules/${pkg.toLowerCase()}/`))) return { kind: 'own' };
-  if (source.origin === 'unknown' && slashed.includes('/node_modules/')) {
-    return { kind: 'manual', hint: `update the project or tool that installed it (${desc.npmPackage})` };
-  }
-  // The agent's own update would land in npm's default prefix, which may be another install.
-  if (source.origin === 'npm') return { kind: 'manual', hint: `update it with npm (npm install -g ${desc.npmPackage}@latest)` };
-  return { kind: 'own' };
 }
 
 /**
@@ -537,7 +323,7 @@ export function agentCliToolTarget(
 /** What the person does about a copy Moxxy will not update itself; null when it can. */
 function manualUpdateOf(plan: AgentCliUpdatePlan, file: string, opts: AgentCliSearch): string | null {
   if (plan.kind === 'manual') return plan.hint;
-  if (plan.kind === 'run' && !agentCliToolTarget(plan, file, opts)) return `run ${[plan.command, ...plan.args].join(' ')}`;
+  if (plan.kind === 'run' && !agentCliToolTarget(plan, file, opts)) return `run ${commandToType(plan, opts.platform ?? process.platform)}`;
   return null;
 }
 
@@ -553,8 +339,6 @@ export interface AgentCliTargetOptions {
   readonly realpath?: (file: string) => string;
 }
 
-const WINDOWS_NATIVE = new Set(['.exe', '.com']);
-const WINDOWS_SHIMS = new Set(['.cmd', '.bat', '.ps1']);
 const SHIM_TARGET = /"%(?:~dp0|dp0%)\\?([^"]+)"/g;
 
 /**
@@ -598,9 +382,9 @@ function nodeSearchFolders(from: string): string[] {
 export function agentCliTargetAt(desc: AgentCliDescriptor, found: string, opts: AgentCliTargetOptions = {}): ExecutableTarget {
   const platform = opts.platform ?? process.platform;
   if (platform !== 'win32') return { kind: 'direct', command: found };
-  const extension = path.win32.extname(found).toLowerCase();
-  if (WINDOWS_NATIVE.has(extension)) return { kind: 'direct', command: found };
-  if (!WINDOWS_SHIMS.has(extension)) throw new Error(`Cannot run ${desc.name} from ${found}; install it again or point at ${desc.command}.exe.`);
+  const file = windowsFileKind(found);
+  if (file === 'program') return { kind: 'direct', command: found };
+  if (file === 'other') throw new Error(`Cannot run ${desc.name} from ${found}; install it again or point at ${desc.command}.exe.`);
   const dir = windowsShimRoot(desc, found, opts.read ?? ((file) => readFileSync(file, 'utf8')));
   const at = (relative: string): string => path.win32.join(dir, ...relative.split('/'));
   const exists = opts.exists ?? existsSync;
@@ -693,7 +477,7 @@ export function agentVersionSource(
     return {
       key: `winget:${id}`,
       fetch: async () => {
-        const output = await run('winget', wingetArgs('show', id)).catch(() => '');
+        const output = await run(windowsWinget(), wingetShowArgs(id)).catch(() => '');
         // The labels follow the system's language; only the version line is a label and a bare version.
         return /^[^:\r\n]+:\s*v?(\d+(?:\.\d+)+)\s*$/m.exec(output)?.[1] ?? null;
       },
@@ -723,10 +507,6 @@ export function agentVersionSource(
       return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version : null;
     },
   };
-}
-
-function wingetArgs(command: 'show' | 'upgrade', id: string): ReadonlyArray<string> {
-  return [command, '--id', id, '--exact', '--disable-interactivity', '--accept-source-agreements'];
 }
 
 function chosenChannel(channel: NonNullable<AgentCliDescriptor['releaseChannel']>, home: string): string {
@@ -836,7 +616,7 @@ export async function checkAgentCli(
   deps: AgentCliCheckDeps = {},
 ): Promise<AgentCliReport> {
   const refresh = opts.refresh === true;
-  const found = await installedVersion(desc, opts);
+  const found = await installedCopy(desc, opts);
   const origin = found.file ? agentCliOrigin(desc, found.file, originOptions(opts)) : null;
   const source = agentVersionSource(desc, origin ?? { origin: 'unknown' }, opts);
   const offered = deps.latest
@@ -852,17 +632,17 @@ export async function checkAgentCli(
   const latest = offered && (offered === notBrought || heldBack) ? found.version : offered;
   const brokenInstalled = found.version ? blockedAgentVersion(blocked, desc.command, found.version) : undefined;
   const knownIssue = brokenInstalled ?? heldBack;
-  const manualUpdate = found.file && origin ? manualUpdateOf(agentCliUpdatePlan(desc, found.file, origin), found.file, opts) : null;
+  const upkeep = found.file && origin ? upkeepOf(desc, found.file, origin, found.starts, opts) : {};
   const base = {
     command: desc.command,
     installed: found.version,
     ...(found.file && origin ? { path: found.file, origin: origin.origin } : {}),
-    ...(manualUpdate ? { manualUpdate } : {}),
+    ...upkeep,
     latest,
     minimum: desc.minimumVersion,
     checkedAt: (deps.now ?? Date.now)(),
   };
-  if (!found.present) return { state: 'missing', ...base };
+  if (!found.file) return { state: 'missing', ...base };
   const signIn = deps.signIn ? await deps.signIn() : undefined;
   const known = {
     ...base,
@@ -905,20 +685,44 @@ function originOptions(opts: AgentCliSearch): AgentCliOriginOptions {
   return { ...(opts.home !== undefined ? { home: opts.home } : {}), ...(opts.platform !== undefined ? { platform: opts.platform } : {}) };
 }
 
-async function installedVersion(
-  desc: AgentCliDescriptor,
-  opts: AgentCliSearch,
-): Promise<{ readonly present: boolean; readonly file?: string; readonly version: string | null }> {
-  const file = findAgentCli(desc, opts);
-  if (!file) return { present: false, version: null };
+/** A copy as it is now. One that starts and says no version is not broken: it can be slow, or silent. */
+interface InstalledCopy {
+  readonly file: string | null;
+  readonly version: string | null;
+  readonly starts: boolean;
+}
+
+/** The copy at `at`, or the one a conversation runs. */
+async function installedCopy(desc: AgentCliDescriptor, opts: AgentCliSearch, at?: string): Promise<InstalledCopy> {
+  const file = at ?? findAgentCli(desc, opts);
+  if (!file || !existsSync(file)) return { file: null, version: null, starts: false };
   let target: ExecutableTarget;
   try {
     target = agentCliTargetAt(desc, file, { platform: opts.platform ?? process.platform });
   } catch {
     // Found, but in a form Moxxy will not run (e.g. an unknown Windows shim).
-    return { present: true, file, version: null };
+    return { file, version: null, starts: false };
   }
-  return { present: true, file, version: await readCliVersion(target) };
+  const { version, failed } = await askCliVersion(target);
+  return { file, version, starts: !failed };
+}
+
+/** What the report says of keeping a copy up to date, and of bringing back one that does not start. */
+function upkeepOf(
+  desc: AgentCliDescriptor,
+  file: string,
+  source: AgentCliSource,
+  starts: boolean,
+  opts: AgentCliSearch,
+): Pick<AgentCliReport, 'manualUpdate' | 'repair'> {
+  const plan = agentCliUpdatePlan(desc, file, source);
+  const manualUpdate = manualUpdateOf(plan, file, opts);
+  if (starts) return manualUpdate ? { manualUpdate } : {};
+  if (manualUpdate) return { manualUpdate, repair: 'by-hand' };
+  if (plan.kind === 'run' || wholeProgramUpdate(source, opts.platform ?? process.platform)) return { repair: 'update' };
+  if (source.origin === 'installer') return { repair: 'install' };
+  // It was to update itself, which takes an agent that starts.
+  return { manualUpdate: `remove it, then install ${desc.name} from Moxxy`, repair: 'by-hand' };
 }
 
 export type AgentCliAction = 'install' | 'update';
@@ -987,9 +791,9 @@ export interface AgentCliActionResult {
   readonly ok: boolean;
   /** The line that says how it went: the last thing printed, or the error. */
   readonly message: string;
-  /** One diagnostic from a failed install, shown on request. */
+  /** One diagnostic from a failed install or update, shown on request. */
   readonly details?: string;
-  /** Set on an update that ended with an exit code of 0. */
+  /** What became of the copy; left out when a failed update changed nothing, or nobody could tell. */
   readonly outcome?: AgentCliOutcome;
 }
 
@@ -999,9 +803,8 @@ export function installInvocation(
   platform: NodeJS.Platform = process.platform,
 ): { readonly command: string; readonly args: ReadonlyArray<string> } {
   if (platform !== 'win32') return { command: '/bin/sh', args: ['-c', desc.install.posix] };
-  const root = process.env.SystemRoot ?? 'C:\\Windows';
   return {
-    command: path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    command: windowsPowerShell(),
     args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', desc.install.windows],
   };
 }
@@ -1072,17 +875,28 @@ async function installAgentCli(
       message: /^curl: \(\d+\)/.test(result.message)
         ? `Couldn't download ${desc.name}. ${hint ?? 'Try again in a moment.'}`
         : installStopped(desc, hint),
-      details: installFailureDetails(printed, result.message),
+      details: failureLine(printed, result.message),
     };
   }
-  return (await installLeftACopy(desc, opts)) ? result : { ok: false, message: installLeftNothing(desc, platform) };
+  const left = await copyLeft(desc, opts, (copy) => copy.starts);
+  if (left.starts) return result;
+  if (!left.file) return { ok: false, message: installLeftNothing(desc, platform) };
+  return {
+    ok: false,
+    message: `${desc.name}'s installer finished, but the ${desc.name} Moxxy finds first, at ${left.file}, does not start. Remove that copy, then check again.`,
+  };
 }
 
-/** Whether the CLI is where a check looks for it, asked a few times: a scanner can hold a fresh file a moment. */
-async function installLeftACopy(desc: AgentCliDescriptor, opts: AgentCliActionOptions): Promise<boolean> {
+/** The copy an install or update left, asked a few times until it is `ready`: a scanner can hold a fresh file a moment. */
+async function copyLeft(
+  desc: AgentCliDescriptor,
+  opts: AgentCliActionOptions,
+  ready: (copy: InstalledCopy) => boolean,
+  at?: string,
+): Promise<InstalledCopy> {
   for (let attempt = 1; ; attempt += 1) {
-    if (findAgentCli(desc, opts)) return true;
-    if (attempt === VERSION_TRIES) return false;
+    const copy = await installedCopy(desc, opts, at);
+    if (ready(copy) || attempt === VERSION_TRIES) return copy;
     await delay(opts.versionRetryMs ?? VERSION_RETRY_MS);
   }
 }
@@ -1123,9 +937,20 @@ export function installFailureHint(printed: ReadonlyArray<string>): string | nul
 const POWERSHELL_ERROR_ID = /^\+\s*FullyQualifiedErrorId\s*:/i;
 const NPM_LOG_FOOTER = /^npm (?:error|ERR!)\s+A complete log of this run can be found in:/i;
 
-/** PowerShell and npm can print bookkeeping after the error. Look within the last error only. */
-function installFailureDetails(printed: ReadonlyArray<string>, last: string): string {
+/** Where a Node program was when it failed, under the line that says why. */
+const STACK_FRAME = /^at .*:\d+\)?$/;
+
+/** What pnpm and a Node program that crashed write last, and the line above it that says why. */
+const AFTER_THE_REASON: ReadonlyArray<{ readonly footer: RegExp; readonly reason: RegExp }> = [
+  { footer: /^(?:This error happened while installing |For help, run: pnpm )/, reason: /^\[?(?:ERROR|ERR_PNPM_\w+)\b/ },
+  { footer: /^Node\.js v\d/, reason: /^\w*Error\b[^:]*: \S/ },
+];
+
+/** PowerShell, npm, pnpm and Node can print bookkeeping after the error. Look within the last error only. */
+function failureLine(printed: ReadonlyArray<string>, last: string): string {
   const end = printed.lastIndexOf(last);
+  const known = AFTER_THE_REASON.find(({ footer }) => footer.test(last));
+  if (known) return printed.slice(0, Math.max(end, 0)).findLast((line) => known.reason.test(line)) ?? last;
   if (POWERSHELL_ERROR_ID.test(last)) {
     for (let i = end - 1; i >= 0; i--) {
       const line = printed[i];
@@ -1142,6 +967,8 @@ function installFailureDetails(printed: ReadonlyArray<string>, last: string): st
       if (!line || NPM_LOG_FOOTER.test(line)) break;
       if (/^npm (?:error|ERR!)\s+\S/i.test(line)) return line;
     }
+  } else if (STACK_FRAME.test(last)) {
+    return printed.slice(0, Math.max(end, 0)).findLast((line) => !STACK_FRAME.test(line)) ?? last;
   }
   return last;
 }
@@ -1180,10 +1007,7 @@ async function updateAgentCli(
   if (!found) return { ok: false, message: `${desc.name} is not installed.` };
   const source = agentCliOrigin(desc, found, originOptions(opts));
   const plan = agentCliUpdatePlan(desc, found, source);
-  if (plan.kind === 'manual') {
-    if (source.origin === 'app') return { ok: false, message: `The ${desc.name} at ${found} is part of ${source.app ?? 'an app'} and updates with it.` };
-    return { ok: false, message: `Moxxy cannot update the ${desc.name} at ${found}: ${plan.hint}.` };
-  }
+  if (plan.kind === 'manual') return { ok: false, message: `Moxxy cannot update the ${desc.name} at ${found}: ${plan.hint}.` };
   // An update always brings the newest version, so one Moxxy knows breaks is not run at all.
   const { key } = agentVersionSource(desc, source, opts);
   const held = opts.cacheFile ? await heldBackUpdate(desc, key, opts) : undefined;
@@ -1193,11 +1017,45 @@ async function updateAgentCli(
       message: `${desc.name} ${held.version}, the newest, has a known problem with Moxxy: ${held.reason}. Moxxy holds the update back until a fixed version is out.`,
     };
   }
-  const before = opts.cacheFile ? (await installedVersion(desc, opts)).version : null;
-  const updater = await startUpdater(desc, found, source, plan, opts, platform);
-  if ('refused' in updater) return updater.refused;
-  const result = await watch(updater.child, opts, `"${updater.command}"`);
-  return result.ok && before ? whatTheUpdateLeft(desc, key, before, result, opts) : result;
+  const before = opts.cacheFile ? await installedCopy(desc, opts, found) : null;
+  const printed: string[] = [];
+  let ran = false;
+  const run = async (how: typeof plan): Promise<AgentCliActionResult> => {
+    let updater: Awaited<ReturnType<typeof startUpdater>>;
+    try {
+      updater = await startUpdater(desc, found, source, how, opts, platform);
+    } catch (err) {
+      // The system does not start such a file. The check of what is there says so in plain words.
+      ran = true;
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
+    if ('refused' in updater) return updater.refused;
+    ran = true;
+    const onLine = (line: string): void => {
+      printed.push(line);
+      opts.onLine?.(line);
+    };
+    return watch(updater.child, { ...opts, onLine }, `"${updater.command}"`);
+  };
+  let result = await run(plan);
+  if (!result.ok && plan.kind === 'run' && plan.optional && saysItDoesNotKnow(printed, plan.optional)) {
+    result = await run({ ...plan, args: plan.args.filter((arg) => arg !== plan.optional) });
+  }
+  if (result.message === STOPPED) return result;
+  if (!result.ok) result = { ...result, message: failureLine(printed, result.message) };
+  // Nothing to compare with when the agent did not say its version before; the next check still tells whether it starts.
+  if (!ran || !before || (before.starts && before.version === null)) return result;
+  const { repair } = upkeepOf(desc, found, source, false, opts);
+  // Its tool writes where the copy was. The agent's own update may put the program somewhere else, but not when it failed.
+  const left = await copyLeft(desc, opts, (copy) => copy.version !== null, repair === 'update' || !result.ok ? found : undefined);
+  const older = plan.kind === 'run' && source.package && source.package !== desc.npmPackage ? { name: source.package, tool: source.origin } : undefined;
+  return whatTheUpdateLeft(desc, { key, file: found, before, left, repair, ...(older ? { older } : {}) }, result, opts);
+}
+
+/** Whether an older package tool stopped at the option, before it changed anything. */
+function saysItDoesNotKnow(printed: ReadonlyArray<string>, option: string): boolean {
+  const name = option.replace(/^-+/, '').split('=')[0] ?? option;
+  return printed.some((line) => /\bunknown option/i.test(line) && line.includes(name));
 }
 
 /** Starts whatever owns the copy. Every way of updating ends in the same check of what it left. */
@@ -1209,30 +1067,25 @@ async function startUpdater(
   opts: AgentCliActionOptions,
   platform: NodeJS.Platform,
 ): Promise<{ readonly child: ChildProcess; readonly command: string } | { readonly refused: AgentCliActionResult }> {
-  if (source.winget && platform === 'win32') {
-    // winget owns this copy, and the agent's own update only prints this command.
-    const args = [...wingetArgs('upgrade', source.winget.id), '--silent', '--accept-package-agreements'];
-    return { child: spawn('winget', args, { stdio: UPDATER_STDIO, windowsHide: true }), command: ['winget', ...args].join(' ') };
+  const wholeProgram = wholeProgramUpdate(source, platform);
+  if (wholeProgram) {
+    // Under winget the agent's own update only prints this command; under Homebrew it would put a second copy elsewhere.
+    const child = spawn(wholeProgram.command, wholeProgram.args, { stdio: UPDATER_STDIO, detached: platform !== 'win32', windowsHide: true });
+    return { child, command: commandToType(wholeProgram, platform) };
   }
   if (plan.kind === 'run') {
     const command = [plan.command, ...plan.args].join(' ');
     const tool = agentCliToolTarget(plan, found, opts);
-    if (!tool) return { refused: { ok: false, message: `Moxxy cannot update the ${desc.name} at ${found}: run ${command}.` } };
-    // From the copy's folder: in a project with `packageManager`, Corepack would take over yarn or pnpm.
+    if (!tool) return { refused: { ok: false, message: `Moxxy cannot update the ${desc.name} at ${found}: run ${commandToType(plan, platform)}.` } };
     const child = spawnExecutableTarget(tool, plan.args, {
-      cwd: path.dirname(found),
+      // In a project with `packageManager`, Corepack would take over yarn or pnpm.
+      cwd: plan.startIn ?? path.dirname(found),
       ...(plan.env ? { env: plan.env } : {}),
       stdio: UPDATER_STDIO,
       detached: platform !== 'win32',
       windowsHide: true,
     });
     return { child, command };
-  }
-  const brew = source.homebrew && platform !== 'win32' ? path.posix.join(source.homebrew.prefix, 'bin', 'brew') : null;
-  if (brew && source.homebrew && existsSync(brew)) {
-    // Homebrew owns this copy; the agent's own update would put a second one elsewhere.
-    const args = ['upgrade', ...(source.homebrew.cask ? ['--cask'] : []), source.homebrew.name];
-    return { child: spawn(brew, args, { stdio: UPDATER_STDIO, detached: true }), command: ['brew', ...args].join(' ') };
   }
   let target: ExecutableTarget;
   try {
@@ -1250,39 +1103,50 @@ async function startUpdater(
   return { child, command: [desc.command, ...args].join(' ') };
 }
 
-/** The version a finished update left; `gone` when no copy can run, `silent` when one is there and does not say. */
-async function versionAfterUpdate(desc: AgentCliDescriptor, opts: AgentCliActionOptions): Promise<string | 'gone' | 'silent'> {
-  for (let attempt = 1; ; attempt += 1) {
-    const file = findAgentCli(desc, opts);
-    let runs = false;
-    if (file) {
-      try {
-        const target = agentCliTargetAt(desc, file, { platform: opts.platform ?? process.platform });
-        runs = true;
-        const version = await readCliVersion(target);
-        if (version) return version;
-      } catch {
-        runs = false;
-      }
-    }
-    if (attempt === VERSION_TRIES) return runs ? 'silent' : 'gone';
-    await delay(opts.versionRetryMs ?? VERSION_RETRY_MS);
-  }
+/** An update as it went: the copy it was for, before and after, and what that copy's versions are remembered under. */
+interface UpdatedCopy {
+  readonly key: string;
+  readonly file: string;
+  readonly before: InstalledCopy;
+  readonly left: InstalledCopy;
+  /** What brings that copy back if it does not start. */
+  readonly repair: AgentCliReport['repair'];
+  /** The agent's older package the copy is from, and its tool. yarn and pnpm leave it the command when the new one comes beside it. */
+  readonly older?: { readonly name: string; readonly tool: string };
 }
 
 async function whatTheUpdateLeft(
   desc: AgentCliDescriptor,
-  key: string,
-  before: string,
+  update: UpdatedCopy,
   result: AgentCliActionResult,
   opts: AgentCliActionOptions,
 ): Promise<AgentCliActionResult> {
-  const after = await versionAfterUpdate(desc, opts);
-  if (after === 'gone') return { ok: false, outcome: 'gone', message: `${desc.name} no longer runs after the update; install it again.` };
-  if (after === 'silent') return { ok: true, outcome: 'unverified', message: `The update ended, but ${desc.name} did not say its version. It may need a restart.` };
-  if (after !== before) return { ...result, outcome: 'updated' };
-  if (opts.cacheFile) await rememberNotBrought(opts.cacheFile, key);
-  return { ok: true, outcome: 'unchanged', message: `${desc.name} is still ${before}. A new version may show after a restart.` };
+  const { before, left } = update;
+  const { ok, message } = result;
+  if (!left.starts) return { ok: false, ...doesNotStart(desc, update), ...(ok ? {} : { details: message }) };
+  const after = left.version;
+  if (!ok && after === null) return result;
+  if (after === null) return { ok: true, outcome: 'unverified', message: `The update ended, but ${desc.name} did not say its version. It may need a restart.` };
+  if (!ok && after === before.version) return { ok, message: `${desc.name} ${after} still works. The update ended with: ${message}` };
+  if (!ok) return { ok: true, outcome: 'updated', message: `${desc.name} is ${after} now, though the update ended with: ${message}` };
+  if (left.file !== update.file && before.version !== null && compareVersions(after, before.version) < 0) {
+    return { ok: false, outcome: 'gone', message: `${desc.name} at ${update.file} is gone after the update, and Moxxy finds only the older ${after} at ${left.file}. Install it again.` };
+  }
+  if (after !== before.version) return { ...result, outcome: 'updated' };
+  if (opts.cacheFile) await rememberNotBrought(opts.cacheFile, update.key);
+  if (update.older) {
+    const { name, tool } = update.older;
+    return { ok: true, outcome: 'unchanged', message: `${desc.name} is still ${after}, because its older package ${name} keeps the command. Remove ${name} with ${tool}, then check again.` };
+  }
+  return { ok: true, outcome: 'unchanged', message: `${desc.name} is still ${after}. A new version may show after a restart.` };
+}
+
+/** What to do about a copy that does not start after its update. Its tool may bring it back once more, but not twice in vain. */
+function doesNotStart({ name }: AgentCliDescriptor, { file, before, left, repair }: UpdatedCopy): Pick<AgentCliActionResult, 'message' | 'outcome'> {
+  if (!left.file || (repair === 'install' && before.starts)) return { outcome: 'gone', message: `${name} no longer runs after the update; install it again.` };
+  if (repair === 'install') return { outcome: 'gone', message: `${name} at ${file} does not start; install it again.` };
+  if (repair === 'update' && before.starts) return { message: `${name} does not start after the update; update it again.` };
+  return { message: `${name} at ${file} ${before.starts ? 'does not start' : 'still does not start'}. Remove that copy, then install ${name} from Moxxy.` };
 }
 
 /** The update that reaches the vendor's latest release: the major one when the installed CLI is a major release behind. */

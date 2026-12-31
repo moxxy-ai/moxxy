@@ -166,19 +166,19 @@
  * flips from white to ink with it.
  */
 [data-theme="dark"] {
-  --color-app-bg: #1a1a1a;
-  --color-main-bg: #1a1a1a;
+  --color-app-bg: #181818;
+  --color-main-bg: #181818;
   --color-surface: #262626;
-  --color-input-soft: #242424;
-  --color-card-bg: #212121;
+  --color-input-soft: #232323;
+  --color-card-bg: #202020;
   --color-card-border: #2c2c2c;
   --color-card-border-strong: #3a3a3a;
   --color-text: #f5f5f5;
   --color-text-muted: #a6a6a6;
   --color-text-dim: #858585;
-  --color-sidebar-bg: #1a1a1a;
+  --color-sidebar-bg: #181818;
   --color-sidebar-bg-hover: #232323;
-  --color-sidebar-bg-active: #2a2a2a;
+  --color-sidebar-bg-active: #292929;
   --color-sidebar-text: #f5f5f5;
   --color-sidebar-text-dim: #858585;
   --color-sidebar-border: #2c2c2c;
@@ -222,7 +222,7 @@
   --color-amber-border:  #514009;
   --color-amber-text:    #e8a33d;
   /* Inline code pops a step LIGHTER than the card it sits on. */
-  --color-code-bg:       #2a2a2a;
+  --color-code-bg:       #292929;
   --color-bubble:        #262626;
   --color-bubble-inset:  #1c1c1c;
   --color-bubble-rule:   #3a3a3a;
@@ -2895,7 +2895,8 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
   background: var(--color-bubble);
   border-bottom-left-radius: var(--radius-chip);
 }
-.bubble--agent > .markdown-body > :last-child { margin-bottom: 0; }
+/* A paragraph or a list sets its margin on itself, which only !important overrides. */
+.bubble--agent > .markdown-body > :last-child { margin-bottom: 0 !important; }
 .bubble__note {
   margin: var(--space-6) 0 0;
   font-size: var(--type-label);
@@ -3304,7 +3305,7 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   overflow-wrap: anywhere;
 }
 .outcome__body > .markdown-body > :first-child { margin-top: 0; }
-.outcome__body > .markdown-body > :last-child { margin-bottom: 0; }
+.outcome__body > .markdown-body > :last-child { margin-bottom: 0 !important; }
 /* The ways on from an outcome, under what it says. */
 .outcome__acts {
   display: flex;
@@ -4406,6 +4407,8 @@ button.trigger__chip { text-align: left; cursor: pointer; }
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-6);
+  /* A fieldset lays its legend out apart from the rest, so the gap above does not reach it. */
+  margin-bottom: var(--space-6);
   padding: 0;
   font-size: var(--type-ui);
   line-height: 1.55;
@@ -4947,6 +4950,10 @@ button.toast__open { cursor: pointer; }
   color: var(--color-text);
 }
 .agent-mark[data-agent='claude'] { fill: #d97757; }
+/* Half of this file is the empty space OpenAI wants kept around its mark, so it is twice the size and lies over the
+ * card's own empty space. It comes in black and in white only. */
+.agent-mark[data-agent='codex'] { width: 36px; height: 36px; margin: -8px -9px -9px; fill: #000; }
+[data-theme='dark'] .agent-mark[data-agent='codex'] { fill: #fff; }
 .agent-mark--letter { display: grid; place-items: center; font-size: var(--type-ui); font-weight: 600; }
 .agent-update__main {
   display: flex;

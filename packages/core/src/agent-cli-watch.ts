@@ -130,6 +130,7 @@ function differs(a: AgentCliReport, b: AgentCliReport): boolean {
     a.path !== b.path ||
     a.origin !== b.origin ||
     a.manualUpdate !== b.manualUpdate ||
+    a.repair !== b.repair ||
     a.latest !== b.latest ||
     a.signedIn !== b.signedIn ||
     a.account !== b.account ||

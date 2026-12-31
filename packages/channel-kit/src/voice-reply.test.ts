@@ -1,6 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { Buffer } from 'node:buffer';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { removeDirSync } from '@moxxy/vitest-preset/fs';
+import { posixShell } from '@moxxy/vitest-preset/platform';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Synthesizer } from '@moxxy/sdk';
 import {
   __resetFfmpegProbeForTest,
@@ -235,6 +240,24 @@ describe('ensureOggOpus', () => {
     const r = await ensureOggOpus(bytes, 'audio/mpeg', { spawnImpl: spawn });
     expect(r.isOpus).toBe(false);
     expect(r.audio).toBe(bytes);
+  });
+
+  it.skipIf(!posixShell)('uses the ffmpeg the person installed on Windows, by its whole path', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'moxxy-ffmpeg-'));
+    const { platform } = process;
+    try {
+      writeFileSync(path.join(dir, 'ffmpeg.exe'), '#!/bin/sh\n/bin/cat > /dev/null\nprintf opus\n', { mode: 0o755 });
+      vi.stubEnv('PATH', dir);
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+
+      const r = await ensureOggOpus(new Uint8Array([1, 2]), 'audio/mpeg');
+
+      expect(Buffer.from(r.audio).toString()).toBe('opus');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.unstubAllEnvs();
+      removeDirSync(dir);
+    }
   });
 });
 

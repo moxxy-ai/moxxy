@@ -208,14 +208,18 @@ in one line above the prompt, and `moxxy doctor` lists it.
 ```sh
 moxxy agents status            # installed, latest, what to do next
 moxxy agents install opencode  # the vendor's installer
-moxxy agents update codex      # the agent's own update command
+moxxy agents update codex      # the way it was installed
 ```
 
 Install runs the vendor's own installer (on Windows its PowerShell installer,
-and npm for OpenCode); update runs the agent's own command (`claude update`,
-`codex update`, `opencode upgrade`), which knows how it was installed. Moxxy
-never updates a CLI by itself, and the desktop does not update one while a
-turn runs. A version Moxxy knows breaks with it is held back: Moxxy does not
+and npm for OpenCode). Update goes the way the CLI was installed: the agent's
+own command (`claude update`, `codex update`, `opencode upgrade`) after the
+vendor's installer, or npm, pnpm, yarn, bun, Volta, Homebrew or winget when one
+of them installed it. If you have two copies, only the one Moxxy uses changes;
+two that pnpm 11 or newer keeps in the same `PNPM_HOME` change together.
+A CLI you put in place by hand has no Update button; Moxxy says why and what to
+do. Moxxy never updates a CLI by itself, and the desktop does not update one
+while a turn runs. A version Moxxy knows breaks with it is held back: Moxxy does not
 offer it as an update. If your agent already has such a version, Moxxy says
 once that it may not work well, and offers the fixed one when it is out.
 
@@ -226,11 +230,18 @@ session, Codex's thread, OpenCode's session) only holds what the agent
 remembers, and Moxxy keeps the whole conversation itself. When an agent starts
 a new session while the conversation already has turns (its earlier session is
 gone, or you switched agents partway), its first message carries the
-conversation so far from that record:
+conversation so far from that record, and when it replaces an earlier session
+one sentence in the chat tells you:
 
 - the latest turns word for word, up to about 16k tokens;
 - one line for every older turn, in your own words;
 - a note that this is history to work from, not a new request.
+
+If the agent's session cannot be opened right now, but may still be there (its
+file is in use, its disk is not connected), Moxxy tries for a few seconds and
+then asks you: try again, or start a new session with this conversation. A turn
+a schedule, a webhook or a workflow started ends with an error instead, and your
+next message tries the same session again.
 
 Switching agents keeps the conversation but not the model: a message that names
 no model runs on the new agent's default, never on the model of the agent before.

@@ -9,7 +9,7 @@ import type { ProviderEntry } from '@moxxy/desktop-ipc-contract';
 
 /** The plans a person may already pay for, in the order they are offered. */
 export const PLAN_PROVIDERS = ['claude-code', 'codex-agent', 'antigravity'] as const;
-/** The connection behind "Start free": OpenCode's free model needs no account. */
+/** The connection behind "Start with a free model": OpenCode's free model needs no account. */
 export const FREE_PROVIDER = 'opencode';
 
 export type StartProvider = (typeof PLAN_PROVIDERS)[number] | typeof FREE_PROVIDER;
@@ -60,7 +60,7 @@ function detailFor(provider: StartProvider, state: StartOptionState, progress: n
     case 'unavailable':
       return 'Moxxy could not check it. Try again.';
     case 'ready':
-      if (provider === FREE_PROVIDER) return 'No account needed.';
+      if (provider === FREE_PROVIDER) return 'It’s set up, and you can use it now.';
       return account ? `Signed in as ${account}` : 'Ready to use';
   }
 }
@@ -80,7 +80,7 @@ function stateFor(view: ReturnType<typeof agentConnectionView>): StartOptionStat
     case 'not-connected':
       return 'sign-in';
     case 'unavailable':
-      return 'unavailable';
+      return view.action === 'install' || view.action === 'update' ? view.action : 'unavailable';
     case 'connected':
     case 'update-available':
       return 'ready';
@@ -105,7 +105,10 @@ export function startOption(
   const progress = view?.progress ?? null;
   const cli = entry?.agentCli;
   const account = cli?.account ?? null;
-  const detail = state === 'installing' && local.job?.preparing ? 'Preparing…' : detailFor(provider, state, progress, account);
+  // What only the person can do, and why Moxxy could not, are said as Settings says them.
+  const inFull = ((state === 'unavailable' || state === 'failed') && cli?.repair) || (state === 'update' && local.job?.error);
+  const plain = state === 'installing' && local.job?.preparing ? 'Preparing…' : detailFor(provider, state, progress, account);
+  const detail = inFull && view ? view.detail : plain;
   return { provider, name: NAME[provider], state, detail, progress };
 }
 

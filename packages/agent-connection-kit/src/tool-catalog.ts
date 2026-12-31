@@ -1,6 +1,7 @@
 import { zodToJsonSchema, type AgentToolOutcome, type ToolDef } from '@moxxy/sdk';
 import { LOAD_UPFRONT } from './agent-skills.js';
 import type { McpCallResult, McpTool } from './mcp-server.js';
+import { rankTools } from './tool-ranking.js';
 
 /**
  * Moxxy's tools behind three small ones. Lent one by one, every tool's full
@@ -171,22 +172,10 @@ function groupsOf(tools: ReadonlyArray<ToolDef>): Group[] {
   return [...groups.values()].sort((a, b) => Number(a.label === '') - Number(b.label === '') || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
 }
 
-const wordsOf = (value: string) => value.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 3);
-
 function find(tools: ReadonlyArray<ToolDef>, query: string, limit: number): string {
-  const asked = wordsOf(query);
-  const scored = tools
-    .map((tool, index) => {
-      const nameWords = new Set(wordsOf(tool.name));
-      const descriptionWords = new Set(wordsOf(tool.description));
-      const score = asked.reduce((sum, word) => sum + (nameWords.has(word) ? 3 : 0) + (descriptionWords.has(word) ? 1 : 0), 0);
-      return { tool, index, score };
-    })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, Math.max(1, limit));
-  if (scored.length === 0) return `No Moxxy tool matched "${query}". Try other words; the groups are listed in ${FIND_TOOLS}'s description.`;
-  return scored.map(({ tool }) => `${tool.name} — ${summaryOf(tool.description)}`).join('\n');
+  const found = rankTools(query, tools).slice(0, Math.max(1, limit));
+  if (found.length === 0) return `No Moxxy tool matched "${query}". Try other words; the groups are listed in ${FIND_TOOLS}'s description.`;
+  return found.map((tool) => `${tool.name} — ${summaryOf(tool.description)}`).join('\n');
 }
 
 function summaryOf(description: string): string {

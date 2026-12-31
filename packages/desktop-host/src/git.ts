@@ -9,6 +9,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { installedProgram } from '@moxxy/sdk/server';
 
 /** Cap a single diff so a massive generated-file change can't stream MBs. */
 const MAX_DIFF_BYTES = 1_000_000;
@@ -46,7 +47,7 @@ function git(cwd: string, args: ReadonlyArray<string>, opts: GitOpts = {}): Prom
     let truncated = false;
     let child;
     try {
-      child = spawn('git', [...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
+      child = spawn(installedProgram('git'), [...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
     } catch (err) {
       reject(err);
       return;

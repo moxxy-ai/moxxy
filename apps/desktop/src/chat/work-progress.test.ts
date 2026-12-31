@@ -67,7 +67,7 @@ describe('workProgress', () => {
     expect(workProgress(g, false, false, { liveActivity: live({ phase: 'preparing_tool', toolName: 'Bash' }) }).label).toBe('Preparing a command…');
     expect(workProgress(g, false, false, { liveActivity: live({ phase: 'searching' }) }).label).toBe('Searching the web…');
     expect(workProgress(g, false, false, { liveActivity: live({ phase: 'writing' }) }).label).toBe('Writing…');
-    expect(workProgress(g, false, false, { liveActivity: live({ phase: 'thinking' }), waitingForApproval: true }).label).toBe('Waiting for approval…');
+    expect(workProgress(g, false, false, { liveActivity: live({ phase: 'thinking' }), waitingForApproval: true }).label).toBe('Waiting for your answer…');
     expect(workProgress(g, false, false, { liveActivity: live({ phase: 'thinking' }), connectionPhase: 'reconnecting' }).label).toBe('Reconnecting…');
     expect(workProgress(g, false, false, { liveActivity: live({ phase: 'thinking' }), connectionPhase: 'failed' }).label).toBe('Connection lost');
   });

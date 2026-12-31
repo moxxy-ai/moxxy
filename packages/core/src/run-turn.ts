@@ -50,6 +50,7 @@ export async function* runTurn(
   let strategyPromise: Promise<void> | null = null;
 
   session.runningTurns?.add(turnId);
+  const clearingsBefore = session.clearings;
   try {
     // Before the mentions are read: a skill saved while the chat was open counts already. If the folders cannot be read now, the known skills stay.
     await session.refreshSkills?.().catch(() => undefined);
@@ -62,6 +63,9 @@ export async function* runTurn(
     // Sub-agents the turn starts get the same tools: a withheld one is off for the whole request.
     const tools = withheld.length > 0 ? withoutTools(session.tools, withheld) : session.tools;
 
+    await session.clearing;
+    // The conversation it began in was cleared. A message still wanted opens the new one; one that was stopped, or a turn of the old agent, does not.
+    if (session.clearings !== clearingsBefore && (opts.signal?.aborted || opts.origin?.kind === 'agent')) return;
     await session.log.append({
       type: 'user_prompt',
       sessionId: session.id,

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   codexKindsFromGenerated,
   diffKinds,
@@ -169,4 +170,22 @@ test('the Google handshake requires personal sign-in, session history and Moxxy 
   assert.throws(() => checkGoogleHandshake({ ...init, authMethods: [{ id: 'gemini-api-key' }] }), /oauth-personal/);
   assert.throws(() => checkGoogleHandshake({ ...init, agentCapabilities: { ...capabilities, mcpCapabilities: {} } }), /HTTP/);
   assert.throws(() => checkGoogleHandshake({ ...init, agentCapabilities: { ...capabilities, promptCapabilities: {} } }), /image/);
+});
+
+test('the compatibility workflow builds every package its check reads', () => {
+  const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  const named = (file, pattern) => [...read(file).matchAll(pattern)].map(([, name]) => name);
+  const built = new Set();
+  // `--filter=<package>...` builds the package and what it depends on.
+  const build = (name) => {
+    if (built.has(name)) return;
+    built.add(name);
+    const { dependencies = {} } = JSON.parse(read(`packages/${name}/package.json`));
+    for (const dependency of Object.keys(dependencies)) if (dependency.startsWith('@moxxy/')) build(dependency.slice('@moxxy/'.length));
+  };
+  named('.github/workflows/agent-cli-compat.yml', /--filter=@moxxy\/([\w-]+)\.\.\./g).forEach(build);
+  const wanted = new Set(named('scripts/agent-cli-compat.mjs', /\bdist\('([\w-]+)'/g));
+
+  assert.ok(wanted.size > 0);
+  assert.deepEqual([...wanted].filter((name) => !built.has(name)), []);
 });

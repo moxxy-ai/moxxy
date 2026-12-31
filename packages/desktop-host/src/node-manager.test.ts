@@ -1,5 +1,5 @@
-import { describe, expect, it, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { describe, expect, it, afterEach, vi } from 'vitest';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { delimiter } from 'node:path';
 import {
@@ -7,6 +7,7 @@ import {
   nodeArchive,
   managedNodeBinDir,
   activateManagedNode,
+  extract,
   isAllowedDownloadHost,
   psSingleQuote,
 } from './node-manager';
@@ -132,6 +133,26 @@ describe('isAllowedDownloadHost — redirect host pinning', () => {
     expect(isAllowedDownloadHost('notnodejs.org')).toBe(false);
     expect(isAllowedDownloadHost('127.0.0.1')).toBe(false);
     expect(isAllowedDownloadHost('')).toBe(false);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('extract, for a Windows archive', () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'moxxy-extract-'));
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    removeDirSync(folder);
+  });
+
+  it('is done by the PowerShell of Windows itself, by its whole path', async () => {
+    const asked = path.join(folder, 'asked');
+    // Here such a path is one long name, which is looked for on PATH.
+    writeFileSync(path.join(folder, 'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'), `#!/bin/sh\nprintf %s "$*" > ${asked}\n`, { mode: 0o755 });
+    vi.stubEnv('SystemRoot', 'D:\\Windows');
+    vi.stubEnv('PATH', folder);
+
+    await extract('C:\\node.zip', 'C:\\Moxxy');
+
+    expect(readFileSync(asked, 'utf8')).toContain("Expand-Archive -LiteralPath 'C:\\node.zip' -DestinationPath 'C:\\Moxxy' -Force");
   });
 });
 

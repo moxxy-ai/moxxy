@@ -16,6 +16,7 @@ export {
 } from './record-replay.js';
 
 export { FakeAgentProvider, type AgentScript, type FakeAgentOptions } from './fake-agent-provider.js';
+export { hurryPauses } from './hurried-pauses.js';
 export { hashRequest, type HashRequestOptions } from './hash.js';
 export { addFakeProvider, createFakeSession, type FakeSessionOptions } from './session-helpers.js';
 export {

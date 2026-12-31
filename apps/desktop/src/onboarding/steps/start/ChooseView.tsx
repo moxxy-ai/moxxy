@@ -9,7 +9,7 @@ import { Button } from '@moxxy/desktop-ui';
 import { ChoiceRow } from '../../chrome';
 import type { StartOption, StartProvider } from '../../start-options';
 
-const FREE_LINE = 'A free model. No account needed.';
+const FREE_LINE = 'It costs nothing, and there’s nothing to sign up for.';
 
 export function ChooseView({
   ready,
@@ -38,7 +38,7 @@ export function ChooseView({
       <header className="onboard-start__head">
         <MoxxyMark size={56} />
         <h2 className="onboard-start__title">Hi, I&rsquo;m Moxxy.</h2>
-        <p className="onboard-start__sub">How do you want to start? You can change this later.</p>
+        <p className="onboard-start__sub">How would you like to begin? You can always change your mind.</p>
       </header>
       {notice && (
         <p role="status" className="onboard-start__notice">
@@ -63,7 +63,7 @@ export function ChooseView({
           onPress={onPlans}
         />
         <ChoiceRow
-          title="Start free"
+          title="Start with a free model"
           detail={freeIdle ? FREE_LINE : free.detail}
           busy={busy === free.provider}
           disabled={busy !== null}

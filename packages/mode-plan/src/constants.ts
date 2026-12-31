@@ -1,8 +1,8 @@
-import { asPluginId } from '@moxxy/sdk';
+import { PLAN_MODE_PLUGIN_ID } from '@moxxy/sdk';
 
 export const PLAN_MODE_NAME = 'plan';
 export const PLAN_COMPLETE_TOOL = 'plan_complete';
-export const PLAN_PLUGIN_ID = asPluginId('@moxxy/mode-plan');
+export const PLAN_PLUGIN_ID = PLAN_MODE_PLUGIN_ID;
 
 export const PLAN_SYSTEM_PROMPT = `You are operating in PLAN MODE. Your job is to understand the user's request deeply and produce an implementation-ready plan. You may inspect the workspace and recall prior context, but you MUST NOT change files, execute commands, or perform the work itself.
 

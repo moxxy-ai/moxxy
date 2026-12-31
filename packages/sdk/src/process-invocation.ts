@@ -72,6 +72,12 @@ export function executableCandidates(
   return out;
 }
 
+/** The folders of a PATH. Windows takes one in quotes too, and a `;` between them is part of its name. */
+function pathFolders(pathEnv: string, platform: NodeJS.Platform): string[] {
+  if (platform !== 'win32') return pathEnv.split(path.delimiter);
+  return (pathEnv.match(/(?:"[^"]*"|[^;"]|")+/g) ?? []).map((folder) => folder.replaceAll('"', ''));
+}
+
 /** Find the first readable file using PATH-directory order, then PATHEXT order. */
 export function findExecutable(
   name: string,
@@ -81,11 +87,7 @@ export function findExecutable(
   const platform = opts.platform ?? process.platform;
   if (hasPathSeparator(name, platform)) return isFile(name) ? name : null;
 
-  const separator = platform === 'win32' ? ';' : path.delimiter;
-  const dirs = (opts.pathEnv ?? process.env.PATH ?? '')
-    .split(separator)
-    .concat(extraPaths)
-    .filter(Boolean);
+  const dirs = [...pathFolders(opts.pathEnv ?? process.env.PATH ?? '', platform), ...extraPaths].filter(Boolean);
   const candidates = executableCandidates(name, platform, opts.pathext);
   for (const dir of dirs) {
     for (const candidate of candidates) {

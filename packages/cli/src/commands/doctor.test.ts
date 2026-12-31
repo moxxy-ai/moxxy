@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import type { AgentCliReport } from '@moxxy/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { removeDir } from '@moxxy/vitest-preset/fs';
 import { buildAgentCliDoctorChecks, buildMemoryDoctorCheck, buildPluginDoctorChecks, buildVoiceDoctorCheck } from './doctor.js';
@@ -75,6 +76,18 @@ describe('buildAgentCliDoctorChecks', () => {
     ]);
     expect(buildAgentCliDoctorChecks([codex('unknown', null)], new Set())).toEqual([
       { id: 'agent:codex-agent', status: 'warn', message: 'Codex is installed, but its version could not be read' },
+    ]);
+  });
+
+  it('says what brings back an agent that is there and does not start', () => {
+    const broken = (over: Partial<AgentCliReport>) => ({ ...codex('unknown', null), report: { ...codex('unknown', null).report, path: '/tools/codex', ...over } });
+
+    expect(buildAgentCliDoctorChecks([broken({ repair: 'update' })], new Set(['codex-agent']))).toEqual([
+      { id: 'agent:codex-agent', status: 'fail', message: 'Codex at /tools/codex does not start — moxxy agents update codex' },
+    ]);
+    expect(buildAgentCliDoctorChecks([broken({ repair: 'install' }), broken({ repair: 'by-hand', manualUpdate: 'update it with mise' })], new Set())).toEqual([
+      { id: 'agent:codex-agent', status: 'warn', message: 'Codex at /tools/codex does not start — moxxy agents install codex' },
+      { id: 'agent:codex-agent', status: 'warn', message: 'Codex at /tools/codex does not start — update it with mise' },
     ]);
   });
 

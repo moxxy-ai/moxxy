@@ -10,7 +10,7 @@ import {
   type ProviderRequest,
   type TokenUsage,
 } from '@moxxy/sdk';
-import { AgentSessionPool, Inbox, JsonRpcLineClient, oneOffPrompt, type AgentSessionLease } from '@moxxy/agent-connection-kit';
+import { AgentSessionPool, Inbox, JsonRpcLineClient, oneOffPrompt, returnToSession, runAgentTurn, type AgentSessionLease } from '@moxxy/agent-connection-kit';
 import { CODEX_AGENT_NAME, CODEX_AGENT_PROVIDER_ID } from './constants.js';
 import { CodexAgentSession, type StartCodexAppServer } from './codex-session.js';
 import { spawnCodexAppServer } from './executable.js';
@@ -90,19 +90,7 @@ export class CodexAgentProvider implements LLMProvider {
   }
 
   async *agentStep(req: AgentStepRequest): AsyncIterable<AgentStepEvent> {
-    let lease: AgentSessionLease<CodexAgentSession>;
-    try {
-      lease = await this.lease(req);
-    } catch (err) {
-      if (!req.signal.aborted) yield { type: 'error', message: messageOf(err), retryable: false };
-      return;
-    }
-    try {
-      yield* lease.session.turn(req);
-    } finally {
-      if (lease.session.isAlive) lease.release();
-      else await lease.discard();
-    }
+    yield* runAgentTurn<CodexAgentSession>(req, (startOver, held) => this.lease(req, startOver, held));
   }
 
   /**
@@ -210,7 +198,7 @@ export class CodexAgentProvider implements LLMProvider {
   }
 
   /** The conversation's running Codex, or a new one (resuming its thread) when there is none that fits. */
-  private async lease(req: AgentStepRequest): Promise<AgentSessionLease<CodexAgentSession>> {
+  private async lease(req: AgentStepRequest, startOver: boolean, held?: AgentSessionLease<CodexAgentSession>): Promise<AgentSessionLease<CodexAgentSession>> {
     const settings = {
       start: this.start,
       cwd: req.cwd,
@@ -218,15 +206,15 @@ export class CodexAgentProvider implements LLMProvider {
       tools: req.allTools ?? req.tools,
       ...(req.skills ? { skills: req.skills } : {}),
       ...(req.resumeSessionId ? { resume: req.resumeSessionId } : {}),
+      startOver,
       onAgentTurn: (name: string, workId?: string) => this.sessions().agentTurn({ sessionId: req.sessionId, name, ...(workId ? { workId } : {}) }),
       onActivity: (events: ReadonlyArray<AgentStepEvent>) => this.sessions().activity({ sessionId: req.sessionId, events }),
     };
     const sessions = this.sessions();
-    const create = () => CodexAgentSession.start(settings);
-    const lease = await sessions.acquire(req.sessionId, { signal: req.signal, create });
+    const create = (_conversation: string, signal: AbortSignal) => returnToSession({ signal, start: () => CodexAgentSession.start(settings, signal) });
+    const lease = held ?? (await sessions.acquire(req.sessionId, { signal: req.signal, create }));
     if (lease.session.isAlive && lease.session.fits(settings)) return lease;
-    await lease.discard();
-    return sessions.acquire(req.sessionId, { signal: req.signal, create });
+    return lease.replace(create, req.signal);
   }
 }
 
