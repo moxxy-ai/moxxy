@@ -1,7 +1,7 @@
 /**
  * The Agent SDK runs the person's own Claude Code CLI. It can start a native
  * binary or a `cli.js`, but not a Windows npm `.cmd` shim, so that one is
- * swapped for the `cli.js` npm put beside it.
+ * swapped for what it runs.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync } from 'node:fs';
@@ -13,20 +13,29 @@ import { removeDirSync } from '@moxxy/vitest-preset/fs';
 import { claudeExecutableForSdk, claudeForSdk } from './executable.js';
 
 describe('the Claude Code CLI the SDK runs', () => {
+  const npm = 'C:\\Users\\me\\AppData\\Roaming\\npm';
+  const onWindows = (exists: (file: string) => boolean) => ({ platform: 'win32' as const, arch: 'x64', exists });
+
   it('runs a native or linked CLI as found', () => {
-    expect(claudeExecutableForSdk('/Users/me/.local/bin/claude', () => false)).toBe('/Users/me/.local/bin/claude');
-    expect(claudeExecutableForSdk('C:\\Users\\me\\.local\\bin\\claude.exe', () => false)).toBe('C:\\Users\\me\\.local\\bin\\claude.exe');
+    expect(claudeExecutableForSdk('/Users/me/.local/bin/claude', { platform: 'darwin' })).toBe('/Users/me/.local/bin/claude');
+    expect(claudeExecutableForSdk('C:\\Users\\me\\.local\\bin\\claude.exe', onWindows(() => false))).toBe('C:\\Users\\me\\.local\\bin\\claude.exe');
+    expect(claudeExecutableForSdk('C:\\tools\\claude', onWindows(() => false))).toBe('C:\\tools\\claude');
   });
 
-  it('runs the cli.js behind a Windows npm shim', () => {
-    const shim = path.win32.join('C:\\Users\\me\\AppData\\Roaming\\npm', 'claude.cmd');
-    const cli = path.win32.join('C:\\Users\\me\\AppData\\Roaming\\npm', 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
+  it('runs the claude.exe behind a Windows npm shim', () => {
+    const exe = path.win32.join(npm, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
 
-    expect(claudeExecutableForSdk(shim, (file) => file === cli, path.win32)).toBe(cli);
+    expect(claudeExecutableForSdk(path.win32.join(npm, 'claude.cmd'), onWindows((file) => file === exe))).toBe(exe);
+  });
+
+  it('runs the cli.js behind it where Claude Code still is a script', () => {
+    const cli = path.win32.join(npm, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
+
+    expect(claudeExecutableForSdk(path.win32.join(npm, 'claude.cmd'), onWindows((file) => file === cli))).toBe(cli);
   });
 
   it('refuses a shim it cannot see through, rather than running it through a shell', () => {
-    expect(() => claudeExecutableForSdk('C:\\npm\\claude.cmd', () => false, path.win32)).toThrow(/claude\.cmd/);
+    expect(() => claudeExecutableForSdk('C:\\npm\\claude.cmd', onWindows(() => false))).toThrow(/claude\.cmd/);
   });
 });
 

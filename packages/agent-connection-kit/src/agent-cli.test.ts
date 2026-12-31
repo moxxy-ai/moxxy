@@ -242,6 +242,46 @@ describe('running a CLI found on Windows', () => {
     });
   });
 
+  describe('Claude Code, whose package holds a program and no script', () => {
+    const claude = (file: string, shims: Readonly<Record<string, string>>, exe: string, arch = 'x64', links: Readonly<Record<string, string>> = {}) =>
+      agentCliTargetAt(CLAUDE_CLI, file, { ...win, arch, read: (name) => shims[name] ?? '', realpath: (name) => links[name] ?? name, exists: (name) => name === exe });
+
+    it.each(['x64', 'arm64'])('is started by the program npm put inside it for %s', (arch) => {
+      const exe = `${npm}\\node_modules\\@anthropic-ai\\claude-code\\node_modules\\@anthropic-ai\\claude-code-win32-${arch}\\claude.exe`;
+      const shims = { [`${npm}\\claude.cmd`]: '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*' };
+
+      expect(claude(`${npm}\\claude.cmd`, shims, exe, arch)).toEqual({ kind: 'direct', command: exe });
+    });
+
+    it('is started by the one its install script put in place, where that is all there is', () => {
+      const exe = `${npm}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
+
+      expect(claude(`${npm}\\claude.cmd`, {}, exe)).toEqual({ kind: 'direct', command: exe });
+    });
+
+    it('is found behind both start scripts of yarn', () => {
+      const yarn = 'C:\\Users\\ada\\AppData\\Local\\Yarn';
+      const modules = `${yarn}\\Data\\global\\node_modules`;
+      const shims = {
+        [`${yarn}\\bin\\claude.cmd`]: '@"%~dp0\\..\\Data\\global\\node_modules\\.bin\\claude.cmd"   %*',
+        [`${modules}\\.bin\\claude.cmd`]: '@"%~dp0\\..\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*',
+      };
+      const exe = `${modules}\\@anthropic-ai\\claude-code-win32-x64\\claude.exe`;
+
+      for (const file of Object.keys(shims)) expect(claude(file, shims, exe)).toEqual({ kind: 'direct', command: exe });
+    });
+
+    it('is found beside the package in the store of pnpm', () => {
+      const pnpm = 'D:\\pnpm';
+      const linked = `${pnpm}\\global\\5\\node_modules\\@anthropic-ai\\claude-code`;
+      const store = `${pnpm}\\global\\5\\.pnpm\\@anthropic-ai+claude-code@2.1.350\\node_modules\\@anthropic-ai`;
+      const shims = { [`${pnpm}\\claude.cmd`]: '@"%~dp0\\global\\5\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe" %*' };
+      const exe = `${store}\\claude-code-win32-x64\\claude.exe`;
+
+      expect(claude(`${pnpm}\\claude.cmd`, shims, exe, 'x64', { [linked]: `${store}\\claude-code` })).toEqual({ kind: 'direct', command: exe });
+    });
+  });
+
   it("runs the program behind OpenCode 1's npm shim as it is", () => {
     const exe = `${npm}\\node_modules\\opencode-ai\\bin\\opencode.exe`;
     expect(agentCliTargetAt(OPENCODE_CLI, `${npm}\\opencode.cmd`, { ...win, exists: (file) => file === exe })).toEqual({

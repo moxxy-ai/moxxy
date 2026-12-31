@@ -68,9 +68,9 @@ export interface AgentCliDescriptor extends CliProgram {
   /**
    * What a Windows npm install's `.cmd` shim runs, relative to the shim's
    * folder: a Node script or a native program. Only a shell runs the shim
-   * itself, and Moxxy starts no shell. `native` lists the programs a script
-   * entry would start, tried first: the script starts its program without
-   * hiding its window, so Windows would open a console for it.
+   * itself, and Moxxy starts no shell. `native` lists the programs to try
+   * first: what the shim itself runs, or what a script entry would start,
+   * without hiding its window, so Windows would open a console for it.
    */
   readonly windowsShim: {
     readonly entry: string;
@@ -124,7 +124,15 @@ export const CLAUDE_CLI: AgentCliDescriptor = {
     program: 'Contents/MacOS/claude',
     bundleId: 'com.anthropic.claude-code',
   },
-  windowsShim: { entry: 'node_modules/@anthropic-ai/claude-code/cli.js', runs: 'node' },
+  // Claude Code was a script once. Now it is a program in a package for each system, which the install script also puts into Claude Code's own.
+  windowsShim: {
+    entry: 'node_modules/@anthropic-ai/claude-code/cli.js',
+    runs: 'node',
+    native: (arch) => [
+      { path: `@anthropic-ai/claude-code-win32-${arch}/claude.exe`, fromNodeSearch: true },
+      { path: 'node_modules/@anthropic-ai/claude-code/bin/claude.exe' },
+    ],
+  },
 };
 
 /** Codex's own program for each Windows CPU, as its codex.js picks it. */
