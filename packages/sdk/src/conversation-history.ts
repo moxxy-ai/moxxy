@@ -3,7 +3,7 @@ import { isPlanHandedOverEvent, recordedAgentSession, SUBAGENTS_PLUGIN_ID } from
 import type { MoxxyEvent, PluginEvent } from './events.js';
 import type { TurnId } from './ids.js';
 import type { EventLogReader } from './log.js';
-import { QUESTION_ASKED, QUESTION_PLUGIN_ID, questionRecord } from './question.js';
+import { openQuestionsFromEvents, QUESTION_ASKED, QUESTION_PLUGIN_ID, questionRecord, type OpenQuestion } from './question.js';
 
 /**
  * The conversation as Moxxy keeps it, turn by turn, read straight from the log
@@ -75,11 +75,15 @@ export function renderEarlierConversation(
   return renderTurns(turns, EARLIER_HEADER, budgetChars);
 }
 
-/** Messages that already wait for the current turn to end stand after it in the log, and each comes to the agent by itself. */
+/**
+ * Without the messages that still wait, since each comes to the agent by itself: those after the current turn in the
+ * log, and one whose agent cannot open its session until the person says what to do.
+ */
 function turnsUpTo(log: EventLogReader, currentTurnId: TurnId): ConversationTurn[] {
   const turns = conversationTurns(log);
   const current = turns.findIndex((turn) => turn.turnId === currentTurnId);
-  return current < 0 ? turns : turns.slice(0, current + 1);
+  const undecided = new Set(openQuestionsFromEvents(log.ofType('plugin_event')).filter(isAboutSession).map((question) => question.turnId));
+  return (current < 0 ? turns : turns.slice(0, current + 1)).filter((turn) => turn.turnId === currentTurnId || !undecided.has(turn.turnId));
 }
 
 /**
@@ -115,10 +119,22 @@ export function renderMissedTurns(
 /** The turns that said or did something after the agent was sent the last turn it knows of; the next round of that same turn tells nothing twice. */
 function turnsThatWentOn(log: EventLogReader, told: TurnId | undefined, currentTurnId: TurnId): ReadonlySet<TurnId> {
   if (told === undefined || told === currentTurnId) return new Set();
-  const sent = log.ofType('provider_request').find((event) => event.turnId === told);
-  if (!sent) return new Set();
-  const since = log.slice(sent.seq + 1).filter((event) => event.source === 'model' || isPlanHandedOverEvent(event));
+  const sent = sentAt(log, told);
+  if (sent === undefined) return new Set();
+  const since = log.slice(sent + 1).filter((event) => event.source === 'model' || isPlanHandedOverEvent(event));
   return new Set(since.map((event) => event.turnId));
+}
+
+/** Where in the log the turn's message went to its agent: at its request, or, when it waited there for the agent's turns before it, at the last word of those. */
+function sentAt(log: EventLogReader, turnId: TurnId): number | undefined {
+  const requests = log.ofType('provider_request');
+  const request = requests.find((event) => event.turnId === turnId);
+  if (!request) return undefined;
+  const ahead = new Set(requests.filter((event) => event.seq < request.seq && event.provider === request.provider).map((event) => event.turnId));
+  const spoken = log.slice(request.seq + 1).filter((event) => event.source === 'model');
+  const answer = spoken.findIndex((event) => event.turnId === turnId);
+  const last = (answer < 0 ? spoken : spoken.slice(0, answer)).findLast((event) => ahead.has(event.turnId));
+  return last?.seq ?? request.seq;
 }
 
 /** The turns this provider's agent ran, and those it answered in its present session. */
@@ -145,7 +161,11 @@ function comesFromAgent(event: MoxxyEvent): boolean {
 function isAskedByAgent(event: PluginEvent): boolean {
   if (event.pluginId !== QUESTION_PLUGIN_ID || event.subtype !== QUESTION_ASKED) return false;
   const asked = questionRecord(event);
-  return asked?.kind !== 'asked' || asked.questions.every((item) => item.id !== SESSION_QUESTION_ID);
+  return asked?.kind !== 'asked' || !isAboutSession(asked);
+}
+
+function isAboutSession(asked: Pick<OpenQuestion, 'questions'>): boolean {
+  return asked.questions.some((item) => item.id === SESSION_QUESTION_ID);
 }
 
 function renderTurns(

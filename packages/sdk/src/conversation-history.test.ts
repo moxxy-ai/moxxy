@@ -6,7 +6,7 @@ import { asEventId, asSessionId, asToolCallId, asTurnId, type TurnId } from './i
 import type { EventLogReader } from './log.js';
 import { AGENT_CONNECTION_PLUGIN_ID, AGENT_SESSION_SUBTYPE, SUBAGENTS_PLUGIN_ID } from './agent-step.js';
 import { SESSION_QUESTION_ID } from './agent-session-replaced.js';
-import { QUESTION_ASKED, QUESTION_PLUGIN_ID } from './question.js';
+import { QUESTION_ASKED, QUESTION_PLUGIN_ID, QUESTION_RESOLVED } from './question.js';
 
 const sid = asSessionId('s1');
 
@@ -435,6 +435,54 @@ describe('what an agent gets while more messages wait for it', () => {
 
     expect(text).toContain('Use port 5433');
     expect(text).not.toContain('Deploy it');
+  });
+
+  it('is what another connection answered meanwhile with the first of them, and not again with the next', () => {
+    const waiting: Array<ReadonlyArray<Step> | MoreOf> = [
+      [{ asks: 'Build it' }, { runs: 'opencode' }],
+      [{ asks: 'Compare the two drivers' }, { runs: 'claude-code' }],
+      [{ asks: 'Add an index' }, { runs: 'opencode' }],
+      [{ asks: 'Deploy it' }, { runs: 'opencode' }],
+      { turn: 2, steps: [{ answers: 'The second one is faster.' }] },
+      { turn: 1, steps: [{ answers: 'It builds.' }] },
+    ];
+    const third: MoreOf = { turn: 3, steps: [{ answers: 'Added.' }] };
+    const fourth: MoreOf = { turn: 4, steps: [{ answers: 'Deployed.' }] };
+
+    expect(renderMissedTurns(recorded(...waiting), 'opencode', asTurnId('t3'))).toContain('The second one is faster.');
+    expect(renderMissedTurns(recorded(...waiting, third), 'opencode', asTurnId('t4'))).toBeUndefined();
+    expect(renderMissedTurns(recorded(...waiting, third, fourth, [{ asks: 'Which driver?' }, { runs: 'opencode' }]), 'opencode', asTurnId('t5'))).toBeUndefined();
+  });
+
+  it('is what another connection answered once the first of them had begun, with the next', () => {
+    const log = recorded(
+      [{ asks: 'Build it' }, { runs: 'opencode' }],
+      [{ asks: 'Compare the two drivers' }, { runs: 'claude-code' }],
+      [{ asks: 'Add an index' }, { runs: 'opencode' }],
+      [{ asks: 'Deploy it' }, { runs: 'opencode' }],
+      { turn: 1, steps: [{ answers: 'It builds.' }] },
+      { turn: 2, steps: [{ answers: 'The second one is faster.' }] },
+      { turn: 3, steps: [{ answers: 'Added.' }] },
+    );
+
+    expect(renderMissedTurns(log, 'opencode', asTurnId('t4'))).toContain('The second one is faster.');
+  });
+
+  it('is nothing of one whose session the person is still asked about: it comes by itself once they answer', () => {
+    const question = { questionId: 'q1', questions: [{ id: SESSION_QUESTION_ID, question: 'What would you like to do?', options: [{ id: 'try-again', label: 'Try again' }], multiSelect: false, allowOther: false }] };
+    const asked: Step = { records: { type: 'plugin_event', source: 'system', pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_ASKED, payload: question } };
+    const stopped: Step = { records: { type: 'plugin_event', source: 'system', pluginId: QUESTION_PLUGIN_ID, subtype: QUESTION_RESOLVED, payload: { questionId: 'q1', dismissed: 'cancelled' } } };
+    const log = (...steps: ReadonlyArray<Step>): EventLogReader =>
+      recorded(
+        [{ asks: 'Build it' }, { runs: 'opencode' }, { session: 'o1', of: 'opencode' }, { answers: 'It builds.' }],
+        [{ asks: 'Add an index' }, { runs: 'opencode' }, asked, ...steps],
+        [{ asks: 'Deploy it' }, { runs: 'opencode' }],
+      );
+
+    expect(renderMissedTurns(log(), 'opencode', asTurnId('t3'))).toBeUndefined();
+    expect(renderEarlierConversation(log(), asTurnId('t3'))).not.toContain('Add an index');
+    expect(renderMissedTurns(log(stopped), 'opencode', asTurnId('t3'))).toContain('Add an index');
+    expect(renderEarlierConversation(log(stopped), asTurnId('t3'))).toContain('Add an index');
   });
 });
 

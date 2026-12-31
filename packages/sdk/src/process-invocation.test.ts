@@ -60,6 +60,15 @@ describe('findExecutable', () => {
       }),
     ).toBe(command);
   });
+
+  it('looks in a folder Windows has in quotes on PATH, also with a semicolon in its name', () => {
+    const plain = put('Program Files/ffmpeg.exe');
+    const odd = put('a;b/git.exe');
+    const pathEnv = `C:\\Windows;"${path.dirname(plain)}";"${path.dirname(odd)}"`;
+
+    expect(findExecutable('ffmpeg.exe', [], { platform: 'win32', pathEnv })).toBe(plain);
+    expect(findExecutable('git.exe', [], { platform: 'win32', pathEnv })).toBe(odd);
+  });
 });
 
 describe('resolveExecutableTarget', () => {
