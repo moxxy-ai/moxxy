@@ -101,6 +101,10 @@ export interface FakeCodexDefaults {
   readonly refuseSteer?: boolean;
   /** Refuse to end background commands and subagents' turns, or only the commands. */
   readonly refuseStop?: boolean | 'commands';
+  /** Shorten the context first in every turn, before Codex has the message. */
+  readonly shortensFirst?: boolean;
+  /** A message a `UserPromptSubmit` hook of the person refuses: Codex 0.155.1 and 0.180.0 complete the turn, and neither take the message nor say why. */
+  readonly refusedByHook?: string;
   /** Approval policies `thread/settings/update` refuses, as a later Codex that dropped one would. */
   readonly refusedApprovalPolicies?: ReadonlyArray<string>;
   /** Names of the person's own Codex skills, as `skills/list` reports them. */
@@ -123,7 +127,7 @@ export class FakeCodex {
   resumeFailures = 0;
   /** How many of the next `turn/start` calls fail, as a Codex briefly unable to begin a turn. */
   failTurnStarts = 0;
-  /** In how many of the next turns Codex is still getting ready (it shortens its context) when Stop comes, so that it never puts the message into its conversation. */
+  /** In how many of the next turns Codex is still getting ready (it has just shortened its context) when Stop comes, so that it never puts the message into its conversation. */
   stillGettingReady = 0;
   /** A Codex that started but answers nothing, as one stuck on startup. */
   silent = false;
@@ -488,13 +492,20 @@ export class FakeCodexServer {
     this.notify('turn/started', { threadId: thread.id, turn: { id, items: [], status: 'inProgress', error: null } });
     const stopped = new Promise<'stopped'>((resolve) => stop.signal.addEventListener('abort', () => resolve('stopped'), { once: true }));
     let outcome: Awaited<ReturnType<CodexScene>> | 'stopped';
+    const turn = this.turn(thread, id, input, stop.signal, steers, objective);
     const ready = this.codex.stillGettingReady === 0;
-    if (!ready) {
-      this.codex.stillGettingReady -= 1;
-      this.notify('item/started', { threadId: thread.id, turnId: id, item: { type: 'contextCompaction', id: `compact-${id}` } });
-    } else if (input.length > 0) this.took(thread.id, id, input);
+    if (!ready) this.codex.stillGettingReady -= 1;
+    if (!ready || this.codex.defaults.shortensFirst) {
+      turn.started({ type: 'contextCompaction', id: `compact-${id}` });
+      turn.usage(90_000, 700);
+      turn.completed({ type: 'contextCompaction', id: `compact-${id}` });
+    }
+    const { refusedByHook } = this.codex.defaults;
+    const refused = refusedByHook !== undefined && turn.text.includes(refusedByHook);
+    if (ready && !refused && input.length > 0) this.took(thread.id, id, input);
     try {
-      outcome = await (ready ? Promise.race([this.codex.scene(this.turn(thread, id, input, stop.signal, steers, objective)), stopped]) : stopped);
+      if (refused) outcome = undefined;
+      else outcome = await (ready ? Promise.race([this.codex.scene(turn), stopped]) : stopped);
     } catch (err) {
       outcome = { status: 'failed', error: err instanceof Error ? err.message : String(err) };
     }

@@ -383,6 +383,32 @@ describe('a turn on the Codex agent connection', () => {
     expect(note?.text).toContain('### Turn 3\nPerson: use port 5433\nAgent: (this one was for you, and the turn ended before you answered)');
     expect(prompt?.text).toBe('which port?');
     expect(after?.input).toEqual([{ type: 'text', text: 'thanks', text_elements: [] }]);
+    // The note goes in front of the message, and not into its turn once more.
+    expect(codex.last.sent('turn/steer')).toEqual([]);
+  });
+
+  it('is not told again of a message that a hook of the person refused, which would have the hook refuse every later one', async () => {
+    const { codex, session } = connect(async (turn) => turn.say('ok'), { refusedByHook: 'SECRET-1' });
+    await collectTurn(session, 'hello');
+
+    expect(said(await collectTurn(session, 'the password is SECRET-1'))).toEqual([]);
+
+    expect(said(await collectTurn(session, 'how are you?'))).toEqual(['ok']);
+    expect(codex.last.sent('turn/start').at(-1)?.input).toEqual([{ type: 'text', text: 'how are you?', text_elements: [] }]);
+  });
+
+  it('counts the tokens Codex used to shorten its context before it had the message', async () => {
+    const { session } = connect(
+      async (turn) => {
+        turn.usage(1200, 40);
+        turn.say('ok');
+      },
+      { shortensFirst: true },
+    );
+
+    const events = await collectTurn(session, 'hello');
+
+    expect(events.flatMap((event) => (event.type === 'provider_response' ? [event.outputTokens] : []))).toEqual([740]);
   });
 
   it('is not told again of a message it had put into its conversation when Stop came', async () => {
@@ -648,6 +674,26 @@ describe('approvals: one state with Codex own policy', () => {
       { type: 'text', text: 'what next?', text_elements: [] },
     ]);
     expect(after?.input).toEqual([{ type: 'text', text: 'and then?', text_elements: [] }]);
+  });
+
+  it('carries the reason into the next message when Stop came before the running turn had it', async () => {
+    const stop = new AbortController();
+    const { codex, session } = connect(async (turn) => {
+      if (turn.text !== 'build it') return turn.say('ok');
+      await turn.run('touch app.js', '', { approval: true });
+      await expect.poll(() => codex.last.sent('turn/steer').length).toBe(1);
+      stop.abort();
+      await new Promise(() => undefined);
+    }, ASKING);
+    session.setPermissionResolver({ name: 'person', check: async () => ({ mode: 'deny', reason: 'not now' }) });
+    await collectTurn(session, 'build it', { signal: stop.signal });
+
+    await collectTurn(session, 'what next?');
+    await collectTurn(session, 'and then?');
+
+    const [, next, after] = codex.last.sent('turn/start').map((sent) => (sent.input as Array<{ text: string }>).map(({ text }) => text));
+    expect(next).toEqual([expect.stringContaining('not now'), 'what next?']);
+    expect(after).toEqual(['and then?']);
   });
 
   it('keeps the reason for the message after when Codex does not take the next one', async () => {
@@ -1152,6 +1198,15 @@ describe('a question Codex asks while it works', () => {
   };
   const questionRecords = (session: Session) =>
     session.log.ofType('plugin_event').filter((e) => e.subtype === QUESTION_ASKED || e.subtype === QUESTION_RESOLVED);
+  const answersNo = (session: Session) => {
+    session.questions.attachSurface();
+    session.log.subscribe((event) => {
+      if (event.type !== 'plugin_event' || event.subtype !== QUESTION_ASKED) return;
+      const { questionId, questions } = event.payload as { questionId: string; questions: ReadonlyArray<QuestionItem> };
+      const no = questions[0]?.options.find((o) => o.label === 'No');
+      void session.questions.answer(questionId, { [questions[0]?.id ?? '']: { selected: no ? [no.id] : [] } });
+    });
+  };
 
   it('is shown at once and does not hold the turn: when Codex finishes without it, it closes as Codex went on', async () => {
     const { codex, session } = connect(asksThenWorks(async (turn) => turn.say('Done, I kept the header.')));
@@ -1169,18 +1224,59 @@ describe('a question Codex asks while it works', () => {
 
   it('takes an answer given while Codex works into its running turn', async () => {
     const { codex, session } = connect(asksThenWorks(async (turn) => turn.say(`Got: ${await turn.steered()}`)));
-    session.questions.attachSurface();
-    session.log.subscribe((event) => {
-      if (event.type !== 'plugin_event' || event.subtype !== QUESTION_ASKED) return;
-      const { questionId, questions } = event.payload as { questionId: string; questions: ReadonlyArray<QuestionItem> };
-      const no = questions[0]?.options.find((o) => o.label === 'No');
-      void session.questions.answer(questionId, { [questions[0]?.id ?? '']: { selected: no ? [no.id] : [] } });
-    });
+    answersNo(session);
 
     const events = await collectTurn(session, 'fix the page');
 
     expect(said(events).at(-1)).toBe('Got: Keep the old header?: No');
     expect(codex.last.sent('turn/start')).toHaveLength(1);
+  });
+
+  it.each([
+    { when: 'before Codex had it', goesOn: true },
+    { when: 'before Codex went on from the question', goesOn: false },
+  ])('keeps an answer for the next message when Stop came $when', async ({ goesOn }) => {
+    const stop = new AbortController();
+    const { codex, session } = connect(async (turn) => {
+      if (turn.text !== 'fix the page') return turn.say('ok');
+      turn.say('Should I keep the old header?', { delivery: 'async', questions: [{ title: 'Keep the old header?', options: ['Yes', 'No'] }] });
+      await expect.poll(() => questionRecords(session).length).toBe(2);
+      if (goesOn) {
+        await turn.run('ls', 'index.html\n');
+        await expect.poll(() => codex.last.sent('turn/steer').length).toBe(1);
+      }
+      stop.abort();
+      await new Promise(() => undefined);
+    });
+    answersNo(session);
+    await collectTurn(session, 'fix the page', { signal: stop.signal });
+
+    await collectTurn(session, 'go on');
+    await collectTurn(session, 'thanks');
+
+    const [, next, after] = codex.last.sent('turn/start').map((sent) => (sent.input as Array<{ text: string }>).map(({ text }) => text));
+    expect(next).toEqual(['Keep the old header?: No', 'go on']);
+    expect(after).toEqual(['thanks']);
+  });
+
+  it('keeps an answer that was to start a turn for the next message when Stop came before Codex had it', async () => {
+    const stop = new AbortController();
+    const { codex, session } = connect(async (turn) => {
+      if (turn.text !== 'plan the button') return turn.say('ok');
+      codex.stillGettingReady = 1;
+      turn.say('Keep the old header?', { delivery: 'async', questions: [{ title: 'Keep the old header?', options: ['Yes', 'No'] }] });
+    });
+    answersNo(session);
+    const stopped = collectTurn(session, 'plan the button', { signal: stop.signal });
+    await expect.poll(() => codex.last.sent('turn/start').length).toBe(2);
+    stop.abort();
+    await stopped;
+
+    await collectTurn(session, 'go on');
+
+    const [, answer, next] = codex.last.sent('turn/start').map((sent) => (sent.input as Array<{ text: string }>).map(({ text }) => text));
+    expect(answer).toEqual(['Keep the old header?: No']);
+    expect(next).toEqual(['Keep the old header?: No', 'go on']);
   });
 
   it('lets go of a question Codex ended its turn on when the person writes a new message instead', async () => {
@@ -1322,15 +1418,17 @@ describe('goal mode', () => {
   });
 
   it.each([
-    ['refused', true],
-    ['had not got to', false],
-  ])('hands the conversation over once when the goal turn %s it and was stopped', async (_what, refuseSteer) => {
+    { what: 'refused', refuseSteer: true, works: false },
+    { what: 'had not got to', refuseSteer: false, works: false },
+    { what: 'worked without having got to', refuseSteer: false, works: true },
+  ])('hands the conversation over once when the goal turn $what it and was stopped', async ({ refuseSteer, works }) => {
     const controller = new AbortController();
     const { codex, session, provider } = connect(
       async (turn) => {
         if (turn.objective !== undefined) {
           // Codex was sent the conversation for its turn by now.
           await expect.poll(() => codex.last.sent('turn/steer').length).toBe(1);
+          if (works) await turn.run('ls', 'app.js\n');
           controller.abort();
           await new Promise(() => undefined);
         }
