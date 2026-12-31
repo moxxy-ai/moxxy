@@ -316,6 +316,8 @@ export class CodexAgentSession implements LiveSession {
   private owed: string | undefined;
   /** The Moxxy turn running now. */
   private moxxyTurn: string | undefined;
+  /** What to note once Codex shows that it has what it was sent. A Stop can come first, and then it never has it. */
+  private onTaken: (() => void) | undefined;
   private goal: CodexGoal | undefined;
   /**
    * How Codex asks while auto-approve is off: ASKING on a Codex set up to run
@@ -523,6 +525,7 @@ export class CodexAgentSession implements LiveSession {
       await this.apply(this.wanted(req, mode, autoApprove));
       this.owed = yield* this.handover.forTurn(req);
       this.moxxyTurn = req.turnId;
+      this.onTaken = undefined;
       await this.begin(mode, req);
       yield* this.read(req, mode, new TurnTranslator(this.settings.cwd, (path) => readImageFile(path, this.settings.cwd)));
     } catch (err) {
@@ -753,9 +756,16 @@ export class CodexAgentSession implements LiveSession {
   private async withNotes<R>(send: (notes: CodexUserInput[]) => Promise<R>): Promise<R> {
     const reasons = [...this.pendingNotes];
     const answer = await send([...(this.owed ? [this.owed] : []), ...reasons].map((text) => ({ type: 'text', text, text_elements: [] })));
-    this.tookMessage();
-    this.pendingNotes = this.pendingNotes.slice(reasons.length);
+    this.onTaken = () => {
+      this.tookMessage();
+      this.pendingNotes = this.pendingNotes.slice(reasons.length);
+    };
     return answer;
+  }
+
+  private noteTaken(): void {
+    this.onTaken?.();
+    this.onTaken = undefined;
   }
 
   /** Codex has this turn's message, and with it the conversation up to here. */
@@ -830,11 +840,13 @@ export class CodexAgentSession implements LiveSession {
       if (item.method === 'turn/started') {
         const turn = params.turn as CodexTurn | undefined;
         if (!turn) continue;
+        // One Moxxy started carries what waited for Codex's next message.
+        const byItself = !this.myTurns.has(turn.id);
         this.myTurns.add(turn.id);
         this.activeTurn = turn.id;
         yield { type: 'activity', phase: 'connecting' };
-        const waits = this.owed !== undefined || this.pendingNotes.length > 0;
-        if (!waits) this.tookMessage();
+        const waits = byItself && (this.owed !== undefined || this.pendingNotes.length > 0);
+        if (byItself && !waits) this.onTaken = () => this.tookMessage();
         if (req.signal.aborted) void this.interrupt();
         // A goal turn Codex started by itself takes what waited for its next message.
         else if (waits) await this.steerPending(turn.id);
@@ -899,7 +911,9 @@ export class CodexAgentSession implements LiveSession {
         continue;
       }
       if (!this.belongsHere(params)) continue;
-      if (isSubagentActivity(item.method, params)) {
+      const itemType = itemTypeOf(item.method, params);
+      if (itemType !== undefined && !BEFORE_THE_MESSAGE.has(itemType)) this.noteTaken();
+      if (itemType === 'subAgentActivity') {
         yield* this.subagents.activity(params.item);
         continue;
       }
@@ -1192,7 +1206,7 @@ export class CodexAgentSession implements LiveSession {
       }
       return;
     }
-    if (!isSubagentActivity(method, p)) return;
+    if (itemTypeOf(method, p) !== 'subAgentActivity') return;
     const done = this.subagents.activity(p.item).filter((event) => event.type === 'subagent_completed');
     if (done.length === 0) return;
     const item = p.item as { agentPath?: unknown; agentThreadId?: unknown };
@@ -1366,10 +1380,13 @@ function isTurnEvent(method: string): boolean {
   return method === 'turn/started' || method === 'turn/completed';
 }
 
-function isSubagentActivity(method: string, params: Record<string, unknown>): boolean {
-  if (method !== 'item/started' && method !== 'item/completed') return false;
-  const item = params.item as { type?: unknown } | undefined;
-  return item !== undefined && item.type === 'subAgentActivity';
+/** What Codex may do in a turn before it puts the message into its conversation. */
+const BEFORE_THE_MESSAGE: ReadonlySet<string> = new Set(['contextCompaction', 'hookPrompt']);
+
+function itemTypeOf(method: string, params: Record<string, unknown>): string | undefined {
+  if (method !== 'item/started' && method !== 'item/completed') return undefined;
+  const type = (params.item as { type?: unknown } | undefined)?.type;
+  return typeof type === 'string' ? type : undefined;
 }
 
 /** The window Codex runs the turn's model with: its config's `model_context_window` or Codex's own default. */

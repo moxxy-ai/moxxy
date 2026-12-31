@@ -119,9 +119,12 @@ export class FakeCodex {
   threadCount = 0;
   turnCount = 0;
   processCount = 0;
+  messageCount = 0;
   resumeFailures = 0;
   /** How many of the next `turn/start` calls fail, as a Codex briefly unable to begin a turn. */
   failTurnStarts = 0;
+  /** In how many of the next turns Codex is still getting ready (it shortens its context) when Stop comes, so that it never puts the message into its conversation. */
+  stillGettingReady = 0;
   /** A Codex that started but answers nothing, as one stuck on startup. */
   silent = false;
 
@@ -485,8 +488,13 @@ export class FakeCodexServer {
     this.notify('turn/started', { threadId: thread.id, turn: { id, items: [], status: 'inProgress', error: null } });
     const stopped = new Promise<'stopped'>((resolve) => stop.signal.addEventListener('abort', () => resolve('stopped'), { once: true }));
     let outcome: Awaited<ReturnType<CodexScene>> | 'stopped';
+    const ready = this.codex.stillGettingReady === 0;
+    if (!ready) {
+      this.codex.stillGettingReady -= 1;
+      this.notify('item/started', { threadId: thread.id, turnId: id, item: { type: 'contextCompaction', id: `compact-${id}` } });
+    } else if (input.length > 0) this.took(thread.id, id, input);
     try {
-      outcome = await Promise.race([this.codex.scene(this.turn(thread, id, input, stop.signal, steers, objective)), stopped]);
+      outcome = await (ready ? Promise.race([this.codex.scene(this.turn(thread, id, input, stop.signal, steers, objective)), stopped]) : stopped);
     } catch (err) {
       outcome = { status: 'failed', error: err instanceof Error ? err.message : String(err) };
     }
@@ -500,6 +508,13 @@ export class FakeCodexServer {
     if (status === 'completed' && thread.goal?.status === 'active') {
       void this.runTurn(thread, `turn-${++this.codex.turnCount}`, [], thread.goal.objective);
     }
+  }
+
+  /** Codex put a message into its conversation (0.180.0 says so of one that starts a turn and of one steered into it). */
+  private took(threadId: string, turnId: string, content: ReadonlyArray<CodexUserInput>): void {
+    const item = { type: 'userMessage', id: `user-${++this.codex.messageCount}`, clientId: null, content };
+    this.notify('item/started', { threadId, turnId, item });
+    this.notify('item/completed', { threadId, turnId, item });
   }
 
   private turn(
@@ -522,7 +537,11 @@ export class FakeCodexServer {
       thread,
       server: this,
       signal,
-      steered: () => steers.next(),
+      steered: async () => {
+        const said = await steers.next();
+        this.took(thread.id, id, [{ type: 'text', text: said, text_elements: [] }]);
+        return said;
+      },
       started: (it) => item('item/started', it),
       completed: (it) => item('item/completed', it),
       say: (said, extra = {}) => {
