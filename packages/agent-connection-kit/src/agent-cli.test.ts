@@ -1224,6 +1224,20 @@ ${script}`,
     });
   });
 
+  it('does not call an older copy in another place the update of the one it took with it', async () => {
+    newHome();
+    const base = path.join(home!, '.local', 'bin', 'codex');
+    const shim = process.platform === 'win32' ? `${base}.cmd` : base;
+    const file = answering(['0.166.0'], `fs.rmSync(${JSON.stringify(shim)}); fs.rmSync(process.argv[1]); console.log('Done');`);
+    const other = cli(CODEX_CLI, 'other/codex', '0.160.0');
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', { ...searchFor(file), pathEnv: [path.dirname(file), path.dirname(other)].join(path.delimiter) })).toEqual({
+      ok: false,
+      outcome: 'gone',
+      message: `Codex at ${shim} is gone after the update, and Moxxy finds only the older 0.160.0 at ${other}. Install it again.`,
+    });
+  });
+
   it('says of a failed update that the old version still works', async () => {
     const file = answering(['0.166.0'], "console.log('no space left'); process.exit(1);");
 
@@ -1239,6 +1253,18 @@ ${script}`,
     expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toMatchObject({
       ok: false,
       message: 'Codex 0.166.0 still works. The update ended with: EACCES: permission denied',
+    });
+  });
+
+  it.each([
+    ['pnpm without a connection', ['ERR_PNPM_META_FETCH_FAILED  GET https://registry.example/codex: connect ECONNREFUSED', '', 'This error happened while installing a direct dependency of /pnpm/global/5'], 'ERR_PNPM_META_FETCH_FAILED  GET https://registry.example/codex: connect ECONNREFUSED'],
+    ['a Node program that crashed', ['node:fs:1351', '    return binding.mkdir(', "Error: EACCES: permission denied, mkdir '/x'", '    at Object.mkdirSync (node:fs:1351:26) {', '  errno: -13,', '}', '', 'Node.js v24.21.0'], "Error: EACCES: permission denied, mkdir '/x'"],
+  ])('gives the reason under which %s writes more', async (_what, lines, reason) => {
+    const file = answering(['0.166.0'], `console.error(${JSON.stringify(lines.join('\n'))}); process.exit(1);`);
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toMatchObject({
+      ok: false,
+      message: `Codex 0.166.0 still works. The update ended with: ${reason}`,
     });
   });
 

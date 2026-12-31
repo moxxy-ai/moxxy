@@ -937,9 +937,17 @@ const NPM_LOG_FOOTER = /^npm (?:error|ERR!)\s+A complete log of this run can be 
 /** Where a Node program was when it failed, under the line that says why. */
 const STACK_FRAME = /^at .*:\d+\)?$/;
 
-/** PowerShell, npm and Node can print bookkeeping after the error. Look within the last error only. */
+/** What pnpm and a Node program that crashed write last, and the line above it that says why. */
+const AFTER_THE_REASON: ReadonlyArray<{ readonly footer: RegExp; readonly reason: RegExp }> = [
+  { footer: /^This error happened while installing /, reason: /\bERR_PNPM_/ },
+  { footer: /^Node\.js v\d/, reason: /^\w*Error\b[^:]*: \S/ },
+];
+
+/** PowerShell, npm, pnpm and Node can print bookkeeping after the error. Look within the last error only. */
 function failureLine(printed: ReadonlyArray<string>, last: string): string {
   const end = printed.lastIndexOf(last);
+  const known = AFTER_THE_REASON.find(({ footer }) => footer.test(last));
+  if (known) return printed.slice(0, Math.max(end, 0)).findLast((line) => known.reason.test(line)) ?? last;
   if (POWERSHELL_ERROR_ID.test(last)) {
     for (let i = end - 1; i >= 0; i--) {
       const line = printed[i];
@@ -1118,6 +1126,9 @@ async function whatTheUpdateLeft(
   if (after === null) return { ok: true, outcome: 'unverified', message: `The update ended, but ${desc.name} did not say its version. It may need a restart.` };
   if (!ok && after === before.version) return { ok, message: `${desc.name} ${after} still works. The update ended with: ${message}` };
   if (!ok) return { ok: true, outcome: 'updated', message: `${desc.name} is ${after} now, though the update ended with: ${message}` };
+  if (left.file !== update.file && before.version !== null && compareVersions(after, before.version) < 0) {
+    return { ok: false, outcome: 'gone', message: `${desc.name} at ${update.file} is gone after the update, and Moxxy finds only the older ${after} at ${left.file}. Install it again.` };
+  }
   if (after !== before.version) return { ...result, outcome: 'updated' };
   if (opts.cacheFile) await rememberNotBrought(opts.cacheFile, update.key);
   if (update.older) {
