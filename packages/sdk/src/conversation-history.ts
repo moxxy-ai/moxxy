@@ -141,9 +141,13 @@ function sentAt(log: EventLogReader, turnId: TurnId): number | undefined {
 function turnsOfAgent(log: EventLogReader, provider: string): { ran: ReadonlySet<TurnId>; answered: ReadonlySet<TurnId> } {
   const ran = new Set<TurnId>();
   const answered = new Set<TurnId>();
+  let session: string | undefined;
   for (const event of log.slice()) {
-    if (event.type === 'provider_request' && event.provider === provider) ran.add(event.turnId);
-    else if (recordedAgentSession(event, provider) !== undefined) answered.clear();
+    const recorded = recordedAgentSession(event, provider);
+    if (recorded !== undefined && recorded !== session) {
+      session = recorded;
+      answered.clear();
+    } else if (event.type === 'provider_request' && event.provider === provider) ran.add(event.turnId);
     else if (ran.has(event.turnId) && comesFromAgent(event)) answered.add(event.turnId);
   }
   return { ran, answered };

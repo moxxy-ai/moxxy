@@ -283,6 +283,19 @@ describe('what an agent coming back gets when its last turn came to nothing', ()
     expect(text).not.toContain('another connection');
   });
 
+  it('is only that turn when the agent went on in the same session, recorded once more', () => {
+    const log = recorded(
+      [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }],
+      [{ asks: 'Add an index' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }],
+      [{ asks: 'Go on' }, { runs: 'claude-code' }],
+    );
+
+    const text = renderMissedTurns(log, 'claude-code', asTurnId('t3')) ?? '';
+
+    expect(text).toContain('### Turn 2\nPerson: Add an index');
+    expect(text).not.toContain('Use port 5433');
+  });
+
   it('is nothing of a turn it took up by itself and ended without a word: nobody said anything in one', () => {
     const answered: Step[] = [{ asks: 'Use port 5433' }, { runs: 'claude-code' }, { session: 'c1', of: 'claude-code' }, { answers: 'OK.' }];
     const byItself: Step[] = [{ asks: 'The build finished in the background', byItself: true }, { runs: 'claude-code' }];
