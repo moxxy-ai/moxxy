@@ -52,45 +52,6 @@
       ".yarn",
       "Library"
      ]
-    },
-    {
-     "folder": "/private/tmp/cli-copies",
-     "holds": [
-      "home",
-      "kit.mjs",
-      "proba.mjs",
-      "shim.mjs",
-      "ustaw.sh",
-      "w"
-     ]
-    },
-    {
-     "folder": "/private/tmp",
-     "holds": [
-      ".bun-501-1c3b2337968e21fc.dylib",
-      ".bun-501-295fc1275a70d982.dylib",
-      ".bun-501-8d8e500ac6016a7b.dylib",
-      ".bun-501-c22f2ef692948d9e.node",
-      "00BEE006-48B2-4E56-BF14-F939327ADE5C",
-      "03C3CA8A-FB84-4D20-9137-4B07DB3CDCC4",
-      "074AD372-607F-4169-8C30-5D464D249FF0",
-      "ED82A14E-305D-4B0A-BA3C-B41DCF4BB1DE",
-      "Moonlight-1798322515.log",
-      "Moonlight-1798472270.log",
-      "Moonlight-1798492142.log",
-      "Moonlight-1798590072.log",
-      "Moonlight-1798602388.log",
-      "Moonlight-1798611713.log"
-     ]
-    },
-    {
-     "folder": "/private",
-     "holds": [
-      "etc",
-      "tftpboot",
-      "tmp",
-      "var"
-     ]
     }
    ],
    "packageJsonBesideShim": false
@@ -135,59 +96,13 @@
     {
      "folder": "<WORK>",
      "holds": [
-      ".bun-501-1c3b2337968e21fc.dylib",
-      ".bun-501-8d8e500ac6016a7b.dylib",
       "bun",
-      "codex.txt",
       "inne",
-      "lista-oc.json",
       "n22",
       "n24",
       "node-compile-cache",
       "opencode",
-      "opencode.txt",
-      "out",
-      "p11",
-      "shim"
-     ]
-    },
-    {
-     "folder": "/private/tmp/cli-copies",
-     "holds": [
-      "home",
-      "kit.mjs",
-      "proba.mjs",
-      "shim.mjs",
-      "ustaw.sh",
-      "w"
-     ]
-    },
-    {
-     "folder": "/private/tmp",
-     "holds": [
-      ".bun-501-1c3b2337968e21fc.dylib",
-      ".bun-501-295fc1275a70d982.dylib",
-      ".bun-501-8d8e500ac6016a7b.dylib",
-      ".bun-501-c22f2ef692948d9e.node",
-      "00BEE006-48B2-4E56-BF14-F939327ADE5C",
-      "03C3CA8A-FB84-4D20-9137-4B07DB3CDCC4",
-      "074AD372-607F-4169-8C30-5D464D249FF0",
-      "ED82A14E-305D-4B0A-BA3C-B41DCF4BB1DE",
-      "Moonlight-1798322515.log",
-      "Moonlight-1798472270.log",
-      "Moonlight-1798492142.log",
-      "Moonlight-1798590072.log",
-      "Moonlight-1798602388.log",
-      "Moonlight-1798611713.log"
-     ]
-    },
-    {
-     "folder": "/private",
-     "holds": [
-      "etc",
-      "tftpboot",
-      "tmp",
-      "var"
+      "p11"
      ]
     }
    ],
@@ -235,59 +150,13 @@
     {
      "folder": "<WORK>",
      "holds": [
-      ".bun-501-1c3b2337968e21fc.dylib",
-      ".bun-501-8d8e500ac6016a7b.dylib",
       "bun",
-      "codex.txt",
       "inne",
-      "lista-oc.json",
       "n22",
       "n24",
       "node-compile-cache",
       "opencode",
-      "opencode.txt",
-      "out",
-      "p11",
-      "shim"
-     ]
-    },
-    {
-     "folder": "/private/tmp/cli-copies",
-     "holds": [
-      "home",
-      "kit.mjs",
-      "proba.mjs",
-      "shim.mjs",
-      "ustaw.sh",
-      "w"
-     ]
-    },
-    {
-     "folder": "/private/tmp",
-     "holds": [
-      ".bun-501-1c3b2337968e21fc.dylib",
-      ".bun-501-295fc1275a70d982.dylib",
-      ".bun-501-8d8e500ac6016a7b.dylib",
-      ".bun-501-c22f2ef692948d9e.node",
-      "00BEE006-48B2-4E56-BF14-F939327ADE5C",
-      "03C3CA8A-FB84-4D20-9137-4B07DB3CDCC4",
-      "074AD372-607F-4169-8C30-5D464D249FF0",
-      "ED82A14E-305D-4B0A-BA3C-B41DCF4BB1DE",
-      "Moonlight-1798322515.log",
-      "Moonlight-1798472270.log",
-      "Moonlight-1798492142.log",
-      "Moonlight-1798590072.log",
-      "Moonlight-1798602388.log",
-      "Moonlight-1798611713.log"
-     ]
-    },
-    {
-     "folder": "/private",
-     "holds": [
-      "etc",
-      "tftpboot",
-      "tmp",
-      "var"
+      "p11"
      ]
     }
    ],

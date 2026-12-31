@@ -41,6 +41,16 @@ function recorded(platform: Unix): ReadonlyArray<RecordedCopy> {
   });
 }
 
+/** The folders a recording is about: the home, the working folder and where root's yarn installs. */
+const RECORDED_PLACE = /^(<HOME>|<WORK>|\/usr\/local)/;
+
+describe.each(UNIX)('the recordings from %s', (platform) => {
+  it('list only the folders of the installed copies, nothing else of the computer they were made on', () => {
+    const folders = recorded(platform).flatMap((row) => row.foldersAboveTheRealFile.map(({ folder }) => folder));
+    expect(folders.filter((folder) => !RECORDED_PLACE.test(folder))).toEqual([]);
+  });
+});
+
 /** These lay out real folders and links as macOS and Linux have them, which Windows cannot. */
 const onRealDisk = describe.skipIf(process.platform === 'win32');
 
@@ -130,7 +140,7 @@ function install(label: string, on: Unix | Computer = 'darwin'): Installed {
     if (!existsSync(path) && !['global', 'store'].includes(name)) write(path);
   }
   for (const { folder, holds } of row.foldersAboveTheRealFile) {
-    if (!['<HOME>', '<WORK>', '/usr/local/share/.config'].includes(folder) && /^(<HOME>|<WORK>|\/usr\/local)/.test(folder)) fill(at(folder), holds);
+    if (!['<HOME>', '<WORK>', '/usr/local/share/.config'].includes(folder)) fill(at(folder), holds);
   }
   return { ...pc, file: at(row.found), at };
 }
