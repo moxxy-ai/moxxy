@@ -21,7 +21,7 @@ const DEV = 'npm run dev';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  while (cleanups.length > 0) await cleanups.pop()?.();
 });
 
 const allowAll: PermissionResolver = { name: 'allow-all', check: async () => ({ mode: 'allow' }) };
