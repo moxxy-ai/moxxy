@@ -280,6 +280,13 @@ describe('running a CLI found on Windows', () => {
 
       expect(claude(`${pnpm}\\claude.cmd`, shims, exe, 'x64', { [linked]: `${store}\\claude-code` })).toEqual({ kind: 'direct', command: exe });
     });
+
+    it('is never another copy, in a folder above, whose version Moxxy did not read', () => {
+      const script = `${npm}\\node_modules\\@anthropic-ai\\claude-code\\cli.js`;
+      const files = [script, 'C:\\Users\\ada\\node_modules\\@anthropic-ai\\claude-code-win32-x64\\claude.exe', 'C:\\node_modules\\@anthropic-ai\\claude-code-win32-x64\\claude.exe'];
+
+      expect(agentCliTargetAt(CLAUDE_CLI, `${npm}\\claude.cmd`, { ...win, arch: 'x64', realpath: (name) => name, exists: (name) => files.includes(name) })).toMatchObject({ kind: 'node', entry: script });
+    });
   });
 
   it("runs the program behind OpenCode 1's npm shim as it is", () => {

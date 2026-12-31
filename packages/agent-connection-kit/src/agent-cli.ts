@@ -129,8 +129,10 @@ export const CLAUDE_CLI: AgentCliDescriptor = {
   windowsShim: {
     entry: 'node_modules/@anthropic-ai/claude-code/cli.js',
     runs: 'node',
+    // Inside the package or beside it, and no further: a copy in a folder above is another install, whose version Moxxy did not read.
     native: (arch) => [
-      { path: `@anthropic-ai/claude-code-win32-${arch}/claude.exe`, fromNodeSearch: true },
+      { path: `node_modules/@anthropic-ai/claude-code-win32-${arch}/claude.exe`, fromRealPackage: true },
+      { path: `../claude-code-win32-${arch}/claude.exe`, fromRealPackage: true },
       { path: 'node_modules/@anthropic-ai/claude-code/bin/claude.exe' },
     ],
   },
