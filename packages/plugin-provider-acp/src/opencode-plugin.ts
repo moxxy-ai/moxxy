@@ -41,7 +41,8 @@ const WHOLE = new Set([
   'session.text.ended',
 ]);
 const FORCE_AFTER_MS = 3000;
-const LOOK_FOR_MS = 6000;
+/** On a Windows that has just started and is busy, the first PowerShell needs more than six seconds for the list of processes. */
+const LOOK_FOR_MS = 14000;
 const BEGIN_WITHIN_MS = 500;
 const WINDOWS = process.platform === 'win32';
 /** Programs of Windows by their whole path: for a bare name Windows takes a file called so in the folder of the project first. */

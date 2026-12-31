@@ -30,9 +30,9 @@ export interface OpenedFeed {
 }
 
 const LOOPBACK = '127.0.0.1';
-/** How long the plugin has to answer, and to stop what it may first have to look for. */
+/** How long the plugin has to answer, and to stop what it may first have to look for, twice for a subagent (`LOOK_FOR_MS`). */
 const ANSWER_MS = 5_000;
-const STOP_MS = 15_000;
+const STOP_MS = 30_000;
 /** How long, and how much, a connection has to give the token. */
 const TOKEN_MS = 5_000;
 const TOKEN_BYTES = 1_024;
