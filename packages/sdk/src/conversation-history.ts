@@ -84,15 +84,16 @@ function turnsUpTo(log: EventLogReader, currentTurnId: TurnId): ConversationTurn
 }
 
 /**
- * The turns whose agent cannot open its session until the person says what to do, unless they went on without an answer.
+ * The turns whose agent cannot open its session until the person says what to do, unless they went on without an answer or the turn is over.
  * Such a message comes by itself afterwards, or never, so the next one tells of it all the same.
  */
 function waitingForDecision(log: EventLogReader): ReadonlySet<TurnId> {
   const turns = new Set<TurnId>();
-  for (const event of log.ofType('plugin_event')) {
+  for (const event of log.slice()) {
     const found = questionRecord(event);
     if (found?.kind === 'asked' && isAboutSession(found)) turns.add(event.turnId);
     else if (found?.kind === 'resolved' && found.outcome.kind === 'dismissed') turns.delete(event.turnId);
+    else if (event.type === 'abort' || (event.type === 'error' && event.kind === 'fatal')) turns.delete(event.turnId);
   }
   return turns;
 }

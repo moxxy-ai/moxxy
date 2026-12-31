@@ -500,7 +500,9 @@ describe('what an agent gets while more messages wait for it', () => {
       expect(renderEarlierConversation(waits, asTurnId('t3'))).toContain(mayCome);
     }
     const dismissed = resolved({ dismissed: 'cancelled' });
-    for (const givenUp of [log(dismissed), log(tryAgain, askedAgain, resolved({ questionId: 'q2', dismissed: 'cancelled' }))]) {
+    const stopped: Step = { records: { type: 'abort', source: 'system', reason: 'stopped by the person' } };
+    const failed: Step = { records: { type: 'error', source: 'system', kind: 'fatal', message: 'OpenCode ended' } };
+    for (const givenUp of [log(dismissed), log(tryAgain, askedAgain, resolved({ questionId: 'q2', dismissed: 'cancelled' })), log(tryAgain, stopped), log(tryAgain, failed)]) {
       expect(renderMissedTurns(givenUp, 'opencode', asTurnId('t3'))).toContain('### Turn 2\nPerson: Add an index\nAgent: (this one was for you, and the turn ended before you answered)');
       expect(renderEarlierConversation(givenUp, asTurnId('t3'))).toContain('### Turn 2\nPerson: Add an index\nAgent: (no answer: the turn ended first)');
     }
