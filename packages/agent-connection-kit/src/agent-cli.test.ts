@@ -553,15 +553,18 @@ describe('where a copy of a known agent came from', () => {
 const INSTALL_TIMEOUT_MS = 30_000;
 
 describe('installing and updating a CLI', () => {
+  /** OpenCode whose program is a script: on Windows its own is an `.exe`, which no test can write. */
+  const scripted = { entry: 'node_modules/opencode-ai/bin/opencode.cjs', runs: 'node' } as const;
   const fake = (installer: string): AgentCliDescriptor => ({
     ...OPENCODE_CLI,
+    windowsShim: scripted,
     install: fakeInstaller(home ?? newHome(), installer),
   });
 
   /** A Node script line that puts an OpenCode where its installer does, from a copy made beforehand that starts wherever it lies. */
   const placesOpenCode = (): string => {
     const staged = path.join(home ?? newHome(), 'staged');
-    writeFakeCli(path.join(staged, 'opencode'), "console.log('1.19.0');", { windowsEntry: OPENCODE_CLI.windowsShim.entry });
+    writeFakeCli(path.join(staged, 'opencode'), "console.log('1.19.0');", { windowsEntry: scripted.entry });
     const target = path.join(home ?? newHome(), '.opencode', 'bin');
     return `require('fs').cpSync(${JSON.stringify(staged)}, ${JSON.stringify(target)}, { recursive: true });`;
   };
