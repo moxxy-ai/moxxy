@@ -535,6 +535,14 @@ describe('where a copy of a known agent came from', () => {
     expect(agentCliUpdatePlan(CLAUDE_CLI, file, source)).toEqual({ kind: 'own' });
   });
 
+  it.each([
+    ['Claude Code', CLAUDE_CLI, ['--trust', '@anthropic-ai/claude-code@latest']],
+    ['OpenCode', OPENCODE_CLI, ['--trust', '@opencode/cli@latest']],
+    ['Codex', CODEX_CLI, ['@openai/codex@latest']],
+  ])('has bun run the install script of %s only when it does not start without it', (_name, desc, args) => {
+    expect(agentCliUpdatePlan(desc, '/home/kim/.bun/bin/agent', { origin: 'bun', toolFolders: { env: {} } })).toMatchObject({ kind: 'run', command: 'bun', args: ['add', '--global', ...args] });
+  });
+
   it('reads the newest version of a Homebrew copy from Homebrew', () => {
     newHome();
     const cask = cli(CLAUDE_CLI, 'brew/Caskroom/claude-code/2.1.63/claude', '2.1.63 (Claude Code)');

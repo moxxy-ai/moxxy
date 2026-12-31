@@ -124,7 +124,9 @@ export function agentCliUpdateHint(report: AgentCliReport, agent?: string): stri
 /** What the person does about an agent that does not start; null when Moxxy brings it back, or it does start. */
 export function agentCliRepairHint(report: AgentCliReport, agent?: string): string | null {
   if (report.repair === 'by-hand') return report.manualUpdate ?? null;
-  return report.repair === 'update' ? agentCliUpdateHint(report, agent) : null;
+  if (report.repair !== 'update') return null;
+  const heldBack = agentCliHeldBack(report, agent);
+  return heldBack ? `${heldBack}. A fixed version is on the way` : agentCliUpdateHint(report, agent);
 }
 
 /** {@link agentCliNotice} for the conversation's active connection. */

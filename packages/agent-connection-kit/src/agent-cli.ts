@@ -108,6 +108,7 @@ export const CLAUDE_CLI: AgentCliDescriptor = {
   command: 'claude',
   executableEnv: 'CLAUDE_CODE_EXECUTABLE',
   npmPackage: '@anthropic-ai/claude-code',
+  needsInstallScript: true,
   minimumVersion: '2.1.296',
   updateArgs: ['update'],
   releaseChannel: {

@@ -101,7 +101,7 @@ describe('activeAgentCliNotice', () => {
       const knownIssue = { version: '0.170.0', reason: 'Cannot start' };
 
       expect(notice({ repair: 'by-hand', manualUpdate, knownIssue })).toMatchObject({ severity: 'required', action: null, text: `Codex at /tools/codex (npm) does not start — ${manualUpdate}` });
-      expect(notice({ repair: 'update', knownIssue })).toMatchObject({ action: null, text: expect.stringContaining('Codex 0.170.0 is out, but Moxxy holds it back: Cannot start') });
+      expect(notice({ repair: 'update', knownIssue })).toMatchObject({ action: null, text: 'Codex at /tools/codex (npm) does not start — Codex 0.170.0 is out, but Moxxy holds it back: Cannot start. A fixed version is on the way' });
     });
   });
 
