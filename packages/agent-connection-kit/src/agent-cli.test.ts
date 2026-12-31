@@ -518,10 +518,10 @@ describe('installing and updating a CLI', () => {
     install: fakeInstaller(home ?? newHome(), installer),
   });
 
-  /** A Node script line that puts an OpenCode where its installer does, from a copy made beforehand. */
+  /** A Node script line that puts an OpenCode where its installer does, from a copy made beforehand that starts wherever it lies. */
   const placesOpenCode = (): string => {
     const staged = path.join(home ?? newHome(), 'staged');
-    cli(OPENCODE_CLI, 'staged/opencode', '1.19.0');
+    writeFakeCli(path.join(staged, 'opencode'), "console.log('1.19.0');", { windowsEntry: OPENCODE_CLI.windowsShim.entry });
     const target = path.join(home ?? newHome(), '.opencode', 'bin');
     return `require('fs').cpSync(${JSON.stringify(staged)}, ${JSON.stringify(target)}, { recursive: true });`;
   };
