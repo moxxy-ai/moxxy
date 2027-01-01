@@ -1,5 +1,44 @@
 # @moxxy/desktop
 
+## 0.56.2
+
+### Patch Changes
+
+- a8eb123: Updating an agent goes through the tool that installed it, in the folders that tool really uses, so the copy you work with is the one that changes. That holds for pnpm too, whose newer versions keep commands in another folder. After an update that ended with an error Moxxy looks at the agent and says whether the old version still works, the new one does, or it has to be installed again. A copy installed by hand, or with a tool Moxxy does not know, is left to you, and Moxxy says that this is why and what to do.
+
+  An agent that is on this computer and does not start says so on its card, in Settings, in the first-run question, in `moxxy agents` and in `moxxy doctor`, each with what brings it back: an update, an install, or the step that is yours. OpenCode from bun is updated together with its install script.
+
+  For plugin authors: `AgentCliReport` has `repair`, which says what brings back an agent that does not start.
+
+- 752ffcd: A question stands apart from its first choice, the status beside it says that Moxxy waits for your answer, and a reply ends where its last line ends.
+- 66ec2cb: On Windows Moxxy works with a Claude Code installed with npm, pnpm, yarn or Volta too: it starts the program that package brings.
+- 80262a5: Dependencies with published advisories move to fixed releases: tar 8.2.3, ws 8.23.4, js-yaml 4.3.3, minimatch 11.0.31 and brace-expansion 5.1.6.
+- a627d5d: The first screen and the voice settings say in plain words what each choice gives you, the dark theme is a shade deeper in every window, and Claude and OpenAI show their marks as their owners publish them.
+- 9ee5f2e: On Windows Stop reaches a command an older OpenCode left running also when the computer has just started and is busy.
+- 07235a8: On Windows Moxxy starts PowerShell, taskkill, Explorer, winget, ffmpeg, ffplay and the git behind "Files changed" by their whole path, so a file with such a name in a project is never run in their place.
+
+  For plugin authors: `windowsPowerShell`, `windowsTaskkill` and `windowsExplorer` from `@moxxy/sdk/server` give those paths, and `installedProgram` the one of a program the person installed.
+
+- Updated dependencies [a627d5d]
+- Updated dependencies [cd916ea]
+- Updated dependencies [9712c69]
+- Updated dependencies [a8eb123]
+- Updated dependencies [c07f54f]
+- Updated dependencies [66ec2cb]
+- Updated dependencies [2b7044c]
+- Updated dependencies [9ee5f2e]
+- Updated dependencies [07235a8]
+  - @moxxy/cli@0.56.0
+  - @moxxy/sdk@0.56.0
+  - @moxxy/chat-model@0.5.26
+  - @moxxy/client-core@0.18.2
+  - @moxxy/client-platform-web@0.1.103
+  - @moxxy/desktop-host@0.18.18
+  - @moxxy/desktop-ipc-contract@0.18.18
+  - @moxxy/plugin-vault@0.56.0
+  - @moxxy/runner@0.2.88
+  - @moxxy/workflows-builder@0.1.84
+
 ## 0.56.1
 
 ### Patch Changes

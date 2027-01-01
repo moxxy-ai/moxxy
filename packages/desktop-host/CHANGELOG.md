@@ -1,5 +1,30 @@
 # @moxxy/desktop-host
 
+## 0.18.18
+
+### Patch Changes
+
+- Updated dependencies [cd916ea]
+- Updated dependencies [9712c69]
+- Updated dependencies [a8eb123]
+- Updated dependencies [07235a8]
+  - @moxxy/sdk@0.56.0
+  - @moxxy/agent-connection-kit@0.5.2
+  - @moxxy/config@0.56.0
+  - @moxxy/core@0.56.0
+  - @moxxy/desktop-ipc-contract@0.18.18
+  - @moxxy/plugin-browser@0.56.0
+  - @moxxy/plugin-computer-control@0.56.0
+  - @moxxy/plugin-provider-local@0.56.0
+  - @moxxy/plugin-provider-openai@0.56.0
+  - @moxxy/plugin-scheduler@0.56.0
+  - @moxxy/plugin-stt-whisper@0.56.0
+  - @moxxy/plugin-tts-gemini@0.56.0
+  - @moxxy/plugin-vault@0.56.0
+  - @moxxy/plugin-webhooks@0.56.0
+  - @moxxy/runner@0.2.88
+  - @moxxy/workspace-registry@0.2.71
+
 ## 0.18.17
 
 ### Patch Changes

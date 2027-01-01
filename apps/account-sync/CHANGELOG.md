@@ -1,5 +1,11 @@
 # @moxxy/account-sync
 
+## 0.0.16
+
+### Patch Changes
+
+- @moxxy/desktop-ipc-contract@0.18.18
+
 ## 0.0.15
 
 ### Patch Changes

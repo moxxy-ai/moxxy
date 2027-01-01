@@ -1,5 +1,27 @@
 # @moxxy/sdk
 
+## 0.56.0
+
+### Minor Changes
+
+- cd916ea: A conversation goes on in the agent's own session whenever that session can still be opened. When it is gone, one sentence in the chat says so and the agent goes on with the whole conversation; when it cannot be opened right now, Moxxy asks whether to try again or to start a new one.
+
+  For plugin authors: an agent connection yields `session_replaced` with a `notice` for the chat (`agentSessionReplacedNotice` reads it from an event), asks under `SESSION_QUESTION_ID`, and finds `unattended` in the request of a turn that a schedule, a webhook or a workflow started.
+
+- 9712c69: Claude Agent, Codex and OpenCode know the whole conversation after a stopped or failed turn, after a switch from another connection and when they carry out an approved plan. A message you stopped before the agent got to it is not lost: the agent learns of it with your next one. `/new` starts them afresh in every client, also in the middle of a turn, and Stop ends a turn at once while an agent is still starting.
+
+  For plugin authors: the `onReset` hook runs before a conversation is cleared, `renderMissedTurns` takes `{ taken, budgetChars }`, and `PLAN_MODE_PLUGIN_ID` and `isPlanHandedOverEvent` find a plan that was handed over.
+
+- a8eb123: Updating an agent goes through the tool that installed it, in the folders that tool really uses, so the copy you work with is the one that changes. That holds for pnpm too, whose newer versions keep commands in another folder. After an update that ended with an error Moxxy looks at the agent and says whether the old version still works, the new one does, or it has to be installed again. A copy installed by hand, or with a tool Moxxy does not know, is left to you, and Moxxy says that this is why and what to do.
+
+  An agent that is on this computer and does not start says so on its card, in Settings, in the first-run question, in `moxxy agents` and in `moxxy doctor`, each with what brings it back: an update, an install, or the step that is yours. OpenCode from bun is updated together with its install script.
+
+  For plugin authors: `AgentCliReport` has `repair`, which says what brings back an agent that does not start.
+
+- 07235a8: On Windows Moxxy starts PowerShell, taskkill, Explorer, winget, ffmpeg, ffplay and the git behind "Files changed" by their whole path, so a file with such a name in a project is never run in their place.
+
+  For plugin authors: `windowsPowerShell`, `windowsTaskkill` and `windowsExplorer` from `@moxxy/sdk/server` give those paths, and `installedProgram` the one of a program the person installed.
+
 ## 0.55.1
 
 ### Patch Changes
