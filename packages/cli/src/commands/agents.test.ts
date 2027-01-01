@@ -38,6 +38,7 @@ function cli(command: 'claude' | 'codex' | 'opencode', relative: string, version
   const file = path.join(home ?? newHome(), ...relative.split('/'));
   return writeFakeCli(file, `if (args[0] === '--version') { console.log(${JSON.stringify(version)}); process.exit(0); }\n${script}`, {
     windowsEntry: desc.windowsShim.entry,
+    standalone: true,
   });
 }
 
@@ -87,6 +88,14 @@ describe('moxxy agents status', () => {
     expect(out).toMatch(/Claude Code\s+2\.1\.300\s+up to date/);
     expect(out).toMatch(/Codex\s+0\.150\.0\s+update required — Moxxy works with 0\.155\.1 or newer · moxxy agents update codex/);
     expect(out).toMatch(/OpenCode\s+—\s+not installed · moxxy agents install opencode/);
+  });
+
+  it('says of an agent that does not start how to bring it back', async () => {
+    writeFakeCli(path.join(newHome(), '.local', 'bin', 'codex'), 'process.exit(1);', { windowsEntry: AGENT_CLIS['codex-agent']!.windowsShim.entry, standalone: true });
+
+    const { out } = await run(['status']);
+
+    expect(out).toMatch(/Codex\s+—\s+does not start · moxxy agents install codex/);
   });
 
   it.skipIf(process.platform === 'win32')('names the file of each one found and where it came from', async () => {

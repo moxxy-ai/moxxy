@@ -1,0 +1,201 @@
+{
+ "platform": "win32",
+ "note": "Folders as measured on a real Windows. The text of the npm, pnpm, yarn and mise shims was written by the libraries those tools use (cmd-shim, @zkochan/cmd-shim). USERPROFILE is C:\\Users\\Kim.",
+ "rows": [
+  {
+   "label": "npm, usual folder",
+   "found": "C:\\Users\\Kim\\AppData\\Roaming\\npm\\ni.cmd",
+   "content": "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\"  \"%dp0%\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Roaming\\npm\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "npm, usual folder",
+   "found": "C:\\Users\\Kim\\AppData\\Roaming\\npm\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Roaming\\npm\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "npm of a second Node",
+   "found": "C:\\node22\\ni.cmd",
+   "content": "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\"  \"%dp0%\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n",
+   "theFileItRuns": "C:\\node22\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "npm of a second Node",
+   "found": "C:\\node22\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\node22\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "copy of a project",
+   "found": "C:\\projekt\\node_modules\\.bin\\ni.cmd",
+   "content": "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\"  \"%dp0%\\..\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n",
+   "theFileItRuns": "C:\\projekt\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "copy of a project",
+   "found": "C:\\projekt\\node_modules\\.bin\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\projekt\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "pnpm 10, usual folder",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\pnpm\\ni.cmd",
+   "content": "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\global\\5\\.pnpm\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\global\\5\\.pnpm\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n)\r\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Local\\pnpm\\global\\5\\.pnpm\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "pnpm 10, usual folder",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\pnpm\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Local\\pnpm\\global\\5\\.pnpm\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "pnpm 10, own folder",
+   "found": "C:\\inne\\pn\\ni.cmd",
+   "content": "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\global\\5\\.pnpm\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\global\\5\\.pnpm\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n)\r\n",
+   "theFileItRuns": "C:\\inne\\pn\\global\\5\\.pnpm\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "pnpm 10, own folder",
+   "found": "C:\\inne\\pn\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/global/5/.pnpm/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\inne\\pn\\global\\5\\.pnpm\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "pnpm 12, own folder",
+   "found": "C:\\inne\\pn12\\bin\\ni.cmd",
+   "content": "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\..\\global\\v11\\e74-18f5ec6a1a75e14c-0\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\..\\global\\v11\\e74-18f5ec6a1a75e14c-0\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n)\r\n",
+   "theFileItRuns": "C:\\inne\\pn12\\global\\v11\\e74-18f5ec6a1a75e14c-0\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "pnpm 12, own folder",
+   "found": "C:\\inne\\pn12\\bin\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/../global/v11/e74-18f5ec6a1a75e14c-0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/../global/v11/e74-18f5ec6a1a75e14c-0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/../global/v11/e74-18f5ec6a1a75e14c-0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/../global/v11/e74-18f5ec6a1a75e14c-0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\inne\\pn12\\global\\v11\\e74-18f5ec6a1a75e14c-0\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "mise (npm backend)",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\mise\\installs\\npm-antfu-ni\\0.21.0\\node_modules\\.bin\\ni.cmd",
+   "content": "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\..\\.mise\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\..\\.mise\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n)\r\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Local\\mise\\installs\\npm-antfu-ni\\0.21.0\\node_modules\\.mise\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "mise (npm backend)",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\mise\\installs\\npm-antfu-ni\\0.21.0\\node_modules\\.bin\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/../.mise/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/../.mise/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/../.mise/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/../.mise/@antfu+ni@0.21.0/node_modules/@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Local\\mise\\installs\\npm-antfu-ni\\0.21.0\\node_modules\\.mise\\@antfu+ni@0.21.0\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "yarn 1, usual folder, the shim inside its global folder",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\Yarn\\Data\\global\\node_modules\\.bin\\ni.cmd",
+   "content": "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\..\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\..\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n)\r\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Local\\Yarn\\Data\\global\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "yarn 1, usual folder, the shim inside its global folder",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\Yarn\\Data\\global\\node_modules\\.bin\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Local\\Yarn\\Data\\global\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "yarn 1, usual folder, the command on PATH",
+   "found": "C:\\Users\\Kim\\AppData\\Roaming\\npm\\bin\\ni.cmd",
+   "content": "@SETLOCAL\r\n@IF EXIST \"%~dp0\\cmd.exe\" (\r\n  \"%~dp0\\cmd.exe\" /C \"%~dp0\\..\\..\\..\\Local\\Yarn\\Data\\global\\node_modules\\.bin\\ni.cmd\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  cmd /C \"%~dp0\\..\\..\\..\\Local\\Yarn\\Data\\global\\node_modules\\.bin\\ni.cmd\" %*\r\n)\r\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Local\\Yarn\\Data\\global\\node_modules\\.bin\\ni.cmd"
+  },
+  {
+   "label": "yarn 1, usual folder, the command on PATH",
+   "found": "C:\\Users\\Kim\\AppData\\Roaming\\npm\\bin\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/cmd$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/cmd$exe\" /C \"$basedir/../../../Local/Yarn/Data/global/node_modules/.bin/ni.cmd\" $args\n  } else {\n    & \"$basedir/cmd$exe\" /C \"$basedir/../../../Local/Yarn/Data/global/node_modules/.bin/ni.cmd\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"cmd$exe\" /C \"$basedir/../../../Local/Yarn/Data/global/node_modules/.bin/ni.cmd\" $args\n  } else {\n    & \"cmd$exe\" /C \"$basedir/../../../Local/Yarn/Data/global/node_modules/.bin/ni.cmd\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\Users\\Kim\\AppData\\Local\\Yarn\\Data\\global\\node_modules\\.bin\\ni.cmd"
+  },
+  {
+   "label": "yarn 1, own folder, the shim inside its global folder",
+   "found": "C:\\inne\\yg\\node_modules\\.bin\\ni.cmd",
+   "content": "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\..\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\..\\@antfu\\ni\\bin\\ni.mjs\" %*\r\n)\r\n",
+   "theFileItRuns": "C:\\inne\\yg\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "yarn 1, own folder, the shim inside its global folder",
+   "found": "C:\\inne\\yg\\node_modules\\.bin\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/node$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"$basedir/node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  } else {\n    & \"node$exe\"  \"$basedir/../@antfu/ni/bin/ni.mjs\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\inne\\yg\\node_modules\\@antfu\\ni\\bin\\ni.mjs"
+  },
+  {
+   "label": "yarn 1, own folder, the command on PATH",
+   "found": "C:\\inne\\yp\\bin\\ni.cmd",
+   "content": "@SETLOCAL\r\n@IF EXIST \"%~dp0\\cmd.exe\" (\r\n  \"%~dp0\\cmd.exe\" /C \"%~dp0\\..\\..\\yg\\node_modules\\.bin\\ni.cmd\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  cmd /C \"%~dp0\\..\\..\\yg\\node_modules\\.bin\\ni.cmd\" %*\r\n)\r\n",
+   "theFileItRuns": "C:\\inne\\yg\\node_modules\\.bin\\ni.cmd"
+  },
+  {
+   "label": "yarn 1, own folder, the command on PATH",
+   "found": "C:\\inne\\yp\\bin\\ni.ps1",
+   "content": "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {\n  # Fix case when both the Windows and Linux builds of Node\n  # are installed in the same directory\n  $exe=\".exe\"\n}\n$ret=0\nif (Test-Path \"$basedir/cmd$exe\") {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"$basedir/cmd$exe\" /C \"$basedir/../../yg/node_modules/.bin/ni.cmd\" $args\n  } else {\n    & \"$basedir/cmd$exe\" /C \"$basedir/../../yg/node_modules/.bin/ni.cmd\" $args\n  }\n  $ret=$LASTEXITCODE\n} else {\n  # Support pipeline input\n  if ($MyInvocation.ExpectingInput) {\n    $input | & \"cmd$exe\" /C \"$basedir/../../yg/node_modules/.bin/ni.cmd\" $args\n  } else {\n    & \"cmd$exe\" /C \"$basedir/../../yg/node_modules/.bin/ni.cmd\" $args\n  }\n  $ret=$LASTEXITCODE\n}\nexit $ret\n",
+   "theFileItRuns": "C:\\inne\\yg\\node_modules\\.bin\\ni.cmd"
+  },
+  {
+   "label": "Volta, usual folder",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\Volta\\bin\\ni.cmd",
+   "content": "@echo off\r\nvolta run %~n0 %*\r\n",
+   "theFileItRuns": "decided by Volta",
+   "alsoInTheFolder": [
+    "ni"
+   ],
+   "packageFolder": "C:\\Users\\Kim\\AppData\\Local\\Volta\\tools\\image\\packages\\@antfu\\ni"
+  },
+  {
+   "label": "Volta, own folder",
+   "found": "C:\\inne\\volta\\bin\\ni.cmd",
+   "content": "@echo off\r\nvolta run %~n0 %*\r\n",
+   "theFileItRuns": "decided by Volta",
+   "alsoInTheFolder": [
+    "ni"
+   ],
+   "packageFolder": "C:\\inne\\volta\\tools\\image\\packages\\@antfu\\ni"
+  },
+  {
+   "label": "bun, usual folder",
+   "found": "C:\\Users\\Kim\\.bun\\bin\\ni.exe",
+   "content": "(small native program; the file ni.bunx beside it names the script)",
+   "theFileItRuns": "C:\\Users\\Kim\\.bun\\install\\global\\node_modules\\@antfu\\ni\\bin\\ni.mjs",
+   "alsoInTheFolder": [
+    "ni.bunx"
+   ],
+   "alsoOnDisk": [
+    "C:\\Users\\Kim\\.bun\\install\\global\\package.json",
+    "C:\\Users\\Kim\\.bun\\install\\global\\bun.lock"
+   ]
+  },
+  {
+   "label": "bun, own folder",
+   "found": "C:\\inne\\bun\\bin\\ni.exe",
+   "content": "(small native program; the file ni.bunx beside it names the script)",
+   "theFileItRuns": "C:\\inne\\bun\\install\\global\\node_modules\\@antfu\\ni\\bin\\ni.mjs",
+   "alsoInTheFolder": [
+    "ni.bunx"
+   ],
+   "alsoOnDisk": [
+    "C:\\inne\\bun\\install\\global\\package.json",
+    "C:\\inne\\bun\\install\\global\\bun.lock"
+   ]
+  },
+  {
+   "label": "Vite+, usual folder",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\vite-plus\\bin\\ni.exe",
+   "content": "(small native program; the file ni.shim beside it)",
+   "theFileItRuns": "decided by Vite+",
+   "alsoInTheFolder": [
+    "ni.shim",
+    "vp.exe"
+   ],
+   "packageFolder": "C:\\Users\\Kim\\AppData\\Local\\vite-plus\\data\\packages\\@antfu\\ni\\4856b23b-c1b7-46b7-a976-d1b4cd7dfa55"
+  },
+  {
+   "label": "winget",
+   "found": "C:\\Users\\Kim\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe",
+   "content": "(symbolic link)",
+   "linksTo": "C:\\Users\\Kim\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\\claude.exe"
+  }
+ ]
+}

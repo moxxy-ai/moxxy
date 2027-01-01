@@ -5,7 +5,7 @@ export interface AgentCliNotice {
   /** The CLI's command, which names it to `moxxy agents`. */
   readonly command: string;
   /**
-   * `required`: the connection cannot work until it is installed or updated.
+   * `required`: the connection cannot work until it is installed or updated, or starts again.
    * `issue`: the installed version has a known problem with Moxxy, and no fixed one is out yet.
    */
   readonly severity: 'required' | 'available' | 'issue';
@@ -23,7 +23,7 @@ export interface AgentConnectionLike {
 
 /**
  * What to tell the person about an agent connection's CLI — missing, too old,
- * or behind the vendor's latest — so every surface says the same. Null when
+ * not starting, or behind the vendor's latest — so every surface says the same. Null when
  * there is nothing to say.
  */
 export function agentCliNotice(connection: AgentConnectionLike): AgentCliNotice | null {
@@ -53,6 +53,17 @@ export function agentCliNotice(connection: AgentConnectionLike): AgentCliNotice 
     case 'current': {
       const text = agentCliKnownIssue(report, agent);
       return text ? { ...base, severity: 'issue', action: null, text } : null;
+    }
+    case 'unknown': {
+      // One that starts and does not say its version may well work.
+      if (!report.repair) return null;
+      const broken = { ...base, severity: 'required' as const };
+      const says = `${agent}${where} does not start`;
+      const byHand = agentCliRepairHint(report, agent);
+      if (byHand) return { ...broken, action: null, text: `${says} — ${byHand}` };
+      return report.repair === 'install'
+        ? { ...broken, action: 'install', text: `${says} — install it again` }
+        : { ...broken, action: 'update', text: `${says} — update it to put it right` };
     }
     default:
       return null;
@@ -108,6 +119,14 @@ export function agentCliUpdateHint(report: AgentCliReport, agent?: string): stri
   const app = agentCliApp(report);
   if (app) return report.manualUpdate ?? `it is part of ${app}, which updates it`;
   return agentCliHeldBack(report, agent) ?? report.manualUpdate ?? null;
+}
+
+/** What the person does about an agent that does not start; null when Moxxy brings it back, or it does start. */
+export function agentCliRepairHint(report: AgentCliReport, agent?: string): string | null {
+  if (report.repair === 'by-hand') return report.manualUpdate ?? null;
+  if (report.repair !== 'update') return null;
+  const heldBack = agentCliHeldBack(report, agent);
+  return heldBack ? `${heldBack}. A fixed version is on the way` : agentCliUpdateHint(report, agent);
 }
 
 /** {@link agentCliNotice} for the conversation's active connection. */

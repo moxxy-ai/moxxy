@@ -33,10 +33,10 @@ export interface TerminalTheme {
 
 /** Which token each colour comes from, and what stands in before the stylesheet loads. */
 const SOURCES: Readonly<Record<keyof TerminalTheme, readonly [token: string, fallback: string]>> = {
-  background: ['--color-card-bg', '#212121'],
+  background: ['--color-card-bg', '#202020'],
   foreground: ['--color-text', '#f5f5f5'],
   cursor: ['--color-primary', '#ff4a1e'],
-  cursorAccent: ['--color-card-bg', '#212121'],
+  cursorAccent: ['--color-card-bg', '#202020'],
   selectionBackground: ['--color-primary-soft', '#3a1a10'],
   // "Black" is mostly a background a program sets, so it is a tint of the panel.
   black: ['--color-bubble-inset', '#2e2e2e'],

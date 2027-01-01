@@ -90,6 +90,8 @@ export const claudeCodePlugin = definePlugin({
   hooks: {
     // The conversation's Claude ends with it; Claude's own session stays on disk to resume.
     onShutdown: (ctx) => claudeSessions().close(String(ctx.sessionId)),
+    // A cleared conversation goes on with a Claude that knows nothing of the old one.
+    onReset: (ctx) => claudeSessions().close(String(ctx.sessionId)),
     onIdleCheck: (ctx) => claudeSessions().inUse(String(ctx.sessionId)),
   },
 });

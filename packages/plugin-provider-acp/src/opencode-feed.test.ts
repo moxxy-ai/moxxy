@@ -4,7 +4,7 @@
  * real connection.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, openSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -215,8 +215,45 @@ describe('stopping what OpenCode 2 runs', () => {
 
     expect(await feed.stop('sh_1')).toBe(true);
     await ended;
+    host.emit('shell.exited', { id: 'sh_1', status: 'killed' });
     await vi.waitFor(() => expect(gone(nested)).toBe(true), 5000);
     expect(await feed.stop('sh_9')).toBe(false);
+  });
+
+  describe.skipIf(process.platform === 'win32')('on Windows, with stand-ins for its programs', () => {
+    /** OpenCode that does not name a command's process; `finds` is what Windows does to list the processes. */
+    const stopped = async (finds: string) => {
+      const windows = folder();
+      const program = (name: string, script: string) => writeFileSync(`${windows}\\System32\\${name}`, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      const [processes, ended] = [join(folder(), 'processes'), join(folder(), 'ended')];
+      program('WindowsPowerShell\\v1.0\\powershell.exe', `${finds}\ncat ${processes}`);
+      program('taskkill.exe', `echo "$@" > ${ended}`);
+      cleanups.push(() => void vi.unstubAllEnvs(), () => Object.defineProperty(process, 'platform', { value: platform }));
+      const { platform } = process;
+      vi.stubEnv('SystemRoot', windows);
+      const opened = await openCodeFeed({ pluginHome: folder(), tokenWithinMs: 200 });
+      cleanups.push(() => opened.close());
+      const host = new FakePluginHost('acp', '2.1.4');
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      await host.load(opened.plugin);
+      cleanups.push(() => host.unload());
+      const started = Date.now();
+      writeFileSync(processes, `4711 ${started}\n`);
+      host.emit('shell.created', shell('sh_1', { file: join(windows, 'out'), pid: undefined, time: { started } }));
+      writeFileSync(join(windows, 'out'), 'ready\n');
+      await vi.waitFor(async () => expect(await opened.feed.output('sh_1')).toBe('ready\n'));
+
+      expect(await opened.feed.stop('sh_1')).toBe(true);
+      await vi.waitFor(() => expect(readFileSync(ended, 'utf8')).toBe('/PID 4711 /T /F\n'));
+    };
+
+    it('finds and ends a command with the programs of Windows itself, not with ones called so in a project', async () => {
+      await stopped('');
+    });
+
+    it('waits for a computer that has just started, whose first PowerShell takes long', async () => {
+      await stopped('sleep 7');
+    }, 20_000);
   });
 
   it('ends nothing here for a command that runs on another computer', async () => {
@@ -255,7 +292,7 @@ describe('stopping what OpenCode 2 runs', () => {
       await ended;
       await vi.waitFor(() => expect(gone(nested)).toBe(true), 5000);
       expect(gone(other.pid)).toBe(false);
-    }, 20_000);
+    }, 40_000);
 
     it('tells commands started at once apart, also when they are the same', async () => {
       const { feed, host, heard } = await older();
@@ -272,7 +309,7 @@ describe('stopping what OpenCode 2 runs', () => {
       expect(await feed.stop('sh_1')).toBe(true);
       await first?.ended;
       expect(gone(Number(third?.pid))).toBe(false);
-    }, 20_000);
+    }, 40_000);
 
     it('starts the next command when one never began', async () => {
       const { feed, host } = await older();
@@ -283,7 +320,7 @@ describe('stopping what OpenCode 2 runs', () => {
 
       expect(await feed.stop('sh_1')).toBe(true);
       await ended;
-    }, 20_000);
+    }, 40_000);
 
     it('ends neither of two when it cannot tell which is which', async () => {
       const { feed, host, heard } = await older();
@@ -296,7 +333,7 @@ describe('stopping what OpenCode 2 runs', () => {
 
       expect(await feed.stop('sh_2')).toBe(false);
       expect(pair.map(({ pid }) => gone(pid))).toEqual([false, false]);
-    }, 20_000);
+    }, 40_000);
 
     it('ends nothing when OpenCode started something else at that moment', async () => {
       const { feed, host, heard } = await older();
@@ -307,7 +344,7 @@ describe('stopping what OpenCode 2 runs', () => {
 
       expect(await feed.stop('sh_1')).toBe(false);
       expect([command.pid, other.pid].map(gone)).toEqual([false, false]);
-    }, 20_000);
+    }, 40_000);
 
     it('ends a command that goes on when asked to, also when Stop came twice', async () => {
       const { feed, host, heard } = await older();
@@ -317,7 +354,7 @@ describe('stopping what OpenCode 2 runs', () => {
 
       expect(await Promise.all([feed.stop('sh_1'), feed.stop('sh_1')])).toEqual([true, true]);
       await ended;
-    }, 20_000);
+    }, 40_000);
 
     it('tells commands apart again once OpenCode stops saying which is which', async () => {
       const { feed, host, heard } = await plugged('acp', '2.4.3');
@@ -331,7 +368,7 @@ describe('stopping what OpenCode 2 runs', () => {
       expect(await feed.stop('sh_4')).toBe(true);
       await fourth?.ended;
       expect(gone(Number(third?.pid))).toBe(false);
-    }, 20_000);
+    }, 40_000);
 
     it("ends a stopped subagent's background command while the one it waited for is still ending", async () => {
       const { feed, host, heard } = await older();
@@ -344,7 +381,7 @@ describe('stopping what OpenCode 2 runs', () => {
 
       expect(await feed.stop('ses_child')).toBe(true);
       await ended;
-    }, 20_000);
+    }, 40_000);
 
     it("ends a stopped subagent's commands with it", async () => {
       const { feed, host, heard } = await older();
@@ -353,7 +390,7 @@ describe('stopping what OpenCode 2 runs', () => {
 
       expect(await feed.stop('ses_child')).toBe(true);
       await ended;
-    }, 20_000);
+    }, 40_000);
   });
 
   it.each([

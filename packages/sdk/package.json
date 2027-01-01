@@ -1,6 +1,6 @@
 {
   "name": "@moxxy/sdk",
-  "version": "0.55.1",
+  "version": "0.56.0",
   "description": "Typed public surface for the moxxy framework: event types, define* factories, lifecycle hook signatures.",
   "keywords": [
     "moxxy",
@@ -88,6 +88,14 @@
         "import": "./dist/node/agent-no-reply.js"
       },
       "import": "./dist/agent-no-reply.js"
+    },
+    "./agent-session-replaced": {
+      "types": "./dist/agent-session-replaced.d.ts",
+      "module": "./dist/agent-session-replaced.js",
+      "node": {
+        "import": "./dist/node/agent-session-replaced.js"
+      },
+      "import": "./dist/agent-session-replaced.js"
     },
     "./starting-model": {
       "types": "./dist/starting-model.d.ts",

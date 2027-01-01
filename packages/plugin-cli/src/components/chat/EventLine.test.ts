@@ -114,6 +114,26 @@ describe("EventLine for an agent's account limit", () => {
   });
 });
 
+describe('EventLine for an agent that goes on in a new session', () => {
+  it('says why, in the sentence the agent connection gave', () => {
+    const notice = 'Codex goes on in a new session because its earlier one no longer exists, and it was given the conversation so far.';
+    const replaced = {
+      id: asEventId('e5'),
+      seq: 41,
+      ts: 1,
+      type: 'plugin_event',
+      sessionId: asSessionId('s1'),
+      turnId: asTurnId('t5'),
+      source: 'system',
+      pluginId: '@moxxy/agent-connection' as never,
+      subtype: 'session_replaced',
+      payload: { provider: 'codex-agent', notice },
+    } satisfies MoxxyEvent;
+
+    expect(JSON.stringify(EventLine({ event: replaced }))).toContain(notice);
+  });
+});
+
 describe('EventLine for a turn the agent took up by itself and finished without replying', () => {
   it('says the agent finished without replying', () => {
     const noReply = {

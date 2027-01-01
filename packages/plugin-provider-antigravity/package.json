@@ -1,6 +1,6 @@
 {
   "name": "@moxxy/plugin-provider-antigravity",
-  "version": "0.55.1",
+  "version": "0.56.0",
   "description": "Google Antigravity agent for Moxxy over the official agy ACP server.",
   "keywords": [
     "moxxy",
@@ -49,6 +49,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@moxxy/testing": "workspace:*",
     "@moxxy/tsconfig": "workspace:*",
     "@moxxy/vitest-preset": "workspace:*",
     "@types/node": "catalog:",

@@ -109,6 +109,12 @@ describe('DiscordTurnRenderer', () => {
     expect(r.snapshot()).not.toContain('```');
   });
 
+  it('says why the agent goes on in a new session, as the desktop does', () => {
+    const r = new DiscordTurnRenderer();
+    r.accept(ev({ type: 'plugin_event', pluginId: '@moxxy/agent-connection', subtype: 'session_replaced', payload: { provider: 'codex-agent', notice: 'Codex goes on in a new session.' } }));
+    expect(r.snapshot()).toContain('> Codex goes on in a new session.');
+  });
+
   it('notes a spawned agent', () => {
     const r = new DiscordTurnRenderer();
     r.accept(ev({ type: 'plugin_event', pluginId: '@moxxy/subagents', subtype: 'subagent_started', payload: { label: 'researcher' } }));

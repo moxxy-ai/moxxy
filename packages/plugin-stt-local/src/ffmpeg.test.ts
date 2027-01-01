@@ -1,7 +1,12 @@
 import { Buffer } from 'node:buffer';
 import { EventEmitter } from 'node:events';
 import type { spawn } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { removeDirSync } from '@moxxy/vitest-preset/fs';
+import { posixShell } from '@moxxy/vitest-preset/platform';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { __resetFfmpegProbeForTest, decodeViaFfmpeg, missingFfmpegError } from './ffmpeg.js';
 
@@ -129,6 +134,22 @@ describe('decodeViaFfmpeg', () => {
     await expect(decodeViaFfmpeg(new Uint8Array([9]), fake.spawnImpl)).rejects.toThrow(
       /produced no audio/,
     );
+  });
+
+  it.skipIf(!posixShell)('uses the ffmpeg the person installed on Windows, by its whole path', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'moxxy-ffmpeg-'));
+    const { platform } = process;
+    try {
+      writeFileSync(path.join(dir, 'ffmpeg.exe'), "#!/bin/sh\n/bin/cat > /dev/null\nprintf '\\0\\0\\200\\077'\n", { mode: 0o755 });
+      vi.stubEnv('PATH', dir);
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+
+      expect(Array.from(await decodeViaFfmpeg(new Uint8Array([1])))).toEqual([1]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.unstubAllEnvs();
+      removeDirSync(dir);
+    }
   });
 });
 

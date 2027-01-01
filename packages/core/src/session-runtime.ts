@@ -99,6 +99,10 @@ export interface SessionRuntime {
   readonly runningTurns?: Set<TurnId>;
   /** Settles once auto-approve says how the active agent runs, which may still be being read as a message comes. */
   autoApproveSettled?: (signal: AbortSignal) => Promise<void>;
+  /** Set while the conversation is being cleared: a message that comes meanwhile waits, and opens the new one. */
+  clearing?: Promise<void>;
+  /** How many times clearing the conversation was asked for: what began before the last of them belongs to the old one. */
+  readonly clearings?: number;
   /** Reads the skill folders again; a turn does so first, so a skill saved while the chat was open counts. */
   refreshSkills?: () => Promise<void>;
   startTurn(): { turnId: TurnId };

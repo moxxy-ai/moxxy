@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { windowsExplorer } from '@moxxy/sdk/server';
 
 /**
  * Open a URL in the user's default browser. Platform-specific:
@@ -70,7 +71,7 @@ export function browserOpenCommand(
   }
   if (platform === 'darwin') return { cmd: 'open', args: [url] };
   if (platform === 'win32') {
-    return { cmd: 'explorer.exe', args: [url] };
+    return { cmd: windowsExplorer(), args: [url] };
   }
   // Linux + everything else assumes a Freedesktop-compliant `xdg-open`.
   return { cmd: 'xdg-open', args: [url] };

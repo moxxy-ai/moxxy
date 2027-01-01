@@ -146,6 +146,8 @@ export type ClaudeMessage =
       readonly usage?: ClaudeUsage;
       readonly modelUsage?: Readonly<Record<string, ClaudeModelUsage>>;
       readonly errors?: ReadonlyArray<string>;
+      /** Why Claude ended before it took a message, when it knows. */
+      readonly startup_failure_reason?: string;
     };
 
 export type ClaudePermissionResult =
@@ -293,8 +295,6 @@ export interface ClaudeResolvedSettings {
 
 export interface ClaudeAgentSdk {
   query(params: { prompt: string | AsyncIterable<ClaudeUserMessage>; options: ClaudeQueryOptions }): ClaudeQuery;
-  /** One of Claude's saved sessions, searched across every project; `undefined` when it no longer exists. */
-  getSessionInfo?(sessionId: string): Promise<{ readonly sessionId: string } | undefined>;
   /** The person's Claude settings for a folder, merged the way Claude merges them. */
   resolveSettings?(opts?: { readonly cwd?: string }): Promise<ClaudeResolvedSettings>;
   /** Drops an escalating `defaultMode` a repository's settings set, as Claude does before honoring it. */

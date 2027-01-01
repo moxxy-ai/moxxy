@@ -54,6 +54,8 @@ export const acpAgentPlugin = definePlugin({
   hooks: {
     // The conversation's agent ends with it; its session stays saved by the agent, to load.
     onShutdown: (ctx) => acpSessions().close(String(ctx.sessionId)),
+    // A cleared conversation goes on with an agent that knows nothing of the old one.
+    onReset: (ctx) => acpSessions().close(String(ctx.sessionId)),
     onIdleCheck: (ctx) => acpSessions().inUse(String(ctx.sessionId)),
   },
 });
@@ -80,6 +82,7 @@ export { OPENCODE_PROVIDER_ID, OPENCODE_SERVICE_NAME, OPENCODE_EXECUTABLE_ENV, O
 export { OPENCODE_AGENT, type AcpAgentSpec } from './agents.js';
 export { AcpAgentProvider, acpModel, acpSessions, createAcpAgentClient, type AcpAgentProviderConfig } from './agent-provider.js';
 export type { AcpConnection, StartAcpAgent } from './start-agent.js';
+export type { CommandAccess, LeftCommand } from './left-commands.js';
 export { opencodeTarget, spawnOpenCodeAcp } from './executable.js';
 export {
   __setOpenCodeCommandRunner,

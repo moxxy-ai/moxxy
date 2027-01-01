@@ -41,9 +41,12 @@ const WHOLE = new Set([
   'session.text.ended',
 ]);
 const FORCE_AFTER_MS = 3000;
-const LOOK_FOR_MS = 6000;
+/** On a Windows that has just started and is busy, the first PowerShell needs more than six seconds for the list of processes. */
+const LOOK_FOR_MS = 14000;
 const BEGIN_WITHIN_MS = 500;
 const WINDOWS = process.platform === 'win32';
+/** Programs of Windows by their whole path: for a bare name Windows takes a file called so in the folder of the project first. */
+const SYSTEM32 = (process.env.SystemRoot || 'C:\\Windows') + '\\System32\\';
 /** Windows tells a start by a clock that ticks every 16 ms, and the clock of Node can be as much behind it. */
 const TICK_MS = WINDOWS ? 16 : 0;
 /** A process started when the system says, or up to this much later: "ps" says the second, on Linux at times the one before. */
@@ -54,7 +57,7 @@ const ownProcesses = () =>
   new Promise((resolve) => {
     // [wmisearcher] is part of PowerShell itself: for a module's cmdlet it first looks through every module on the disk, which can take longer than LOOK_FOR_MS.
     const [file, args] = WINDOWS
-      ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', '([wmisearcher]"SELECT ProcessId, CreationDate FROM Win32_Process WHERE ProcessId<>$PID AND ParentProcessId=' + process.pid + '").Get() | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset][Management.ManagementDateTimeConverter]::ToDateTime($_.CreationDate)).ToUnixTimeMilliseconds())" }']]
+      ? [SYSTEM32 + 'WindowsPowerShell\\v1.0\\powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '([wmisearcher]"SELECT ProcessId, CreationDate FROM Win32_Process WHERE ProcessId<>$PID AND ParentProcessId=' + process.pid + '").Get() | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset][Management.ManagementDateTimeConverter]::ToDateTime($_.CreationDate)).ToUnixTimeMilliseconds())" }']]
       : ['ps', ['-axo', 'pid=,ppid=,pgid=,lstart=']];
     execFile(file, args, { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, timeout: LOOK_FOR_MS, maxBuffer: Infinity, windowsHide: true }, (error, printed) => {
       if (error) return resolve([]);
@@ -153,7 +156,7 @@ export default {
     // OpenCode starts a command at the head of a process group of its own.
     const end = (pid, signal) => {
       if (process.platform === 'win32') {
-        spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => undefined);
+        spawn(SYSTEM32 + 'taskkill.exe', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => undefined);
         return true;
       }
       try {

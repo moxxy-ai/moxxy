@@ -34,7 +34,7 @@ export function ReadAloudSection({ voice }: { readonly voice: VoiceSettingsState
         testId="voice-model-supertonic"
         tile={null}
         title="Supertonic 3"
-        subtitle="Reads replies aloud on this computer, in Polish and English."
+        subtitle="Runs on this computer and speaks Polish and English."
         badges={localInUse ? <Badge>In use</Badge> : undefined}
         trailing={!localInUse && (
           <Button

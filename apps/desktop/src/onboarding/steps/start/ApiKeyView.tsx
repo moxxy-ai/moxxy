@@ -22,7 +22,7 @@ export function ApiKeyView({ connect, onBack }: { readonly connect: ApiKeyConnec
   return (
     <StepCard
       title="Connect with an API key"
-      sub="Paste the key from your account page. Moxxy keeps it encrypted on this computer."
+      sub="Your key comes from the service you pick below and is kept on this computer, encrypted."
     >
       <Fields>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

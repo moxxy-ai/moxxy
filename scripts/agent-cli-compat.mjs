@@ -6,7 +6,11 @@
  * opens with, Codex's protocol kinds are compared with the fixture the
  * connection was written against, and what Moxxy hears of OpenCode's background
  * work through must answer: OpenCode 1's HTTP API, behind Moxxy's password and
- * with background subagents on, and Moxxy's plugin inside OpenCode 2.
+ * with background subagents on, and Moxxy's plugin inside OpenCode 2. Asked for
+ * a session that does not exist, Claude Code, Codex and OpenCode must say so in
+ * words their connection reads as gone (Antigravity says it only when signed in, see
+ * agent-live-check.mjs); else Moxxy would ask the person instead of going on in
+ * a new session.
  * No model is called.
  *
  *   pnpm build
@@ -36,6 +40,10 @@ const { agentArguments } = await import(dist('plugin-provider-antigravity', 'con
 const { OPENCODE_FREE_MODELS } = await import(dist('plugin-provider-acp', 'constants.js'));
 const { opencodeAcpLaunch, opencodeServesApiBesideAcp } = await import(dist('plugin-provider-acp', 'executable.js'));
 const { openCodeFeed } = await import(dist('plugin-provider-acp', 'opencode-feed.js'));
+const { lookUpOpenCodeSession } = await import(dist('plugin-provider-acp', 'opencode-api.js'));
+const { openCodeSavedSession } = await import(dist('plugin-provider-acp', 'opencode-saved-session.js'));
+const { codexSavedSession } = await import(dist('plugin-provider-codex-agent', 'codex-saved-session.js'));
+const { sessionNotOpened } = await import(dist('plugin-provider-claude-code', 'agent-session.js'));
 
 const AGENTS = { claude: CLAUDE_CLI, codex: CODEX_CLI, opencode: OPENCODE_CLI, agy: ANTIGRAVITY_CLI };
 const root = mkdtempSync(path.join(tmpdir(), 'moxxy-agent-compat-'));
@@ -46,6 +54,19 @@ const record = (agent, check, status, detail) => {
   console.log(`[${status.toUpperCase()}] ${agent} · ${check}${detail ? ` — ${detail}` : ''}`);
 };
 const message = (error) => (error instanceof Error ? error.message : String(error));
+
+/** Asks the agent for a session that does not exist; `verdictOf` is how its connection reads the answer. */
+async function checkMissingSession(agent, ask, verdictOf) {
+  try {
+    const opened = await ask().then(() => true, (error) => { if (!error.answer) throw error; return error.answer; });
+    if (opened === true) throw new Error('opened a session that does not exist');
+    const verdict = await verdictOf(opened);
+    if (verdict !== 'missing') throw new Error(`Moxxy reads its answer as "${verdict}" and would ask the person: ${JSON.stringify(opened).slice(0, 300)}`);
+    record(agent, 'missing session', 'pass', 'says that it does not exist, as Moxxy reads it');
+  } catch (error) {
+    record(agent, 'missing session', 'fail', message(error));
+  }
+}
 
 /** The CLI to check: the one on PATH, or a fresh install of the newest or the minimum version. */
 async function cliFor(agent, install) {
@@ -100,6 +121,18 @@ async function checkClaude(target, env, home) {
   } finally {
     query.close?.();
   }
+
+  const gone = sdk.query({ prompt: noPrompt(), options: { pathToClaudeCodeExecutable: executable, cwd: home, env: { ...process.env, ...env }, settingSources: [], resume: '00000000-0000-4000-8000-000000000001' } });
+  const late = setTimeout(() => gone.close?.(), 60_000);
+  await checkMissingSession('claude', async () => {
+    for await (const said of gone) {
+      const words = sessionNotOpened(said);
+      if (words !== undefined) throw Object.assign(new Error(words), { answer: words });
+    }
+    throw new Error('did not say within 60s that it has no such session');
+  }, () => 'missing');
+  clearTimeout(late);
+  gone.close?.();
 }
 
 function findFile(dir, name) {
@@ -142,6 +175,8 @@ async function checkCodex(target, env, version) {
     const account = await rpc.request('account/read', {});
     if (!account || !('account' in account)) throw new Error('account/read answered without an account field');
     record('codex', 'app-server handshake', 'pass', 'initialize and account/read answered as Moxxy reads them');
+    const threadId = '019a0000-0000-7000-8000-000000000001';
+    await checkMissingSession('codex', () => rpc.request('thread/resume', { threadId }), (answer) => codexSavedSession(answer, threadId));
   } catch (error) {
     record('codex', 'app-server handshake', 'fail', message(error));
   } finally {
@@ -211,6 +246,9 @@ async function checkOpenCode(target, env, home, version) {
     if (launch.api) await checkOpenCodeApi(launch.api, home);
     else if (await until(() => plugged.feed.connected, 20_000)) record('opencode', "Moxxy's plugin", 'pass', 'loaded, and reports to Moxxy');
     else record('opencode', "Moxxy's plugin", 'fail', 'did not report within 20s: Moxxy would show no background work');
+    const sessionId = 'ses_0000000000000000000000000X';
+    await checkMissingSession('opencode', () => rpc.request('session/load', { sessionId, cwd: home, mcpServers: [] }), (answer) =>
+      openCodeSavedSession(answer, sessionId, launch.api && (() => lookUpOpenCodeSession(launch.api, home, sessionId))));
   } catch (error) {
     record('opencode', 'ACP handshake', 'fail', message(error));
   } finally {

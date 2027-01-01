@@ -11,7 +11,7 @@ import {
   type AgentCliDescriptor,
   defaultCacheFile,
 } from '@moxxy/agent-connection-kit';
-import { agentCliFile, agentCliKnownIssue, agentCliUpdateHint } from '@moxxy/chat-model';
+import { agentCliFile, agentCliKnownIssue, agentCliRepairHint, agentCliUpdateHint } from '@moxxy/chat-model';
 import type { AgentCliReport } from '@moxxy/sdk';
 import type { ParsedArgv } from '../argv.js';
 import { hasBoolFlag, helpRequested } from '../argv-helpers.js';
@@ -117,9 +117,15 @@ function agentNames(agents: Readonly<Record<string, AgentCliDescriptor>>): strin
   return Object.values(agents).map((desc) => desc.command);
 }
 
+/** What brings back an agent that does not start, as the person does it; null for one that starts. */
+export function repairOf(report: AgentCliReport): string | null {
+  return report.repair ? agentCliRepairHint(report) ?? `moxxy agents ${report.repair} ${report.command}` : null;
+}
+
 function describe(desc: AgentCliDescriptor, report: AgentCliReport): string {
   const fix = agentCliUpdateHint(report) ?? `moxxy agents update ${desc.command}`;
   const issue = agentCliKnownIssue(report);
+  const repair = repairOf(report);
   switch (report.state) {
     case 'missing':
       return `not installed · moxxy agents install ${desc.command}`;
@@ -128,7 +134,7 @@ function describe(desc: AgentCliDescriptor, report: AgentCliReport): string {
     case 'update-available':
       return `${report.latest ?? 'a newer version'} is out · ${fix}`;
     case 'unknown':
-      return colors.yellow('installed, but its version could not be read');
+      return colors.yellow(repair ? `does not start · ${repair}` : 'installed, but its version could not be read');
     case 'current':
       return issue ? colors.yellow(issue) : colors.green('up to date');
   }

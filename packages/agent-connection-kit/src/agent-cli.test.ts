@@ -4,7 +4,7 @@
  * CLIs here are real executables in a temporary home; only the npm registry
  * is stood in for.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -17,10 +17,8 @@ import {
   CLAUDE_CLI,
   CODEX_CLI,
   OPENCODE_CLI,
-  agentCliOrigin,
   agentCliTargetAt,
   agentCliToolTarget,
-  agentCliUpdatePlan,
   agentVersionSource,
   checkAgentCli,
   findAgentCli,
@@ -33,6 +31,7 @@ import {
   type AgentCliDescriptor,
 } from './agent-cli.js';
 import { BLOCKED_AGENT_VERSIONS_URL } from './agent-versions-blocked.js';
+import { agentCliOrigin, agentCliUpdatePlan } from './cli-owner.js';
 
 let home: string | undefined;
 afterEach(() => {
@@ -47,14 +46,21 @@ function newHome(): string {
 
 /**
  * `desc`'s CLI at `relative` under the home: it prints `version` for
- * `--version` and runs `script` (Node, `args` in scope) otherwise. On Windows
- * it is an npm install's `.cmd` shim with the script where `desc` says it is.
+ * `--version` and runs `script` (Node, `args` in scope) otherwise. Only the
+ * folder it lies in says who installed it, on Windows too, where it is a
+ * `.cmd` with the script where `desc` says it is.
  */
 function cli(desc: AgentCliDescriptor, relative: string, version: string, script = ''): string {
   const file = path.join(home ?? newHome(), ...relative.split('/'));
   return writeFakeCli(file, `if (args[0] === '--version') { console.log(${JSON.stringify(version)}); process.exit(0); }\n${script}`, {
     windowsEntry: desc.windowsShim.entry,
+    standalone: true,
   });
+}
+
+/** The same with something it needs missing: it ends with an error, whatever it is asked. */
+function broken(desc: AgentCliDescriptor, relative: string): string {
+  return writeFakeCli(path.join(home ?? newHome(), ...relative.split('/')), 'process.exit(1);', { windowsEntry: desc.windowsShim.entry, standalone: true });
 }
 
 const noRegistry = async (): Promise<string | null> => null;
@@ -123,7 +129,7 @@ describe('finding a CLI', () => {
     it("takes the agent's own variable, so a check, a conversation and an update use that file", async () => {
       const updated = path.join(newHome(), 'updated');
       cli(CODEX_CLI, '.local/bin/codex', 'codex-cli 0.163.0');
-      const chosen = cli(CODEX_CLI, 'elsewhere/codex', 'codex-cli 0.150.0', `if (args[0] === 'update') { console.log('Updated'); require('fs').writeFileSync(${JSON.stringify(updated)}, ''); }`);
+      const chosen = cli(CODEX_CLI, 'AppData/Local/Programs/OpenAI/Codex/bin/codex', 'codex-cli 0.150.0', `if (args[0] === 'update') { console.log('Updated'); require('fs').writeFileSync(${JSON.stringify(updated)}, ''); }`);
       process.env.CODEX_EXECUTABLE = chosen;
 
       expect(findAgentCli(CODEX_CLI, { home, pathEnv: '' })).toBe(chosen);
@@ -236,6 +242,53 @@ describe('running a CLI found on Windows', () => {
     });
   });
 
+  describe('Claude Code, whose package holds a program and no script', () => {
+    const claude = (file: string, shims: Readonly<Record<string, string>>, exe: string, arch = 'x64', links: Readonly<Record<string, string>> = {}) =>
+      agentCliTargetAt(CLAUDE_CLI, file, { ...win, arch, read: (name) => shims[name] ?? '', realpath: (name) => links[name] ?? name, exists: (name) => name === exe });
+
+    it.each(['x64', 'arm64'])('is started by the program npm put inside it for %s', (arch) => {
+      const exe = `${npm}\\node_modules\\@anthropic-ai\\claude-code\\node_modules\\@anthropic-ai\\claude-code-win32-${arch}\\claude.exe`;
+      const shims = { [`${npm}\\claude.cmd`]: '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*' };
+
+      expect(claude(`${npm}\\claude.cmd`, shims, exe, arch)).toEqual({ kind: 'direct', command: exe });
+    });
+
+    it('is started by the one its install script put in place, where that is all there is', () => {
+      const exe = `${npm}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
+
+      expect(claude(`${npm}\\claude.cmd`, {}, exe)).toEqual({ kind: 'direct', command: exe });
+    });
+
+    it('is found behind both start scripts of yarn', () => {
+      const yarn = 'C:\\Users\\ada\\AppData\\Local\\Yarn';
+      const modules = `${yarn}\\Data\\global\\node_modules`;
+      const shims = {
+        [`${yarn}\\bin\\claude.cmd`]: '@"%~dp0\\..\\Data\\global\\node_modules\\.bin\\claude.cmd"   %*',
+        [`${modules}\\.bin\\claude.cmd`]: '@"%~dp0\\..\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*',
+      };
+      const exe = `${modules}\\@anthropic-ai\\claude-code-win32-x64\\claude.exe`;
+
+      for (const file of Object.keys(shims)) expect(claude(file, shims, exe)).toEqual({ kind: 'direct', command: exe });
+    });
+
+    it('is found beside the package in the store of pnpm', () => {
+      const pnpm = 'D:\\pnpm';
+      const linked = `${pnpm}\\global\\5\\node_modules\\@anthropic-ai\\claude-code`;
+      const store = `${pnpm}\\global\\5\\.pnpm\\@anthropic-ai+claude-code@2.1.350\\node_modules\\@anthropic-ai`;
+      const shims = { [`${pnpm}\\claude.cmd`]: '@"%~dp0\\global\\5\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe" %*' };
+      const exe = `${store}\\claude-code-win32-x64\\claude.exe`;
+
+      expect(claude(`${pnpm}\\claude.cmd`, shims, exe, 'x64', { [linked]: `${store}\\claude-code` })).toEqual({ kind: 'direct', command: exe });
+    });
+
+    it('is never another copy, in a folder above, whose version Moxxy did not read', () => {
+      const script = `${npm}\\node_modules\\@anthropic-ai\\claude-code\\cli.js`;
+      const files = [script, 'C:\\Users\\ada\\node_modules\\@anthropic-ai\\claude-code-win32-x64\\claude.exe', 'C:\\node_modules\\@anthropic-ai\\claude-code-win32-x64\\claude.exe'];
+
+      expect(agentCliTargetAt(CLAUDE_CLI, `${npm}\\claude.cmd`, { ...win, arch: 'x64', realpath: (name) => name, exists: (name) => files.includes(name) })).toMatchObject({ kind: 'node', entry: script });
+    });
+  });
+
   it("runs the program behind OpenCode 1's npm shim as it is", () => {
     const exe = `${npm}\\node_modules\\opencode-ai\\bin\\opencode.exe`;
     expect(agentCliTargetAt(OPENCODE_CLI, `${npm}\\opencode.cmd`, { ...win, exists: (file) => file === exe })).toEqual({
@@ -269,6 +322,55 @@ describe('checking a CLI', () => {
   it('says it is missing when it is not installed', async () => {
     newHome();
     expect(await at('0.162.1')).toEqual({ state: 'missing', command: 'codex', installed: null, latest: '0.162.1', minimum: '0.155.1', checkedAt: 42 });
+  });
+
+  it('goes on when the system cannot start the file at all, so that an update can put it right', async () => {
+    newHome();
+    const file = path.join(home!, 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex');
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'not a program', { mode: 0o755 });
+
+    expect(await checkAgentCli(CODEX_CLI, { home, pathEnv: path.dirname(file) }, { latest: noRegistry })).toMatchObject({ state: 'unknown', installed: null, repair: 'by-hand', manualUpdate: expect.stringContaining('install Codex from Moxxy') });
+  });
+
+  it('says that an agent where its installer puts it does not start, and that an install puts it right', async () => {
+    newHome();
+    broken(CODEX_CLI, '.local/bin/codex');
+
+    expect(await at('0.162.1')).toMatchObject({ state: 'unknown', installed: null, repair: 'install' });
+  });
+
+  it.skipIf(process.platform === 'win32')('leaves an agent to the person when only the agent itself could update it, and it does not start', async () => {
+    const npm = path.join(newHome(), 'npm');
+    const folder = path.join(npm, 'lib', 'node_modules', 'opencode-ai');
+    mkdirSync(path.join(npm, 'bin'), { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, 'package.json'), JSON.stringify({ name: 'opencode-ai' }));
+    writeFileSync(path.join(folder, 'opencode'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    symlinkSync('../lib/node_modules/opencode-ai/opencode', path.join(npm, 'bin', 'opencode'));
+
+    expect(await checkAgentCli(OPENCODE_CLI, { home, pathEnv: path.join(npm, 'bin') }, { latest: noRegistry })).toMatchObject({
+      state: 'unknown',
+      origin: 'npm',
+      repair: 'by-hand',
+      manualUpdate: 'remove it, then install OpenCode from Moxxy',
+    });
+
+    const file = path.join(npm, 'bin', 'opencode');
+    expect(await runAgentCliAction(OPENCODE_CLI, 'update', { home, pathEnv: path.dirname(file), latest: noRegistry, cacheFile: path.join(home!, 'latest.json'), versionRetryMs: 1 })).toMatchObject({
+      ok: false,
+      message: `OpenCode at ${file} still does not start. Remove that copy, then install OpenCode from Moxxy.`,
+    });
+  });
+
+  it('calls an agent that runs and does not say its version unreadable, not broken', async () => {
+    newHome();
+    cli(CODEX_CLI, '.local/bin/codex', '');
+
+    const report = await at('0.162.1');
+
+    expect(report).toMatchObject({ state: 'unknown', installed: null });
+    expect(report.repair).toBeUndefined();
   });
 
   it('asks for an update below the oldest version Moxxy works with', async () => {
@@ -418,110 +520,47 @@ function linked(link: string, target: string): string {
   return at;
 }
 
-const asIs = (file: string): string => file;
 
-describe('where a CLI came from', () => {
-  describe.skipIf(process.platform === 'win32')('on this computer', () => {
-    it("is the vendor's installer for the copy it put in its folder", () => {
-      const version = cli(CLAUDE_CLI, '.local/share/claude/versions/2.1.307', '2.1.307 (Claude Code)');
-      const file = linked('.local/bin/claude', version);
+describe('where a copy of a known agent came from', () => {
+  it.skipIf(process.platform !== 'darwin')('keeps the native Claude update channel through the version link to claude.app', () => {
+    const root = newHome();
+    const versions = '.local/share/claude/versions';
+    const contents = 'bundles/2.1.347@868551ef31b5.0c25410a/claude.app/Contents';
+    const dir = path.join(root, versions, contents);
+    mkdirSync(path.join(dir, 'MacOS'), { recursive: true });
+    writeFileSync(path.join(dir, 'MacOS/claude'), '');
+    writeFileSync(
+      path.join(dir, 'Info.plist'),
+      '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.anthropic.claude-code</string></dict></plist>',
+    );
+    const file = linked('.local/bin/claude', linked(`${versions}/2.1.347`, `${contents}/MacOS/claude`));
 
-      expect(agentCliOrigin(CLAUDE_CLI, file, { home })).toEqual({ origin: 'installer' });
-    });
+    const source = agentCliOrigin(CLAUDE_CLI, file, { home: root });
 
-    it.skipIf(process.platform !== 'darwin')('keeps the native Claude update channel through the version link to claude.app', () => {
-      const root = newHome();
-      const versions = '.local/share/claude/versions';
-      const contents = 'bundles/2.1.347@868551ef31b5.0c25410a/claude.app/Contents';
-      const dir = path.join(root, versions, contents);
-      mkdirSync(path.join(dir, 'MacOS'), { recursive: true });
-      writeFileSync(path.join(dir, 'MacOS/claude'), '');
-      const plist = path.join(dir, 'Info.plist');
-      const version = linked(`${versions}/2.1.347`, `${contents}/MacOS/claude`);
-      const file = linked('.local/bin/claude', version);
-      const source = () => agentCliOrigin(CLAUDE_CLI, file, { home: root });
-      const metadata = (id: string) => `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string></dict></plist>`;
-
-      expect(source().origin).toBe('app');
-      writeFileSync(plist, metadata('com.anthropic.claudefordesktop'));
-      expect(source().origin).toBe('app');
-      writeFileSync(plist, metadata('com.anthropic.claude-code'));
-      const native = source();
-      expect(native).toEqual({ origin: 'installer' });
-      expect(agentVersionSource(CLAUDE_CLI, native, { home: root }).key).toBe('channel:claude');
-      expect(agentCliUpdatePlan(CLAUDE_CLI, file, native)).toEqual({ kind: 'own' });
-      expect(agentCliOrigin(CODEX_CLI, file, { home: root }).origin).toBe('app');
-      expect(agentCliOrigin(CLAUDE_CLI, file, { home: path.dirname(root) }).origin).toBe('app');
-    });
-
-    it('keeps the outer desktop app in the update plan even through a launcher symlink', async () => {
-      const root = newHome();
-      const binary = path.join(root, 'Applications/Claude.app/Contents/Resources/claude.app/Contents/MacOS/claude');
-      mkdirSync(path.dirname(binary), { recursive: true });
-      writeFileSync(binary, '', { mode: 0o755 });
-      const file = linked('.local/bin/claude', binary);
-      const opts = { platform: 'darwin' as const, home: root, pathEnv: '', command: file };
-      const source = agentCliOrigin(CLAUDE_CLI, file, opts);
-      expect(source).toEqual({ origin: 'app', app: 'Claude.app' });
-      expect(agentCliUpdatePlan(CLAUDE_CLI, file, source)).toEqual({
-        kind: 'manual', hint: 'it is part of Claude.app, which updates it',
-      });
-      expect(await runAgentCliAction(CLAUDE_CLI, 'update', opts)).toEqual({
-        ok: false, message: `The Claude Code at ${file} is part of Claude.app and updates with it.`,
-      });
-    });
-
-    it('is Homebrew for a cask or a formula, with its folder and name', () => {
-      const cask = cli(CLAUDE_CLI, 'brew/Caskroom/claude-code/2.1.63/claude', '2.1.63 (Claude Code)');
-      const formula = cli(OPENCODE_CLI, 'brew/Cellar/opencode/1.19.0/bin/opencode', '1.19.0');
-      const prefix = path.join(realpathSync(home!), 'brew');
-
-      expect(agentCliOrigin(CLAUDE_CLI, linked('brew/bin/claude', cask), { home })).toEqual({
-        origin: 'homebrew',
-        homebrew: { prefix, name: 'claude-code', cask: true },
-      });
-      expect(agentCliOrigin(OPENCODE_CLI, linked('brew/bin/opencode', formula), { home })).toEqual({
-        origin: 'homebrew',
-        homebrew: { prefix, name: 'opencode', cask: false },
-      });
-    });
-
-    it('is npm for a global npm install of the vendor’s package', () => {
-      const script = cli(CODEX_CLI, 'npm/lib/node_modules/@openai/codex/bin/codex.js', 'codex-cli 0.163.0');
-
-      expect(agentCliOrigin(CODEX_CLI, linked('npm/bin/codex', script), { home })).toMatchObject({ origin: 'npm' });
-    });
-
-    it('is unknown for anything else', () => {
-      expect(agentCliOrigin(CLAUDE_CLI, cli(CLAUDE_CLI, 'tools/claude', '2.1.307 (Claude Code)'), { home })).toEqual({ origin: 'unknown' });
-    });
+    expect(source.origin).toBe('installer');
+    expect(agentVersionSource(CLAUDE_CLI, source, { home: root }).key).toBe('channel:claude');
+    expect(agentCliUpdatePlan(CLAUDE_CLI, file, source)).toEqual({ kind: 'own' });
   });
 
-  it('is an app for a copy inside a macOS app, which updates with that app', () => {
-    const inside = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex';
-
-    expect(agentCliOrigin(CODEX_CLI, inside, { home: '/Users/me', platform: 'darwin', realpath: asIs })).toEqual({ origin: 'app', app: 'ChatGPT.app' });
-    expect(agentCliOrigin(CODEX_CLI, inside, { home: '/home/me', platform: 'linux', realpath: asIs })).toEqual({ origin: 'unknown' });
+  it.each([
+    ['Claude Code', CLAUDE_CLI, ['--trust', '@anthropic-ai/claude-code@latest']],
+    ['OpenCode', OPENCODE_CLI, ['--trust', '@opencode/cli@latest']],
+    ['Codex', CODEX_CLI, ['@openai/codex@latest']],
+  ])('has bun run the install script of %s only when it does not start without it', (_name, desc, args) => {
+    expect(agentCliUpdatePlan(desc, '/home/kim/.bun/bin/agent', { origin: 'bun', toolFolders: { env: {} } })).toMatchObject({ kind: 'run', command: 'bun', args: ['add', '--global', ...args] });
   });
 
-  it('asks npm about OpenCode 2, published as @opencode/cli, and knows its global npm install', () => {
-    const options = { home: 'C:\\Users\\me', platform: 'win32' as const, realpath: asIs };
-    const exe = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@opencode\\cli\\bin\\opencode.exe';
+  it('reads the newest version of a Homebrew copy from Homebrew', () => {
+    newHome();
+    const cask = cli(CLAUDE_CLI, 'brew/Caskroom/claude-code/2.1.63/claude', '2.1.63 (Claude Code)');
+    mkdirSync(path.join(home!, 'brew/bin'));
+    writeFileSync(path.join(home!, 'brew/bin/brew'), '');
 
+    expect(agentVersionSource(CLAUDE_CLI, agentCliOrigin(CLAUDE_CLI, cask, { home })).key).toBe('homebrew:cask:claude-code');
+  });
+
+  it('asks npm about OpenCode 2, published as @opencode/cli', () => {
     expect(OPENCODE_CLI.npmPackage).toBe('@opencode/cli');
-    expect(agentCliOrigin(OPENCODE_CLI, exe, options)).toEqual({ origin: 'npm', npmPrefix: 'C:\\Users\\me\\AppData\\Roaming\\npm' });
-  });
-
-  it('reads Windows paths the same way', () => {
-    const options = { home: 'C:\\Users\\me', platform: 'win32' as const, realpath: asIs };
-
-    expect(agentCliOrigin(CLAUDE_CLI, 'C:\\Users\\me\\.local\\bin\\claude.exe', options)).toEqual({ origin: 'installer' });
-    expect(agentCliOrigin(CLAUDE_CLI, 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js', options)).toEqual({
-      origin: 'npm',
-      npmPrefix: 'C:\\Users\\me\\AppData\\Roaming\\npm',
-    });
-    expect(agentCliOrigin(CLAUDE_CLI, 'c:\\users\\ME\\.LOCAL\\bin\\claude.exe', options)).toEqual({ origin: 'installer' });
-    expect(agentCliOrigin(CODEX_CLI, 'C:\\Users\\me\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe', options)).toEqual({ origin: 'installer' });
   });
 });
 
@@ -529,15 +568,18 @@ describe('where a CLI came from', () => {
 const INSTALL_TIMEOUT_MS = 30_000;
 
 describe('installing and updating a CLI', () => {
+  /** OpenCode whose program is a script: on Windows its own is an `.exe`, which no test can write. */
+  const scripted = { entry: 'node_modules/opencode-ai/bin/opencode.cjs', runs: 'node' } as const;
   const fake = (installer: string): AgentCliDescriptor => ({
     ...OPENCODE_CLI,
+    windowsShim: scripted,
     install: fakeInstaller(home ?? newHome(), installer),
   });
 
-  /** A Node script line that puts an OpenCode where its installer does, from a copy made beforehand. */
+  /** A Node script line that puts an OpenCode where its installer does, from a copy made beforehand that starts wherever it lies. */
   const placesOpenCode = (): string => {
     const staged = path.join(home ?? newHome(), 'staged');
-    cli(OPENCODE_CLI, 'staged/opencode', '1.19.0');
+    writeFakeCli(path.join(staged, 'opencode'), "console.log('1.19.0');", { windowsEntry: scripted.entry });
     const target = path.join(home ?? newHome(), '.opencode', 'bin');
     return `require('fs').cpSync(${JSON.stringify(staged)}, ${JSON.stringify(target)}, { recursive: true });`;
   };
@@ -566,6 +608,18 @@ describe('installing and updating a CLI', () => {
     expect(progress).toEqual([0.4, 1]);
    }, INSTALL_TIMEOUT_MS);
 
+  it('says so when Moxxy still finds a copy that does not start, and what to do with it', async () => {
+    newHome();
+    const file = broken(OPENCODE_CLI, 'first/opencode');
+
+    const result = await runAgentCliAction(fake(`${placesOpenCode()} console.log('Installed');`), 'install', { home, pathEnv: path.dirname(file), versionRetryMs: 1 });
+
+    expect(result).toEqual({
+      ok: false,
+      message: `OpenCode's installer finished, but the OpenCode Moxxy finds first, at ${file}, does not start. Remove that copy, then check again.`,
+    });
+   }, INSTALL_TIMEOUT_MS);
+
   it.skipIf(!posixShell)('reports a refused installer download with the curl diagnostic', async () => {
     const dir = newHome();
     writeFileSync(path.join(dir, '.curlrc'), 'unix-socket = "' + path.join(dir, 'offline.sock') + '"\n');
@@ -584,7 +638,7 @@ describe('installing and updating a CLI', () => {
   it.skipIf(!posixShell)('only runs a complete installer, including on a retry after a truncated download', async () => {
     const dir = newHome();
     const target = path.join(dir, '.local', 'bin', 'codex');
-    const script = 'mkdir -p "$HOME/.local/bin"\ntouch "$HOME/.local/bin/codex"\nchmod +x "$HOME/.local/bin/codex"\n';
+    const script = 'mkdir -p "$HOME/.local/bin"\necho "#!/bin/sh" > "$HOME/.local/bin/codex"\nchmod +x "$HOME/.local/bin/codex"\n';
     let complete = false;
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'Content-Length': Buffer.byteLength(script) + (complete ? 0 : 100), Connection: 'close' });
@@ -783,8 +837,8 @@ describe('installing and updating a CLI', () => {
     });
 
     it("keeps them first for an agent installed in one of them, whose npm that is", async () => {
-      const hostNode = path.join(newHome(), 'host-node');
-      pathReportingCodex('host-node/codex');
+      const hostNode = path.join(newHome(), '.local', 'bin');
+      pathReportingCodex('.local/bin/codex');
       process.env.PATH = [hostNode, saved].join(path.delimiter);
 
       const result = await runAgentCliAction(CODEX_CLI, 'update', { home, pathEnv: hostNode, hostPathDirs: [hostNode] });
@@ -838,13 +892,30 @@ describe('installing and updating a CLI', () => {
       newHome();
       const bin = path.join(home!, '.bun', 'bin');
       const ranIn = path.join(home!, 'bun-cwd');
-      cli(CODEX_CLI, '.bun/bin/codex', 'codex-cli 0.160.0');
+      linked('.bun/bin/codex', cli(CODEX_CLI, '.bun/install/global/node_modules/@openai/codex/bin/codex.js', 'codex-cli 0.160.0'));
       writeFakeCli(path.join(bin, 'bun'), `require('fs').writeFileSync(${JSON.stringify(ranIn)}, process.cwd()); console.log('installed');`);
 
       const result = await runAgentCliAction(CODEX_CLI, 'update', { home, pathEnv: bin });
 
       expect(result).toMatchObject({ ok: true });
       expect(realpathSync(readFileSync(ranIn, 'utf8'))).toBe(realpathSync(bin));
+    });
+
+    it('runs yarn above the packages it rewrites: Windows keeps the folder a program works in', async () => {
+      newHome();
+      const packages = path.join(home!, '.config', 'yarn', 'global');
+      const ranIn = path.join(home!, 'yarn-cwd');
+      const command = linked(
+        '.config/yarn/global/node_modules/.bin/codex',
+        cli(CODEX_CLI, '.config/yarn/global/node_modules/@openai/codex/bin/codex.js', 'codex-cli 0.160.0'),
+      );
+      linked(process.platform === 'win32' ? 'AppData/Local/Yarn/bin/codex' : '.yarn/bin/codex', command);
+      writeFakeCli(path.join(home!, 'tools', 'yarn'), `require('fs').writeFileSync(${JSON.stringify(ranIn)}, process.cwd()); console.log('installed');`);
+
+      const result = await runAgentCliAction(CODEX_CLI, 'update', { home, pathEnv: [path.dirname(command), path.join(home!, 'tools')].join(path.delimiter) });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(realpathSync(readFileSync(ranIn, 'utf8'))).toBe(realpathSync(packages));
     });
 
     it('checks the version after Homebrew too', async () => {
@@ -859,13 +930,24 @@ describe('installing and updating a CLI', () => {
       expect(result).toMatchObject({ ok: true, outcome: 'unchanged' });
     });
 
-    it("uses the agent's own update when that Homebrew is not there", async () => {
+    it.each([0, 1])('says the copy is gone when Homebrew removed it and ended with %i, whatever other copy stands behind it', async (code) => {
+      brewClaude(false);
+      const bin = path.join(home!, 'brew', 'bin');
+      writeFakeCli(path.join(bin, 'brew'), `require('fs').rmSync(${JSON.stringify(path.join(bin, 'claude'))}); console.log('Removed'); process.exit(${code});`);
+      const other = cli(CLAUDE_CLI, 'other/claude', '2.1.400');
+
+      const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: [bin, path.dirname(other)].join(path.delimiter), cacheFile: path.join(home!, 'latest.json'), versionRetryMs: 1 });
+
+      expect(result).toMatchObject({ ok: false, outcome: 'gone' });
+    });
+
+    it('runs nothing when that Homebrew is not there: the own update of the agent would leave a second copy', async () => {
       const { updated } = brewClaude(false);
 
       const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: path.join(home!, 'brew', 'bin') });
 
-      expect(result).toEqual({ ok: true, message: 'Updated' });
-      expect(existsSync(updated)).toBe(true);
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining('update it with Homebrew') });
+      expect(existsSync(updated)).toBe(false);
     });
 
     it('runs nothing for a copy inside an app, which updates with that app', async () => {
@@ -874,7 +956,8 @@ describe('installing and updating a CLI', () => {
 
       const result = await runAgentCliAction(CODEX_CLI, 'update', { home, platform: 'darwin', pathEnv: path.dirname(inside) });
 
-      expect(result).toEqual({ ok: false, message: `The Codex at ${inside} is part of ChatGPT.app and updates with it.` });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain(`Moxxy cannot update the Codex at ${inside}: it is part of the app ChatGPT, which updates it`);
       expect(existsSync(updated)).toBe(false);
     });
   });
@@ -1029,11 +1112,16 @@ describe('the source of the newest version an install can get', () => {
   });
 
   it('asks winget for a winget copy, in any language', async () => {
-    const run = async () => 'Znaleziono Anthropic Claude Code [Anthropic.ClaudeCode]\nWersja: 2.1.302\nWydawca: Anthropic\n';
+    const asked: string[] = [];
+    const run = async (command: string) => {
+      asked.push(command);
+      return 'Znaleziono Anthropic Claude Code [Anthropic.ClaudeCode]\nWersja: 2.1.302\nWydawca: Anthropic\n';
+    };
 
     const source = agentVersionSource(CLAUDE_CLI, { origin: 'winget', winget: { id: 'Anthropic.ClaudeCode' } }, { run });
 
     expect(await source.fetch()).toBe('2.1.302');
+    expect(asked).toEqual([expect.stringMatching(/\\Microsoft\\WindowsApps\\winget\.exe$/)]);
   });
 
   it('keeps npm for an npm copy', () => {
@@ -1052,15 +1140,6 @@ describe('the source of the newest version an install can get', () => {
     },
   );
 
-  it('knows a copy winget installed', () => {
-    const file = 'C:\\Users\\M\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\\claude.exe';
-
-    expect(agentCliOrigin(CLAUDE_CLI, file, { platform: 'win32', realpath: (f) => f })).toEqual({
-      origin: 'winget',
-      winget: { id: 'Anthropic.ClaudeCode' },
-    });
-  });
-
   it('offers no update the source does not have', async () => {
     newHome();
     cli(CLAUDE_CLI, '.local/bin/claude', '2.1.314');
@@ -1074,7 +1153,7 @@ describe('the source of the newest version an install can get', () => {
 
   it('stops offering a version an update could not bring', async () => {
     newHome();
-    const file = cli(CODEX_CLI, 'tools/codex', '0.166.0', "console.log('Already up to date')");
+    const file = cli(CODEX_CLI, '.local/bin/codex', '0.166.0', "console.log('Already up to date')");
     const cacheFile = path.join(home!, 'latest.json');
     const fetchImpl = (async () => Response.json({ version: '0.167.0' })) as typeof fetch;
     const search = { home, pathEnv: path.dirname(file), cacheFile, fetchImpl };
@@ -1089,7 +1168,7 @@ describe('the source of the newest version an install can get', () => {
   function answering(versions: ReadonlyArray<string | null>, script = "console.log('Done')"): string {
     const reads = path.join(home ?? newHome(), 'reads');
     return writeFakeCli(
-      path.join(home!, 'tools', 'codex'),
+      path.join(home!, '.local', 'bin', 'codex'),
       `const fs = require('fs'), count = ${JSON.stringify(reads)}, versions = ${JSON.stringify(versions)};
 if (args[0] === '--version') {
   const read = fs.existsSync(count) ? Number(fs.readFileSync(count, 'utf8')) : 0;
@@ -1100,7 +1179,7 @@ if (args[0] === '--version') {
   process.exit(0);
 }
 ${script}`,
-      { windowsEntry: CODEX_CLI.windowsShim.entry },
+      { windowsEntry: CODEX_CLI.windowsShim.entry, standalone: true },
     );
   }
   const searchFor = (file: string) => ({ home, pathEnv: path.dirname(file), cacheFile: path.join(home!, 'latest.json'), versionRetryMs: 1 });
@@ -1127,8 +1206,8 @@ ${script}`,
     expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toMatchObject({ ok: true, outcome: 'updated' });
   });
 
-  it('does not call a copy gone when it is there and only stays silent', async () => {
-    const file = answering(['0.166.0', null]);
+  it('does not call a copy gone when it runs and only stays silent', async () => {
+    const file = answering(['0.166.0', '']);
 
     expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toEqual({
       ok: true,
@@ -1137,9 +1216,19 @@ ${script}`,
     });
   });
 
+  it('says an update that exited cleanly but left a copy that no longer starts failed', async () => {
+    const file = answering(['0.166.0', null]);
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toEqual({
+      ok: false,
+      outcome: 'gone',
+      message: 'Codex no longer runs after the update; install it again.',
+    });
+  });
+
   it('says an update that exited cleanly but took the copy with it failed', async () => {
     newHome();
-    const base = path.join(home!, 'tools', 'codex');
+    const base = path.join(home!, '.local', 'bin', 'codex');
     const shim = process.platform === 'win32' ? `${base}.cmd` : base;
     const file = answering(['0.166.0'], `fs.rmSync(${JSON.stringify(shim)}); fs.rmSync(process.argv[1]); console.log('Done');`);
 
@@ -1147,6 +1236,109 @@ ${script}`,
       ok: false,
       outcome: 'gone',
       message: 'Codex no longer runs after the update; install it again.',
+    });
+  });
+
+  it('does not call an older copy in another place the update of the one it took with it', async () => {
+    newHome();
+    const base = path.join(home!, '.local', 'bin', 'codex');
+    const shim = process.platform === 'win32' ? `${base}.cmd` : base;
+    const file = answering(['0.166.0'], `fs.rmSync(${JSON.stringify(shim)}); fs.rmSync(process.argv[1]); console.log('Done');`);
+    const other = cli(CODEX_CLI, 'other/codex', '0.160.0');
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', { ...searchFor(file), pathEnv: [path.dirname(file), path.dirname(other)].join(path.delimiter) })).toEqual({
+      ok: false,
+      outcome: 'gone',
+      message: `Codex at ${shim} is gone after the update, and Moxxy finds only the older 0.160.0 at ${other}. Install it again.`,
+    });
+  });
+
+  it('says of a failed update that the old version still works', async () => {
+    const file = answering(['0.166.0'], "console.log('no space left'); process.exit(1);");
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toEqual({
+      ok: false,
+      message: 'Codex 0.166.0 still works. The update ended with: no space left',
+    });
+  });
+
+  it('gives the reason of a failed update, not the place in the program where it happened', async () => {
+    const file = answering(['0.166.0'], "console.error('EACCES: permission denied\\n    at mkdirSync (node:fs:1351:26)\\n    at node:internal/main/run_main_module:36:49'); process.exit(1);");
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toMatchObject({
+      ok: false,
+      message: 'Codex 0.166.0 still works. The update ended with: EACCES: permission denied',
+    });
+  });
+
+  it.each([
+    ['pnpm without a connection', ['ERR_PNPM_META_FETCH_FAILED  GET https://registry.example/codex: connect ECONNREFUSED', '', 'This error happened while installing a direct dependency of /pnpm/global/5'], 'ERR_PNPM_META_FETCH_FAILED  GET https://registry.example/codex: connect ECONNREFUSED'],
+    ['pnpm without the right to write', ['[ERROR] The CLI has no write access to the global bin directory at /pnpm/bin', 'For help, run: pnpm help add'], '[ERROR] The CLI has no write access to the global bin directory at /pnpm/bin'],
+    ['a Node program that crashed', ['node:fs:1351', '    return binding.mkdir(', "Error: EACCES: permission denied, mkdir '/x'", '    at Object.mkdirSync (node:fs:1351:26) {', '  errno: -13,', '}', '', 'Node.js v24.21.0'], "Error: EACCES: permission denied, mkdir '/x'"],
+  ])('gives the reason under which %s writes more', async (_what, lines, reason) => {
+    const file = answering(['0.166.0'], `console.error(${JSON.stringify(lines.join('\n'))}); process.exit(1);`);
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toMatchObject({
+      ok: false,
+      message: `Codex 0.166.0 still works. The update ended with: ${reason}`,
+    });
+  });
+
+  it('does not take another copy for the one a failed update removed', async () => {
+    newHome();
+    const base = path.join(home!, '.local', 'bin', 'codex');
+    const shim = process.platform === 'win32' ? `${base}.cmd` : base;
+    const file = answering(['0.166.0'], `fs.rmSync(${JSON.stringify(shim)}); console.log('could not link'); process.exit(1);`);
+    const other = cli(CODEX_CLI, 'other/codex', '0.170.0');
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', { ...searchFor(file), pathEnv: [path.dirname(file), path.dirname(other)].join(path.delimiter) })).toEqual({
+      ok: false,
+      outcome: 'gone',
+      message: 'Codex no longer runs after the update; install it again.',
+      details: 'could not link',
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('says the same of a file the system cannot start at all', async () => {
+    const file = path.join(newHome(), '.local', 'bin', 'codex');
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'not a program', { mode: 0o755 });
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toMatchObject({
+      ok: false,
+      outcome: 'gone',
+      message: `Codex at ${file} does not start; install it again.`,
+    });
+  });
+
+  it('says to install an agent again when it does not start and so cannot update itself', async () => {
+    const file = answering([null], 'process.exit(1);');
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toMatchObject({
+      ok: false,
+      outcome: 'gone',
+      message: `Codex at ${findAgentCli(CODEX_CLI, searchFor(file))} does not start; install it again.`,
+    });
+  });
+
+  it('calls an agent updated when its new version works, also when the updater ended with an error', async () => {
+    const file = answering(['0.166.0', '0.167.0'], "console.log('could not clean up'); process.exit(1);");
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toEqual({
+      ok: true,
+      outcome: 'updated',
+      message: 'Codex is 0.167.0 now, though the update ended with: could not clean up',
+    });
+  });
+
+  it('says that a failed update left no agent that works, and shows how it ended', async () => {
+    const file = answering(['0.166.0', null], "console.log('could not link'); process.exit(1);");
+
+    expect(await runAgentCliAction(CODEX_CLI, 'update', searchFor(file))).toEqual({
+      ok: false,
+      outcome: 'gone',
+      message: 'Codex no longer runs after the update; install it again.',
+      details: 'could not link',
     });
   });
 });
@@ -1191,12 +1383,6 @@ describe('a Windows shim that keeps the package elsewhere', () => {
       kind: 'node',
       entry: scriptAt(root),
     });
-  });
-
-  it('names the tool that owns the shim', () => {
-    const opts = { platform: 'win32' as const, realpath: (file: string) => file };
-    expect(agentCliOrigin(CODEX_CLI, `${local}\\Yarn\\bin\\codex.cmd`, opts).origin).toBe('yarn');
-    expect(agentCliOrigin(CODEX_CLI, `${local}\\Volta\\bin\\codex.cmd`, opts).origin).toBe('volta');
   });
 });
 
@@ -1251,148 +1437,29 @@ describe('an update that would wait forever', () => {
 });
 
 describe('the way a copy is updated', () => {
-  const plan = (desc: AgentCliDescriptor, file: string, platform: NodeJS.Platform = 'darwin') => {
-    const options = { platform, realpath: (f: string) => f, home: '/Users/me' };
-    return agentCliUpdatePlan(desc, file, agentCliOrigin(desc, file, options));
-  };
-
-  it.each([
-    ['/Users/me/.bun/bin/claude', 'bun', ['i', '-g', '@anthropic-ai/claude-code@latest']],
-    ['/Users/me/Library/pnpm/global/5/node_modules/x/claude', 'pnpm', ['add', '-g', '@anthropic-ai/claude-code@latest']],
-    ['/Users/me/.config/yarn/global/node_modules/.bin/claude', 'yarn', ['global', 'add', '@anthropic-ai/claude-code@latest']],
-    ['/Users/me/.volta/bin/claude', 'volta', ['install', '@anthropic-ai/claude-code@latest']],
-    ['/Users/me/.vite-plus/bin/claude', 'vp', ['i', '-g', '@anthropic-ai/claude-code']],
-  ])('updates %s with the tool that owns it', (file, command, args) => {
-    expect(plan(CLAUDE_CLI, file)).toMatchObject({ kind: 'run', command, args });
-  });
-
-  it('updates a global npm install inside its own prefix', () => {
-    const file = '/opt/homebrew/Cellar/node/24.0.0/lib/node_modules/@anthropic-ai/claude-code/cli.js';
-
-    expect(plan(CLAUDE_CLI, file)).toMatchObject({
-      kind: 'run',
-      command: 'npm',
-      args: [
-        'install',
-        '-g',
-        '--prefix',
-        '/opt/homebrew/Cellar/node/24.0.0',
-        '--allow-scripts=@anthropic-ai/claude-code',
-        '@anthropic-ai/claude-code@latest',
-      ],
-    });
-  });
-
-  it('leaves a copy mise owns to mise', () => {
-    expect(plan(CLAUDE_CLI, '/Users/me/.local/share/mise/installs/claude/2.1.0/bin/claude').kind).toBe('manual');
-  });
-
-  it('keeps a node global under mise with npm', () => {
-    const file = '/Users/me/.local/share/mise/installs/node/24/lib/node_modules/@anthropic-ai/claude-code/cli.js';
-
-    expect(plan(CLAUDE_CLI, file)).toMatchObject({ kind: 'run', command: 'npm' });
-  });
-
-  it('leaves a project copy alone, since the agent could update the wrong install', () => {
-    expect(plan(CLAUDE_CLI, '/Users/me/app/node_modules/.bin/claude').kind).toBe('manual');
-  });
-
-  it("uses the agent's own command for the copy its installer put in place", () => {
-    expect(plan(CLAUDE_CLI, '/Users/me/.local/bin/claude').kind).toBe('own');
-  });
-
-  it("keeps OpenCode 1's npm package on OpenCode's own upgrade", () => {
-    expect(plan(OPENCODE_CLI, '/Users/me/.nvm/lib/node_modules/opencode-ai/bin/opencode').kind).toBe('own');
-  });
-
-  it("updates a Windows npm install inside its own prefix, not the default one", () => {
-    // npm on Windows keeps packages in <prefix>\node_modules (no lib) and puts codex.cmd beside them.
-    const prefix = 'D:\\Testy\\mxtest\\npm';
-    const options = { platform: 'win32' as const, realpath: (f: string) => f, home: 'C:\\Users\\me' };
-    const shim = `${prefix}\\codex.cmd`;
-    const exists = (f: string) => f.replaceAll('\\', '/').toLowerCase() === 'd:/testy/mxtest/npm/node_modules/@openai/codex/package.json';
-    const args = ['install', '-g', '--prefix', prefix, '--allow-scripts=@openai/codex', '@openai/codex@latest'];
-
-    expect(agentCliOrigin(CODEX_CLI, shim, { ...options, exists })).toEqual({ origin: 'npm', npmPrefix: prefix });
-    expect(agentCliUpdatePlan(CODEX_CLI, shim, agentCliOrigin(CODEX_CLI, shim, { ...options, exists }))).toEqual({ kind: 'run', command: 'npm', args });
-    const entry = `${prefix}\\node_modules\\@openai\\codex\\bin\\codex.js`;
-    expect(agentCliUpdatePlan(CODEX_CLI, entry, agentCliOrigin(CODEX_CLI, entry, options))).toEqual({ kind: 'run', command: 'npm', args });
-  });
-
-  it("never gives an npm copy whose prefix is not proven to the agent's own update, which reaches another install", () => {
-    const file = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex\\bin\\codex.js';
-    expect(agentCliUpdatePlan(CODEX_CLI, file, { origin: 'npm' })).toEqual({ kind: 'manual', hint: 'update it with npm (npm install -g @openai/codex@latest)' });
-  });
-
-  describe('a Windows tool copy in a folder of its own, known by its shim', () => {
-    const base = { platform: 'win32' as const, realpath: (f: string) => f, home: 'C:\\Users\\me' };
-    const withShims = (shims: Record<string, string>) => ({
-      ...base,
-      read: (file: string) => {
-        const text = shims[file];
-        if (text === undefined) throw new Error('no such file');
-        return text;
-      },
-    });
-    const both = (file: string, opts: ReturnType<typeof withShims>) => {
-      const source = agentCliOrigin(CODEX_CLI, file, opts);
-      return { source, plan: agentCliUpdatePlan(CODEX_CLI, file, source) };
-    };
-
-    it('updates a yarn copy in the folders its shim names', () => {
-      const shim = 'D:\\Testy\\mxwin\\yarn\\bin\\codex.cmd';
-      const { source, plan } = both(shim, withShims({ [shim]: '@"%~dp0\\..\\global\\node_modules\\.bin\\codex.cmd" %*' }));
-
-      expect(source.origin).toBe('yarn');
-      expect(plan).toEqual({
-        kind: 'run',
-        command: 'yarn',
-        args: ['global', 'add', '@openai/codex@latest', '--global-folder', 'D:\\Testy\\mxwin\\yarn\\global', '--prefix', 'D:\\Testy\\mxwin\\yarn'],
-      });
-    });
-
-    it('updates a Volta copy with the Volta home its shim sits in', () => {
-      const shim = 'D:\\Testy\\mxwin\\volta\\bin\\codex.cmd';
-      const { source, plan } = both(shim, withShims({ [shim]: '@echo off\r\nvolta run %~n0 %*\r\n' }));
-
-      expect(source.origin).toBe('volta');
-      expect(plan).toEqual({ kind: 'run', command: 'volta', args: ['install', '@openai/codex@latest'], env: { VOLTA_HOME: 'D:\\Testy\\mxwin\\volta' } });
-    });
-
-    it.each([
-      ['pnpm 11, bin under PNPM_HOME', 'D:\\Testy\\mxwin\\pnpm\\bin\\codex.cmd', '"%~dp0\\..\\global\\v11\\abc\\node_modules\\@openai\\codex\\bin\\codex.js" %*', 'D:\\Testy\\mxwin\\pnpm'],
-      ['older pnpm, bin in PNPM_HOME', 'D:\\Tools\\pnpm\\codex.cmd', '"%~dp0\\node.exe" "%~dp0\\global\\5\\.pnpm\\@openai+codex@0.160.0\\node_modules\\@openai\\codex\\bin\\codex.js" %*', 'D:\\Tools\\pnpm'],
-    ])('updates a pnpm copy with its PNPM_HOME (%s)', (_, shim, text, pnpmHome) => {
-      const { source, plan } = both(shim, withShims({ [shim]: text }));
-
-      expect(source.origin).toBe('pnpm');
-      expect(plan).toEqual({ kind: 'run', command: 'pnpm', args: ['add', '-g', '@openai/codex@latest'], env: { PNPM_HOME: pnpmHome } });
-    });
-  });
-
-  it('updates with the package tool on Windows too', () => {
-    expect(plan(CLAUDE_CLI, 'C:\\Users\\me\\AppData\\Local\\pnpm\\claude.cmd', 'win32')).toMatchObject({
-      kind: 'run',
-      command: 'pnpm',
-      args: ['add', '-g', '@anthropic-ai/claude-code@latest'],
-    });
-  });
-
-  it.each([
-    ['C:\\Users\\me\\AppData\\Local\\Yarn\\bin\\codex.cmd', 'yarn'],
-    ['C:\\Users\\me\\AppData\\Local\\Volta\\bin\\codex.cmd', 'volta'],
-    ['/Users/me/.yarn/bin/codex', 'yarn'],
-    ['/Users/me/.volta/bin/codex', 'volta'],
-  ])('knows %s as a copy of %s', (file, origin) => {
-    expect(agentCliOrigin(CODEX_CLI, file, { platform: 'win32', realpath: (f) => f })).toMatchObject({ origin });
-  });
-
-  it.each([['/Users/me/work/yarn/bin/codex'], ['/Users/me/work/volta/bin/codex']])(
-    'takes %s for a folder that happens to share the name, not the tool',
-    (file) => {
-      expect(plan(CODEX_CLI, file)).toEqual({ kind: 'own' });
-    },
-  );
+  /**
+   * A copy pnpm put in a folder of its own, as pnpm lays it out: a start script in PNPM_HOME that
+   * runs the package. `pnpm` there runs `script` (Node, `args` in scope); without it there is none.
+   */
+  function pnpmCopy(version: string | null, script?: string): string {
+    const bin = path.join(newHome(), 'Tools', 'pnpm');
+    const entry = 'global/5/node_modules/@anthropic-ai/claude-code/cli.js';
+    mkdirSync(path.dirname(path.join(bin, entry)), { recursive: true });
+    writeFileSync(path.join(bin, entry), version === null ? 'process.exit(1);' : `console.log(${JSON.stringify(version)});`);
+    if (process.platform === 'win32') writeFileSync(path.join(bin, 'claude.cmd'), `@"%~dp0\\${entry.replaceAll('/', '\\')}" %*\r\n`);
+    else writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nbasedir=$(dirname "$0")\nexec node "$basedir/${entry}" "$@"\n`, { mode: 0o755 });
+    if (script !== undefined) writeFakeCli(path.join(bin, 'pnpm'), script, { windowsEntry: 'node_modules/pnpm/bin/pnpm.cjs' });
+    return bin;
+  }
+  const pathWithNode = (bin: string) => [bin, path.dirname(process.execPath)].join(path.delimiter);
+  /** The same with nothing but Node beside it: this computer may keep a pnpm next to its own. */
+  function pathWithOnlyNode(bin: string): string {
+    if (process.platform === 'win32') return pathWithNode(bin);
+    const folder = path.join(home ?? newHome(), 'only-node');
+    mkdirSync(folder);
+    symlinkSync(process.execPath, path.join(folder, 'node'));
+    return [bin, folder].join(path.delimiter);
+  }
 
   describe('starting a package tool on Windows', () => {
     const win = { platform: 'win32' as const, electron: false };
@@ -1427,37 +1494,178 @@ describe('the way a copy is updated', () => {
     });
   });
 
-  it('runs the tool that owns the copy, on every system', async () => {
-    newHome();
-    const bin = path.join(home!, 'Library', 'pnpm');
-    writeFakeCli(path.join(bin, 'pnpm'), "console.log('pnpm', args.join(' '));", { windowsEntry: 'node_modules/pnpm/bin/pnpm.cjs' });
-    cli(CLAUDE_CLI, 'Library/pnpm/claude', '2.1.300');
+  it('runs the tool that owns the copy, in the folder the copy is in', async () => {
+    const bin = pnpmCopy('2.1.300', "console.log(process.env.PNPM_HOME, args.join(' '));");
 
-    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: bin });
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: pathWithNode(bin) });
 
-    expect(result).toEqual({ ok: true, message: 'pnpm add -g @anthropic-ai/claude-code@latest' });
+    expect(result).toEqual({ ok: true, message: `${bin} add --global --config.global-bin-dir=${bin} --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest` });
+  });
+
+  it('runs an older tool again without the option it does not know', async () => {
+    const bin = pnpmCopy(
+      '2.1.300',
+      `if (args.some((arg) => arg.startsWith('--allow-build'))) {
+  console.log(" ERROR  Unknown option: 'allow-build'");
+  console.log('For help, run: pnpm help add');
+  process.exit(1);
+}
+console.log(args.join(' '));`,
+    );
+
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: pathWithNode(bin) });
+
+    expect(result).toEqual({ ok: true, message: `add --global --config.global-bin-dir=${bin} @anthropic-ai/claude-code@latest` });
+  });
+
+  it('does not run a tool again that failed for another reason', async () => {
+    const bin = pnpmCopy('2.1.300', "require('fs').appendFileSync(require('path').join(process.env.PNPM_HOME, 'runs'), 'x'); console.log(' ERROR  no space left'); process.exit(1);");
+
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: pathWithNode(bin) });
+
+    expect(result).toMatchObject({ ok: false, message: 'ERROR  no space left' });
+    expect(readFileSync(path.join(bin, 'runs'), 'utf8')).toBe('x');
   });
 
   it('checks the version after a package tool too', async () => {
-    newHome();
-    const bin = path.join(home!, 'Library', 'pnpm');
-    writeFakeCli(path.join(bin, 'pnpm'), "console.log('Done');", { windowsEntry: 'node_modules/pnpm/bin/pnpm.cjs' });
-    cli(CLAUDE_CLI, 'Library/pnpm/claude', '2.1.300');
+    const bin = pnpmCopy('2.1.300', "console.log('Done');");
 
-    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: bin, cacheFile: path.join(home!, 'latest.json') });
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: pathWithNode(bin), cacheFile: path.join(home!, 'latest.json') });
 
     expect(result).toMatchObject({ ok: true, outcome: 'unchanged' });
   });
 
-  it('offers the button only for a tool it can start', async () => {
+  it('says which older package keeps the command, and that it has to go', async () => {
+    const bin = pnpmCopy('1.19.4', "console.log('Done');");
+    const renamed = {
+      ...CLAUDE_CLI,
+      npmPackage: '@anthropic-ai/claude',
+      legacyNpmPackages: ['@anthropic-ai/claude-code'],
+      windowsShim: { ...CLAUDE_CLI.windowsShim, entry: 'global/5/node_modules/@anthropic-ai/claude-code/cli.js' },
+    };
+
+    expect(await runAgentCliAction(renamed, 'update', { home, pathEnv: pathWithNode(bin), cacheFile: path.join(home!, 'latest.json'), versionRetryMs: 1 })).toEqual({
+      ok: true,
+      outcome: 'unchanged',
+      message: 'Claude Code is still 1.19.4, because its older package @anthropic-ai/claude-code keeps the command. Remove @anthropic-ai/claude-code with pnpm, then check again.',
+    });
+  });
+
+  describe('of a copy that does not start', () => {
+    const PACKAGE = "require('path').join(process.env.PNPM_HOME, 'global/5/node_modules/@anthropic-ai/claude-code/cli.js')";
+    const options = (bin: string) => ({ home, pathEnv: pathWithNode(bin), cacheFile: path.join(home!, 'latest.json'), versionRetryMs: 1 });
+
+    it('is offered, since the tool that owns the copy brings its files again', async () => {
+      const bin = pnpmCopy(null, '');
+
+      expect(await checkAgentCli(CLAUDE_CLI, { home, pathEnv: pathWithNode(bin) }, { latest: noRegistry })).toMatchObject({ state: 'unknown', repair: 'update' });
+    });
+
+    it('counts as done once the agent starts', async () => {
+      const bin = pnpmCopy(null, `require('fs').writeFileSync(${PACKAGE}, "console.log('2.1.400');"); console.log('Done');`);
+
+      expect(await runAgentCliAction(CLAUDE_CLI, 'update', options(bin))).toEqual({ ok: true, outcome: 'updated', message: 'Done' });
+    });
+
+    it('says what is left to do when the agent still does not start', async () => {
+      const bin = pnpmCopy(null, "console.log('Already up to date');");
+      const file = path.join(bin, process.platform === 'win32' ? 'claude.cmd' : 'claude');
+
+      expect(await runAgentCliAction(CLAUDE_CLI, 'update', options(bin))).toEqual({
+        ok: false,
+        message: `Claude Code at ${file} still does not start. Remove that copy, then install Claude Code from Moxxy.`,
+      });
+    });
+
+    it('is the way back when the update itself left it so', async () => {
+      const bin = pnpmCopy('2.1.300', `require('fs').writeFileSync(${PACKAGE}, 'process.exit(1);'); console.log('could not link'); process.exit(1);`);
+
+      expect(await runAgentCliAction(CLAUDE_CLI, 'update', options(bin))).toEqual({
+        ok: false,
+        message: 'Claude Code does not start after the update; update it again.',
+        details: 'could not link',
+      });
+    });
+  });
+
+  it('checks the copy it set out to update, also when the tool put a new one in front of it', async () => {
+    const bin = pnpmCopy('2.1.300', "const at = require('path').dirname(process.env.PNPM_HOME); require('fs').symlinkSync(at + '/newer', at + '/front', 'junction');");
+    const front = path.join(path.dirname(bin), 'front');
+    cli(CLAUDE_CLI, 'Tools/newer/claude', '2.1.400');
+
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: [front, pathWithNode(bin)].join(path.delimiter), cacheFile: path.join(home!, 'latest.json') });
+
+    expect(existsSync(front)).toBe(true);
+    expect(result).toMatchObject({ ok: true, outcome: 'unchanged', message: expect.stringContaining('still 2.1.300') });
+  });
+
+  it('says the copy is gone when the tool removed it, whatever other copy stands behind it', async () => {
+    const bin = pnpmCopy('2.1.300', "const fs = require('fs'); for (const name of ['claude', 'claude.cmd']) fs.rmSync(require('path').join(process.env.PNPM_HOME, name), { force: true });");
+    const other = cli(CLAUDE_CLI, 'other/claude', '2.1.400');
+
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', {
+      home,
+      pathEnv: [pathWithNode(bin), path.dirname(other)].join(path.delimiter),
+      cacheFile: path.join(home!, 'latest.json'),
+      versionRetryMs: 1,
+    });
+
+    expect(result).toMatchObject({ ok: false, outcome: 'gone' });
+  });
+
+  it('starts pnpm in PNPM_HOME, as it can remove its folder of commands and then finds no way on', async () => {
+    const bin = path.join(pnpmCopy('2.1.300', "console.log(process.cwd());"), 'bin');
+    mkdirSync(bin);
+    for (const name of readdirSync(path.dirname(bin)).filter((name) => name.startsWith('claude'))) {
+      const script = readFileSync(path.join(path.dirname(bin), name), 'utf8').replace('/global/', '/../global/').replace('\\global\\', '\\..\\global\\');
+      writeFileSync(path.join(bin, name), script, { mode: 0o755 });
+      rmSync(path.join(path.dirname(bin), name));
+    }
+
+    const result = await runAgentCliAction(CLAUDE_CLI, 'update', { home, pathEnv: [bin, pathWithNode(path.dirname(bin))].join(path.delimiter) });
+
+    expect(realpathSync(result.message)).toBe(realpathSync(path.dirname(bin)));
+  });
+
+  it('leaves the answer of an update that was stopped, or never began, as it is', async () => {
+    const stop = new AbortController();
+    const slow = pnpmCopy('2.1.300', "console.log('started'); setTimeout(() => {}, 30_000);");
+    const search = (bin: string) => ({ home, pathEnv: pathWithOnlyNode(bin), cacheFile: path.join(home!, 'latest.json'), versionRetryMs: 1 });
+
+    expect(await runAgentCliAction(CLAUDE_CLI, 'update', { ...search(slow), signal: stop.signal, onLine: () => stop.abort() })).toEqual({ ok: false, message: 'Stopped.' });
+
+    removeDirSync(home!);
+    const without = pnpmCopy('2.1.300');
+    expect(await runAgentCliAction(CLAUDE_CLI, 'update', search(without))).toEqual({ ok: false, message: expect.stringMatching(/^Moxxy cannot update the Claude Code at .+: run /) });
+  });
+
+  it('gives the command to type, with the folder it is for, when the tool cannot be started', async () => {
+    const bin = pnpmCopy('2.1.300');
+    const name = '@anthropic-ai/claude-code@latest';
+    const commands = `--config.global-bin-dir=${bin}`;
+    const allowed = '--allow-build=@anthropic-ai/claude-code';
+
+    const report = await checkAgentCli(CLAUDE_CLI, { home, pathEnv: pathWithOnlyNode(bin), latest: noRegistry });
+
+    // A word that begins with "@" means something else to PowerShell, so it is in quotes there.
+    expect(report.manualUpdate).toBe(
+      process.platform === 'win32'
+        ? `run $env:PNPM_HOME='${bin}'; pnpm add --global '${commands}' ${allowed} '${name}'`
+        : `run PNPM_HOME=${bin} pnpm add --global ${commands} ${allowed} ${name}`,
+    );
+  });
+
+  it('starts nothing for a copy someone put there by hand, and says that this is why', async () => {
     newHome();
-    const bin = path.join(home!, 'Library', 'pnpm');
-    mkdirSync(bin, { recursive: true });
-    cli(CLAUDE_CLI, 'Library/pnpm/claude', '2.1.300');
+    const file = cli(CODEX_CLI, 'tools/codex', '0.166.0', "require('fs').writeFileSync(process.argv[1] + '.ran', '');");
+    const search = { home, pathEnv: path.dirname(file) };
 
-    const report = await checkAgentCli(CLAUDE_CLI, { home, pathEnv: bin, latest: noRegistry });
+    const report = await checkAgentCli(CODEX_CLI, { ...search, latest: noRegistry });
+    const result = await runAgentCliAction(CODEX_CLI, 'update', search);
 
-    expect(report.manualUpdate).toBe('run pnpm add -g @anthropic-ai/claude-code@latest');
+    expect(report.manualUpdate).toContain('installed by hand');
+    expect(result).toEqual({ ok: false, message: `Moxxy cannot update the Codex at ${file}: ${report.manualUpdate}.` });
+    expect([`${file}.ran`, path.join(path.dirname(file), `${CODEX_CLI.windowsShim.entry}.ran`)].some((ran) => existsSync(ran))).toBe(false);
   });
 });
 
@@ -1504,7 +1712,7 @@ describe('a version Moxxy knows breaks', () => {
 
   it('reads the list from the repository beside the registry, and keeps it with the versions', async () => {
     newHome();
-    const file = cli(CODEX_CLI, 'tools/codex', '0.162.1');
+    const file = cli(CODEX_CLI, '.local/bin/codex', '0.162.1');
     const cacheFile = path.join(home!, 'latest.json');
     const urls: string[] = [];
     const fetchImpl = (async (url: string) => {
@@ -1522,7 +1730,7 @@ describe('a version Moxxy knows breaks', () => {
   it('is not updated to, from any surface, while the last check held it back', async () => {
     newHome();
     const ran = path.join(home!, 'ran');
-    const file = cli(CODEX_CLI, 'tools/codex', '0.162.1', `require('fs').writeFileSync(${JSON.stringify(ran)}, 'yes'); console.log('Done');`);
+    const file = cli(CODEX_CLI, '.local/bin/codex', '0.162.1', `require('fs').writeFileSync(${JSON.stringify(ran)}, 'yes'); console.log('Done');`);
     const cacheFile = path.join(home!, 'latest.json');
     const fetchImpl = (async (url: string) =>
       String(url) === BLOCKED_AGENT_VERSIONS_URL ? Response.json(list) : Response.json({ version: '0.170.0' })) as typeof fetch;

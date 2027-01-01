@@ -94,6 +94,34 @@ describe('startOption', () => {
     expect(option.detail).toBe('The install did not finish. Try again.');
   });
 
+  it('says what to do when the install ended well and the agent on this computer still does not start', () => {
+    const error = "Claude Code's installer finished, but the Claude Code Moxxy finds first, at /tools/claude, does not start. Remove that copy, then check again.";
+    const job: AgentCliJob = { action: 'install', running: false, line: null, fraction: null, error, note: null, retry: 'install' };
+    const broken = { ...claude, ready: false, agentCli: report({ state: 'unknown', installed: null, path: '/tools/claude', repair: 'install' }) };
+
+    expect(startOption('claude-code', broken, { job, checking: false })).toMatchObject({ state: 'failed', detail: error });
+  });
+
+  it('brings back an agent that is there and does not start', () => {
+    const broken = (over: Partial<AgentCliReport>) => ({ ...claude, ready: false, agentCli: report({ state: 'unknown', installed: null, path: '/tools/claude', ...over }) });
+
+    expect(startOption('claude-code', broken({ repair: 'install' }), idle)).toMatchObject({ state: 'install', detail: expect.stringMatching(/about a minute/) });
+    expect(startOption('claude-code', broken({ repair: 'update' }), idle)).toMatchObject({ state: 'update', detail: 'It needs an update first. Moxxy does it for you.' });
+    expect(startOption('claude-code', broken({ repair: 'by-hand', manualUpdate: 'update it with mise' }), idle)).toMatchObject({
+      state: 'unavailable',
+      detail: 'Claude Code at /tools/claude does not start — update it with mise',
+    });
+    expect(startOption('claude-code', broken({}), idle)).toMatchObject({ state: 'unavailable', detail: 'Moxxy could not check it. Try again.' });
+  });
+
+  it('says why an update failed', () => {
+    const error = 'Claude Code at /tools/claude still does not start. Remove that copy, then install Claude Code from Moxxy.';
+    const job: AgentCliJob = { action: 'update', running: false, line: null, fraction: null, error, note: null, retry: 'update' };
+    const broken = { ...claude, ready: false, agentCli: report({ state: 'unknown', installed: null, repair: 'update' }) };
+
+    expect(startOption('claude-code', broken, { job, checking: false })).toMatchObject({ state: 'update', detail: error });
+  });
+
   it('counts an installed free model as ready before its sign-in is known', () => {
     const unknown = { ...signedOut({ ...claude, name: 'opencode', agentName: 'OpenCode' }), agentCli: report({ signedIn: undefined, account: null }) };
     expect(startOption('opencode', unknown, idle).state).toBe('ready');
@@ -102,7 +130,7 @@ describe('startOption', () => {
   it('keeps the free model free of any account wording', () => {
     const free = startOption('opencode', { ...claude, name: 'opencode', agentName: 'OpenCode' }, idle);
     expect(free.state).toBe('ready');
-    expect(free.detail).toBe('No account needed.');
+    expect(free.detail).toBe('It’s set up, and you can use it now.');
   });
 });
 

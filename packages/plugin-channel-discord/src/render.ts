@@ -1,4 +1,5 @@
 import {
+  agentSessionReplacedNotice,
   assertDefined,
   fileDiffSummary,
   fileDiffVerb,
@@ -135,6 +136,8 @@ export class DiscordTurnRenderer {
           const label = typeof payload.label === 'string' ? payload.label : 'agent';
           this.notices.push(`🤖 spawned agent **${label}**`);
         }
+        const replaced = agentSessionReplacedNotice(event);
+        if (replaced) this.notices.push(replaced);
         // The agent's used-up account limit ends the turn in place of an error.
         const limit = usedUpLimitText(event);
         if (limit) this.errorLine = `⛔ **${limit}**`;

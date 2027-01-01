@@ -32,6 +32,16 @@ describe('Codex sign-in, read from the person own Codex', () => {
     expect(calls).toEqual([['login', 'status']]);
   });
 
+  it.each([
+    ['0.180', 'API key configured - sk-test-***00000\nAuthentication is checked when you send a request.\n'],
+    ['before', 'Logged in using an API key - sk-test-***00000\n'],
+  ])('reads a sign-in with an API key, and leaves the key out (Codex %s)', async (_, said) => {
+    __setCodexCommandRunner(async () => run(said));
+    const status = await checkCodexAuth();
+    expect(status).toMatchObject({ state: 'signed-in', accountId: 'an API key', message: 'Codex is signed in using an API key.' });
+    expect(JSON.stringify(status)).not.toContain('sk-');
+  });
+
   it('reads a signed-out Codex', async () => {
     __setCodexCommandRunner(async () => run('', 1, 'Not logged in\n'));
     await expect(checkCodexAuth()).resolves.toMatchObject({ state: 'signed-out' });

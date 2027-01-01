@@ -11,19 +11,20 @@ import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { ModelFetchError } from './errors.js';
-import { fetchModelAsset, isVerifiedAsset, type FetchLike } from './fetch-asset.js';
+import {
+  fetchModelAsset,
+  isVerifiedAsset,
+  type FetchLike,
+  type FetchModelAssetOptions,
+  type FetchModelAssetResult,
+} from './fetch-asset.js';
 
-/** One file of a model, pinned by size and content. */
-export interface ModelFile {
-  /** Basename inside the model directory. */
-  readonly name: string;
-  /** Source URL — `https:` on an allow-listed host, ideally pinned to a revision. */
-  readonly url: string;
-  /** Exact size in bytes; a larger body is refused. */
-  readonly bytes: number;
-  /** Hex sha256 of the file. */
-  readonly sha256: string;
-}
+/** A file of a model: where {@link fetchModelAsset} gets it, and what it has to be once it is there. */
+export type ModelFile = Pick<FetchModelAssetOptions, 'url' | 'sha256'> &
+  Pick<FetchModelAssetResult, 'bytes'> & {
+    /** What it is called in the model's folder. */
+    readonly name: string;
+  };
 
 /** Progress over the whole model: every file counts, done ones in full. */
 export interface ModelFilesProgress {

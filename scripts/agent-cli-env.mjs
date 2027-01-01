@@ -121,7 +121,7 @@ export function startRpc(target, args, options = {}) {
     const waiting = message.id === undefined ? undefined : open.get(message.id);
     if (!waiting || (message.result === undefined && message.error === undefined)) return;
     open.delete(message.id);
-    if (message.error) waiting.reject(new Error(`${message.error.message ?? 'error'} (${message.error.code})`));
+    if (message.error) waiting.reject(Object.assign(new Error(`${message.error.message ?? 'error'} (${message.error.code})`), { answer: message.error }));
     else waiting.resolve(message.result);
   });
 

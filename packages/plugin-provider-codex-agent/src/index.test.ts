@@ -1,7 +1,8 @@
 /** The plugin entry: the conversation's Codex ends when the conversation does. */
 import { describe, expect, it, vi } from 'vitest';
-import { collectTurn } from '@moxxy/core';
-import { assertDefined } from '@moxxy/sdk';
+import { TurnCoordinator, applySessionAction, driveTurn } from '@moxxy/channel-kit';
+import { collectTurn, newTurnId } from '@moxxy/core';
+import { assertDefined, definePlugin } from '@moxxy/sdk';
 import { createFakeSession } from '@moxxy/testing';
 import { defaultModePlugin } from '@moxxy/mode-default';
 import { CodexAgentProvider, codexSessions, codexAgentPlugin } from './index.js';
@@ -33,6 +34,56 @@ describe('the Codex plugin', () => {
 
     expect(codex.last.closed).toBe(true);
     expect(codexSessions().size).toBe(0);
+    await session.close();
+  });
+
+  it('starts Codex afresh once the conversation is cleared, with nothing of the old one', async () => {
+    const codex = new FakeCodex(async (turn) => turn.say('ok'));
+    const provider = new CodexAgentProvider({ startAppServer: codex.start });
+    const session = createFakeSession({ provider, plugins: [defaultModePlugin, definePlugin({ name: 'codex-hooks', hooks: codexAgentPlugin.hooks ?? {} })] });
+    await collectTurn(session, 'use port 5433');
+
+    await session.reset();
+    await collectTurn(session, 'which port?');
+
+    expect(codex.servers.map((server) => server.closed)).toEqual([true, false]);
+    expect(codex.last.sent('thread/resume')).toEqual([]);
+    expect(codex.last.sent('turn/start')[0]?.input).toEqual([{ type: 'text', text: 'which port?', text_elements: [] }]);
+    await session.close();
+  });
+
+  it('ends the turn it was in when a messenger clears the conversation, and takes the next message', async () => {
+    const working = Promise.withResolvers<void>();
+    const codex = new FakeCodex(async (turn) => {
+      if (turn.text !== 'long work') return turn.say('hello');
+      turn.say('I start.');
+      working.resolve();
+      await new Promise(() => undefined);
+    });
+    const session = createFakeSession({
+      provider: new CodexAgentProvider({ startAppServer: codex.start }),
+      plugins: [defaultModePlugin, definePlugin({ name: 'codex-hooks', hooks: codexAgentPlugin.hooks ?? {} })],
+    });
+    const turns = new TurnCoordinator();
+    const message = async (prompt: string) => {
+      const lease = turns.begin(newTurnId());
+      assertDefined(lease, 'a free messenger');
+      await driveTurn(session, { turnId: lease.turnId, prompt, signal: lease.controller.signal }).finally(() => lease.end());
+    };
+    const long = message('long work');
+    await working.promise;
+
+    const reply = await applySessionAction('new', undefined, {
+      session, turnController: turns.controller, handle: null, channelName: 'Telegram', abortPending: () => undefined,
+    });
+    await long;
+
+    expect(reply).toBe('✓ new session — conversation history cleared');
+    expect(session.log.slice()).toEqual([]);
+    await message('hi');
+    expect(session.log.ofType('assistant_message').map((event) => event.content)).toEqual(['hello']);
+    expect(codex.servers.map((server) => server.closed)).toEqual([true, false]);
+    await codexSessions().close(String(session.id));
     await session.close();
   });
 

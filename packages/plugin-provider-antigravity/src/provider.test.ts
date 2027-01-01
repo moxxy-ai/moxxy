@@ -37,13 +37,25 @@ it("hears Moxxy's rules with the first message, since agy only files an MCP serv
   expect(agent.rulesWithFirstMessage).toBe(true);
 });
 
-it('keeps its chat while agy runs, since agy does not list its background jobs', async () => {
+it('keeps its chat while agy runs, since agy does not list the timers it set', async () => {
   const { agent } = await import('./index.js');
   expect(agent.hidesBackgroundWork).toBe(true);
   // No agy runs for this conversation: nothing needs its process.
   const { onIdleCheck } = plugin.hooks ?? {};
   assertDefined(onIdleCheck, 'the plugin says whether it is in use');
   expect(onIdleCheck({ sessionId: 'conv-a' } as never)).toBeUndefined();
+});
+
+it('ends the agy of a conversation that is cleared, so the next message starts a new chat', async () => {
+  const { acpSessions } = await import('@moxxy/plugin-provider-acp');
+  let closed = false;
+  const lease = await acpSessions('antigravity').acquire('conv-cleared', { create: async () => ({ close: async () => void (closed = true) }) as never });
+  lease.release();
+
+  await plugin.hooks?.onReset?.({ sessionId: 'conv-cleared' } as never);
+
+  expect(closed).toBe(true);
+  expect(acpSessions('antigravity').running('conv-cleared')).toBeUndefined();
 });
 
 it('requires per-session approval of native writes and commands and never opts into extra credits', async () => {

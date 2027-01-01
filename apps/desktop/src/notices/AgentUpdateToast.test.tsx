@@ -183,6 +183,46 @@ describe('the agent CLI toast', () => {
     await waitFor(() => expect(calls).toContainEqual(['agents.run', { provider: 'codex-agent', action: 'install' }]));
   });
 
+  const doesNotStart = (over: Partial<AgentCliReport>) => info(report({ state: 'unknown', installed: null, latest: null, path: '/tools/codex', ...over }));
+
+  it.each([
+    ['update', 'Update it to put it right.', 'Update Codex'],
+    ['install', 'Install it again to use it.', 'Install Codex'],
+  ] as const)('brings back an agent that does not start: %s', async (repair, detail, button) => {
+    const calls = host();
+    render(<Bar sessionInfo={doesNotStart({ repair })} />);
+
+    const card = await screen.findByTestId('agent-update-toast');
+    expect(card).toHaveTextContent('Codex does not start');
+    expect(card).toHaveTextContent(detail);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+
+    await waitFor(() => expect(calls).toContainEqual(['agents.run', { provider: 'codex-agent', action: repair }]));
+  });
+
+  it('says what to do about an agent that does not start when Moxxy cannot bring it back', async () => {
+    host();
+    render(<Bar sessionInfo={doesNotStart({ repair: 'by-hand', manualUpdate: 'update it with mise' })} />);
+
+    const card = await screen.findByTestId('agent-update-toast');
+    expect(card).toHaveTextContent('Codex does not start');
+    expect(card).toHaveTextContent('update it with mise');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('stays when the update left an agent that does not start, and offers it again', async () => {
+    const calls = host({}, { ok: false, message: 'Codex does not start after the update; update it again.' });
+    const { rerender } = render(<Bar sessionInfo={info(report({}))} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Update Codex' }));
+    await screen.findByText('Update failed: Codex');
+    rerender(<Bar sessionInfo={doesNotStart({ repair: 'update' })} />);
+
+    expect(screen.getByTestId('agent-update-toast')).toHaveTextContent('Codex does not start after the update; update it again.');
+    fireEvent.click(screen.getByRole('button', { name: 'Update Codex' }));
+
+    await waitFor(() => expect(calls.filter(([cmd]) => cmd === 'agents.run')).toHaveLength(2));
+  });
+
   it('names a failed install as an install after its offer goes', async () => {
     const calls = host({}, { ok: false, message: 'no network' });
     const { rerender } = render(<Bar sessionInfo={info(report({ state: 'missing', installed: null, latest: null }))} />);

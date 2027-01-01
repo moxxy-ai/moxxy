@@ -228,7 +228,7 @@ export function ProvidersTab({
       {signingOut && (
         <ConfirmModal
           title={`Sign out of ${agentLabel(signingOut)}?`}
-          message={`Moxxy signs ${agentLabel(signingOut)} out on this computer, the same as doing it in a terminal. Sign in again from here whenever you need it.`}
+          message={`Moxxy and the terminal share one sign-in for ${agentLabel(signingOut)}, so you’ll be signed out in both. Signing in again is always possible on this screen.`}
           confirmLabel="Sign out"
           destructive
           onCancel={() => setSigningOut(null)}

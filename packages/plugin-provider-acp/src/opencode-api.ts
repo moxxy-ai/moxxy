@@ -3,8 +3,10 @@
  * what ACP leaves out about subagents: what each one does and when it ends
  * (`GET /event`), what it asks permission for (there and in `GET /permission`,
  * answered with `POST /permission/{id}/reply`), and a way to stop one
- * (`POST /session/{id}/abort`). `GET /agent` lists every agent with its rules.
+ * (`POST /session/{id}/abort`). `GET /agent` lists every agent with its rules,
+ * and `GET /session/{id}` says whether a session is there.
  */
+import type { SessionLookup } from './opencode-saved-session.js';
 import { rulesOfAgent, type AgentRules } from './rules.js';
 
 /** Where the API of one running `opencode acp` is, and the credentials Moxxy started it with. */
@@ -38,6 +40,8 @@ export interface OpenCodeEventWatch {
 
 /** How long to wait before connecting again after the stream failed or ended. */
 const RECONNECT_MS = 250;
+/** How long a session OpenCode failed to load may take to be looked up. */
+const LOOKED_UP_WITHIN_MS = 5_000;
 
 /**
  * Read OpenCode's event stream for the project `directory` until closed,
@@ -76,6 +80,19 @@ export function watchOpenCodeEvents(
 /** Stop what an OpenCode session runs (a subagent's session too). False when OpenCode could not be asked or refused. */
 export async function abortOpenCodeSession(api: OpenCodeApi, directory: string, sessionId: string): Promise<boolean> {
   return (await call(api, directory, `/session/${encodeURIComponent(sessionId)}/abort`, {})) === true;
+}
+
+/** What OpenCode answers when asked for one session; `undefined` when it does not answer in time. */
+export async function lookUpOpenCodeSession(api: OpenCodeApi, directory: string, sessionId: string): Promise<SessionLookup | undefined> {
+  try {
+    const response = await fetch(`${api.url}/session/${encodeURIComponent(sessionId)}?directory=${encodeURIComponent(directory)}`, {
+      headers: { Authorization: api.authorization },
+      signal: AbortSignal.timeout(LOOKED_UP_WITHIN_MS),
+    });
+    return { status: response.status, body: await response.json() };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Every agent's rules, the subagents' too; none when OpenCode does not say. */

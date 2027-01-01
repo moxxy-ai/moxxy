@@ -17,6 +17,8 @@ interface CallState {
   input: Record<string, unknown>;
   shown: AcpShownCall | undefined;
   ended: boolean;
+  /** When the call was shown, and then when it was allowed, in ms: what it runs began after that. */
+  since: number;
   /** The agent reported the call itself; one it only asked about is a subagent's own. */
   reported: boolean;
   decided?: 'allowed' | 'declined';
@@ -37,6 +39,8 @@ export class AcpTurnTranslator {
   /** Plans the agent reported this prompt; each is shown as a call of its own. */
   private plans = 0;
   private readonly planPrefix = randomUUID().slice(0, 8);
+  /** The message the agent writes, where it gives each an id (`separateMessages`). */
+  private messageId: string | undefined;
   /** The skills the agent asked Moxxy for and has not said it opened, and whether it got them. */
   private readonly skillsAsked = new Map<string, boolean>();
 
@@ -45,6 +49,7 @@ export class AcpTurnTranslator {
    * `lent`: the working screenshots Moxxy's tools lent the agent, so a copy its own tool reports is working too.
    * `leftWorking`: gets the call of each subagent the agent started in the background.
    * `hearsBackground`: whether OpenCode 2 tells what works there, so the subagent's end comes later.
+   * `separateMessages`: a message with another id is a message of its own, also with no call between the two.
    */
   constructor(
     private readonly moxxyToolPrefix: string,
@@ -52,6 +57,7 @@ export class AcpTurnTranslator {
     private readonly lent?: LentWorkingPictures,
     private readonly leftWorking?: Set<string>,
     private readonly hearsBackground: () => boolean = () => false,
+    private readonly separateMessages = false,
   ) {}
 
   /** What Moxxy recorded itself, so the agent's own report of it is not shown again. */
@@ -74,6 +80,8 @@ export class AcpTurnTranslator {
         const chunk = textOf(update.content);
         if (!chunk) return [{ type: 'activity', phase: 'writing' }];
         const events = this.flushThought();
+        if (this.startsMessage(update)) events.push(...this.flushText('tool_use'));
+        if (typeof update.messageId === 'string') this.messageId = update.messageId;
         this.text += chunk;
         events.push({ type: 'text_delta', delta: chunk });
         return events;
@@ -97,6 +105,11 @@ export class AcpTurnTranslator {
     }
   }
 
+  /** Whether the update begins another message than the one being written. */
+  startsMessage(update: AcpSessionUpdate): boolean {
+    return this.separateMessages && update.sessionUpdate === 'agent_message_chunk' && update.messageId !== this.messageId;
+  }
+
   /** Signals OpenCode gives beside its words. A request that failed takes the words it brought with it: OpenCode writes them again. */
   heard(events: ReadonlyArray<AgentStepEvent>): ReadonlyArray<AgentStepEvent> {
     if (events.some((event) => event.type === 'activity' && (event.phase === 'reconnecting' || event.phase === 'retrying'))) this.text = '';
@@ -111,7 +124,9 @@ export class AcpTurnTranslator {
   /** What the person decided about a call. One the agent has not reported by the end of the prompt is closed with it. */
   decided(callId: string, allowed: boolean): void {
     const state = this.calls.get(callId);
-    if (state) state.decided = allowed ? 'allowed' : 'declined';
+    if (!state) return;
+    state.decided = allowed ? 'allowed' : 'declined';
+    state.since = Date.now();
   }
 
   private closeUnreported(): AgentStepEvent[] {
@@ -129,23 +144,32 @@ export class AcpTurnTranslator {
     const state = this.calls.get(toolCall.toolCallId);
     if (state?.shown) return { call: state.shown, events: [] };
     const tool = state?.tool ?? toolCall.name ?? toolCall.title ?? 'tool';
-    const fresh: CallState = state ?? { tool, kind: toolCall.kind, input: {}, shown: undefined, ended: false, reported: false };
+    const fresh: CallState = state ?? { tool, kind: toolCall.kind, input: {}, shown: undefined, ended: false, since: 0, reported: false };
     fresh.input = { ...fresh.input, ...asRecord(toolCall.rawInput) };
     this.calls.set(toolCall.toolCallId, fresh);
     const events = [...this.flushThought(), ...this.flushText('tool_use'), ...this.show(toolCall.toolCallId, fresh)];
     return { call: fresh.shown ?? shownCall(tool, fresh.kind, fresh.input), events };
   }
 
-  /** Close the calls still open (the prompt ended without their result). */
-  openCalls(): string[] {
-    return [...this.calls.entries()].flatMap(([id, state]) => (state.shown && !state.ended ? [id] : []));
+  /**
+   * Close the calls of commands that still run: the agent went on without them.
+   * `own`: only those of the agent itself, not of a helper (`<its session>:<call>`), which works at the same time.
+   */
+  leaveCommands({ own }: { readonly own: boolean }): Array<{ readonly callId: string; readonly command: string; readonly cwd?: string; readonly since: number; readonly event: AgentStepEvent }> {
+    return [...this.calls].flatMap(([callId, state]) => {
+      const { command, cwd } = asRecord(state.shown?.input);
+      if (state.ended || state.decided === 'declined' || state.shown?.name !== 'Bash' || typeof command !== 'string') return [];
+      if (own && callId.includes(':')) return [];
+      state.ended = true;
+      return [{ callId, command, ...(typeof cwd === 'string' ? { cwd } : {}), since: state.since, event: { type: 'tool_result' as const, callId, ok: true, output: LEFT_RUNNING } }];
+    });
   }
 
   private toolCall(update: AcpToolCall, first: boolean): AgentStepEvent[] {
     let state = this.calls.get(update.toolCallId);
     if (!state) {
       if (!first && update.title === undefined) return [];
-      state = { tool: update.title ?? 'tool', kind: update.kind, input: {}, shown: undefined, ended: false, reported: true };
+      state = { tool: update.title ?? 'tool', kind: update.kind, input: {}, shown: undefined, ended: false, since: 0, reported: true };
       this.calls.set(update.toolCallId, state);
     }
     state.reported = true;
@@ -243,6 +267,7 @@ export class AcpTurnTranslator {
   private show(callId: string, state: CallState): AgentStepEvent[] {
     if (state.shown || this.isMoxxyTool(state)) return [];
     state.shown = shownCall(state.tool, state.kind, state.input);
+    state.since = Date.now();
     if (SUBAGENT_TOOLS.has(state.tool)) return [subagentStarted(callId, state.input)];
     return [{ type: 'tool_call', callId, name: state.shown.name, input: state.shown.input }];
   }
@@ -293,7 +318,8 @@ const BACKGROUND_TASK = /^<task id="[^"]+" state="running">/;
 const BACKGROUND_TASK_V2 = /^The subagent is working in the background \(sessionID: /;
 const BACKGROUND_UNSEEN = 'Started in the background. It works on there.';
 /** What a call shows that the agent only asked about, once its turn is over. */
-const ALLOWED_UNSEEN = 'Allowed. It goes on in the background.';
+const LEFT_RUNNING = 'It goes on in the background.';
+const ALLOWED_UNSEEN = `Allowed. ${LEFT_RUNNING}`;
 const DECLINED_UNSEEN = 'Not allowed, so it did not run.';
 
 function subagentStarted(callId: string, input: Record<string, unknown>): AgentStepEvent {
@@ -314,7 +340,8 @@ export function shownCall(tool: string, kind: AcpToolKind | undefined, input: Re
     Object.fromEntries(pairs.flatMap(([from, to]) => (input[from] === undefined ? [] : [[to, input[from]]])));
   // Antigravity titles are abbreviated for display. Permissions must see the actual arguments.
   if (typeof input.CommandLine === 'string') {
-    return { name: 'Bash', input: pick([['CommandLine', 'command'], ['Cwd', 'cwd'], ['Description', 'description']]) };
+    const shown = pick([['CommandLine', 'command'], ['Cwd', 'cwd'], ['Description', 'description']]);
+    return { name: 'Bash', input: input.IsDaemon === true ? { ...shown, background: true } : shown };
   }
   if (kind === 'read' && typeof input.AbsolutePath === 'string') return { name: 'Read', input: { file_path: input.AbsolutePath } };
   if (typeof input.Path === 'string' && typeof input.Content === 'string' && (kind === 'edit' || tool.startsWith('File '))) {

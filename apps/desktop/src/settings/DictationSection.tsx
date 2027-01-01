@@ -24,13 +24,13 @@ const LOCAL_MODEL_COPY: Readonly<Record<LocalTranscriptionModelId, LocalModelCop
     title: 'Parakeet TDT 0.6B v3',
     label: 'Parakeet',
     transcriber: 'local-parakeet',
-    detail: 'Fast. Detects the spoken language itself, in 25 languages.',
+    detail: 'Quick, and works out by itself which of 25 languages you’re speaking.',
   },
   turbo: {
     title: 'Whisper large-v3 turbo',
     label: 'Whisper turbo',
     transcriber: 'local-whisper',
-    detail: 'Slower. Works in about 100 languages.',
+    detail: 'Takes longer, but understands about 100 languages.',
   },
 };
 

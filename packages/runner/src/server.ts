@@ -558,19 +558,20 @@ export class RunnerServer {
 
   /**
    * `/new` from any attached client. Aborts every in-flight turn (whoever
-   * started it — the wipe is session-global), then clears the authoritative
-   * log. The clear cascades: the log's clear listeners broadcast the
+   * started it — the wipe is session-global), then clears the conversation at
+   * its source, `Session.reset`: its agent ends, and the authoritative log is
+   * emptied. The clear cascades: the log's clear listeners broadcast the
    * `session.reset` notification to all attached mirrors (wired in the
    * ctor) and truncate the persistence sidecar's JSONL. An aborted turn may
    * still flush a final event after the wipe; it lands in the fresh log at
    * seq 0+ and is broadcast AFTER the reset notification (single ordered
    * socket), so mirrors stay contiguous either way.
    */
-  private handleSessionReset(): Record<string, never> {
+  private async handleSessionReset(): Promise<Record<string, never>> {
     for (const entry of this.turnControllers.values()) {
       entry.controller.abort('session reset');
     }
-    this.session.log.clear();
+    await this.session.reset();
     return {};
   }
 

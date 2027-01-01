@@ -665,7 +665,7 @@ export const FOCUS_DARK_VARS = `      --color-text: #f5f5f5;
       --color-red: #f2545b;
       --color-card-border: #2c2c2c;
       --color-card-border-strong: #3a3a3a;
-      --color-code-bg: #2a2a2a;
+      --color-code-bg: #292929;
       --color-bg-card-hover: #262626;
       --color-bubble: #262626;
       --color-bubble-inset: #1c1c1c;
@@ -673,7 +673,7 @@ export const FOCUS_DARK_VARS = `      --color-text: #f5f5f5;
       --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
       --font-prose: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
 
-      --focus-panel-bg: #212121;
+      --focus-panel-bg: #202020;
       --focus-panel-border: rgba(255, 255, 255, 0.14);
       --focus-panel-shadow: 0 1px 0 rgba(255, 255, 255, 0.04), 0 24px 48px -24px rgba(0, 0, 0, 0.8);
       --focus-text: #f5f5f5;
@@ -683,11 +683,11 @@ export const FOCUS_DARK_VARS = `      --color-text: #f5f5f5;
       --focus-subtle-border: rgba(255, 255, 255, 0.09);
       --focus-action-hover-bg: rgba(255, 255, 255, 0.08);
       --focus-action-danger-bg: rgba(242, 84, 91, 0.16);
-      --focus-preview-bg: rgba(33, 33, 33, 0.96);
+      --focus-preview-bg: rgba(32, 32, 32, 0.96);
       --focus-preview-border: rgba(255, 255, 255, 0.16);
       --focus-preview-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.8);
       --focus-preview-text: #f5f5f5;
-      --focus-input-bg: #242424;
+      --focus-input-bg: #232323;
       --focus-input-border: #2c2c2c;`;
 
 if (typeof document !== 'undefined') {

@@ -7,6 +7,7 @@ import { spawnExecutableTarget } from '@moxxy/sdk/server';
 import { ANTIGRAVITY_CLI, agentCliTargetAt, findAgentCli, JsonRpcError, JsonRpcLineClient, stopAgentProcess } from '@moxxy/agent-connection-kit';
 import type { StartAcpAgent } from '@moxxy/plugin-provider-acp';
 import { z } from 'zod/v3';
+import { commandAccess } from './command-access.js';
 import { googleEnvironment } from './login.js';
 
 export function startCli(args: string[], cwd: string, env = googleEnvironment()) {
@@ -22,7 +23,7 @@ export function startCli(args: string[], cwd: string, env = googleEnvironment())
   }
   stdin.on('error', () => undefined);
   const closed = once(child, 'close').then(([code]) => code === 0, () => false);
-  return { readable: stdout, writable: stdin, stderr, closed, close: () => { stdin.end(); stopAgentProcess(child); } };
+  return { pid: child.pid, readable: stdout, writable: stdin, stderr, closed, close: () => { stdin.end(); stopAgentProcess(child); } };
 }
 
 // The CLI can otherwise allow writes in the workspace without consulting Moxxy.
@@ -45,6 +46,7 @@ export const startAgent: StartAcpAgent = async ({ cwd }) => {
     void child.closed.then(cleanup);
     return {
       ...child,
+      commands: commandAccess(child.pid, chatFolders()),
       close() {
         child.close();
         // A runner can exit before the child's close event. Only remove an empty directory here.
@@ -87,6 +89,15 @@ export function runCli(args: string[]): Promise<boolean> {
   });
 }
 
+/** Where agy keeps everything of its own. */
+const agyFolder = () => join(homedir(), '.gemini', 'antigravity-cli');
+
+/** Where agy keeps a folder for each chat. */
+const chatFolders = () => join(agyFolder(), 'brain');
+
+/** Where agy saves its chats, one file each. */
+export const chatsFolder = () => join(agyFolder(), 'conversations');
+
 const chatId = z.string().uuid();
 const removals = new Set<Promise<void>>();
 
@@ -106,7 +117,7 @@ function removeSavedChat(sessionId: unknown, agentEnded: Promise<boolean>): void
 
 // `agy conversations clean` leaves this folder behind. rmdir refuses a folder that holds a file.
 async function removeEmptyChatFolder(id: string): Promise<void> {
-  const folder = join(homedir(), '.gemini', 'antigravity-cli', 'brain', id);
+  const folder = join(chatFolders(), id);
   for (const name of await readdir(folder)) await rmdir(join(folder, name));
   await rmdir(folder);
 }

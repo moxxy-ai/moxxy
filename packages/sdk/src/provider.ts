@@ -461,6 +461,12 @@ export interface AgentCliReport {
   readonly origin?: AgentCliOrigin;
   /** What the person does to update it, for a copy Moxxy must not update itself. */
   readonly manualUpdate?: string;
+  /**
+   * What brings back an agent that is there and does not start: an update when
+   * the tool that installed it brings its files again, the vendor's installer,
+   * or the person (`manualUpdate` says how). Absent when it starts.
+   */
+  readonly repair?: 'update' | 'install' | 'by-hand';
   /** The vendor's latest published version; null when the registry could not be asked. */
   readonly latest: string | null;
   /** The oldest version Moxxy works with. */
@@ -564,6 +570,8 @@ export interface ProviderDef {
 export interface AgentStepRequest {
   /** The Moxxy conversation, so an adapter keeps one live agent per conversation. */
   readonly sessionId: string;
+  /** The Moxxy turn this step belongs to; a turn may take several steps. */
+  readonly turnId?: string;
   /** The model the person picked, exactly as the agent names it. */
   readonly model: string;
   /** The person's message for this turn (or the loop's follow-up), with its images and documents. */
@@ -591,12 +599,14 @@ export interface AgentStepRequest {
    */
   readonly earlierConversation?: () => string | undefined;
   /**
-   * The turns that ran on another connection since this agent's own last turn
-   * of the conversation, from Moxxy's record, for an agent that goes on in its
-   * own session: it was away for them. `undefined` when it missed none or
-   * never ran here. Built only when called.
+   * The turns that ran on another connection since the last one this agent
+   * took, from Moxxy's record, for an agent that goes on in its own session: it
+   * was away for them. `taken` is the turn (`turnId`) whose message it took
+   * last, when it still runs since; without it Moxxy goes by what the agent
+   * answered. `undefined` when it missed none or never ran here. Built only
+   * when called.
    */
-  readonly missedTurns?: () => string | undefined;
+  readonly missedTurns?: (taken?: string) => string | undefined;
   /** The conversation's auto-approve, one state with the agent's approval policy. */
   readonly autoApprove: boolean;
   /**
@@ -614,6 +624,11 @@ export interface AgentStepRequest {
   readonly reasoning?: { readonly effort?: ReasoningEffort } | boolean;
   /** The person asked for fast mode; the adapter runs the agent on its own faster tier, where it has one. */
   readonly fast?: boolean;
+  /**
+   * A schedule, a webhook or a workflow started the turn, so nobody waits for it:
+   * what only the person can decide ends it with an error instead of a question.
+   */
+  readonly unattended?: true;
   readonly signal: AbortSignal;
   readonly host: AgentStepHost;
   /**
@@ -731,6 +746,8 @@ export type AgentStepEvent =
   | { readonly type: 'tool_result'; readonly callId: string; readonly ok: boolean; readonly output?: unknown; readonly error?: string }
   /** The agent's own session id, kept to resume it. */
   | { readonly type: 'session'; readonly sessionId: string }
+  /** The agent goes on in a new session although the conversation already has turns; `notice` tells the person why, in one sentence. */
+  | { readonly type: 'session_replaced'; readonly notice: string }
   /**
    * The agent's real approval policy; it becomes the conversation's auto-approve.
    * `elsewhere` when it changed without Moxxy (a hook, another client, the agent itself).

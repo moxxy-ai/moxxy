@@ -82,18 +82,18 @@ export function agentConnectionView(
     const detail = job.fraction === 1 ? 'Almost done…' : 'This usually takes about a minute.';
     return { state: 'installing', detail, action: null, progress: job.fraction, details: null };
   }
-  if (job?.error && job.action === 'install' && report?.state === 'missing') {
+  const notice = agentCliNotice(entry);
+  if (job?.error && job.action === 'install' && notice?.action === 'install') {
     return { ...view('install-failed', job.error, 'install'), details: job.details ?? null };
   }
   if (!report || local.checking) return { state: 'checking', detail: `Checking ${agent}…`, action: null, progress: null, details: null };
 
   const account = report.account ?? null;
-  const notice = agentCliNotice(entry);
   switch (report.state) {
     case 'missing':
       return view('not-installed', `${agent} is not installed on this computer`, 'install');
     case 'unknown':
-      return view('unavailable', `${agent} is installed, but Moxxy could not read its version`, 'check');
+      return view('unavailable', notice?.text ?? `${agent} is installed, but Moxxy could not read its version`, notice?.action ?? 'check');
     case 'update-required':
       // A CLI inside an app is updated by that app, not from here.
       return view('update-required', notice?.text ?? `${agent} needs an update`, notice?.action === null ? null : 'update');

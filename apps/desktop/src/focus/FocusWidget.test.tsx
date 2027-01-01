@@ -1087,8 +1087,8 @@ describe('FocusWidget theme', () => {
     render(<FocusWidget />);
 
     expect(focusCss()).toContain('[data-theme="dark"]');
-    expect(focusCss()).toContain('--focus-panel-bg: #212121');
-    expect(focusCss()).toContain('--focus-preview-bg: rgba(33, 33, 33, 0.96)');
+    expect(focusCss()).toContain('--focus-panel-bg: #202020');
+    expect(focusCss()).toContain('--focus-preview-bg: rgba(32, 32, 32, 0.96)');
   });
 
   it('wears the desktop palette: neutral ink, and the conversation\'s own bubble tones', () => {

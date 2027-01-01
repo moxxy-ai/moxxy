@@ -315,6 +315,7 @@ export {
   type RecordedContextWindow,
 } from './agent-context-window.js';
 export { AGENT_NO_REPLY_SUBTYPE, AGENT_NO_REPLY_TEXT, isAgentNoReplyEvent } from './agent-no-reply.js';
+export { AGENT_SESSION_REPLACED_SUBTYPE, SESSION_QUESTION_ID, agentSessionReplacedNotice } from './agent-session-replaced.js';
 export {
   AGENT_BACKGROUND_WORK_ENDED_SUBTYPE,
   AGENT_BACKGROUND_WORK_SUBTYPE,
@@ -326,7 +327,7 @@ export {
   type AgentActivityRecord,
   type SubagentNames,
 } from './agent-work.js';
-export { AGENT_CONNECTION_PLUGIN_ID, AGENT_GOAL_SUBTYPE, AGENT_SESSION_SUBTYPE, GOAL_MODE_PLUGIN_ID, SUBAGENTS_PLUGIN_ID, agentSessionFromEvents, isGoalMetEvent } from './agent-step.js';
+export { AGENT_CONNECTION_PLUGIN_ID, AGENT_GOAL_SUBTYPE, AGENT_SESSION_SUBTYPE, GOAL_MODE_PLUGIN_ID, PLAN_MODE_PLUGIN_ID, SUBAGENTS_PLUGIN_ID, agentSessionFromEvents, isGoalMetEvent, isPlanHandedOverEvent } from './agent-step.js';
 export {
   conversationTurns,
   EARLIER_CONVERSATION_CHARS,

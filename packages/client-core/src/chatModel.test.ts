@@ -436,6 +436,7 @@ describe('isRenderedEvent plugin registry seam', () => {
 
   it('keeps the note that the agent finished a turn it took up by itself without replying', () => {
     expect(isRenderedEvent(evt('plugin_event', { pluginId: '@moxxy/agent-connection', subtype: 'no_reply', payload: {} }))).toBe(true);
+    expect(isRenderedEvent(evt('plugin_event', { pluginId: '@moxxy/agent-connection', subtype: 'session_replaced', payload: { provider: 'codex-agent', notice: 'Codex goes on in a new session.' } }))).toBe(true);
   });
 
   it('keeps the same empty-completion note on live delivery and history replay', () => {

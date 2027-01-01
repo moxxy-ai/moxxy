@@ -1,7 +1,7 @@
 import { mkdtemp, writeFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { posixShell } from '@moxxy/vitest-preset/platform';
 import {
   buildFfmpegArgs,
@@ -139,6 +139,22 @@ describe('startVoiceRecording', () => {
     const pcm = await recording.stop();
 
     expect([...pcm]).toEqual([1, 2, 3, 4]);
+  });
+
+  it.skipIf(!posixShell)('uses the ffmpeg the person installed on Windows, by its whole path', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'moxxy-ffmpeg-windows-'));
+    tempDirs.push(dir);
+    await writeFile(path.join(dir, 'ffmpeg.exe'), '#!/bin/sh\n[ "$1" = -version ] || { printf pcm; /bin/cat > /dev/null; }\n', { mode: 0o755 });
+    const { platform } = process;
+    vi.stubEnv('PATH', dir);
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(await checkVoiceCaptureAvailable()).toEqual({ ready: true, issues: [] });
+      expect((await (await startVoiceRecording()).stop()).toString()).toBe('pcm');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.unstubAllEnvs();
+    }
   });
 
   it('reports missing ffmpeg without crashing the caller', async () => {

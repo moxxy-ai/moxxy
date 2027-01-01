@@ -197,6 +197,23 @@ describe('TurnRenderer', () => {
     expect(out.errorHtml).toBe("⛔ <b>Codex's weekly limit is used up</b>");
   });
 
+  it('says why the agent goes on in a new session, as the desktop does', () => {
+    const r = new TurnRenderer();
+    const out = r.accept(
+      baseEvent(
+        {
+          type: 'plugin_event',
+          source: 'system',
+          pluginId: asPluginId('@moxxy/agent-connection'),
+          subtype: 'session_replaced',
+          payload: { provider: 'codex-agent', notice: 'Codex goes on in a new session <1>.' },
+        },
+        0,
+      ),
+    );
+    expect(out.activityHtml).toContain('Codex goes on in a new session &lt;1&gt;.');
+  });
+
   it('appends an error footer when an error event arrives', () => {
     const r = new TurnRenderer();
     const out = r.accept(baseEvent({ type: 'error', kind: 'fatal', message: 'boom', source: 'system' }, 0));

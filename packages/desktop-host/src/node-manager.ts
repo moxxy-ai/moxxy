@@ -31,6 +31,7 @@ import {
 import { get as httpsGet } from 'node:https';
 import path, { delimiter } from 'node:path';
 import type { BrowserWindow } from 'electron';
+import { windowsPowerShell } from '@moxxy/sdk/server';
 import { sendEvent } from './send-event';
 
 /**
@@ -385,9 +386,9 @@ export function psSingleQuote(s: string): string {
 /** Extract a Node archive into `root`. tar handles both .tar.gz (macOS) and
  *  .tar.xz (Linux) with auto-detection; Windows uses PowerShell Expand-Archive
  *  for the .zip. */
-function extract(archivePath: string, root: string): Promise<void> {
+export function extract(archivePath: string, root: string): Promise<void> {
   if (archivePath.endsWith('.zip')) {
-    return run('powershell', [
+    return run(windowsPowerShell(), [
       '-NoProfile',
       '-NonInteractive',
       '-Command',

@@ -15,6 +15,9 @@ import { Inbox, readLines } from '@moxxy/agent-connection-kit';
 import type { CodexConnection } from './codex-session.js';
 import type { CodexApprovalPolicy, CodexApprovalsReviewer, CodexGoal, CodexGoalStatus, CodexSandboxPolicy, CodexUserInput } from './protocol.js';
 
+/** Codex is a process of its own: it ends an interrupted turn a moment after Moxxy asked (0.180.0 took 6 ms). */
+const ENDS_TURN_AFTER_MS = 6;
+
 export interface FakeCodexTurn {
   readonly id: string;
   readonly threadId: string;
@@ -98,6 +101,10 @@ export interface FakeCodexDefaults {
   readonly refuseSteer?: boolean;
   /** Refuse to end background commands and subagents' turns, or only the commands. */
   readonly refuseStop?: boolean | 'commands';
+  /** Shorten the context first in every turn, before Codex has the message. */
+  readonly shortensFirst?: boolean;
+  /** A message a `UserPromptSubmit` hook of the person refuses: Codex 0.155.1 and 0.180.0 complete the turn, and neither take the message nor say why. */
+  readonly refusedByHook?: string;
   /** Approval policies `thread/settings/update` refuses, as a later Codex that dropped one would. */
   readonly refusedApprovalPolicies?: ReadonlyArray<string>;
   /** Names of the person's own Codex skills, as `skills/list` reports them. */
@@ -116,7 +123,12 @@ export class FakeCodex {
   threadCount = 0;
   turnCount = 0;
   processCount = 0;
+  messageCount = 0;
   resumeFailures = 0;
+  /** How many of the next `turn/start` calls fail, as a Codex briefly unable to begin a turn. */
+  failTurnStarts = 0;
+  /** In how many of the next turns Codex is still getting ready (it has just shortened its context) when Stop comes, so that it never puts the message into its conversation. */
+  stillGettingReady = 0;
   /** A Codex that started but answers nothing, as one stuck on startup. */
   silent = false;
 
@@ -348,6 +360,10 @@ export class FakeCodexServer {
         return { result: {}, after: () => this.notify('thread/settings/updated', { threadId: thread.id, threadSettings: threadSettingsOf(thread) }) };
       }
       case 'turn/start': {
+        if (this.codex.failTurnStarts > 0) {
+          this.codex.failTurnStarts -= 1;
+          throw new Error('could not begin the turn');
+        }
         const thread = this.threadOf(params);
         if (this.active) throw new Error('a turn is already running');
         const id = `turn-${++this.codex.turnCount}`;
@@ -366,8 +382,10 @@ export class FakeCodexServer {
         if (subagent && subagent.id === params.turnId && this.codex.defaults.refuseStop !== true) return { result: {}, after: () => subagent.end('interrupted') };
         // A turn of a subagent, which a scene plays out itself.
         if (!subagent && !this.threads.has(String(params.threadId)) && !this.codex.defaults.refuseStop) return { result: {} };
-        if (!this.active || this.active.id !== params.turnId) throw new Error('no active turn to interrupt');
-        this.active.stop.abort();
+        const interrupted = this.active;
+        if (!interrupted || interrupted.id !== params.turnId) throw new Error('no active turn to interrupt');
+        await new Promise((resolve) => setTimeout(resolve, ENDS_TURN_AFTER_MS));
+        interrupted.stop.abort();
         return { result: {} };
       }
       case 'thread/goal/set': {
@@ -474,8 +492,20 @@ export class FakeCodexServer {
     this.notify('turn/started', { threadId: thread.id, turn: { id, items: [], status: 'inProgress', error: null } });
     const stopped = new Promise<'stopped'>((resolve) => stop.signal.addEventListener('abort', () => resolve('stopped'), { once: true }));
     let outcome: Awaited<ReturnType<CodexScene>> | 'stopped';
+    const turn = this.turn(thread, id, input, stop.signal, steers, objective);
+    const ready = this.codex.stillGettingReady === 0;
+    if (!ready) this.codex.stillGettingReady -= 1;
+    if (!ready || this.codex.defaults.shortensFirst) {
+      turn.started({ type: 'contextCompaction', id: `compact-${id}` });
+      turn.usage(90_000, 700);
+      turn.completed({ type: 'contextCompaction', id: `compact-${id}` });
+    }
+    const { refusedByHook } = this.codex.defaults;
+    const refused = refusedByHook !== undefined && turn.text.includes(refusedByHook);
+    if (ready && !refused && input.length > 0) this.took(thread.id, id, input);
     try {
-      outcome = await Promise.race([this.codex.scene(this.turn(thread, id, input, stop.signal, steers, objective)), stopped]);
+      if (refused) outcome = undefined;
+      else outcome = await (ready ? Promise.race([this.codex.scene(turn), stopped]) : stopped);
     } catch (err) {
       outcome = { status: 'failed', error: err instanceof Error ? err.message : String(err) };
     }
@@ -489,6 +519,13 @@ export class FakeCodexServer {
     if (status === 'completed' && thread.goal?.status === 'active') {
       void this.runTurn(thread, `turn-${++this.codex.turnCount}`, [], thread.goal.objective);
     }
+  }
+
+  /** Codex put a message into its conversation (0.180.0 says so of one that starts a turn and of one steered into it). */
+  private took(threadId: string, turnId: string, content: ReadonlyArray<CodexUserInput>): void {
+    const item = { type: 'userMessage', id: `user-${++this.codex.messageCount}`, clientId: null, content };
+    this.notify('item/started', { threadId, turnId, item });
+    this.notify('item/completed', { threadId, turnId, item });
   }
 
   private turn(
@@ -511,7 +548,11 @@ export class FakeCodexServer {
       thread,
       server: this,
       signal,
-      steered: () => steers.next(),
+      steered: async () => {
+        const said = await steers.next();
+        this.took(thread.id, id, [{ type: 'text', text: said, text_elements: [] }]);
+        return said;
+      },
       started: (it) => item('item/started', it),
       completed: (it) => item('item/completed', it),
       say: (said, extra = {}) => {

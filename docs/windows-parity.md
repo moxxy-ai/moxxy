@@ -92,9 +92,9 @@ real Claude Code, Codex or OpenCode. What is handled:
   vendor's installer uses (`installDirs`, joined with `path.win32` on Windows).
 - **`.cmd` shims.** An npm install puts `claude.cmd` / `codex.cmd` /
   `opencode.cmd` on `PATH`, which only a shell can run. Each connection starts
-  the JavaScript entry behind the shim with Node instead (`claudeExecutableForSdk`,
-  `codexTarget`, `opencodeTarget`), and asks for the native `.exe` when there is
-  none.
+  what is behind the shim instead (`agentCliTargetAt`, by way of
+  `claudeExecutableForSdk`, `codexTarget` and `opencodeTarget`): the agent's own
+  `.exe`, or its JavaScript entry with Node where the package has no program.
 - **Stopping an install or update** ends the whole process tree with `killTree`.
 - **Closing a conversation** ends the live Codex or OpenCode with
   `stopAgentProcess` (`packages/agent-connection-kit/src/stop-agent.ts`): on

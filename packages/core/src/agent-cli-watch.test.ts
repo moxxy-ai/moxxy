@@ -282,6 +282,7 @@ describe("the session's info", () => {
     const moved = { ...original, path: '/tools/codex' };
     const managed: AgentCliReport = { ...moved, origin: 'app' };
     const explained = { ...managed, manualUpdate: 'it is part of ChatGPT.app, which updates it' };
+    const broken: AgentCliReport = { ...moved, repair: 'install' };
     let current = original;
     session.providers.register(agent(name, async () => current));
     const seen: AgentCliReport[] = [];
@@ -290,10 +291,10 @@ describe("the session's info", () => {
       if (cli) seen.push(cli);
     });
     try {
-      for (current of [original, moved, managed, explained, { ...explained, checkedAt: 2 }, moved]) {
+      for (current of [original, moved, managed, explained, { ...explained, checkedAt: 2 }, moved, broken]) {
         await session.agentClis.check();
       }
-      expect(seen).toEqual([original, moved, managed, explained, moved]);
+      expect(seen).toEqual([original, moved, managed, explained, moved, broken]);
     } finally {
       unsubscribe();
       await session.close();

@@ -15,6 +15,7 @@ import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 
 import { getInstallHint, MoxxyError } from '@moxxy/sdk';
+import { installedProgram } from '@moxxy/sdk/server';
 
 import { TARGET_SAMPLE_RATE } from './audio.js';
 
@@ -84,7 +85,7 @@ export function __resetFfmpegProbeForTest(): void {
   ffmpegAvailable = null;
 }
 
-function runProbe(spawnImpl: typeof spawn, command = 'ffmpeg'): Promise<boolean> {
+function runProbe(spawnImpl: typeof spawn, command = installedProgram('ffmpeg')): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
     const done = (v: boolean): void => {
@@ -114,7 +115,7 @@ function runProbe(spawnImpl: typeof spawn, command = 'ffmpeg'): Promise<boolean>
   });
 }
 
-function runDecode(audio: Uint8Array, spawnImpl: typeof spawn, command = 'ffmpeg'): Promise<Buffer> {
+function runDecode(audio: Uint8Array, spawnImpl: typeof spawn, command = installedProgram('ffmpeg')): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof spawn>;
     try {

@@ -57,6 +57,16 @@ describe('styles.css — the conversation', () => {
     expect(css.match(/--color-bubble:\s*#[0-9a-f]{6};/g)).toHaveLength(2);
   });
 
+  it('ends a bubble where its last line ends, over the margin the block sets on itself', () => {
+    for (const selector of ['.bubble--agent > .markdown-body > :last-child', '.outcome__body > .markdown-body > :last-child']) {
+      expect(ruleFor(selector)).toMatch(/margin-bottom:\s*0 !important/);
+    }
+  });
+
+  it('keeps a question apart from its first choice, which a legend does not get from the gap', () => {
+    expect(ruleFor('.question__ask')).toMatch(/margin-bottom:\s*var\(--space-6\)/);
+  });
+
   it('applies virtual row positions and list height without a CSS transition', () => {
     for (const selector of ['.transcript__item', '.transcript__items']) {
       expect(ruleFor(selector)).toMatch(/transition-property:\s*none\b/);

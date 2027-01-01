@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import * as path from 'node:path';
+import { windowsTaskkill } from './windows-programs.js';
 
 /**
  * Signal the child's whole process group, not just the shell. The child must
@@ -13,8 +13,7 @@ export function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
     // Windows has no process groups; taskkill /T walks the tree down from the
     // shell. Always forced: a console program has no SIGTERM handler to run.
     if (child.exitCode !== null || child.signalCode !== null) return;
-    const taskkill = path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-    spawn(taskkill, ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {
+    spawn(windowsTaskkill(), ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {
       child.kill(signal);
     });
     return;
